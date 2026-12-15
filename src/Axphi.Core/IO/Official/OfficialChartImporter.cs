@@ -154,7 +154,7 @@ public static class OfficialChartImporter
             throw new NotOfficialChartException(format == ChartFileFormat.Rpe
                 ? "这是 RPE (Re:PhiEdit) 格式的谱面, 不是官谱。"
                 : "无法识别的谱面格式 (不是官谱)。", format);
-        var dto = JsonSerializer.Deserialize(utf8Json, OfficialImportJsonContext.Default.OfficialImportChartDto)
+        var dto = JsonSerializer.Deserialize(utf8Json, OfficialJsonContext.Default.OfficialChart)
                   ?? throw new InvalidDataException("谱面为空。");
         return Convert(dto, options ?? OfficialImportOptions.Default);
     }
@@ -321,9 +321,10 @@ public static class OfficialChartImporter
 
     // ================= 转换 =================
 
-    internal static OfficialImportResult Convert(OfficialImportChartDto dto, OfficialImportOptions options)
+    internal static OfficialImportResult Convert(OfficialChart dto, OfficialImportOptions options)
     {
         var lines = dto.JudgeLineList ?? throw new InvalidDataException("谱面没有 judgeLineList。");
+        bool hasFloorPosition = dto.FormatVersion != 1; // formatVersion 1 没有 floorPosition
         var report = new OfficialImportReport { FormatVersion = dto.FormatVersion, LineCount = lines.Count };
         if (dto.FormatVersion is not (1 or 3))
             report.Warnings.Add($"未知的 formatVersion {dto.FormatVersion}, 按 3 处理。");
@@ -352,7 +353,7 @@ public static class OfficialChartImporter
             ImportScalar(src.JudgeLineRotateEvents, p.Rotation, tick, options.RotationTolerance, options, report.Rotate);
             ImportScalar(src.JudgeLineDisappearEvents, p.Opacity, tick, options.OpacityTolerance, options, report.Disappear);
 
-            maxMs = Math.Max(maxMs, ImportNotes(src, line, tick, chart, report));
+            maxMs = Math.Max(maxMs, ImportNotes(src, line, tick, chart, hasFloorPosition, report));
             maxMs = Math.Max(maxMs, LastEventMs(src, tick));
             chart.AddLine(line);
         }
@@ -373,7 +374,7 @@ public static class OfficialChartImporter
         public double ToMs(double ticks) => ticks * 1.875 / LineBpm * 1000;
     }
 
-    private static void ImportSpeed(List<OfficialImportSpeedEventDto>? events, AnimatedProperty<double> speed, TickConverter tick, OfficialImportReport report)
+    private static void ImportSpeed(List<OfficialSpeedEvent>? events, AnimatedProperty<double> speed, TickConverter tick, OfficialImportReport report)
     {
         if (events is null || events.Count == 0) return;
         var sorted = events.Where(e => double.IsFinite(e.StartTime) && double.IsFinite(e.Value)).OrderBy(e => e.StartTime).ToList();
@@ -392,7 +393,7 @@ public static class OfficialChartImporter
         report.SpeedKeyframesOut += keys.Count;
     }
 
-    private static void ImportMove(List<OfficialImportValueEventDto>? events, AnimatedProperty<Vec2> position, TickConverter tick,
+    private static void ImportMove(List<OfficialMoveEvent>? events, AnimatedProperty<Vec2> position, TickConverter tick,
         bool v1, OfficialImportOptions options, OfficialImportReport report)
     {
         if (events is null || events.Count == 0) return;
@@ -412,7 +413,7 @@ public static class OfficialChartImporter
         Apply(position, keys, tick, k => ScreenToWorld(k.X, k.Y));
     }
 
-    private static void ImportScalar(List<OfficialImportValueEventDto>? events, AnimatedProperty<double> property, TickConverter tick,
+    private static void ImportScalar(List<OfficialValueEvent>? events, AnimatedProperty<double> property, TickConverter tick,
         double tolerance, OfficialImportOptions options, CurveFitStats stats)
     {
         if (events is null || events.Count == 0) return;
@@ -449,7 +450,7 @@ public static class OfficialChartImporter
     public static Vec2 ScreenToWorld(double x, double y) =>
         new((x - 0.5) * SceneMetrics.Width, (y - 0.5) * SceneMetrics.Height);
 
-    private static double ImportNotes(OfficialImportLineDto src, JudgeLine line, TickConverter tick, Chart chart, OfficialImportReport report)
+    private static double ImportNotes(OfficialJudgeLine src, JudgeLine line, TickConverter tick, Chart chart, bool checkFloorPosition, OfficialImportReport report)
     {
         var all = (src.NotesAbove ?? []).Select(n => (Note: n, Below: false))
             .Concat((src.NotesBelow ?? []).Select(n => (Note: n, Below: true)))
@@ -493,7 +494,7 @@ public static class OfficialChartImporter
                 np.Speed.InitialValue = sign * (double.IsFinite(n.Speed) ? n.Speed : 1);
             }
 
-            if (n.FloorPosition is { } fp && double.IsFinite(fp))
+            if (checkFloorPosition && n.FloorPosition is var fp && double.IsFinite(fp))
             {
                 double expected = integrator.Integral(hitMs, time) - f0;
                 double err = Math.Abs(expected - fp);
@@ -511,7 +512,7 @@ public static class OfficialChartImporter
     }
 
     /// <summary>最后一个有意义的事件端点 (毫秒), 忽略哨兵时间。</summary>
-    private static double LastEventMs(OfficialImportLineDto src, TickConverter tick)
+    private static double LastEventMs(OfficialJudgeLine src, TickConverter tick)
     {
         double max = 0;
         void Take(double t)
@@ -519,7 +520,8 @@ public static class OfficialChartImporter
             if (double.IsFinite(t) && Math.Abs(t) < SentinelTicks) max = Math.Max(max, t);
         }
         foreach (var e in src.SpeedEvents ?? []) { Take(e.StartTime); Take(e.EndTime); }
-        foreach (var list in new[] { src.JudgeLineMoveEvents, src.JudgeLineRotateEvents, src.JudgeLineDisappearEvents })
+        foreach (var e in src.JudgeLineMoveEvents ?? []) { Take(e.StartTime); Take(e.EndTime); }
+        foreach (var list in new[] { src.JudgeLineRotateEvents, src.JudgeLineDisappearEvents })
             foreach (var e in list ?? []) { Take(e.StartTime); Take(e.EndTime); }
         return tick.ToMs(max);
     }

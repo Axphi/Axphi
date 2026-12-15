@@ -115,7 +115,7 @@ public sealed class OfficialChartImporterTests
         // 下方 note 在线的下方
         var frame = new SceneEvaluator(project.Chart).Evaluate(0);
         var tap = frame.Notes.Single(n => n.NoteIndex == 0);
-        Assert.IsTrue(frame.NoteWorld(tap).M32 < 0);
+        Assert.IsLessThan(0f, frame.NoteWorld(tap).M32);
     }
 
     [TestMethod]
@@ -136,7 +136,7 @@ public sealed class OfficialChartImporterTests
         Assert.AreEqual(0, rot.Evaluate(500, chart.Time), 1e-9);
         Assert.AreEqual(45, rot.Evaluate(750, chart.Time), 1e-9);
         Assert.AreEqual(90, rot.Evaluate(1000, chart.Time), 1e-9);
-        Assert.IsTrue(report.Warnings.Count > 0);
+        Assert.IsNotEmpty(report.Warnings);
     }
 
     [TestMethod]
@@ -233,7 +233,7 @@ public sealed class OfficialChartImporterTests
         evs.Add((48, 1e9, 0.6, 0.6));
         var (project, report) = OfficialChartImporter.Import(Chart(0, Line(120, alpha: Scalar(evs))));
         var op = project.Chart.Lines[0].Properties.Opacity;
-        Assert.IsTrue(op.Keyframes.Count <= 4, $"keyframes: {op.Keyframes.Count}");
+        Assert.IsLessThanOrEqualTo(4, op.Keyframes.Count);
         var time = project.Chart.Time;
         for (double t = 0; t <= 48; t += 0.25)
             Assert.AreEqual(0.6 * F(t / 48), op.Evaluate(t * 1.875 / 120 * 1000, time), 1 / 255.0 + 1e-9, $"t={t}");
@@ -271,6 +271,65 @@ public sealed class OfficialChartImporterTests
         Assert.AreEqual(3, report.SpeedKeyframesOut);
         Assert.AreEqual(1, report.FloorPositionChecked);
         Assert.AreEqual(0, report.FloorPositionMismatches, $"max err {report.MaxFloorPositionError}");
+    }
+
+    // ================= 与导出器往返 =================
+
+    [TestMethod]
+    public void ExportThenImport_RecoversEasingsAndMotion()
+    {
+        var chart = new Chart(120) { Duration = TimeRef.Ms(6000) };
+        var line = new JudgeLine { Name = "L", SpeedMode = SpeedMode.Integral };
+        chart.AddLine(line);
+        line.Properties.Position.SetAll([
+            new Keyframe<Vec2>(TimeRef.Beat(0), new Vec2(-4, 0), new PresetEasing(EasingPreset.CubicOut)),
+            new Keyframe<Vec2>(TimeRef.Beat(4), new Vec2(4, 2), Easing.Hold),
+            new Keyframe<Vec2>(TimeRef.Beat(6), new Vec2(0, -3))]);
+        line.Properties.Rotation.SetAll([
+            new Keyframe<double>(TimeRef.Beat(1), 0, new PresetEasing(EasingPreset.QuadInOut)),
+            new Keyframe<double>(TimeRef.Beat(5), 400)]);
+        line.Properties.Opacity.SetAll([
+            new Keyframe<double>(TimeRef.Beat(0), 0, Easing.Linear),
+            new Keyframe<double>(TimeRef.Beat(2), 1)]);
+        line.Properties.Speed.SetAll([
+            new Keyframe<double>(TimeRef.Beat(0), 1, Easing.Hold),
+            new Keyframe<double>(TimeRef.Beat(3), 2.5)]);
+        line.AddNote(new Note(NoteKind.Tap, TimeRef.Beat(7)));
+        line.Notes[0].Properties.Position.InitialValue = new Vec2(1.8, 0);
+        var below = new Note(NoteKind.Hold, TimeRef.Beat(8)) { HoldEnd = TimeRef.Beat(9) };
+        below.Properties.Speed.InitialValue = -1;
+        line.AddNote(below);
+
+        var exported = OfficialChartExporter.Export(chart, new OfficialExportOptions { BpmMultiplier = 1, AudioOffsetMs = 120 });
+        var json = OfficialChartExporter.ToJson(exported.Chart);
+        var (project, report) = OfficialChartImporter.Import(json);
+        TestContext.WriteLine(report.ToString());
+        var imported = project.Chart;
+        var p = imported.Lines[0].Properties;
+
+        Assert.AreEqual(120, project.Metadata.AudioOffsetMs, 1e-9);
+        // 导出器会把缓动的尾巴和之后的不变段合成一个事件 (原关键帧的时刻不再是断点), 所以不要求还原出同一个预设, 只要求关键帧少、画面一致
+        Assert.IsLessThanOrEqualTo(6, p.Position.Keyframes.Count, string.Join("\n", p.Position.Keyframes));
+        Assert.IsLessThanOrEqualTo(6, p.Rotation.Keyframes.Count, string.Join("\n", p.Rotation.Keyframes));
+        Assert.AreEqual(0, report.FloorPositionMismatches, $"max {report.MaxFloorPositionError}");
+
+        var a = new SceneEvaluator(chart);
+        var b = new SceneEvaluator(imported);
+        for (double ms = 0; ms < 5000; ms += 9.7)
+        {
+            var wa = a.LineWorldAt(0, ms);
+            var wb = b.LineWorldAt(0, ms);
+            Assert.AreEqual(wa.M31, wb.M31, 0.002 * 16 * 2, $"x @ {ms}");
+            Assert.AreEqual(wa.M32, wb.M32, 0.002 * 9 * 2, $"y @ {ms}");
+            Assert.AreEqual(line.Properties.Rotation.Evaluate(ms, chart.Time), p.Rotation.Evaluate(ms, imported.Time), 0.2, $"rot @ {ms}");
+            Assert.AreEqual(line.Properties.Opacity.Evaluate(ms, chart.Time), p.Opacity.Evaluate(ms, imported.Time), 0.01, $"alpha @ {ms}");
+        }
+        var notes = imported.Lines[0].Notes;
+        Assert.HasCount(2, notes);
+        Assert.AreEqual(TimeRef.Beat(7), notes[0].HitTime);
+        Assert.AreEqual(1.8, notes[0].Properties.Position.InitialValue.X, 1e-6);
+        Assert.AreEqual(TimeRef.Beat(9), notes[1].HoldEnd);
+        Assert.AreEqual(-1, notes[1].Properties.Speed.InitialValue);
     }
 
     // ================= 格式识别 / 谱面包 =================
@@ -343,7 +402,7 @@ public sealed class OfficialChartImporterTests
         TestContext.WriteLine(report.ToString());
         TestContext.WriteLine(accuracy.ToString());
         var total = report.TotalEvents;
-        Assert.IsTrue(total.KeyframesOut * 5 < total.EventsIn, $"{total}");
+        Assert.IsLessThan(total.EventsIn, total.KeyframesOut * 5, $"{total}");
         accuracy.AssertWithin();
         Assert.AreEqual(0, report.FloorPositionMismatches, $"max {report.MaxFloorPositionError}");
     }
@@ -366,7 +425,7 @@ public sealed class OfficialChartImporterTests
         TestContext.WriteLine(Presets(report));
         TestContext.WriteLine(accuracy.ToString());
         var total = report.TotalEvents;
-        Assert.IsTrue(total.KeyframesOut * 5 < total.EventsIn, $"{total}");
+        Assert.IsLessThan(total.EventsIn, total.KeyframesOut * 5, $"{total}");
         accuracy.AssertWithin();
     }
 

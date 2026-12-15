@@ -71,7 +71,7 @@ public sealed class LineEditorTests
     }
 
     [TestMethod]
-    public void Hold_DragUpSetsLength_OneUndoStep_ClickGivesOneDivision()
+    public void Hold_DragUpSetsLength_OneUndoStep()
     {
         var (s, e, line) = Create();
         e.SetPlacementKindCommand.Execute(NoteKind.Hold);
@@ -82,9 +82,46 @@ public sealed class LineEditorTests
         Assert.AreEqual(TimeRef.Beat(3), line.Notes[0].HoldEnd);
         Assert.AreEqual(1, s.History.UndoCount);
 
+    }
+
+    [TestMethod]
+    public void Hold_TwoClicks_StartThenEnd_LikeOldVersion()
+    {
+        var (s, e, line) = Create();
+        e.SetPlacementKindCommand.Execute(NoteKind.Hold);
+
+        // 第一次单击: 只定起点, 不放 note
         Click(e, X(4), Y(2));
+        Assert.IsEmpty(line.Notes);
+        Assert.IsNotNull(e.PendingHold);
+        StringAssert.Contains(e.PlacementHint, "结束位置");
+
+        // 移动指针: 预览横向锁定在起点, 从起点画到指针处
+        e.PointerMoved(X(-2), Y(5), InputModifiers.None);
+        Assert.AreEqual((4.0, 1000.0, 2500.0), e.GhostHold);
+
+        // 第二次单击确定结尾 (横向用起点的)
+        Click(e, X(-2), Y(5));
+        Assert.HasCount(1, line.Notes);
+        Assert.AreEqual(TimeRef.Beat(2), line.Notes[0].HitTime);
+        Assert.AreEqual(TimeRef.Beat(5), line.Notes[0].HoldEnd);
+        Assert.AreEqual(new Vec2(4, 0), line.Notes[0].Properties.Position.InitialValue);
+        Assert.IsNull(e.PendingHold);
+        Assert.AreEqual(1, s.History.UndoCount);
+
+        // 终点不晚于起点: 最短长度 (一个细分)
+        Click(e, X(1), Y(3));
+        Click(e, X(1), Y(2));
+        Assert.AreEqual(TimeRef.Beat(3.25), line.Notes.Single(n => n.HitTime == TimeRef.Beat(3)).HoldEnd);
+
+        // Esc 先取消待定的 Hold, 不关闭编辑区; 换种类也取消
+        Click(e, X(0), Y(6));
+        Assert.IsTrue(e.Escape());
+        Assert.IsNull(e.PendingHold);
+        Click(e, X(0), Y(6));
+        e.SetPlacementKindCommand.Execute(NoteKind.Tap);
+        Assert.IsNull(e.PendingHold);
         Assert.HasCount(2, line.Notes);
-        Assert.AreEqual(TimeRef.Beat(2.25), line.Notes[1].HoldEnd);
     }
 
     [TestMethod]

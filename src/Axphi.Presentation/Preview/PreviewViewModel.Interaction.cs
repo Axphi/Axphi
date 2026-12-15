@@ -62,7 +62,7 @@ public sealed partial class PreviewViewModel
             double lt = tol / Math.Max(1e-6, Math.Sqrt(world.M11 * world.M11 + world.M12 * world.M12));
             if (Math.Abs(l.X) > SceneMetrics.NoteWidth / 2 + lt) continue;
             bool hit = (n.Flags & NoteVisualFlags.Hold) != 0
-                ? l.Y >= -lt && l.Y <= n.HoldLength + SceneMetrics.HoldCapHeight + lt
+                ? l.Y >= -lt && l.Y <= Math.Max(n.HoldLength, 2 * SceneMetrics.HoldCapHeight) + lt
                 : Math.Abs(l.Y) <= Math.Max(SceneMetrics.NoteHalfHeight(n.Kind), lt);
             if (hit) return new(PreviewHitKind.Note, n.LineIndex, n.NoteIndex);
         }

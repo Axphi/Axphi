@@ -1,0 +1,1054 @@
+using System.Text.Json;
+using Axphi.Core.Animation;
+using Axphi.Core.Mathematics;
+using Axphi.Core.Model;
+using Axphi.Core.Scene;
+using Axphi.Core.Timing;
+
+namespace Axphi.Core.IO.Official;
+
+/// <summary>
+/// 导出官谱 (Phigros 官方 JSON, formatVersion 3)。
+/// <para><b>时间</b>: 所有判定线共用一个导出 BPM (谱面初始 BPM × 自动选择的倍数, 让 note 时间落在整数 T 上)。
+/// 谱面时间先经过尺子和 BPM 图 (含变速、冻结) 解析成毫秒, 再线性换算成 T, 所以变速只影响时间点, 不需要写进官谱。</para>
+/// <para><b>判定线</b>: 每条 Axphi 判定线导出为一条官谱判定线 (下标一致), 逐刻 (1/32 拍) 采样世界变换 (含父线),
+/// 再压成线性事件 (见 <see cref="LinearEventFitter"/>); 关键帧和存在区间的端点额外采样左右极限, 跳变不会被抹平。
+/// 不透明度在存在区间外为 0。速度事件由速度积分逐刻求差分得到, 所以 floorPosition 在每个采样点上精确。</para>
+/// <para><b>note</b>: 能直接放在线上的 note (没有自己的运动、速度倍率恒定、官谱回放与预览一致) 写进 notesAbove / notesBelow
+/// (速度倍率为负 → notesBelow)。其余 note (自身动画、实时模式下线速变化、存在区间截断、Hold 速度倍率不为 1 等)
+/// 放到透明的"载体线"上: 载体线的变换就是 note 在预览里的变换, note 以速度 0 停在载体线上。</para>
+/// <para><b>载体线优化</b>: (1) 运动完全相同的载体合并 (例如实时模式下同一时刻的多押);
+/// (2) 显示时间不重叠的载体按区间调度轮流使用同一条线: 空闲时载体线停在画面外,
+/// 每段之间用 1 刻的高速速度事件把 floorPosition 抬高 <see cref="LevelGap"/>, 后面的 note 因此远在画面外, 直到轮到它们。</para>
+/// <para><b>假 note</b>: 官谱没有假 note, 按 <see cref="OfficialExportOptions.FakeNotes"/> 当作真 note 导出或丢弃。</para>
+/// </summary>
+public static class OfficialChartExporter
+{
+    /// <summary>第一个事件的开始时间 (同官方谱面)。</summary>
+    public const double EventStart = -999999;
+
+    /// <summary>最后一个事件的结束时间 (同官方谱面)。</summary>
+    public const double EventEnd = 1000000000;
+
+    /// <summary>载体线空闲时停放的位置 (屏幕比例, 远在画面外)。</summary>
+    public const double ParkX = -100, ParkY = -100;
+
+    /// <summary>载体线相邻两段之间抬高的 floorPosition (× 0.6 屏高 = 远在画面外)。</summary>
+    public const double LevelGap = 100;
+
+    public static OfficialExportResult Export(Project project, OfficialExportOptions? options = null,
+        IProgress<OfficialExportProgress>? progress = null, CancellationToken cancellationToken = default) =>
+        Export(project.Chart, (options ?? new OfficialExportOptions()) with { AudioOffsetMs = project.Metadata.AudioOffsetMs },
+            progress, cancellationToken);
+
+    public static OfficialExportResult Export(Chart chart, OfficialExportOptions? options = null,
+        IProgress<OfficialExportProgress>? progress = null, CancellationToken cancellationToken = default) =>
+        new Job(chart, options ?? new OfficialExportOptions(), progress, cancellationToken).Run();
+
+    public static void Write(OfficialChart chart, Stream stream) =>
+        JsonSerializer.Serialize(stream, chart, OfficialJsonContext.Default.OfficialChart);
+
+    public static string ToJson(OfficialChart chart) =>
+        JsonSerializer.Serialize(chart, OfficialJsonContext.Default.OfficialChart);
+
+    // ================================================================
+
+    private readonly record struct SampleAt(double T, double Ms);
+
+    /// <summary>需要载体线的 note。</summary>
+    private sealed class CarrierNote
+    {
+        public int Line;
+        public int Note;
+        /// <summary>true: 载体 = 判定线变换 + 沿线法向的下落 (不含横向位置, 同一时刻的多押可共用); false: 载体 = note 的完整变换。</summary>
+        public bool OffsetForm;
+        public double LocalX;
+        public int Type;
+        public double HitT;
+        public double HoldT;
+        public double HitMs;
+        public double EndMs;
+        public bool IsHold;
+        public double BodySpeed;
+        public bool Below;
+        public double StartT;
+        public double EndT => HitT + HoldT;
+    }
+
+    /// <summary>一组共用同一段运动的载体 note。</summary>
+    private sealed class CarrierGroup
+    {
+        public required List<CarrierNote> Notes;
+        public required double StartT;
+        public required double EndT;
+        public required double HitT;
+        public required bool IsHold;
+        public required double BodySpeed;
+        public required double[] T;
+        public required double[] X;
+        public required double[] Y;
+        public required double[] R;
+        public required bool[] Shown;
+    }
+
+    private sealed class Job(Chart chart, OfficialExportOptions o, IProgress<OfficialExportProgress>? progress, CancellationToken ct)
+    {
+        /// <summary>左极限采样的偏移 (毫秒)。</summary>
+        private const double Eps = 1e-4;
+
+        /// <summary>判断"在画面内"时画面四周放宽的距离 (世界单位, 约半个 note 宽再多一点)。</summary>
+        private const double ScreenMargin = 1.5;
+
+        /// <summary>寻找 note 何时出现时的粗扫步长 (刻)。</summary>
+        private const int CoarseTicks = 8;
+
+        private readonly SceneEvaluator _ev = new(chart);
+        private readonly ITimeResolver _time = chart.Rulers;
+        private readonly bool _illegal = chart.IsIllegalMode;
+        private readonly Dictionary<string, int> _warnings = new();
+        private int[][] _chains = [];
+        private bool[] _rigid = [];
+        private double _bpm;
+        private int _mult;
+        private double _msPerT;
+        private double _secPerT;
+        /// <summary>采样步长 (T): 原 BPM 下的 1/32 拍。</summary>
+        private double _step;
+        private double _endT;
+        private OfficialJudgeLine[] _main = [];
+        private OfficialLineEvaluator[] _mainEval = [];
+        private double[] _minSpeed = [];
+        private long _done, _total = 1;
+        private string _message = "";
+        private double _lastReported = -1;
+
+        public OfficialExportResult Run()
+        {
+            var lines = chart.Lines;
+            Report("准备导出官谱...", force: true);
+            BuildChains();
+            var notes = CollectExportedNotes(out int omitted);
+            ChooseTimebase(notes);
+            _total = lines.Count * 2L + notes.Count * 2L + 4;
+
+            // 1. 判定线本身
+            _main = new OfficialJudgeLine[lines.Count];
+            _mainEval = new OfficialLineEvaluator[lines.Count];
+            _minSpeed = new double[lines.Count];
+            for (int i = 0; i < lines.Count; i++)
+            {
+                ct.ThrowIfCancellationRequested();
+                Report($"烘焙判定线 {i + 1}/{lines.Count}...", force: true);
+                _main[i] = BakeMainLine(i);
+                _mainEval[i] = new OfficialLineEvaluator(_main[i]);
+                Advance(2);
+            }
+
+            // 2. note 分类: 直接放在线上 / 需要载体
+            var carriers = new List<CarrierNote>();
+            int inline = 0;
+            for (int k = 0; k < notes.Count; k++)
+            {
+                ct.ThrowIfCancellationRequested();
+                if (k % 64 == 0) Report($"分析 note {k + 1}/{notes.Count}...");
+                var (i, j) = notes[k];
+                int type = NoteType(lines[i].Notes[j], _ev.NoteTiming(i, j).IsHold);
+                if (TryInline(i, j, type)) inline++;
+                else carriers.Add(CreateCarrier(i, j, type));
+                Advance();
+            }
+            foreach (var l in _main)
+            {
+                l.NotesAbove.Sort((a, b) => a.Time.CompareTo(b.Time));
+                l.NotesBelow.Sort((a, b) => a.Time.CompareTo(b.Time));
+            }
+
+            // 3. 载体分组 + 4. 区间调度
+            Report("烘焙载体线...", force: true);
+            var groups = BuildGroups(carriers);
+            var schedule = Schedule(groups);
+
+            // 5. 组装
+            Report("生成载体线...", force: true);
+            var result = new OfficialChart
+            {
+                FormatVersion = 3,
+                Offset = Math.Round(-o.AudioOffsetMs / 1000.0, 6),
+            };
+            result.JudgeLineList.AddRange(_main);
+            foreach (var seq in schedule)
+            {
+                ct.ThrowIfCancellationRequested();
+                result.JudgeLineList.Add(BuildCarrierLine(seq));
+            }
+            Advance(4);
+
+            int events = result.JudgeLineList.Sum(l => l.SpeedEvents.Count + l.JudgeLineMoveEvents.Count
+                + l.JudgeLineRotateEvents.Count + l.JudgeLineDisappearEvents.Count);
+            var stats = new OfficialExportStats
+            {
+                Bpm = _bpm,
+                BpmMultiplier = _mult,
+                SourceLines = lines.Count,
+                InlineNotes = inline,
+                CarriedNotes = carriers.Count,
+                OmittedNotes = omitted,
+                CarriersBeforeOptimization = carriers.Count,
+                CarriersAfterGrouping = groups.Count,
+                CarrierLines = schedule.Count,
+                TotalLines = result.JudgeLineList.Count,
+                EventCount = events,
+            };
+            Report("官谱导出完成", force: true, fraction: 1);
+            var warnings = _warnings.Select(kv => kv.Value > 1 ? $"{kv.Key} ({kv.Value} 处)" : kv.Key).ToList();
+            return new OfficialExportResult(result, warnings, stats);
+        }
+
+        // ================= 准备 =================
+
+        private void BuildChains()
+        {
+            var lines = chart.Lines;
+            var index = new Dictionary<string, int>();
+            for (int i = 0; i < lines.Count; i++) index[lines[i].Id] = i;
+            _chains = new int[lines.Count][];
+            _rigid = new bool[lines.Count];
+            for (int i = 0; i < lines.Count; i++)
+            {
+                var chain = new List<int> { i };
+                for (string? p = lines[i].ParentId; p is not null && chain.Count < 64; p = lines[index[p]].ParentId)
+                {
+                    if (!index.TryGetValue(p, out int pi) || chain.Contains(pi)) break;
+                    chain.Add(pi);
+                }
+                _chains[i] = [.. chain];
+                _rigid[i] = !_illegal || chain.All(c => IsStaticValue(lines[c].Properties.Scale, Vec2.One));
+                if (!_rigid[i]) Warn("判定线缩放无法导出, 只保留位置和旋转");
+            }
+        }
+
+        /// <summary>要导出的 note (按 <see cref="FakeNoteMode"/> 过滤假 note)。</summary>
+        private List<(int Line, int Note)> CollectExportedNotes(out int omitted)
+        {
+            omitted = 0;
+            var list = new List<(int, int)>();
+            for (int i = 0; i < chart.Lines.Count; i++)
+            {
+                for (int j = 0; j < chart.Lines[i].Notes.Count; j++)
+                {
+                    var (hit, end, _, fake) = _ev.NoteTiming(i, j);
+                    if (!double.IsFinite(hit) || !double.IsFinite(end))
+                    {
+                        Warn("打击时间在无限冻结之后的 note 已丢弃");
+                        omitted++;
+                        continue;
+                    }
+                    if (fake)
+                    {
+                        if (o.FakeNotes == FakeNoteMode.Omit)
+                        {
+                            Warn("官谱没有假 note, 已丢弃假 note");
+                            omitted++;
+                            continue;
+                        }
+                        Warn("官谱没有假 note, 假 note 按真 note 导出 (会被判定)");
+                    }
+                    list.Add((i, j));
+                }
+            }
+            return list;
+        }
+
+        private void ChooseTimebase(List<(int Line, int Note)> notes)
+        {
+            double bpm = o.Bpm ?? chart.Tempo.InitialBpm;
+            if (!(bpm > 0)) bpm = chart.Tempo.Segments.Select(s => s.Bpm).FirstOrDefault(b => b > 0, 120);
+            var times = new List<double>();
+            foreach (var (i, j) in notes)
+            {
+                var (hit, end, hold, _) = _ev.NoteTiming(i, j);
+                times.Add(hit);
+                if (hold) times.Add(end);
+            }
+            int mult = o.BpmMultiplier ?? 0;
+            if (mult <= 0)
+            {
+                int[] candidates = [1, 2, 3, 4, 6, 8, 12, 16, 24, 32];
+                double bestErr = double.PositiveInfinity;
+                foreach (int m in candidates)
+                {
+                    double msPerT = 1875.0 / (bpm * m);
+                    double err = times.Count == 0 ? 0 : times.Max(t => Math.Abs(t - Math.Round(t / msPerT) * msPerT));
+                    if (err < bestErr - 1e-9) { bestErr = err; mult = m; }
+                    if (err <= o.MaxNoteTimeErrorMs) { mult = m; break; }
+                }
+                if (bestErr > o.MaxNoteTimeErrorMs) Warn($"部分 note 时间无法对齐官谱刻度, 最大误差 {bestErr:0.##} 毫秒");
+            }
+            _mult = mult;
+            _bpm = bpm * mult;
+            _msPerT = 1875.0 / _bpm;
+            _secPerT = 1.875 / _bpm;
+            _step = mult;
+
+            double endMs = o.EndMs ?? Math.Max(_time.ToMs(chart.Duration), times.Count == 0 ? 0 : times.Max());
+            if (!double.IsFinite(endMs) || endMs < 0) endMs = 0;
+            _endT = Math.Ceiling(ToT(endMs) / _step + 1) * _step;
+        }
+
+        // ================= 判定线 =================
+
+        private OfficialJudgeLine BakeMainLine(int i)
+        {
+            var line = chart.Lines[i];
+            var bps = new List<double>();
+            AddChainKeyframes(bps, i);
+            AddKeyframes(bps, line.Properties.Opacity);
+            AddLifetime(bps, line);
+            var times = SampleTimes(0, _endT, bps);
+
+            int n = times.Count;
+            var t = new List<double>(n);
+            var x = new List<double>(n);
+            var y = new List<double>(n);
+            var r = new List<double>(n);
+            var a = new List<double>(n);
+            double prevRot = double.NaN;
+            foreach (var s in times)
+            {
+                var w = _ev.LineWorldAt(i, s.Ms);
+                t.Add(s.T);
+                x.Add(ScreenX(w.M31));
+                y.Add(ScreenY(w.M32));
+                r.Add(_rigid[i] ? ChainRotation(i, s.Ms) : Unwrap(AxisAngle(w), ref prevRot));
+                a.Add(line.IsActiveAt(s.Ms, _time) ? Math.Clamp(line.Properties.Opacity.Evaluate(s.Ms, _time), 0, 1) : 0);
+            }
+
+            // 速度: floorPosition 逐刻精确, 再压成分段常值
+            var speedBps = new List<double>();
+            AddKeyframes(speedBps, line.Properties.Speed);
+            var st = SampleTimes(0, _endT, speedBps);
+            var ft = new List<double>(st.Count);
+            var fp = new List<double>(st.Count);
+            double f0 = _ev.SpeedIntegral(i, 0);
+            foreach (var s in st)
+            {
+                if (ft.Count > 0 && s.T <= ft[^1]) continue; // 积分连续, 不需要左极限
+                ft.Add(s.T);
+                fp.Add(_ev.SpeedIntegral(i, s.Ms) - f0);
+            }
+            var speed = SpeedEventsFromFloor(ft, fp, line.Properties.Speed.Evaluate(ToMs(_endT), _time));
+            _minSpeed[i] = speed.Count == 0 ? 0 : speed.Min(e => e.Value);
+
+            return new OfficialJudgeLine
+            {
+                Bpm = _bpm,
+                SpeedEvents = speed,
+                JudgeLineMoveEvents = MoveEvents(t, x, y),
+                JudgeLineRotateEvents = ValueEvents(t, r, o.RotationTolerance, 5),
+                JudgeLineDisappearEvents = ValueEvents(t, a, o.AlphaTolerance, 5),
+            };
+        }
+
+        private double ChainRotation(int i, double ms)
+        {
+            double sum = 0;
+            foreach (int c in _chains[i]) sum += chart.Lines[c].Properties.Rotation.Evaluate(ms, _time);
+            return sum;
+        }
+
+        // ================= note: 直接放在线上 =================
+
+        private bool TryInline(int i, int j, int type)
+        {
+            var line = chart.Lines[i];
+            var note = line.Notes[j];
+            var np = note.Properties;
+            var (hitMs, endMs, isHold, _) = _ev.NoteTiming(i, j);
+            if (!IsStatic(np.Kind) && np.Kind.Keyframes.Select(k => k.Value).Append(np.Kind.InitialValue).Distinct().Count() > 1)
+                Warn("note 种类动画无法导出, 按打击时刻的种类");
+            if (_illegal && !IsStaticValue(np.Scale, Vec2.One)) Warn("note 缩放无法导出");
+            if (_illegal && !IsStaticValue(np.Opacity, 1.0)) Warn("note 不透明度无法导出");
+
+            if (!_rigid[i]) return false;
+            if (!IsStatic(np.Position) || Math.Abs(np.Position.InitialValue.Y) > 1e-9) return false;
+            if (!IsStatic(np.Rotation) || Math.Abs(Math.IEEERemainder(np.Rotation.InitialValue, 360)) > 1e-9) return false;
+            if (!IsStatic(np.Speed)) return false;
+            if (_illegal && !IsStaticValue(np.Scale, Vec2.One)) return false;
+            double ns = np.Speed.InitialValue;
+            if (isHold && Math.Abs(Math.Abs(ns) - 1) > 1e-9) return false; // 官谱 Hold 头的下落不乘 speed
+
+            double hitT = Math.Round(ToT(hitMs));
+            double holdT = isHold ? Math.Max(1, Math.Round(ToT(endMs)) - hitT) : 0;
+            bool above = ns >= 0;
+            double speed = Math.Abs(ns);
+            if (isHold)
+            {
+                // 身体长度 = 积分 (与预览一致, 打击前不随时间变化)
+                double integral = _ev.SpeedIntegral(i, endMs) - _ev.SpeedIntegral(i, hitMs);
+                speed = Math.Abs(ns) * integral / (holdT * _secPerT);
+            }
+            var official = new OfficialNote
+            {
+                Type = type,
+                Time = hitT,
+                HoldTime = holdT,
+                PositionX = Math.Round(np.Position.InitialValue.X / OfficialLineEvaluator.PositionXUnit, 6),
+                Speed = speed,
+                FloorPosition = _mainEval[i].FloorPosition(hitT),
+            };
+
+            bool trivial = line.Start is null && line.End is null && _minSpeed[i] >= 0
+                && (line.SpeedMode == SpeedMode.Integral || IsStatic(line.Properties.Speed));
+            if (!trivial && !VerifyInline(i, j, official, above, hitMs, endMs, isHold)) return false;
+
+            (above ? _main[i].NotesAbove : _main[i].NotesBelow).Add(official);
+            return true;
+        }
+
+        /// <summary>官谱回放与预览逐刻对比 (只比较任一方在画面内的时刻)。</summary>
+        private bool VerifyInline(int i, int j, OfficialNote n, bool above, double hitMs, double endMs, bool isHold)
+        {
+            var off = _mainEval[i];
+            double endT = n.Time + n.HoldTime;
+            double hitLo = Math.Min(hitMs, ToMs(n.Time)) - 0.5, hitHi = Math.Max(hitMs, ToMs(n.Time)) + 0.5;
+            double endLo = Math.Min(endMs, ToMs(endT)) - 0.5;
+
+            bool EitherOn(double T)
+            {
+                double ms = ToMs(T);
+                bool ax = _ev.TryEvaluateNote(i, j, ms, out var st) && OnScreen(st, isHold);
+                bool of = off.TryEvaluateNote(n, above, T, out var h, out var tl) && (OnScreen(h) || isHold && OnScreen(tl));
+                return ax || of;
+            }
+
+            // 粗扫用逐线缓存的变换和速度积分 (这类 note 没有自己的动画, 位置可以直接算), 找到后再逐刻细找
+            var cache = Cache(i);
+            var np = chart.Lines[i].Notes[j].Properties;
+            double ns = np.Speed.InitialValue, x = np.Position.InitialValue.X;
+            bool integral = chart.Lines[i].SpeedMode == SpeedMode.Integral;
+            double fHit = _ev.SpeedIntegral(i, hitMs), fEnd = _ev.SpeedIntegral(i, endMs);
+            bool AxOnCoarse(int k)
+            {
+                double ms = cache.Ms[k];
+                if (!cache.Active[k] || ms >= endMs) return false;
+                double Dist(double target, double fTarget) => integral
+                    ? SceneMetrics.FlowPerSecond * ns * (fTarget - cache.F[k])
+                    : SceneMetrics.FlowPerSecond * cache.Speed[k] * ns * (target - ms) / 1000.0;
+                double head = isHold && ms >= hitMs ? 0 : Dist(hitMs, fHit);
+                var w = cache.World[k];
+                if (OnScreen(w.Transform(new Vec2(x, head)))) return true;
+                if (!isHold) return false;
+                double tail = Dist(endMs, fEnd);
+                for (int q = 1; q <= 4; q++)
+                    if (OnScreen(w.Transform(new Vec2(x, head + (tail - head) * q / 4)))) return true;
+                return false;
+            }
+
+            double coarse = CoarseTicks * _step;
+            double start = double.NaN;
+            for (int k = 0; k < cache.Ms.Length && k * coarse <= endT; k++)
+            {
+                double T = k * coarse;
+                if (!AxOnCoarse(k) && !(off.TryEvaluateNote(n, above, T, out var h, out var tl) && (OnScreen(h) || isHold && OnScreen(tl))))
+                    continue;
+                start = T;
+                for (double f = Math.Max(0, T - coarse + _step); f < T; f += _step)
+                    if (EitherOn(f)) { start = f; break; }
+                break;
+            }
+            if (double.IsNaN(start)) return true;
+            for (double T = start; T < endT; T += _step)
+            {
+                double ms = ToMs(T);
+                if (ms > hitLo && ms < hitHi || ms > endLo) continue; // 打击/结束附近两边因取整可能差一点
+                bool axShown = _ev.TryEvaluateNote(i, j, ms, out var st);
+                bool ofShown = off.TryEvaluateNote(n, above, T, out var oh, out var ot);
+                bool axOn = axShown && OnScreen(st, isHold);
+                bool ofOn = ofShown && (OnScreen(oh) || isHold && OnScreen(ot));
+                if (!axOn && !ofOn) continue;
+                if (axShown != ofShown) return false;
+                var head = st.LineWorld.Transform(st.Natural);
+                if ((head - oh).Length > o.InlineTolerance) return false;
+                if (isHold && ms < hitLo)
+                {
+                    var tail = st.LineWorld.Transform(st.Natural + new Vec2(0, st.Tail - st.Head));
+                    if ((tail - ot).Length > o.InlineTolerance) return false;
+                }
+            }
+            return true;
+        }
+
+        /// <summary>判定线在粗扫网格 (每 <see cref="CoarseTicks"/> 刻) 上的变换、速度、速度积分、是否存在。</summary>
+        private sealed class LineCache
+        {
+            public required double[] Ms;
+            public required Affine2[] World;
+            public required double[] Speed;
+            public required double[] F;
+            public required bool[] Active;
+        }
+
+        private readonly Dictionary<int, LineCache> _caches = new();
+
+        private LineCache Cache(int i)
+        {
+            if (_caches.TryGetValue(i, out var c)) return c;
+            double coarse = CoarseTicks * _step;
+            int n = (int)Math.Floor(_endT / coarse) + 1;
+            var line = chart.Lines[i];
+            c = new LineCache
+            {
+                Ms = new double[n],
+                World = new Affine2[n],
+                Speed = new double[n],
+                F = new double[n],
+                Active = new bool[n],
+            };
+            for (int k = 0; k < n; k++)
+            {
+                double ms = ToMs(k * coarse);
+                c.Ms[k] = ms;
+                c.World[k] = _ev.LineWorldAt(i, ms);
+                c.Speed[k] = line.Properties.Speed.Evaluate(ms, _time);
+                c.F[k] = _ev.SpeedIntegral(i, ms);
+                c.Active[k] = line.IsActiveAt(ms, _time);
+            }
+            _caches[i] = c;
+            return c;
+        }
+
+        // ================= note: 载体 =================
+
+        private CarrierNote CreateCarrier(int i, int j, int type)
+        {
+            var note = chart.Lines[i].Notes[j];
+            var np = note.Properties;
+            var (hitMs, endMs, isHold, _) = _ev.NoteTiming(i, j);
+            double hitT = Math.Round(ToT(hitMs));
+            var c = new CarrierNote
+            {
+                Line = i,
+                Note = j,
+                OffsetForm = _rigid[i] && ConstantX(np.Position) is not null && IsStatic(np.Rotation)
+                    && Math.Abs(Math.IEEERemainder(np.Rotation.InitialValue, 360)) < 1e-9
+                    && (!_illegal || IsStaticValue(np.Scale, Vec2.One)),
+                Type = type,
+                HitT = hitT,
+                HoldT = isHold ? Math.Max(1, Math.Round(ToT(endMs)) - hitT) : 0,
+                HitMs = hitMs,
+                EndMs = endMs,
+                IsHold = isHold,
+            };
+            c.LocalX = c.OffsetForm ? ConstantX(np.Position)!.Value : 0;
+            if (isHold && _ev.TryEvaluateNote(i, j, hitMs, out var atHit))
+            {
+                c.BodySpeed = atHit.HoldLength / SceneMetrics.FlowPerSecond / (c.HoldT * _secPerT);
+                c.Below = atHit.Below;
+            }
+
+            double first = FirstTick(LineStartT(i), c.EndT, T => _ev.TryEvaluateNote(i, j, Math.Min(ToMs(T), endMs - Eps), out var st) && OnScreen(st, isHold));
+            // 窗口至少从打击前一刻开始: 同一条载体线上, 打击时刻必须已经轮到这一段 (floorPosition 已抬到这一段的高度)
+            c.StartT = Math.Max(0, Math.Min(double.IsNaN(first) ? hitT : first, hitT) - _step);
+            c.StartT = Math.Floor(c.StartT / _step) * _step;
+            return c;
+        }
+
+        /// <summary>按"相同线、相同打击/结束时刻"分桶, 桶内运动完全相同的合并成一组。</summary>
+        private List<CarrierGroup> BuildGroups(List<CarrierNote> carriers)
+        {
+            var groups = new List<CarrierGroup>();
+            IEnumerable<List<CarrierNote>> buckets = o.OptimizeCarriers
+                ? carriers.GroupBy(c => (c.Line, c.OffsetForm, c.HitT, c.HoldT, c.IsHold, c.Below, Math.Round(c.BodySpeed, 9)))
+                    .Select(g => g.ToList())
+                : carriers.Select(c => new List<CarrierNote> { c });
+            foreach (var bucket in buckets)
+            {
+                ct.ThrowIfCancellationRequested();
+                var head = bucket[0];
+                double startT = bucket.Min(c => c.StartT);
+                var bps = new List<double>();
+                AddChainKeyframes(bps, head.Line);
+                AddKeyframes(bps, chart.Lines[head.Line].Properties.Speed);
+                AddLifetime(bps, chart.Lines[head.Line]);
+                bps.Add(head.HitMs);
+                foreach (var c in bucket)
+                {
+                    var np = chart.Lines[c.Line].Notes[c.Note].Properties;
+                    AddKeyframes(bps, np.Position);
+                    AddKeyframes(bps, np.Rotation);
+                    AddKeyframes(bps, np.Anchor);
+                    AddKeyframes(bps, np.Speed);
+                    if (_illegal) AddKeyframes(bps, np.Scale);
+                }
+                var times = SampleTimes(startT, head.EndT, bps);
+                double[] t = [.. times.Select(s => s.T)];
+
+                var clusters = new List<(List<CarrierNote> Notes, double[] X, double[] Y, double[] R, bool[] Shown)>();
+                foreach (var c in bucket)
+                {
+                    SampleCarrier(c, times, out var x, out var y, out var r, out var shown);
+                    var match = clusters.FindIndex(k => Same(k.X, x) && Same(k.Y, y) && Same(k.R, r) && k.Shown.AsSpan().SequenceEqual(shown));
+                    if (match >= 0) clusters[match].Notes.Add(c);
+                    else clusters.Add(([c], x, y, r, shown));
+                    Advance();
+                }
+                foreach (var k in clusters)
+                {
+                    double s = k.Notes.Min(c => c.StartT);
+                    int from = Array.FindIndex(t, v => v >= s - 1e-6);
+                    groups.Add(new CarrierGroup
+                    {
+                        Notes = k.Notes,
+                        StartT = t[from],
+                        EndT = head.EndT,
+                        HitT = head.HitT,
+                        IsHold = head.IsHold,
+                        BodySpeed = head.BodySpeed,
+                        T = t[from..],
+                        X = k.X[from..],
+                        Y = k.Y[from..],
+                        R = k.R[from..],
+                        Shown = k.Shown[from..],
+                    });
+                }
+            }
+            return groups;
+        }
+
+        private void SampleCarrier(CarrierNote c, List<SampleAt> times, out double[] x, out double[] y, out double[] r, out bool[] shown)
+        {
+            int n = times.Count;
+            x = new double[n];
+            y = new double[n];
+            r = new double[n];
+            shown = new bool[n];
+            var np = chart.Lines[c.Line].Notes[c.Note].Properties;
+            double prevRot = double.NaN;
+            for (int k = 0; k < n; k++)
+            {
+                // 打击 (结束) 时刻按 T 取整后可能比预览略晚, 这段时间里保持最后的样子
+                double ms = Math.Min(times[k].Ms, c.EndMs - Eps);
+                if (!_ev.TryEvaluateNote(c.Line, c.Note, ms, out var st)) continue;
+                shown[k] = true;
+                Vec2 origin;
+                double rot;
+                if (c.OffsetForm)
+                {
+                    origin = st.LineWorld.Transform(new Vec2(0, st.Natural.Y));
+                    rot = ChainRotation(c.Line, ms);
+                }
+                else
+                {
+                    var m = st.World;
+                    origin = new Vec2(m.M31, m.M32);
+                    rot = _rigid[c.Line] && (!_illegal || IsStaticValue(np.Scale, Vec2.One))
+                        ? ChainRotation(c.Line, ms) + np.Rotation.Evaluate(ms, _time)
+                        : Unwrap(AxisAngle(m), ref prevRot);
+                }
+                x[k] = ScreenX(origin.X);
+                y[k] = ScreenY(origin.Y);
+                r[k] = rot;
+            }
+        }
+
+        private static bool Same(double[] a, double[] b)
+        {
+            for (int i = 0; i < a.Length; i++)
+                if (Math.Abs(a[i] - b[i]) > 1e-9) return false;
+            return true;
+        }
+
+        /// <summary>区间调度: 按开始时间排序, 能接在某条线后面 (留 1 刻抬高 floorPosition) 就复用, 否则新开一条。</summary>
+        private List<List<CarrierGroup>> Schedule(List<CarrierGroup> groups)
+        {
+            var lines = new List<List<CarrierGroup>>();
+            if (!o.OptimizeCarriers)
+            {
+                lines.AddRange(groups.Select(g => new List<CarrierGroup> { g }));
+                return lines;
+            }
+            var free = new PriorityQueue<int, double>();
+            foreach (var g in groups.OrderBy(g => g.StartT).ThenBy(g => g.EndT))
+            {
+                if (free.TryPeek(out int li, out double end) && end + _step <= g.StartT + 1e-6)
+                {
+                    free.Dequeue();
+                    lines[li].Add(g);
+                }
+                else
+                {
+                    li = lines.Count;
+                    lines.Add([g]);
+                }
+                free.Enqueue(li, g.EndT);
+            }
+            return lines;
+        }
+
+        private OfficialJudgeLine BuildCarrierLine(List<CarrierGroup> seq)
+        {
+            var t = new List<double>();
+            var x = new List<double>();
+            var y = new List<double>();
+            var r = new List<double>();
+            void Add(double T, double vx, double vy, double vr)
+            {
+                t.Add(T);
+                x.Add(vx);
+                y.Add(vy);
+                r.Add(vr);
+            }
+            void Park(double T) => Add(T, ParkX, ParkY, 0);
+
+            foreach (var g in seq)
+            {
+                if (t.Count == 0 || t[^1] < g.StartT) Park(g.StartT);
+                bool prevShown = false;
+                for (int k = 0; k < g.T.Length; k++)
+                {
+                    if (g.Shown[k])
+                    {
+                        if (!prevShown) Park(g.T[k]);
+                        Add(g.T[k], g.X[k], g.Y[k], g.R[k]);
+                        prevShown = true;
+                    }
+                    else
+                    {
+                        if (prevShown) Add(g.T[k], x[^1], y[^1], r[^1]);
+                        Park(g.T[k]);
+                        prevShown = false;
+                    }
+                }
+                if (prevShown) Park(g.EndT);
+            }
+
+            // 速度: 平时为 0 (note 停在线上); Hold 按住期间为身体流速; 两段之间 1 刻内抬高 LevelGap
+            var changes = new List<(double T, double V)> { (0, 0) };
+            double burst = LevelGap / (_step * _secPerT);
+            for (int k = 0; k < seq.Count; k++)
+            {
+                var g = seq[k];
+                if (k > 0)
+                {
+                    double prevEnd = seq[k - 1].EndT;
+                    changes.Add((prevEnd, burst));
+                    changes.Add((prevEnd + _step, 0));
+                }
+                if (g.IsHold && g.BodySpeed > 0)
+                {
+                    changes.Add((g.HitT, g.BodySpeed));
+                    changes.Add((g.EndT, 0));
+                }
+            }
+            var speed = new List<OfficialSpeedEvent>();
+            foreach (var (T, V) in changes)
+            {
+                if (speed.Count > 0 && T <= speed[^1].StartTime + 1e-9) { speed[^1].Value = V; continue; }
+                if (speed.Count > 0 && speed[^1].Value == V) continue;
+                speed.Add(new OfficialSpeedEvent { StartTime = T, Value = V });
+            }
+            double fp = 0;
+            for (int k = 0; k < speed.Count; k++)
+            {
+                speed[k].EndTime = k + 1 < speed.Count ? speed[k + 1].StartTime : EventEnd;
+                speed[k].FloorPosition = fp;
+                if (k + 1 < speed.Count) fp += speed[k].Value * (speed[k].EndTime - speed[k].StartTime) * _secPerT;
+            }
+
+            var line = new OfficialJudgeLine
+            {
+                Bpm = _bpm,
+                SpeedEvents = speed,
+                JudgeLineMoveEvents = MoveEvents(t, x, y),
+                JudgeLineRotateEvents = ValueEvents(t, r, o.RotationTolerance, 5),
+                JudgeLineDisappearEvents = [new OfficialValueEvent { StartTime = EventStart, EndTime = EventEnd, Start = 0, End = 0 }],
+            };
+            var eval = new OfficialLineEvaluator(line);
+            foreach (var g in seq)
+            {
+                foreach (var c in g.Notes)
+                {
+                    var n = new OfficialNote
+                    {
+                        Type = c.Type,
+                        Time = c.HitT,
+                        HoldTime = c.HoldT,
+                        PositionX = Math.Round(c.LocalX / OfficialLineEvaluator.PositionXUnit, 6),
+                        Speed = c.IsHold ? g.BodySpeed : 1,
+                        FloorPosition = eval.FloorPosition(c.HitT),
+                    };
+                    (c.IsHold && c.Below ? line.NotesBelow : line.NotesAbove).Add(n);
+                }
+            }
+            line.NotesAbove.Sort((a, b) => a.Time.CompareTo(b.Time));
+            line.NotesBelow.Sort((a, b) => a.Time.CompareTo(b.Time));
+            return line;
+        }
+
+        // ================= 事件 =================
+
+        private List<OfficialMoveEvent> MoveEvents(List<double> t, List<double> x, List<double> y)
+        {
+            t = [.. t];
+            x = [.. x];
+            y = [.. y];
+            Dedupe(t, x, y, o.PositionTolerance);
+            var events = new List<OfficialMoveEvent>();
+            if (t.Count == 0) return events;
+            if (t.Count > 1)
+            {
+                foreach (var s in LinearEventFitter.Fit(t, [x, y], [o.PositionTolerance, o.PositionTolerance]))
+                {
+                    events.Add(new OfficialMoveEvent
+                    {
+                        StartTime = RoundT(t[s.From]), EndTime = RoundT(t[s.To]),
+                        Start = Math.Round(x[s.From], 7), End = Math.Round(x[s.To], 7),
+                        Start2 = Math.Round(y[s.From], 7), End2 = Math.Round(y[s.To], 7),
+                    });
+                }
+            }
+            static bool Const(OfficialMoveEvent e) => e.Start == e.End && e.Start2 == e.End2;
+            double fx = Math.Round(x[0], 7), fy = Math.Round(y[0], 7);
+            if (events.Count > 0 && Const(events[0]) && events[0].Start == fx && events[0].Start2 == fy) events[0].StartTime = EventStart;
+            else events.Insert(0, new OfficialMoveEvent { StartTime = EventStart, EndTime = events.Count > 0 ? events[0].StartTime : RoundT(t[0]), Start = fx, End = fx, Start2 = fy, End2 = fy });
+            double lx = Math.Round(x[^1], 7), ly = Math.Round(y[^1], 7);
+            var last = events[^1];
+            if (Const(last) && last.End == lx && last.End2 == ly) last.EndTime = EventEnd;
+            else events.Add(new OfficialMoveEvent { StartTime = last.EndTime, EndTime = EventEnd, Start = lx, End = lx, Start2 = ly, End2 = ly });
+            return events;
+        }
+
+        private static List<OfficialValueEvent> ValueEvents(List<double> t, List<double> v, double tolerance, int digits)
+        {
+            t = [.. t];
+            v = [.. v];
+            Dedupe(t, v, null, tolerance);
+            var events = new List<OfficialValueEvent>();
+            if (t.Count == 0) return events;
+            if (t.Count > 1)
+            {
+                foreach (var s in LinearEventFitter.Fit(t, v, tolerance))
+                {
+                    events.Add(new OfficialValueEvent
+                    {
+                        StartTime = RoundT(t[s.From]), EndTime = RoundT(t[s.To]),
+                        Start = Math.Round(v[s.From], digits), End = Math.Round(v[s.To], digits),
+                    });
+                }
+            }
+            double first = Math.Round(v[0], digits), lastV = Math.Round(v[^1], digits);
+            if (events.Count > 0 && events[0].Start == events[0].End && events[0].Start == first) events[0].StartTime = EventStart;
+            else events.Insert(0, new OfficialValueEvent { StartTime = EventStart, EndTime = events.Count > 0 ? events[0].StartTime : RoundT(t[0]), Start = first, End = first });
+            var last = events[^1];
+            if (last.Start == last.End && last.End == lastV) last.EndTime = EventEnd;
+            else events.Add(new OfficialValueEvent { StartTime = last.EndTime, EndTime = EventEnd, Start = lastV, End = lastV });
+            return events;
+        }
+
+        /// <summary>由逐刻的 floorPosition 得到分段常值的速度事件 (段端点上 floorPosition 精确)。</summary>
+        private List<OfficialSpeedEvent> SpeedEventsFromFloor(List<double> t, List<double> fp, double tailSpeed)
+        {
+            var events = new List<OfficialSpeedEvent>();
+            if (t.Count < 2)
+            {
+                events.Add(new OfficialSpeedEvent { StartTime = 0, EndTime = EventEnd, Value = tailSpeed, FloorPosition = 0 });
+                return events;
+            }
+            foreach (var s in LinearEventFitter.Fit(t, fp, o.FloorPositionTolerance))
+            {
+                double value = (fp[s.To] - fp[s.From]) / ((t[s.To] - t[s.From]) * _secPerT);
+                if (events.Count > 0 && Math.Abs(events[^1].Value - value) < 1e-12)
+                {
+                    events[^1].EndTime = t[s.To];
+                    continue;
+                }
+                events.Add(new OfficialSpeedEvent { StartTime = t[s.From], EndTime = t[s.To], Value = value, FloorPosition = fp[s.From] });
+            }
+            events[^1].EndTime = EventEnd;
+            return events;
+        }
+
+        /// <summary>
+        /// 合并时间相同且数值几乎相同的采样 (不是真正的跳变, 例如关键帧处的左极限), 保留后一个 (右值)。
+        /// </summary>
+        private static void Dedupe(List<double> t, List<double> a, List<double>? b, double tolerance)
+        {
+            double eps = tolerance * 0.01;
+            int w = 0;
+            for (int k = 0; k < t.Count; k++)
+            {
+                bool same = w > 0 && t[k] <= t[w - 1] + 1e-9 && Math.Abs(a[k] - a[w - 1]) <= eps
+                    && (b is null || Math.Abs(b[k] - b[w - 1]) <= eps);
+                if (!same) w++;
+                t[w - 1] = t[k];
+                a[w - 1] = a[k];
+                if (b is not null) b[w - 1] = b[k];
+            }
+            t.RemoveRange(w, t.Count - w);
+            a.RemoveRange(w, a.Count - w);
+            b?.RemoveRange(w, b.Count - w);
+        }
+
+        // ================= 采样 =================
+
+        /// <summary>
+        /// [fromT, toT] 内的采样时刻: 每刻一个, 加上断点 (关键帧、存在区间端点) 的左极限和右值。
+        /// 网格点与断点太近时让位给断点, 免得出现极短的事件。
+        /// </summary>
+        private List<SampleAt> SampleTimes(double fromT, double toT, List<double> breakMs)
+        {
+            var bps = breakMs.Where(double.IsFinite).Select(ms => ToT(ms))
+                .Where(T => T > fromT + 1e-3 && T < toT - 1e-3).Order().ToList();
+            var list = new List<SampleAt>();
+            int bi = 0;
+            double lastBp = double.NegativeInfinity;
+            void EmitBreakpointsBefore(double T)
+            {
+                for (; bi < bps.Count && bps[bi] < T - 1e-3; bi++)
+                {
+                    if (bps[bi] - lastBp < 1e-3) continue;
+                    double ms = ToMs(bps[bi]);
+                    list.Add(new SampleAt(bps[bi], ms - Eps));
+                    list.Add(new SampleAt(bps[bi], ms));
+                    lastBp = bps[bi];
+                }
+            }
+            bool NearBreakpoint(double T) =>
+                Math.Abs(T - lastBp) < 1e-3 || (bi < bps.Count && Math.Abs(bps[bi] - T) < 1e-3);
+
+            list.Add(new SampleAt(fromT, ToMs(fromT)));
+            for (double g = (Math.Floor(fromT / _step) + 1) * _step; g < toT - 1e-3; g += _step)
+            {
+                EmitBreakpointsBefore(g);
+                if (!NearBreakpoint(g)) list.Add(new SampleAt(g, ToMs(g)));
+            }
+            EmitBreakpointsBefore(toT);
+            if (toT > fromT) list.Add(new SampleAt(toT, ToMs(toT)));
+            return list;
+        }
+
+        /// <summary>从 <paramref name="fromT"/> 起第一个满足条件的刻 (先粗扫再细找); 没有返回 NaN。</summary>
+        private double FirstTick(double fromT, double toT, Func<double, bool> on)
+        {
+            double coarse = CoarseTicks * _step;
+            fromT = Math.Floor(fromT / _step) * _step;
+            double prev = fromT;
+            for (double T = fromT; T <= toT; T += coarse)
+            {
+                if (on(T))
+                {
+                    for (double f = Math.Max(fromT, prev + _step); f < T; f += _step)
+                        if (on(f)) return f;
+                    return T;
+                }
+                prev = T;
+            }
+            return double.NaN;
+        }
+
+        private double LineStartT(int i) =>
+            chart.Lines[i].Start is { } s ? Math.Max(0, ToT(_time.ToMs(s))) : 0;
+
+        private static bool OnScreen(Vec2 p) =>
+            Math.Abs(p.X) <= SceneMetrics.Width / 2 + ScreenMargin && Math.Abs(p.Y) <= SceneMetrics.Height / 2 + ScreenMargin;
+
+        /// <summary>note (Hold 含身体) 是否有一部分在画面内。</summary>
+        private static bool OnScreen(in NoteState st, bool hold)
+        {
+            var w = st.LineWorld;
+            if (OnScreen(w.Transform(st.Local.Transform(Vec2.Zero)))) return true;
+            if (!hold) return false;
+            for (int k = 1; k <= 4; k++)
+                if (OnScreen(w.Transform(st.Local.Transform(new Vec2(0, st.HoldLength * k / 4))))) return true;
+            return false;
+        }
+
+        // ================= 工具 =================
+
+        private double ToT(double ms) => ms / _msPerT;
+
+        private double ToMs(double t) => t * _msPerT;
+
+        private static double RoundT(double t) => Math.Round(t, 4);
+
+        private static double ScreenX(double worldX) => worldX / SceneMetrics.Width + 0.5;
+
+        private static double ScreenY(double worldY) => worldY / SceneMetrics.Height + 0.5;
+
+        private static double AxisAngle(Affine2 m) => Math.Atan2(m.M12, m.M11) * (180 / Math.PI);
+
+        /// <summary>把 atan2 的角度接到上一个采样附近 (去掉 ±180° 的折返)。</summary>
+        private static double Unwrap(double raw, ref double prev)
+        {
+            if (!double.IsNaN(prev)) raw = prev + Math.IEEERemainder(raw - prev, 360);
+            prev = raw;
+            return raw;
+        }
+
+        private int NoteType(Note note, bool isHold)
+        {
+            if (isHold) return 3;
+            var kind = note.JudgedKind(_time);
+            if (kind != NoteKind.Hold) return (int)kind;
+            Warn("没有结束时间的 Hold 按 Tap 导出");
+            return (int)NoteKind.Tap;
+        }
+
+        /// <summary>横坐标恒定 (只有 Y 在动) 时返回它。</summary>
+        private static double? ConstantX(AnimatedProperty<Vec2> p)
+        {
+            if (p.HasActiveExpression) return null;
+            if (!p.IsAnimated) return p.InitialValue.X;
+            double x = p.Keyframes[0].Value.X;
+            return p.Keyframes.All(k => k.Value.X == x) ? x : null;
+        }
+
+        private static bool IsStatic(IAnimatedProperty p) =>
+            !p.IsAnimated && !(p is IExpressionTarget e && e.ExpressionEnabled && e.ExpressionBinding is not null);
+
+        private static bool IsStaticValue<T>(AnimatedProperty<T> p, T value) where T : struct =>
+            IsStatic(p) && EqualityComparer<T>.Default.Equals(p.InitialValue, value);
+
+        private void AddChainKeyframes(List<double> bps, int i)
+        {
+            foreach (int c in _chains[i])
+            {
+                var p = chart.Lines[c].Properties;
+                AddKeyframes(bps, p.Anchor);
+                AddKeyframes(bps, p.Position);
+                AddKeyframes(bps, p.Rotation);
+                if (_illegal) AddKeyframes(bps, p.Scale);
+            }
+        }
+
+        private void AddKeyframes(List<double> bps, IAnimatedProperty p)
+        {
+            if (!p.IsAnimated) return;
+            bps.AddRange(p.ResolveSorted(_time).Times);
+        }
+
+        private void AddLifetime(List<double> bps, JudgeLine line)
+        {
+            if (line.Start is { } s) bps.Add(_time.ToMs(s));
+            if (line.End is { } e) bps.Add(_time.ToMs(e));
+        }
+
+        private void Warn(string message) => _warnings[message] = _warnings.GetValueOrDefault(message) + 1;
+
+        private void Advance(long units = 1)
+        {
+            _done += units;
+            Report(_message);
+        }
+
+        private void Report(string message, bool force = false, double? fraction = null)
+        {
+            _message = message;
+            if (progress is null) return;
+            double f = fraction ?? Math.Clamp((double)_done / _total, 0, 0.99);
+            if (!force && f - _lastReported < 0.005) return;
+            _lastReported = f;
+            progress.Report(new OfficialExportProgress(f, message));
+        }
+    }
+}

@@ -72,6 +72,7 @@ public sealed partial class LineEditorViewModel : ObservableObject
             var lines = timeline.SelectedLines.Take(2).ToList();
             if (lines.Count == 1) ActiveLine = lines[0];
         };
+        timeline.EditLineRequested += (_, line) => OpenFor(line);
         ActiveLine = session.Chart.Lines.FirstOrDefault();
         session.DocumentReplaced += (_, _) => ActiveLine = session.Chart.Lines.FirstOrDefault();
     }
@@ -97,9 +98,14 @@ public sealed partial class LineEditorViewModel : ObservableObject
 
     partial void OnActiveLineChanged(JudgeLine? value)
     {
+        CancelPendingHold();
         _notes = null;
+        SyncTimelineEditingLine();
         Invalidate();
     }
+
+    /// <summary>告诉时间线正在编辑哪条线 (轨道头上高亮它的编辑按钮)。</summary>
+    private void SyncTimelineEditingLine() => Timeline.EditingLine = IsVisible ? ActiveLine : null;
 
     public string Title => ActiveLine is { } l ? $"编辑: {l.Name}" : "在时间线上选择一条判定线";
 
@@ -112,6 +118,8 @@ public sealed partial class LineEditorViewModel : ObservableObject
     partial void OnLayoutChanged(CenterLayout value)
     {
         OnPropertyChanged(nameof(IsVisible));
+        SyncTimelineEditingLine();
+        CancelPendingHold();
         Ghost = null;
         GhostLabel = null;
         Invalidate();
@@ -127,6 +135,21 @@ public sealed partial class LineEditorViewModel : ObservableObject
     [RelayCommand]
     private void ToggleSplit() => Layout = Layout == CenterLayout.Split ? CenterLayout.Preview : CenterLayout.Split;
 
+    /// <summary>
+    /// 编辑这条判定线: 设为当前编辑的线, 编辑区没打开时以叠加模式打开 (已经并排时保持并排)。
+    /// 时间线轨道头的编辑按钮和右键菜单走这里。
+    /// </summary>
+    public void OpenFor(JudgeLine line)
+    {
+        if (Session.Chart.FindLine(line.Id) is null) return;
+        ActiveLine = line;
+        if (Layout == CenterLayout.Preview) Layout = CenterLayout.Overlay;
+        OpenRequested?.Invoke(this, EventArgs.Empty);
+    }
+
+    /// <summary>请求视图把焦点交给编辑区 (这样 Esc、Delete 直接作用于它)。</summary>
+    public event EventHandler? OpenRequested;
+
     // ================= 放置设置 =================
 
     [ObservableProperty]
@@ -140,6 +163,8 @@ public sealed partial class LineEditorViewModel : ObservableObject
     {
         if (PlacementKind == kind) OnPropertyChanged(nameof(PlacementKind)); // 让工具条按钮的选中状态复位
         else PlacementKind = kind;
+        CancelPendingHold();
+        OnPropertyChanged(nameof(PlacementHint));
         Invalidate();
     }
 
@@ -165,9 +190,13 @@ public sealed partial class LineEditorViewModel : ObservableObject
     public double ViewportWidth { get; private set; } = 600;
     public double ViewportHeight { get; private set; } = 400;
 
-    [ObservableProperty] private double _pxPerMs = 0.25;
+    [ObservableProperty] private double _pxPerMs = DefaultPxPerMs;
 
-    partial void OnPxPerMsChanged(double value) => Invalidate();
+    partial void OnPxPerMsChanged(double value)
+    {
+        OnPropertyChanged(nameof(ViewZoomText));
+        Invalidate();
+    }
 
     public void SetViewport(double w, double h)
     {
@@ -182,11 +211,64 @@ public sealed partial class LineEditorViewModel : ObservableObject
     /// <summary>叠加在预览上 (横向与预览对齐)。</summary>
     private bool FollowsPreview => Layout == CenterLayout.Overlay && Preview is not null;
 
-    /// <summary>横向每单位多少像素: 叠加模式下等于预览的比例, 否则 ±8 撑满面板 (两边各留半个单位)。</summary>
-    public double PxPerUnit => FollowsPreview ? Preview!.PixelsPerUnit : ViewportWidth / (HalfRange * 2 + 1);
+    /// <summary>
+    /// 横向每单位多少像素: 叠加模式下等于预览的比例, 否则 ±8 撑满面板 (两边各留半个单位) 再乘以并排模式自己的缩放。
+    /// </summary>
+    public double PxPerUnit => FollowsPreview ? Preview!.PixelsPerUnit : ViewportWidth / (HalfRange * 2 + 1) * _splitZoom;
 
-    /// <summary>x = 0 在屏幕上的位置 (叠加模式下随预览平移)。</summary>
-    private double OriginX => FollowsPreview ? ViewportWidth / 2 - Preview!.Pan.X * PxPerUnit : ViewportWidth / 2;
+    /// <summary>x = 0 在屏幕上的位置 (叠加模式下随预览平移, 并排模式下随自己的平移)。</summary>
+    private double OriginX => FollowsPreview ? ViewportWidth / 2 - Preview!.Pan.X * PxPerUnit : ViewportWidth / 2 - _splitPanX * PxPerUnit;
+
+    public const double DefaultPxPerMs = 0.25;
+    public const double MinViewZoom = 0.4, MaxViewZoom = 4;
+
+    // 并排模式的横向视图 (叠加模式下横向跟随预览)
+    private double _splitZoom = 1, _splitPanX;
+
+    /// <summary>视图缩放 (相对默认时间密度), 显示在工具条上。</summary>
+    public string ViewZoomText => $"{PxPerMs / DefaultPxPerMs * 100:0}%";
+
+    /// <summary>
+    /// 整体缩放 (同旧版): 横向以 <paramref name="anchorX"/> 为中心、时间以判定线为中心一起缩放, 视野同时变宽变高。
+    /// </summary>
+    public void ZoomView(double factor, double anchorX)
+    {
+        double before = PxPerMs;
+        PxPerMs = Math.Clamp(PxPerMs * factor, MinPxPerMs, MaxPxPerMs);
+        factor = PxPerMs / before; // 两个方向保持同样的比例
+        if (FollowsPreview)
+        {
+            Preview!.ZoomAt(factor, anchorX, Preview.ViewportHeight / 2);
+        }
+        else
+        {
+            double wx = ScreenToX(anchorX);
+            _splitZoom = Math.Clamp(_splitZoom * factor, MinViewZoom, MaxViewZoom);
+            _splitPanX = wx - (anchorX - ViewportWidth / 2) / PxPerUnit;
+        }
+        RefreshGhost();
+        Invalidate();
+    }
+
+    /// <summary>横向平移 (像素, 内容跟着指针走)。</summary>
+    private void PanX(double dx)
+    {
+        if (dx == 0) return;
+        if (FollowsPreview) Preview!.PanByPixels(dx, 0);
+        else _splitPanX -= dx / PxPerUnit;
+        Invalidate();
+    }
+
+    /// <summary>视图恢复默认 (时间密度、横向缩放与平移)。</summary>
+    [RelayCommand]
+    private void ResetView()
+    {
+        PxPerMs = DefaultPxPerMs;
+        _splitZoom = 1;
+        _splitPanX = 0;
+        if (FollowsPreview) Preview!.ResetViewCommand.Execute(null);
+        Invalidate();
+    }
 
     public double XToScreen(double x) => OriginX + x * PxPerUnit;
     public double ScreenToX(double sx) => (sx - OriginX) / PxPerUnit;
@@ -212,28 +294,35 @@ public sealed partial class LineEditorViewModel : ObservableObject
         return TimeRef.Beat(Snapper.Normalize(Math.Round(beat * div) / div));
     }
 
-    /// <summary>滚轮: Ctrl/Alt 缩放时间轴, Shift 横向平移 (只在叠加模式下, 与预览一起), 否则拖动时间 (移动游标)。</summary>
-    public void Wheel(double deltaY, bool ctrl, bool shift = false)
+    /// <summary>
+    /// 滚轮: Ctrl 整体缩放 (横向与时间一起, 同旧版), Alt 只缩放时间密度, Shift 横向平移, 否则拖动时间 (移动游标)。
+    /// </summary>
+    public void Wheel(double deltaY, bool ctrl, bool shift = false, bool alt = false, double? anchorX = null)
     {
         if (ctrl)
+        {
+            ZoomView(Math.Pow(1.15, deltaY), anchorX ?? ViewportWidth / 2);
+            return;
+        }
+        if (alt)
         {
             PxPerMs = Math.Clamp(PxPerMs * Math.Pow(1.15, deltaY), MinPxPerMs, MaxPxPerMs);
             return;
         }
         if (shift)
         {
-            if (FollowsPreview) Preview!.PanByPixels(deltaY * 60, 0);
+            PanX(deltaY * 60);
             return;
         }
         ScrollTime(deltaY * 60);
     }
 
     /// <summary>
-    /// 中键拖动: 内容跟着指针走。纵向拖动时间 (向下拖 = 往后), 叠加模式下横向同时平移预览。
+    /// 中键拖动: 内容跟着指针走。纵向拖动时间 (向下拖 = 往后), 横向平移视图 (叠加模式下与预览一起)。
     /// </summary>
     public void PanByPixels(double dx, double dy)
     {
-        if (dx != 0 && FollowsPreview) Preview!.PanByPixels(dx, 0);
+        PanX(dx);
         if (dy != 0) ScrollTime(dy);
     }
 
@@ -242,6 +331,7 @@ public sealed partial class LineEditorViewModel : ObservableObject
     {
         if (Timeline.Playback.IsPlaying) Timeline.Playback.Pause();
         Playhead.Ms = Timeline.ClampTime(Playhead.Ms + px / PxPerMs);
+        RefreshGhost();
     }
 
     // ================= 绘制数据 =================

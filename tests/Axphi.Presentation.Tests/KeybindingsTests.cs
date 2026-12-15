@@ -370,10 +370,21 @@ public sealed class KeybindingsTests
     {
         public Task<string?> PickProjectToOpenAsync() => Task.FromResult<string?>(null);
         public Task<string?> PickProjectSavePathAsync(string suggestedName) => Task.FromResult<string?>(null);
+        public string? OfficialChartPath { get; set; }
+        public Task<string?> PickOfficialChartSavePathAsync(string suggestedName) => Task.FromResult(OfficialChartPath);
+        public List<(string Title, string Message)> Errors { get; } = [];
         public Task<string?> PickAudioAsync() => Task.FromResult<string?>(null);
         public Task<string?> PickImageAsync() => Task.FromResult<string?>(null);
+        public Task<string?> PickImportFileAsync(string title, string typeName, IReadOnlyList<string> patterns) => Task.FromResult(ImportPath);
+        public Task<string?> PickExportPathAsync(string title, string suggestedName, string typeName, IReadOnlyList<string> patterns) => Task.FromResult(ExportPath);
+        public string? ImportPath { get; set; }
+        public string? ExportPath { get; set; }
         public Task<UnsavedChangesChoice> AskSaveChangesAsync(string documentName) => Task.FromResult(UnsavedChangesChoice.Cancel);
-        public Task ShowErrorAsync(string title, string message) => Task.CompletedTask;
+        public Task ShowErrorAsync(string title, string message)
+        {
+            Errors.Add((title, message));
+            return Task.CompletedTask;
+        }
 
         public bool KeybindingsResult { get; set; }
         public Func<KeybindingsViewModel, Task>? OnKeybindings { get; set; }
@@ -382,6 +393,14 @@ public sealed class KeybindingsTests
         {
             if (OnKeybindings is not null) await OnKeybindings(viewModel);
             return KeybindingsResult;
+        }
+
+        public int SettingsShown { get; private set; }
+
+        public Task ShowSettingsAsync(SettingsViewModel viewModel)
+        {
+            SettingsShown++;
+            return Task.CompletedTask;
         }
     }
 
@@ -418,6 +437,29 @@ public sealed class KeybindingsTests
     }
 
     [TestMethod]
+    public async Task MainWindow_ExportOfficial_WritesJson()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"axphi-official-{Guid.NewGuid():N}.json");
+        var dialogs = new NullDialogs { OfficialChartPath = path };
+        var main = CreateMainWindow(dialogs);
+        main.Session.Chart.Lines[0].AddNote(new Axphi.Core.Model.Note(Axphi.Core.Model.NoteKind.Tap, Axphi.Core.Timing.TimeRef.Beat(4)));
+        try
+        {
+            await main.ExportOfficialCommand.ExecuteAsync(null);
+            Assert.IsEmpty(dialogs.Errors, string.Join("; ", dialogs.Errors));
+            using var stream = File.OpenRead(path);
+            var chart = System.Text.Json.JsonSerializer.Deserialize(stream, Axphi.Core.IO.Official.OfficialJsonContext.Default.OfficialChart)!;
+            Assert.AreEqual(3, chart.FormatVersion);
+            Assert.HasCount(main.Session.Chart.Lines.Count, chart.JudgeLineList);
+            Assert.HasCount(1, chart.JudgeLineList[0].NotesAbove);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [TestMethod]
     public async Task MainWindow_EditKeybindings_AppliesOnOkOnly()
     {
         var dialogs = new NullDialogs
@@ -438,5 +480,108 @@ public sealed class KeybindingsTests
         dialogs.KeybindingsResult = true;
         await main.EditKeybindingsCommand.ExecuteAsync(null);
         CollectionAssert.AreEqual(new[] { "Ctrl+U" }, main.Registry.Find("edit.undo")!.Gestures.ToArray());
+    }
+
+    [TestMethod]
+    public async Task MainWindow_OpenSettings_ShowsDialog_RegisteredWithGesture()
+    {
+        var dialogs = new NullDialogs();
+        var main = CreateMainWindow(dialogs);
+        await main.OpenSettingsCommand.ExecuteAsync(null);
+        Assert.AreEqual(1, dialogs.SettingsShown);
+        var cmd = main.Registry.Find("edit.settings");
+        Assert.IsNotNull(cmd);
+        CollectionAssert.AreEqual(new[] { "Ctrl+Alt+OemSemicolon" }, cmd.Gestures.ToArray());
+        // 设置里的"快捷键设置"打开快捷键对话框
+        int shown = 0;
+        dialogs.OnKeybindings = _ => { shown++; return Task.CompletedTask; };
+        await main.Settings.EditKeybindingsCommand.ExecuteAsync(null);
+        Assert.AreEqual(1, shown);
+    }
+
+    [TestMethod]
+    public void MainWindow_SelectingNotes_SwitchesRightPanelToNoteTab()
+    {
+        var main = CreateMainWindow(new NullDialogs());
+        Assert.AreEqual(MainWindowViewModel.RightPanelTabDisplay, main.RightPanelTab);
+        var line = main.Session.Chart.Lines[0];
+        var note = new Axphi.Core.Model.Note(Axphi.Core.Model.NoteKind.Tap, Axphi.Core.Timing.TimeRef.Beat(1));
+        main.Session.Execute(new Axphi.Core.Editing.AddNotesCommand([(line, note)]));
+        main.Timeline.Notes.Set([note]);
+        Assert.AreEqual(MainWindowViewModel.RightPanelTabNote, main.RightPanelTab);
+
+        // 取消选中不切换
+        main.RightPanelTab = MainWindowViewModel.RightPanelTabDisplay;
+        main.Timeline.Notes.Set([]);
+        Assert.AreEqual(MainWindowViewModel.RightPanelTabDisplay, main.RightPanelTab);
+    }
+
+    [TestMethod]
+    public void MainWindow_DisplayOptions_ScrubPlaybackSpeedAndDim()
+    {
+        var main = CreateMainWindow(new NullDialogs());
+        var speed = main.DisplayOptions.PlaybackSpeed;
+        Assert.AreEqual("1.00x", speed.DisplayText);
+        speed.BeginScrub();
+        speed.ScrubTo(0.5);
+        speed.EndScrub();
+        Assert.AreEqual(1.5, main.Playback.Speed, 1e-9);
+        Assert.IsTrue(speed.TryCommitText("10"));
+        Assert.AreEqual(4, main.Playback.Speed, 1e-9); // 夹到 4x
+        Assert.IsTrue(speed.TryCommitText("0.5x"));
+        Assert.AreEqual(0.5, main.Playback.Speed, 1e-9);
+        Assert.IsFalse(speed.TryCommitText("abc"));
+
+        var dim = main.DisplayOptions.BackgroundDim;
+        double dim0 = main.Preview.BackgroundDim;
+        dim.BeginScrub();
+        dim.ScrubTo(5);
+        dim.CancelScrub();
+        Assert.AreEqual(dim0, main.Preview.BackgroundDim, 1e-9);
+        Assert.IsTrue(dim.TryCommitText("0.3"));
+        Assert.AreEqual(0.3, main.Preview.BackgroundDim, 1e-9);
+        Assert.IsFalse(main.Session.History.CanUndo); // 视图设置不进撤销栈
+    }
+
+    [TestMethod]
+    public async Task MainWindow_ImportRpe_OpensAsUnsavedProject_AndExportWritesPackage()
+    {
+        string src = Path.Combine(_dir, "my song.json");
+        File.WriteAllText(src, """
+            {"BPMList":[{"bpm":150,"startTime":[0,0,1]}],"META":{"RPEVersion":160,"name":"Song","offset":0},
+             "judgeLineList":[{"Name":"A","father":-1,"eventLayers":[{"moveXEvents":[{"startTime":[0,0,1],"endTime":[2,0,1],"start":0,"end":675,"easingType":4}],
+               "alphaEvents":[{"startTime":[0,0,1],"endTime":[1,0,1],"start":255,"end":255}],"speedEvents":[{"startTime":[0,0,1],"endTime":[1,0,1],"start":10,"end":10}]}],
+               "notes":[{"type":1,"startTime":[1,0,1],"endTime":[1,0,1],"positionX":0,"above":1,"isFake":0,"speed":1,"size":1,"alpha":255,"yOffset":0,"visibleTime":999999}]},
+              {"Name":"B","father":0,"eventLayers":[]}]}
+            """);
+        var dialogs = new NullDialogs { ImportPath = src };
+        var main = CreateMainWindow(dialogs);
+        await main.ImportRpeCommand.ExecuteAsync(null);
+
+        var chart = main.Session.Chart;
+        Assert.HasCount(2, chart.Lines);
+        Assert.AreEqual(150, chart.Tempo.InitialBpm);
+        Assert.AreEqual(chart.Lines[0].Id, chart.Lines[1].ParentId);
+        Assert.HasCount(1, chart.Lines[0].Notes);
+        Assert.IsTrue(main.Session.IsDirty, "导入的谱面还没保存");
+        Assert.IsNull(main.Session.FilePath);
+        Assert.AreEqual("my song", main.Session.DisplayName);
+        Assert.IsNotNull(main.Registry.Find("file.importRpe"));
+
+        string pez = Path.Combine(_dir, "out.pez");
+        dialogs.ExportPath = pez;
+        await main.ExportRpeCommand.ExecuteAsync(null);
+        Assert.IsTrue(File.Exists(pez));
+        var back = Axphi.Core.IO.Rpe.RpeChartImporter.ImportFile(pez).Project.Chart;
+        Assert.HasCount(2, back.Lines);
+
+        // 坏文件: 提示错误, 保留当前工程
+        string bad = Path.Combine(_dir, "bad.json");
+        File.WriteAllText(bad, "{not json");
+        dialogs.ImportPath = bad;
+        main.Session.Save(Path.Combine(_dir, "saved.axp"));
+        await main.ImportRpeCommand.ExecuteAsync(null);
+        Assert.IsTrue(dialogs.Errors.Any(e => e.Title.StartsWith("无法导入 RPE 谱面")));
+        Assert.HasCount(2, main.Session.Chart.Lines);
     }
 }

@@ -127,66 +127,125 @@ public sealed class SceneEvaluator(Chart chart)
         var line = Chart.Lines[lineIndex];
         var world = _world[lineIndex];
         double lineSpeed = line.Properties.Speed.Evaluate(ms, Time);
-        bool integral = line.SpeedMode == SpeedMode.Integral;
-        double fNow = integral ? prep.Integrator.Integral(ms, Time) : 0;
+        double fNow = line.SpeedMode == SpeedMode.Integral ? prep.Integrator.Integral(ms, Time) : 0;
 
         // 已经结束的 note (非 Hold 过了打击时间、Hold 过了结束时间) 不再显示; 按结束时间二分跳过
         int start = LowerBound(prep.EndMs, ms);
         for (int k = start; k < prep.Order.Length; k++)
         {
             int ni = prep.Order[k];
-            var note = line.Notes[ni];
-            double hit = prep.HitMs[ni];
-            bool hold = prep.IsHold[ni];
-            double end = hold ? prep.HoldEndMs[ni] : hit;
-            if (ms >= end) continue;
-
-            var np = note.Properties;
-            double noteSpeed = np.Speed.Evaluate(ms, Time);
-            double Dist(double target) => integral
-                ? SceneMetrics.FlowPerSecond * noteSpeed * (prep.Integrator.Integral(target, Time) - fNow)
-                : SceneMetrics.FlowPerSecond * lineSpeed * noteSpeed * (target - ms) / 1000.0;
-
-            bool holding = hold && ms >= hit;
-            double head = holding ? 0 : Dist(hit);
-            double tail = hold ? Dist(end) : head;
-            bool below = lineSpeed * noteSpeed < 0 || (lineSpeed * noteSpeed == 0 && head < 0);
-
-            var pos = np.Position.Evaluate(ms, Time);
-            var natural = new Vec2(pos.X, pos.Y + head);
+            if (ms >= prep.HoldEndMs[ni]) continue;
+            var g = NoteGeometryAt(lineIndex, ni, ms, illegal, lineSpeed, fNow);
 
             // 粗略剔除: 头和尾都远在画面外
-            if (OutOfView(world.Transform(natural)) && OutOfView(world.Transform(new Vec2(pos.X, pos.Y + tail)))) continue;
-
-            var anchor = np.Anchor.Evaluate(ms, Time);
-            var pivot = note.AnchorMode switch
-            {
-                NoteAnchorMode.LandingPoint => new Vec2(pos.X, 0) + anchor,
-                NoteAnchorMode.LineCenter => anchor,
-                _ => natural + anchor,
-            };
-            var scale = illegal ? np.Scale.Evaluate(ms, Time) : Vec2.One;
-            var local = Affine2.Translation(natural) * Affine2.ScaleRotateAround(pivot, scale, np.Rotation.Evaluate(ms, Time));
-            if (below) local = Affine2.Scale(1, -1) * local;
+            if (OutOfView(world.Transform(g.Natural)) && OutOfView(world.Transform(g.Natural + new Vec2(0, g.Tail - g.Head)))) continue;
 
             var flags = NoteVisualFlags.None;
             if (prep.IsFake[ni]) flags |= NoteVisualFlags.Fake;
             if (prep.IsMultiHit[ni]) flags |= NoteVisualFlags.MultiHit;
-            if (hold) flags |= NoteVisualFlags.Hold;
-            if (holding) flags |= NoteVisualFlags.Holding;
-            if (below) flags |= NoteVisualFlags.Below;
+            if (g.IsHold) flags |= NoteVisualFlags.Hold;
+            if (g.Holding) flags |= NoteVisualFlags.Holding;
+            if (g.Below) flags |= NoteVisualFlags.Below;
 
             _noteBuffer.Add(new NoteVisual
             {
                 LineIndex = lineIndex,
                 NoteIndex = ni,
-                Local = ToMatrix(local),
-                Opacity = illegal ? (float)Math.Clamp(np.Opacity.Evaluate(ms, Time), 0, 1) : 1f,
-                HoldLength = hold ? (float)Math.Max(0, below ? head - tail : tail - head) : 0,
-                Kind = np.Kind.Evaluate(ms, Time),
+                Local = ToMatrix(g.Local),
+                Opacity = (float)g.Opacity,
+                HoldLength = (float)g.HoldLength,
+                Kind = g.Kind,
                 Flags = flags,
             });
         }
+    }
+
+    /// <summary>
+    /// 单个 note 在 <paramref name="ms"/> 时的几何 (双精度, 不剔除画面外的 note)。
+    /// 判定线不在存在区间内、或 note 已经结束 (非 Hold 过了打击时间, Hold 过了结束时间) 时返回 false。
+    /// 导出官谱等需要逐个 note 采样的地方用它, 与预览共用同一套计算。
+    /// </summary>
+    public bool TryEvaluateNote(int lineIndex, int noteIndex, double ms, out NoteState state)
+    {
+        Prepare();
+        var line = Chart.Lines[lineIndex];
+        var prep = _lines[lineIndex];
+        if (!line.IsActiveAt(ms, Time) || ms >= prep.HoldEndMs[noteIndex])
+        {
+            state = default;
+            return false;
+        }
+        bool illegal = Chart.IsIllegalMode;
+        double lineSpeed = line.Properties.Speed.Evaluate(ms, Time);
+        double fNow = line.SpeedMode == SpeedMode.Integral ? prep.Integrator.Integral(ms, Time) : 0;
+        state = NoteGeometryAt(lineIndex, noteIndex, ms, illegal, lineSpeed, fNow) with { LineWorld = LineWorldAt(lineIndex, ms, illegal, 0) };
+        return true;
+    }
+
+    /// <summary>note 的打击时间、结束时间 (非 Hold 等于打击时间)、是否 Hold、是否假 note。</summary>
+    public (double HitMs, double EndMs, bool IsHold, bool IsFake) NoteTiming(int lineIndex, int noteIndex)
+    {
+        Prepare();
+        var p = _lines[lineIndex];
+        return (p.HitMs[noteIndex], p.HoldEndMs[noteIndex], p.IsHold[noteIndex], p.IsFake[noteIndex]);
+    }
+
+    /// <summary>判定线的速度积分 F(ms) (积分模式下 note 距离 = F(打击) - F(当前))。</summary>
+    public double SpeedIntegral(int lineIndex, double ms)
+    {
+        Prepare();
+        return _lines[lineIndex].Integrator.Integral(ms, Time);
+    }
+
+    private NoteState NoteGeometryAt(int lineIndex, int ni, double ms, bool illegal, double lineSpeed, double fNow)
+    {
+        var prep = _lines[lineIndex];
+        var line = Chart.Lines[lineIndex];
+        var note = line.Notes[ni];
+        bool integral = line.SpeedMode == SpeedMode.Integral;
+        double hit = prep.HitMs[ni];
+        bool hold = prep.IsHold[ni];
+        double end = hold ? prep.HoldEndMs[ni] : hit;
+
+        var np = note.Properties;
+        double noteSpeed = np.Speed.Evaluate(ms, Time);
+        double Dist(double target) => integral
+            ? SceneMetrics.FlowPerSecond * noteSpeed * (prep.Integrator.Integral(target, Time) - fNow)
+            : SceneMetrics.FlowPerSecond * lineSpeed * noteSpeed * (target - ms) / 1000.0;
+
+        bool holding = hold && ms >= hit;
+        double head = holding ? 0 : Dist(hit);
+        double tail = hold ? Dist(end) : head;
+        bool below = lineSpeed * noteSpeed < 0 || (lineSpeed * noteSpeed == 0 && head < 0);
+
+        var pos = np.Position.Evaluate(ms, Time);
+        var natural = new Vec2(pos.X, pos.Y + head);
+
+        var anchor = np.Anchor.Evaluate(ms, Time);
+        var pivot = note.AnchorMode switch
+        {
+            NoteAnchorMode.LandingPoint => new Vec2(pos.X, 0) + anchor,
+            NoteAnchorMode.LineCenter => anchor,
+            _ => natural + anchor,
+        };
+        var scale = illegal ? np.Scale.Evaluate(ms, Time) : Vec2.One;
+        var local = Affine2.Translation(natural) * Affine2.ScaleRotateAround(pivot, scale, np.Rotation.Evaluate(ms, Time));
+        if (below) local = Affine2.Scale(1, -1) * local;
+
+        return new NoteState
+        {
+            Local = local,
+            LineWorld = Affine2.Identity,
+            Natural = natural,
+            Head = head,
+            Tail = tail,
+            HoldLength = hold ? Math.Max(0, below ? head - tail : tail - head) : 0,
+            Opacity = illegal ? Math.Clamp(np.Opacity.Evaluate(ms, Time), 0, 1) : 1,
+            Kind = np.Kind.Evaluate(ms, Time),
+            IsHold = hold,
+            Holding = holding,
+            Below = below,
+        };
     }
 
     private static bool OutOfView(Vec2 p) =>
@@ -335,4 +394,28 @@ public sealed class SceneEvaluator(Chart chart)
         public int[] Order = [];
         public double[] EndMs = [];
     }
+}
+
+/// <summary>单个 note 在某一时刻的几何 (双精度), 见 <see cref="SceneEvaluator.TryEvaluateNote"/>。</summary>
+public readonly record struct NoteState
+{
+    /// <summary>note 局部坐标 → 所属判定线局部坐标 (含 Below 时的上下翻转)。</summary>
+    public Affine2 Local { get; init; }
+    /// <summary>所属判定线局部 → 世界。</summary>
+    public Affine2 LineWorld { get; init; }
+    /// <summary>判定线局部坐标里的自然位置 (位置偏移 + 下落距离)。</summary>
+    public Vec2 Natural { get; init; }
+    /// <summary>头的下落距离 (判定线局部 Y, 正 = 线的上方)。</summary>
+    public double Head { get; init; }
+    /// <summary>尾的下落距离 (非 Hold 等于头)。</summary>
+    public double Tail { get; init; }
+    public double HoldLength { get; init; }
+    public double Opacity { get; init; }
+    public NoteKind Kind { get; init; }
+    public bool IsHold { get; init; }
+    public bool Holding { get; init; }
+    public bool Below { get; init; }
+
+    /// <summary>note 局部 → 世界。</summary>
+    public Affine2 World => Local * LineWorld;
 }

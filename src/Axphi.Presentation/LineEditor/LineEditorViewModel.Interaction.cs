@@ -64,6 +64,33 @@ public sealed partial class LineEditorViewModel
 
     public (double X0, double Y0, double X1, double Y1)? Marquee { get; private set; }
 
+    /// <summary>两次点击放 Hold (同旧版): 第一次单击定下的起点, 等待第二次单击确定结尾。</summary>
+    public (double X, TimeRef Start)? PendingHold { get; private set; }
+
+    /// <summary>待定 Hold 的预览: 横向位置、起止 (毫秒)。</summary>
+    public (double X, double StartMs, double EndMs)? GhostHold =>
+        PendingHold is var (px, start) && Ghost is var (_, ms) ? (px, Rulers.ToMs(start), Math.Max(ms, Rulers.ToMs(start))) : null;
+
+    /// <summary>编辑区工具条下方的操作提示。</summary>
+    public string PlacementHint => PendingHold is not null
+        ? "Hold: 单击结束位置完成放置 · 可滚动时间 · Esc 取消"
+        : PlacementKind == NoteKind.Hold
+            ? "Hold: 先单击起点, 再单击终点 (也可按住向上拖出长度) · 拖动 note 移动 · Delete 删除 · Alt 不吸附 · Esc 关闭"
+            : "单击空白处放置当前种类 · 拖动空白处框选 · 拖动 note 移动 · Delete 删除 · Alt 不吸附 · Esc 关闭";
+
+    /// <summary>取消待定的 Hold。返回是否有待定的。</summary>
+    public bool CancelPendingHold()
+    {
+        if (PendingHold is null) return false;
+        PendingHold = null;
+        OnPropertyChanged(nameof(PlacementHint));
+        Invalidate();
+        return true;
+    }
+
+    private double _hoverX = double.NaN, _hoverY;
+    private bool _hoverSnap = true;
+
     public bool IsInteracting => _drag != DragKind.None;
 
     [RelayCommand] private void PlaceTap() => SetPlacementKind(NoteKind.Tap);
@@ -105,10 +132,23 @@ public sealed partial class LineEditorViewModel
         if (Timeline.Playback.IsPlaying) Timeline.Playback.Pause();
         _pressX = x;
         _pressY = y;
-        Ghost = null;
-        GhostLabel = null;
         bool toggle = mods.HasFlag(InputModifiers.Ctrl), add = mods.HasFlag(InputModifiers.Shift);
         bool snap = !mods.HasFlag(InputModifiers.Alt);
+        if (PendingHold is var (hx, hStart))
+        {
+            // 第二次单击: 确定结尾 (不早于最短长度)
+            var end = SnapTime(YToMs(y), snap);
+            if (Rulers.ToMs(end) <= Rulers.ToMs(hStart)) end = MinimumEnd(hStart);
+            var hold = CreateNote(NoteKind.Hold, hx, hStart, end);
+            PendingHold = null;
+            OnPropertyChanged(nameof(PlacementHint));
+            Session.Execute(new AddNotesCommand([(ActiveLine, hold)], "添加 Hold"));
+            Selection.Set([hold]);
+            UpdateGhost(x, y, snap);
+            return;
+        }
+        Ghost = null;
+        GhostLabel = null;
         var hit = HitTest(x, y);
 
         switch (hit.Part)
@@ -154,19 +194,7 @@ public sealed partial class LineEditorViewModel
         switch (_drag)
         {
             case DragKind.None:
-                if (ActiveLine is null || HitTest(x, y).Part != EditorHitPart.None)
-                {
-                    Ghost = null;
-                    GhostLabel = null;
-                }
-                else
-                {
-                    double gx = SnapX(ScreenToX(x), snap);
-                    var time = SnapTime(YToMs(y), snap);
-                    Ghost = (gx, Rulers.ToMs(time));
-                    GhostLabel = $"{FormatBeat(Rulers.ToBeat(time), snap ? Snapper.BeatDivision : 0)}  x {TimeFormat.Number(gx)}";
-                }
-                Invalidate();
+                UpdateGhost(x, y, snap);
                 break;
             case DragKind.PendingPlace when moved:
                 if (PlacementKind == NoteKind.Hold && Math.Abs(y - _pressY) >= Math.Abs(x - _pressX))
@@ -206,6 +234,11 @@ public sealed partial class LineEditorViewModel
     {
         switch (_drag)
         {
+            case DragKind.PendingPlace when PlacementKind == NoteKind.Hold:
+                // 单击放 Hold: 先定起点, 再单击确定结尾
+                PendingHold = (_placeX, _placeStart);
+                OnPropertyChanged(nameof(PlacementHint));
+                break;
             case DragKind.PendingPlace:
                 PlaceAt(_placeX, _placeStart);
                 break;
@@ -221,6 +254,7 @@ public sealed partial class LineEditorViewModel
 
     public void PointerExited()
     {
+        _hoverX = double.NaN;
         if (Ghost is null) return;
         Ghost = null;
         GhostLabel = null;
@@ -236,6 +270,7 @@ public sealed partial class LineEditorViewModel
     /// <summary>Esc: 拖动中取消拖动, 否则关闭编辑区。返回是否处理了。</summary>
     public bool Escape()
     {
+        if (CancelPendingHold()) return true;
         if (IsInteracting)
         {
             CancelInteraction();
@@ -274,6 +309,33 @@ public sealed partial class LineEditorViewModel
             }
         }
         return TimeFormat.Beat(beat);
+    }
+
+    /// <summary>放置预览 (指针下吸附后的位置; 有待定 Hold 时横向锁定在起点)。</summary>
+    private void UpdateGhost(double x, double y, bool snap)
+    {
+        _hoverX = x;
+        _hoverY = y;
+        _hoverSnap = snap;
+        if (ActiveLine is null || (PendingHold is null && HitTest(x, y).Part != EditorHitPart.None))
+        {
+            Ghost = null;
+            GhostLabel = null;
+        }
+        else
+        {
+            double gx = PendingHold?.X ?? SnapX(ScreenToX(x), snap);
+            var time = SnapTime(YToMs(y), snap);
+            Ghost = (gx, Rulers.ToMs(time));
+            GhostLabel = $"{FormatBeat(Rulers.ToBeat(time), snap ? Snapper.BeatDivision : 0)}  x {TimeFormat.Number(gx)}";
+        }
+        Invalidate();
+    }
+
+    /// <summary>时间或视图变了 (滚轮、播放), 指针没动: 重新计算放置预览。</summary>
+    private void RefreshGhost()
+    {
+        if (_drag == DragKind.None && !double.IsNaN(_hoverX) && Ghost is not null) UpdateGhost(_hoverX, _hoverY, _hoverSnap);
     }
 
     private void EndInteraction()

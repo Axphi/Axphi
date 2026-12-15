@@ -113,7 +113,39 @@ public sealed class LineEditorExtrasTests
         Assert.AreEqual(500, e.Playhead.Ms, 1e-9);
         e.PanByPixels(0, -125);
         Assert.AreEqual(0, e.Playhead.Ms, 1e-9);
-        Assert.AreEqual(Cx, e.XToScreen(0), 1e-9); // 并排时横向不动
+        Assert.AreEqual(Cx + 30, e.XToScreen(0), 1e-9); // 并排时横向也跟着平移 (同旧版)
+    }
+
+    [TestMethod]
+    public void CtrlWheel_ZoomsBothAxes_AroundPointer_AndResets()
+    {
+        var (_, e, p, _) = Create();
+        double ppu = e.PxPerUnit, ppm = e.PxPerMs;
+        double anchor = X(3);
+        e.Wheel(-Math.Log(2) / Math.Log(1.15), ctrl: true, anchorX: anchor); // 缩小一半
+        Assert.AreEqual(ppu / 2, e.PxPerUnit, 1e-9);
+        Assert.AreEqual(ppm / 2, e.PxPerMs, 1e-9);
+        Assert.AreEqual(3, e.ScreenToX(anchor), 1e-9);       // 指针下的位置不动
+        Assert.AreEqual("50%", e.ViewZoomText);
+
+        e.Wheel(1, ctrl: false, alt: true);                    // Alt 只缩放时间
+        Assert.AreEqual(ppu / 2, e.PxPerUnit, 1e-9);
+        Assert.AreEqual(ppm / 2 * 1.15, e.PxPerMs, 1e-9);
+
+        e.PanByPixels(50, 0);                                  // 并排模式也能横向平移
+        Assert.AreEqual(3, e.ScreenToX(anchor + 50), 1e-9);
+
+        e.ResetViewCommand.Execute(null);
+        Assert.AreEqual(ppu, e.PxPerUnit, 1e-9);
+        Assert.AreEqual(ppm, e.PxPerMs, 1e-9);
+        Assert.AreEqual(Cx, e.XToScreen(0), 1e-9);
+
+        // 叠加模式: 横向缩放的是预览
+        e.Layout = CenterLayout.Overlay;
+        double before = p.PixelsPerUnit;
+        e.Wheel(1, ctrl: true, anchorX: 300);
+        Assert.AreEqual(before * 1.15, p.PixelsPerUnit, 1e-9);
+        Assert.AreEqual(p.PixelsPerUnit, e.PxPerUnit, 1e-9);
     }
 
     [TestMethod]

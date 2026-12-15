@@ -1,5 +1,7 @@
 using Axphi.Core.History;
 using Axphi.Core.IO;
+using Axphi.Core.IO.Official;
+using Axphi.Core.IO.Rpe;
 using Axphi.Core.Model;
 using Axphi.Presentation.Audio;
 using Axphi.Presentation.Documents;
@@ -52,7 +54,17 @@ public sealed partial class MainWindowViewModel : ObservableObject
             UndoCommand.NotifyCanExecuteChanged();
             RedoCommand.NotifyCanExecuteChanged();
         };
-        session.ChartChanged += (_, _) => OnPropertyChanged(nameof(IsIllegalMode));
+        DisplayOptions = new DisplayOptionsViewModel(preview, Playback);
+        Settings = new SettingsViewModel(session, preview, () => EditKeybindingsCommand.ExecuteAsync(null));
+
+        // 选中 note 时右侧面板切到 Note 页 (从没有选中变成有选中时)
+        int lastNoteCount = timeline.Notes.Count;
+        timeline.Notes.Changed += (_, _) =>
+        {
+            int count = timeline.Notes.Count;
+            if (lastNoteCount == 0 && count > 0) RightPanelTab = RightPanelTabNote;
+            lastNoteCount = count;
+        };
 
         RegisterCommands();
     }
@@ -86,18 +98,17 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
     public string RedoHeader => Session.History.RedoDescription is { } d ? $"重做 {d}" : "重做";
 
-    /// <summary>非法模式 (工程属性, 可撤销)。</summary>
-    public bool IsIllegalMode
-    {
-        get => Session.Chart.IsIllegalMode;
-        set
-        {
-            var chart = Session.Chart;
-            if (chart.IsIllegalMode == value) return;
-            Session.Execute(new SetValueCommand<bool>(value ? "开启非法模式" : "关闭非法模式",
-                chart, nameof(Chart.IsIllegalMode), v => chart.IsIllegalMode = v, chart.IsIllegalMode, value));
-        }
-    }
+    /// <summary>右侧"显示"面板 (播放速度、显示开关、背景暗度等)。</summary>
+    public DisplayOptionsViewModel DisplayOptions { get; }
+
+    /// <summary>设置对话框 (非法模式、缓动方向、帧缓存、快捷键)。</summary>
+    public SettingsViewModel Settings { get; }
+
+    public const int RightPanelTabDisplay = 0;
+    public const int RightPanelTabNote = 1;
+
+    /// <summary>右侧面板当前的页: 0 显示, 1 Note, 2 尺子。</summary>
+    [ObservableProperty] private int _rightPanelTab = RightPanelTabDisplay;
 
     private void RegisterCommands()
     {
@@ -107,6 +118,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
         Registry.Register("file.saveAs", "另存为", SaveAsCommand, "Ctrl+Shift+S");
         Registry.Register("file.newWindow", "新建窗口", NewWindowCommand, "Ctrl+Shift+N");
         Registry.Register("file.importAudio", "导入音频", ImportAudioCommand, "Ctrl+I");
+        Registry.Register("file.importRpe", "导入 RPE 谱面", ImportRpeCommand);
+        Registry.Register("file.exportRpe", "导出 RPE 谱面", ExportRpeCommand);
         Registry.Register("edit.undo", "撤销", UndoCommand, "Ctrl+Z");
         Registry.Register("edit.redo", "重做", RedoCommand, "Ctrl+Shift+Z");
         // 文本框获得焦点时让给文本框 (它自己的复制粘贴, 以及不该在打字时触发的 Ctrl+D)
@@ -152,6 +165,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         Registry.Register("view.lineNames", "显示判定线名称", Preview.ToggleLineNamesCommand);
         Registry.Register("view.noteCenters", "显示 note 中心", Preview.ToggleNoteCentersCommand);
         Registry.Register("edit.keybindings", "快捷键设置", EditKeybindingsCommand, "Ctrl+Shift+Alt+K");
+        Registry.Register("edit.settings", "设置", OpenSettingsCommand, "Ctrl+Alt+OemSemicolon");
     }
 
     // ---------------- 文件 ----------------
@@ -217,6 +231,36 @@ public sealed partial class MainWindowViewModel : ObservableObject
     [RelayCommand]
     private void NewWindow() => _launcher.LaunchNewInstance();
 
+    /// <summary>
+    /// 导出官谱。在谱面的副本上 (重新挂接表达式) 后台烘焙, 不阻塞界面, 也不和预览抢同一份谱面的缓存。
+    /// 有无法精确表达的内容时在导出后列出。
+    /// </summary>
+    [RelayCommand]
+    private async Task ExportOfficial()
+    {
+        var path = await _dialogs.PickOfficialChartSavePathAsync(Session.DisplayName + ".json");
+        if (path is null) return;
+        try
+        {
+            var chart = AxpFile.CloneChart(Session.Chart);
+            new Axphi.Expressions.ExpressionRuntime().Bind(chart);
+            var options = new OfficialExportOptions { AudioOffsetMs = Session.Metadata.AudioOffsetMs };
+            var result = await Task.Run(() =>
+            {
+                var r = OfficialChartExporter.Export(chart, options);
+                using var stream = File.Create(path);
+                OfficialChartExporter.Write(r.Chart, stream);
+                return r;
+            });
+            if (result.Warnings.Count > 0)
+                await _dialogs.ShowErrorAsync("官谱已导出", "以下内容无法在官谱中精确表达:\n\n" + string.Join("\n", result.Warnings));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or ArgumentException)
+        {
+            await _dialogs.ShowErrorAsync("导出官谱失败", $"{path}\n\n{ex.Message}");
+        }
+    }
+
     [RelayCommand]
     private async Task ImportAudio()
     {
@@ -249,6 +293,64 @@ public sealed partial class MainWindowViewModel : ObservableObject
         var asset = new ProjectAsset(Path.GetFileName(path), data);
         Session.Execute(new SetValueCommand<ProjectAsset?>(description, project, description, a => set(project, a), get(project), asset));
         AssetImported?.Invoke(this, EventArgs.Empty);
+    }
+
+    // ---------------- RPE ----------------
+
+    /// <summary>导入 RPE 谱面 (.pez / .zip 谱面包或 .json), 作为新工程打开 (有音乐、曲绘一并导入)。</summary>
+    [RelayCommand]
+    private async Task ImportRpe()
+    {
+        if (!await ConfirmDiscardChangesAsync()) return;
+        var path = await _dialogs.PickImportFileAsync("导入 RPE 谱面", "RPE 谱面", ["*.pez", "*.zip", "*.json"]);
+        if (path is null) return;
+        await ImportRpePathAsync(path);
+    }
+
+    /// <summary>导入指定的 RPE 谱面。失败时提示并保留当前工程。</summary>
+    public async Task ImportRpePathAsync(string path)
+    {
+        RpeImportResult result;
+        try
+        {
+            // 解析和转换只产生新对象, 放到后台线程
+            result = await Task.Run(() => RpeChartImporter.ImportFile(path));
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException
+                                       or System.Text.Json.JsonException or InvalidOperationException or ArgumentException)
+        {
+            await _dialogs.ShowErrorAsync("无法导入 RPE 谱面", $"{path}\n\n{ex.Message}");
+            return;
+        }
+        Session.OpenImported(result.Project, Path.GetFileNameWithoutExtension(path));
+        if (result.Warnings.Count > 0)
+            await _dialogs.ShowErrorAsync("RPE 导入提示", string.Join("\n", result.Warnings));
+    }
+
+    /// <summary>导出 RPE 谱面包 (.pez, 含音乐和曲绘) 或只导出谱面 (.json)。</summary>
+    [RelayCommand]
+    private async Task ExportRpe()
+    {
+        var path = await _dialogs.PickExportPathAsync("导出 RPE 谱面", Session.DisplayName + ".pez", "RPE 谱面", ["*.pez", "*.json"]);
+        if (path is null) return;
+        await ExportRpePathAsync(path);
+    }
+
+    public async Task ExportRpePathAsync(string path)
+    {
+        IReadOnlyList<string> warnings;
+        try
+        {
+            // 在界面线程上做: 求值会用到表达式引擎和属性的排序缓存
+            warnings = RpeChartExporter.ExportFile(Session.Project, path);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            await _dialogs.ShowErrorAsync("导出失败", $"{path}\n\n{ex.Message}");
+            return;
+        }
+        if (warnings.Count > 0)
+            await _dialogs.ShowErrorAsync("RPE 导出提示", string.Join("\n", warnings));
     }
 
     /// <summary>音频或曲绘被导入 (界面据此重新加载)。</summary>
@@ -293,6 +395,10 @@ public sealed partial class MainWindowViewModel : ObservableObject
     private void Redo() => Session.History.Redo();
 
     private bool CanRedo() => Session.History.CanRedo;
+
+    /// <summary>设置对话框: 修改即时生效 (工程设置走撤销栈), 只有"关闭"。</summary>
+    [RelayCommand]
+    private Task OpenSettings() => _dialogs.ShowSettingsAsync(Settings);
 
     /// <summary>快捷键设置: 在草稿上编辑, 点确定才写回注册表。</summary>
     [RelayCommand]

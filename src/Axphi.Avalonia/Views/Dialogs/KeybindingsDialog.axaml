@@ -1,0 +1,145 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:in="using:Axphi.Presentation.Input"
+        x:Class="Axphi.Views.Dialogs.KeybindingsDialog"
+        x:DataType="in:KeybindingsViewModel"
+        Title="快捷键设置"
+        Width="760" Height="620" MinWidth="560" MinHeight="400"
+        ShowInTaskbar="False"
+        WindowStartupLocation="CenterOwner">
+
+    <Window.Styles>
+        <!-- 快捷键格子: 点击开始录制, 右侧 × 删除 -->
+        <Style Selector="Border.chip">
+            <Setter Property="Background" Value="#333333" />
+            <Setter Property="BorderBrush" Value="#3F3F3F" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="3" />
+            <Setter Property="Margin" Value="0,2,6,2" />
+        </Style>
+        <Style Selector="Border.chip.conflict">
+            <Setter Property="BorderBrush" Value="#D08A2E" />
+        </Style>
+        <Style Selector="Border.chip.recording">
+            <Setter Property="Background" Value="{StaticResource AxAccentBrush}" />
+            <Setter Property="BorderBrush" Value="{StaticResource AxAccentBrush}" />
+        </Style>
+        <Style Selector="Border.chip Button">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="MinHeight" Value="0" />
+        </Style>
+        <Style Selector="Button.gesture">
+            <Setter Property="Padding" Value="8,2,4,2" />
+            <Setter Property="FontFamily" Value="Consolas, Menlo, monospace" />
+        </Style>
+        <Style Selector="Button.remove">
+            <Setter Property="Padding" Value="4,2,6,2" />
+            <Setter Property="Foreground" Value="{StaticResource AxTextDimBrush}" />
+        </Style>
+        <Style Selector="Border.chip.recording Button.remove">
+            <Setter Property="IsVisible" Value="False" />
+        </Style>
+        <Style Selector="Button.small">
+            <Setter Property="Padding" Value="8,1" />
+            <Setter Property="MinHeight" Value="0" />
+            <Setter Property="Margin" Value="0,2" />
+        </Style>
+        <Style Selector="TextBlock.warning">
+            <Setter Property="Foreground" Value="#E0A050" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+        </Style>
+        <Style Selector="Border.row:pointerover">
+            <Setter Property="Background" Value="#2A2A2A" />
+        </Style>
+    </Window.Styles>
+
+    <DockPanel Margin="12">
+        <!-- 搜索 -->
+        <TextBox DockPanel.Dock="Top" x:Name="SearchBox" Margin="0,0,0,8"
+                 Text="{Binding SearchText}" PlaceholderText="搜索命令或快捷键 (如 “撤销”、“Ctrl+Z”)" />
+
+        <!-- 底部按钮 -->
+        <Grid DockPanel.Dock="Bottom" ColumnDefinitions="Auto,*,Auto" Margin="0,10,0,0">
+            <Button Grid.Column="0" Content="全部恢复默认" Command="{Binding ResetAllCommand}" />
+            <TextBlock Grid.Column="1" Classes="warning" Margin="12,0" TextTrimming="CharacterEllipsis"
+                       Text="{Binding ConflictSummary}" IsVisible="{Binding HasConflicts}" />
+            <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8">
+                <Button Content="确定" MinWidth="80" HorizontalContentAlignment="Center" Classes="accent" Click="OnOkClick" />
+                <Button Content="取消" MinWidth="80" HorizontalContentAlignment="Center" IsCancel="True" Click="OnCancelClick" />
+            </StackPanel>
+        </Grid>
+
+        <!-- 提示 -->
+        <TextBlock DockPanel.Dock="Bottom" Classes="label" Margin="0,8,0,0" TextWrapping="Wrap"
+                   Text="点击快捷键后按下新的组合键; Esc 取消录制, Backspace 删除该快捷键。点 “确定” 后生效。" />
+
+        <Border Classes="panel">
+            <ScrollViewer HorizontalScrollBarVisibility="Disabled">
+                <ItemsControl ItemsSource="{Binding Groups}">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate x:DataType="in:KeybindingGroupViewModel">
+                            <StackPanel>
+                                <Border Classes="panelHeader">
+                                    <TextBlock Text="{Binding Name}" />
+                                </Border>
+                                <ItemsControl ItemsSource="{Binding Items}">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate x:DataType="in:KeybindingItemViewModel">
+                                            <Border Classes="row" Background="Transparent" Padding="10,3">
+                                                <Grid ColumnDefinitions="190,*,Auto">
+                                                    <TextBlock Grid.Column="0" Text="{Binding DisplayName}" VerticalAlignment="Top" Margin="0,5,8,0"
+                                                               TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Id}" />
+                                                    <StackPanel Grid.Column="1">
+                                                        <WrapPanel Orientation="Horizontal">
+                                                            <ItemsControl ItemsSource="{Binding Slots}">
+                                                                <ItemsControl.ItemsPanel>
+                                                                    <ItemsPanelTemplate>
+                                                                        <WrapPanel Orientation="Horizontal" />
+                                                                    </ItemsPanelTemplate>
+                                                                </ItemsControl.ItemsPanel>
+                                                                <ItemsControl.ItemTemplate>
+                                                                    <DataTemplate x:DataType="in:GestureSlotViewModel">
+                                                                        <Border Classes="chip" Classes.recording="{Binding IsRecording}"
+                                                                                Classes.conflict="{Binding HasConflict}">
+                                                                            <StackPanel Orientation="Horizontal">
+                                                                                <Button Classes="gesture" Content="{Binding DisplayText}"
+                                                                                        Command="{Binding RecordCommand}" ToolTip.Tip="点击后按下新的快捷键" />
+                                                                                <Button Classes="remove" Content="×"
+                                                                                        Command="{Binding RemoveCommand}" ToolTip.Tip="删除这个快捷键" />
+                                                                            </StackPanel>
+                                                                        </Border>
+                                                                    </DataTemplate>
+                                                                </ItemsControl.ItemTemplate>
+                                                            </ItemsControl>
+                                                            <Button Classes="small" Content="+" Margin="0,2" Command="{Binding AddGestureCommand}"
+                                                                    ToolTip.Tip="添加快捷键" />
+                                                        </WrapPanel>
+                                                        <!-- 冲突: 提示并提供从其他命令移除 -->
+                                                        <ItemsControl ItemsSource="{Binding Slots}">
+                                                            <ItemsControl.ItemTemplate>
+                                                                <DataTemplate x:DataType="in:GestureSlotViewModel">
+                                                                    <StackPanel Orientation="Horizontal" Spacing="8" IsVisible="{Binding HasConflict}">
+                                                                        <TextBlock Classes="warning" Text="{Binding ConflictText}" />
+                                                                        <Button Classes="small" Content="从其他命令移除" Command="{Binding RemoveFromOthersCommand}" />
+                                                                    </StackPanel>
+                                                                </DataTemplate>
+                                                            </ItemsControl.ItemTemplate>
+                                                        </ItemsControl>
+                                                    </StackPanel>
+                                                    <Button Grid.Column="2" Classes="small" Content="恢复默认" VerticalAlignment="Top"
+                                                            Command="{Binding ResetCommand}" IsVisible="{Binding IsModified}"
+                                                            ToolTip.Tip="{Binding DefaultText}" />
+                                                </Grid>
+                                            </Border>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </StackPanel>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+            </ScrollViewer>
+        </Border>
+    </DockPanel>
+</Window>

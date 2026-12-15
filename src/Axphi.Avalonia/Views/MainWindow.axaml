@@ -42,6 +42,8 @@
                 <MenuItem Header="全选图层" Command="{Binding Timeline.SelectAllLayersCommand}" Tag="edit.selectAll" />
                 <Separator />
                 <MenuItem Header="非法模式" ToggleType="CheckBox" IsChecked="{Binding IsIllegalMode}" />
+                <Separator />
+                <MenuItem Header="快捷键设置..." Command="{Binding EditKeybindingsCommand}" Tag="edit.keybindings" />
             </MenuItem>
             <MenuItem Header="图层(_L)">
                 <MenuItem Header="新建判定线" Command="{Binding Timeline.NewLineCommand}" Tag="layer.new" />

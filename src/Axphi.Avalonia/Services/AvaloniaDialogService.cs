@@ -3,6 +3,7 @@ using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Platform.Storage;
 using Axphi.Core.IO;
+using Axphi.Presentation.Input;
 using Axphi.Presentation.Services;
 using Axphi.Views.Dialogs;
 
@@ -48,6 +49,9 @@ public sealed class AvaloniaDialogService : IDialogService
 
     public Task ShowErrorAsync(string title, string message) =>
         MessageDialog.ShowAsync(Owner, title, message, ["确定"]);
+
+    public Task<bool> ShowKeybindingsAsync(KeybindingsViewModel viewModel) =>
+        new KeybindingsDialog(viewModel).ShowDialog<bool>(Owner);
 
     private static async Task<string?> PickOne(string title, FilePickerFileType type)
     {

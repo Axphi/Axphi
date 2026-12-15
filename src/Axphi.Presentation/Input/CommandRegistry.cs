@@ -57,11 +57,56 @@ public sealed class CommandRegistry
     public void SetGestures(string id, IReadOnlyList<string> gestures)
     {
         if (!_commands.TryGetValue(id, out var c)) return;
-        c.Gestures = gestures;
-        if (gestures.SequenceEqual(c.DefaultGestures)) _overrides.Remove(id);
-        else _overrides[id] = gestures.ToArray();
+        SetGesturesCore(c, gestures);
         SaveOverrides();
         Changed?.Invoke(this, EventArgs.Empty);
+    }
+
+    /// <summary>一次改多个命令的手势 (快捷键设置对话框点确定时), 只保存一次、只触发一次 <see cref="Changed"/>。</summary>
+    public void SetGestures(IReadOnlyDictionary<string, IReadOnlyList<string>> gesturesById)
+    {
+        bool any = false;
+        foreach (var (id, gestures) in gesturesById)
+        {
+            if (!_commands.TryGetValue(id, out var c)) continue;
+            SetGesturesCore(c, gestures);
+            any = true;
+        }
+        if (!any) return;
+        SaveOverrides();
+        Changed?.Invoke(this, EventArgs.Empty);
+    }
+
+    /// <summary>某个命令恢复默认快捷键。</summary>
+    public void ResetGestures(string id)
+    {
+        if (_commands.TryGetValue(id, out var c)) SetGestures(id, c.DefaultGestures);
+    }
+
+    /// <summary>所有命令恢复默认快捷键 (包括尚未注册的命令的自定义)。</summary>
+    public void ResetAll()
+    {
+        _overrides.Clear();
+        foreach (var c in _commands.Values) c.Gestures = c.DefaultGestures;
+        SaveOverrides();
+        Changed?.Invoke(this, EventArgs.Empty);
+    }
+
+    /// <summary>被多个命令同时使用的手势 (按 <see cref="GestureText"/> 规范化后比较), 按注册顺序。</summary>
+    public IReadOnlyList<GestureConflict> FindConflicts() =>
+        _commands.Values
+            .SelectMany(c => c.Gestures.Select(GestureText.Normalize).Where(g => g.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase)
+                .Select(g => (Gesture: g, Command: c)))
+            .GroupBy(x => x.Gesture, StringComparer.OrdinalIgnoreCase)
+            .Where(g => g.Count() > 1)
+            .Select(g => new GestureConflict(g.Key, g.Select(x => x.Command).ToArray()))
+            .ToArray();
+
+    private void SetGesturesCore(AppCommand c, IReadOnlyList<string> gestures)
+    {
+        c.Gestures = gestures.ToArray();
+        if (gestures.SequenceEqual(c.DefaultGestures)) _overrides.Remove(c.Id);
+        else _overrides[c.Id] = gestures.ToArray();
     }
 
     private void LoadOverrides()
@@ -83,6 +128,9 @@ public sealed class CommandRegistry
         File.WriteAllText(OverridesPath, JsonSerializer.Serialize(_overrides, RegistryJsonContext.Default.DictionaryStringStringArray));
     }
 }
+
+/// <summary>一个手势被多个命令占用。</summary>
+public sealed record GestureConflict(string Gesture, IReadOnlyList<AppCommand> Commands);
 
 [System.Text.Json.Serialization.JsonSourceGenerationOptions(WriteIndented = true)]
 [System.Text.Json.Serialization.JsonSerializable(typeof(Dictionary<string, string[]>))]

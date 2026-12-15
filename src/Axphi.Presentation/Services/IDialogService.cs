@@ -1,3 +1,5 @@
+using Axphi.Presentation.Input;
+
 namespace Axphi.Presentation.Services;
 
 public enum UnsavedChangesChoice
@@ -17,6 +19,9 @@ public interface IDialogService
 
     Task<UnsavedChangesChoice> AskSaveChangesAsync(string documentName);
     Task ShowErrorAsync(string title, string message);
+
+    /// <summary>显示快捷键设置对话框 (在 <paramref name="viewModel"/> 的草稿上编辑)。点确定返回 true, 取消或关闭返回 false。</summary>
+    Task<bool> ShowKeybindingsAsync(KeybindingsViewModel viewModel);
 }
 
 /// <summary>启动新的 Axphi 进程 (多开)。</summary>

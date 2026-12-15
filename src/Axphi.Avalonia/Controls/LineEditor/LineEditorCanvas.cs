@@ -219,7 +219,7 @@ public class LineEditorCanvas : Control, ICustomHitTest
         var m = e.KeyModifiers;
         // 有的平台按住 Shift 时把纵向滚动换成横向
         double delta = e.Delta.Y != 0 ? e.Delta.Y : e.Delta.X;
-        _vm?.Wheel(delta, m.HasFlag(KeyModifiers.Control) || m.HasFlag(KeyModifiers.Alt), m.HasFlag(KeyModifiers.Shift));
+        _vm?.Wheel(delta, m.HasFlag(KeyModifiers.Control), m.HasFlag(KeyModifiers.Shift), m.HasFlag(KeyModifiers.Alt), e.GetPosition(this).X);
         e.Handled = true;
     }
 

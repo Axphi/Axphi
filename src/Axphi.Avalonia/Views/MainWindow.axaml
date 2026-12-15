@@ -194,6 +194,9 @@
                                 <NumericUpDown Value="{Binding LineEditor.XDivisions}" Minimum="1" Maximum="64" Increment="1"
                                                FormatString="0" ParsingNumberStyle="Integer" ClipValueToMinMax="True"
                                                ToolTip.Tip="横向分割数 (1~64)" FontSize="11" MinHeight="20" Height="22" Width="96" />
+                                <TextBlock Classes="label" Text="{Binding LineEditor.ViewZoomText}" VerticalAlignment="Center" Margin="10,0,0,0"
+                                           ToolTip.Tip="Ctrl+滚轮整体缩放 · Alt+滚轮只缩放时间 · Shift+滚轮横向平移 · 中键拖动平移" />
+                                <Button Content="重置视图" Command="{Binding LineEditor.ResetViewCommand}" Focusable="False" Padding="6,0" FontSize="11" Height="20" />
                             </StackPanel>
                         </DockPanel>
                     </Border>

@@ -43,6 +43,8 @@ public enum HeaderZone
     ParentWhip,
     /// <summary>判定线行: 父级下拉。</summary>
     ParentMenu,
+    /// <summary>判定线行: "编辑判定线" 按钮 (打开判定线编辑区, 在里面放 note)。</summary>
+    EditLine,
     /// <summary>速度属性行: 流速模式 (积分/实时) 切换。</summary>
     SpeedMode,
     /// <summary>属性行: 表达式按钮 ("=", 没有表达式时添加, 有时启用/停用)。</summary>
@@ -66,6 +68,10 @@ public readonly record struct HeaderLayout(double Width)
 
     /// <summary>判定线行的父级关联器 (螺旋图标) 左边缘。</summary>
     public double ParentWhipX => ValueX - 22;
+
+    /// <summary>判定线行的"编辑判定线"按钮左边缘 (在父级关联器左边)。</summary>
+    public double EditLineX => ParentWhipX - 22;
+    public const double EditLineWidth = 18;
 
     /// <summary>速度属性行的流速模式按钮。</summary>
     public double SpeedModeX => NavX - 40;
@@ -155,6 +161,7 @@ public sealed partial class TimelineViewModel
         }
         if (row is LineRow)
         {
+            if (x >= l.EditLineX && x < l.EditLineX + HeaderLayout.EditLineWidth) return new(row, HeaderZone.EditLine);
             if (x >= l.ParentWhipX && x < l.ParentWhipX + HeaderLayout.NavButtonWidth) return new(row, HeaderZone.ParentWhip);
             if (x >= l.ValueX && x < l.ValueX + l.ValueWidth) return new(row, HeaderZone.ParentMenu);
             return new(row, HeaderZone.Name);
@@ -239,6 +246,11 @@ public sealed partial class TimelineViewModel
                 return;
             case HeaderZone.SpeedMode:
                 ToggleSpeedMode(((PropertyRow)hit.Row).Owner!);
+                return;
+            case HeaderZone.EditLine:
+                var editRow = (LineRow)hit.Row;
+                if (!IsSelected(editRow)) SelectRow(editRow, false, false);
+                RequestEditLine(editRow.Line);
                 return;
             case HeaderZone.ParentMenu:
                 // 松开时再弹出菜单 (同右键菜单)
@@ -738,6 +750,26 @@ public sealed partial class TimelineViewModel
             ScrollBy(-deltaX * 60, -deltaY * RowHeight * 2);
     }
 
+    /// <summary>请求打开判定线编辑区编辑这条线 (判定线编辑区订阅它)。</summary>
+    public event EventHandler<JudgeLine>? EditLineRequested;
+
+    /// <summary>打开判定线编辑区编辑 <paramref name="line"/> (轨道头的编辑按钮、右键菜单)。</summary>
+    public void RequestEditLine(JudgeLine line) => EditLineRequested?.Invoke(this, line);
+
+    /// <summary>判定线编辑区正在编辑的线 (编辑区打开时; 轨道头上它的编辑按钮高亮)。由编辑区设置。</summary>
+    public JudgeLine? EditingLine
+    {
+        get => _editingLine;
+        set
+        {
+            if (ReferenceEquals(_editingLine, value)) return;
+            _editingLine = value;
+            Invalidate();
+        }
+    }
+
+    private JudgeLine? _editingLine;
+
     public IReadOnlyList<TimelineAction> ContextActions(TimelineRow? row)
     {
         bool hasNodes = _selectedNodes.Count > 0;
@@ -756,6 +788,8 @@ public sealed partial class TimelineViewModel
         if (row is LineRow lr)
         {
             var line = lr.Line;
+            list.Add(TimelineAction.Separator);
+            list.Add(new("编辑判定线 (放置 note)", () => RequestEditLine(line)));
             list.Add(TimelineAction.Separator);
             list.Add(new("入点设为开头 (无限)", () => ResetLineEdge(line, start: true), line.Start is not null));
             list.Add(new("出点设为结尾 (无限)", () => ResetLineEdge(line, start: false), line.End is not null));

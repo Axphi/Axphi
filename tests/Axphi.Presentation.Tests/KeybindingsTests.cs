@@ -383,6 +383,14 @@ public sealed class KeybindingsTests
             if (OnKeybindings is not null) await OnKeybindings(viewModel);
             return KeybindingsResult;
         }
+
+        public int SettingsShown { get; private set; }
+
+        public Task ShowSettingsAsync(SettingsViewModel viewModel)
+        {
+            SettingsShown++;
+            return Task.CompletedTask;
+        }
     }
 
     private sealed class NullLauncher : IInstanceLauncher
@@ -438,5 +446,66 @@ public sealed class KeybindingsTests
         dialogs.KeybindingsResult = true;
         await main.EditKeybindingsCommand.ExecuteAsync(null);
         CollectionAssert.AreEqual(new[] { "Ctrl+U" }, main.Registry.Find("edit.undo")!.Gestures.ToArray());
+    }
+
+    [TestMethod]
+    public async Task MainWindow_OpenSettings_ShowsDialog_RegisteredWithGesture()
+    {
+        var dialogs = new NullDialogs();
+        var main = CreateMainWindow(dialogs);
+        await main.OpenSettingsCommand.ExecuteAsync(null);
+        Assert.AreEqual(1, dialogs.SettingsShown);
+        var cmd = main.Registry.Find("edit.settings");
+        Assert.IsNotNull(cmd);
+        CollectionAssert.AreEqual(new[] { "Ctrl+Alt+OemSemicolon" }, cmd.Gestures.ToArray());
+        // 设置里的"快捷键设置"打开快捷键对话框
+        int shown = 0;
+        dialogs.OnKeybindings = _ => { shown++; return Task.CompletedTask; };
+        await main.Settings.EditKeybindingsCommand.ExecuteAsync(null);
+        Assert.AreEqual(1, shown);
+    }
+
+    [TestMethod]
+    public void MainWindow_SelectingNotes_SwitchesRightPanelToNoteTab()
+    {
+        var main = CreateMainWindow(new NullDialogs());
+        Assert.AreEqual(MainWindowViewModel.RightPanelTabDisplay, main.RightPanelTab);
+        var line = main.Session.Chart.Lines[0];
+        var note = new Axphi.Core.Model.Note(Axphi.Core.Model.NoteKind.Tap, Axphi.Core.Timing.TimeRef.Beat(1));
+        main.Session.Execute(new Axphi.Core.Editing.AddNotesCommand([(line, note)]));
+        main.Timeline.Notes.Set([note]);
+        Assert.AreEqual(MainWindowViewModel.RightPanelTabNote, main.RightPanelTab);
+
+        // 取消选中不切换
+        main.RightPanelTab = MainWindowViewModel.RightPanelTabDisplay;
+        main.Timeline.Notes.Set([]);
+        Assert.AreEqual(MainWindowViewModel.RightPanelTabDisplay, main.RightPanelTab);
+    }
+
+    [TestMethod]
+    public void MainWindow_DisplayOptions_ScrubPlaybackSpeedAndDim()
+    {
+        var main = CreateMainWindow(new NullDialogs());
+        var speed = main.DisplayOptions.PlaybackSpeed;
+        Assert.AreEqual("1.00x", speed.DisplayText);
+        speed.BeginScrub();
+        speed.ScrubTo(0.5);
+        speed.EndScrub();
+        Assert.AreEqual(1.5, main.Playback.Speed, 1e-9);
+        Assert.IsTrue(speed.TryCommitText("10"));
+        Assert.AreEqual(4, main.Playback.Speed, 1e-9); // 夹到 4x
+        Assert.IsTrue(speed.TryCommitText("0.5x"));
+        Assert.AreEqual(0.5, main.Playback.Speed, 1e-9);
+        Assert.IsFalse(speed.TryCommitText("abc"));
+
+        var dim = main.DisplayOptions.BackgroundDim;
+        double dim0 = main.Preview.BackgroundDim;
+        dim.BeginScrub();
+        dim.ScrubTo(5);
+        dim.CancelScrub();
+        Assert.AreEqual(dim0, main.Preview.BackgroundDim, 1e-9);
+        Assert.IsTrue(dim.TryCommitText("0.3"));
+        Assert.AreEqual(0.3, main.Preview.BackgroundDim, 1e-9);
+        Assert.IsFalse(main.Session.History.CanUndo); // 视图设置不进撤销栈
     }
 }

@@ -44,6 +44,7 @@ internal static class TimelinePalette
     public static readonly IBrush WorkArea = Brush("#5C6F8F");
     public static readonly IBrush WorkAreaHandle = Brush("#9FB4D6");
     public static readonly IBrush SpeedModeBg = Brush("#303030");
+    public static readonly IBrush EditLineActiveBg = Brush("#2D5A8C");
 
     // 表达式: 由表达式决定的值用橙红色 (同 AE), 出错用黄色警告
     public static readonly IBrush ExpressionValue = Brush("#F0704A");
@@ -94,6 +95,8 @@ internal static class TimelinePalette
     /// <summary>锁 (闭合)。</summary>
     public static readonly Geometry LockClosed = Geometry.Parse("M -4,-1 L 4,-1 L 4,5 L -4,5 Z M -2.5,-1 L -2.5,-3 A 2.5,2.5 0 0 1 2.5,-3 L 2.5,-1 L 1.5,-1 L 1.5,-3 A 1.5,1.5 0 0 0 -1.5,-3 L -1.5,-1 Z");
     public static readonly Geometry LockOpen = Geometry.Parse("M -4,-1 L 4,-1 L 4,5 L -4,5 Z M -2.5,-1 L -2.5,-3 A 2.5,2.5 0 0 1 2.5,-3 L 2.5,-2 L 1.5,-2 L 1.5,-3 A 1.5,1.5 0 0 0 -1.5,-3 L -1.5,-1 Z");
+    /// <summary>铅笔 (判定线行的"编辑判定线"按钮)。</summary>
+    public static readonly Geometry Pencil = Geometry.Parse("M -5,5 L -4.2,1.6 L 2.2,-4.8 L 4.8,-2.2 L -1.6,4.2 Z M 3,-5.6 L 3.8,-6.4 L 6.4,-3.8 L 5.6,-3 Z");
     public static readonly Geometry PlayheadHead = Geometry.Parse("M -6,0 L 6,0 L 6,7 L 0,12 L -6,7 Z");
 
     private static readonly Typeface UiTypeface = new(FontFamily.Default);

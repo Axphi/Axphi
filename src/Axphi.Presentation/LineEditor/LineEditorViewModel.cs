@@ -72,6 +72,7 @@ public sealed partial class LineEditorViewModel : ObservableObject
             var lines = timeline.SelectedLines.Take(2).ToList();
             if (lines.Count == 1) ActiveLine = lines[0];
         };
+        timeline.EditLineRequested += (_, line) => OpenFor(line);
         ActiveLine = session.Chart.Lines.FirstOrDefault();
         session.DocumentReplaced += (_, _) => ActiveLine = session.Chart.Lines.FirstOrDefault();
     }
@@ -98,8 +99,12 @@ public sealed partial class LineEditorViewModel : ObservableObject
     partial void OnActiveLineChanged(JudgeLine? value)
     {
         _notes = null;
+        SyncTimelineEditingLine();
         Invalidate();
     }
+
+    /// <summary>告诉时间线正在编辑哪条线 (轨道头上高亮它的编辑按钮)。</summary>
+    private void SyncTimelineEditingLine() => Timeline.EditingLine = IsVisible ? ActiveLine : null;
 
     public string Title => ActiveLine is { } l ? $"编辑: {l.Name}" : "在时间线上选择一条判定线";
 
@@ -112,6 +117,7 @@ public sealed partial class LineEditorViewModel : ObservableObject
     partial void OnLayoutChanged(CenterLayout value)
     {
         OnPropertyChanged(nameof(IsVisible));
+        SyncTimelineEditingLine();
         Ghost = null;
         GhostLabel = null;
         Invalidate();
@@ -126,6 +132,21 @@ public sealed partial class LineEditorViewModel : ObservableObject
 
     [RelayCommand]
     private void ToggleSplit() => Layout = Layout == CenterLayout.Split ? CenterLayout.Preview : CenterLayout.Split;
+
+    /// <summary>
+    /// 编辑这条判定线: 设为当前编辑的线, 编辑区没打开时以叠加模式打开 (已经并排时保持并排)。
+    /// 时间线轨道头的编辑按钮和右键菜单走这里。
+    /// </summary>
+    public void OpenFor(JudgeLine line)
+    {
+        if (Session.Chart.FindLine(line.Id) is null) return;
+        ActiveLine = line;
+        if (Layout == CenterLayout.Preview) Layout = CenterLayout.Overlay;
+        OpenRequested?.Invoke(this, EventArgs.Empty);
+    }
+
+    /// <summary>请求视图把焦点交给编辑区 (这样 Esc、Delete 直接作用于它)。</summary>
+    public event EventHandler? OpenRequested;
 
     // ================= 放置设置 =================
 

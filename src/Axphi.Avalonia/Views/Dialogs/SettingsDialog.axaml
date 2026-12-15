@@ -1,0 +1,80 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:Axphi.Presentation.ViewModels"
+        x:Class="Axphi.Views.Dialogs.SettingsDialog"
+        x:DataType="vm:SettingsViewModel"
+        Title="设置"
+        Width="520" SizeToContent="Height" MinWidth="420"
+        CanResize="False"
+        ShowInTaskbar="False"
+        WindowStartupLocation="CenterOwner">
+
+    <!-- 设置: 修改即时生效 (工程设置每次修改是一步可撤销的操作), 所以只有"关闭"。逻辑都在 SettingsViewModel -->
+    <Window.Styles>
+        <Style Selector="TextBlock.hint">
+            <Setter Property="Foreground" Value="{StaticResource AxTextDimBrush}" />
+            <Setter Property="FontSize" Value="11" />
+            <Setter Property="TextWrapping" Value="Wrap" />
+        </Style>
+    </Window.Styles>
+
+    <DockPanel Margin="12">
+        <Grid DockPanel.Dock="Bottom" ColumnDefinitions="*,Auto" Margin="0,12,0,0">
+            <TextBlock Classes="hint" VerticalAlignment="Center"
+                       Text="修改立即生效; 工程设置可以用 撤销 (Ctrl+Z) 撤回。" />
+            <Button Grid.Column="1" Content="关闭" MinWidth="80" HorizontalContentAlignment="Center" Classes="accent"
+                    IsDefault="True" IsCancel="True" Click="OnCloseClick" />
+        </Grid>
+
+        <StackPanel Spacing="10">
+            <!-- 工程 -->
+            <Border Classes="panel">
+                <StackPanel>
+                    <Border Classes="panelHeader">
+                        <TextBlock Text="工程" />
+                    </Border>
+                    <StackPanel Margin="10,8,10,10" Spacing="6">
+                        <CheckBox Content="非法模式" IsChecked="{Binding IsIllegalMode}" />
+                        <TextBlock Classes="hint" Margin="28,-4,0,4"
+                                   Text="显示缩放、不透明度等官谱不支持的属性。关闭只是隐藏, 不删数据。" />
+                        <Grid ColumnDefinitions="Auto,*">
+                            <TextBlock Classes="label" Text="缓动方向" Margin="0,0,10,0" />
+                            <ComboBox Grid.Column="1" HorizontalAlignment="Stretch"
+                                      ItemsSource="{x:Static vm:SettingsViewModel.EasingDirections}"
+                                      SelectedItem="{Binding SelectedEasingDirection}" />
+                        </Grid>
+                        <TextBlock Classes="hint"
+                                   Text="关键帧上的缓动曲线作用于哪一段: 向后 = 从这个关键帧到下一个关键帧 (默认); 向前 = 从上一个关键帧到这个关键帧。" />
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+
+            <!-- 帧缓存 -->
+            <Border Classes="panel">
+                <StackPanel>
+                    <Border Classes="panelHeader">
+                        <TextBlock Text="帧缓存" />
+                    </Border>
+                    <Grid ColumnDefinitions="*,Auto" Margin="10,8,10,10">
+                        <TextBlock Classes="label" Text="{Binding CacheInfo}" />
+                        <Button Grid.Column="1" Content="清除缓存" Command="{Binding ClearCacheCommand}"
+                                ToolTip.Tip="清除预览的帧缓存 (时间尺下的绿条)" />
+                    </Grid>
+                </StackPanel>
+            </Border>
+
+            <!-- 快捷键 -->
+            <Border Classes="panel">
+                <StackPanel>
+                    <Border Classes="panelHeader">
+                        <TextBlock Text="快捷键" />
+                    </Border>
+                    <Grid ColumnDefinitions="*,Auto" Margin="10,8,10,10">
+                        <TextBlock Classes="label" Text="查看、修改所有命令的快捷键" />
+                        <Button Grid.Column="1" Content="快捷键设置…" Command="{Binding EditKeybindingsCommand}" />
+                    </Grid>
+                </StackPanel>
+            </Border>
+        </StackPanel>
+    </DockPanel>
+</Window>

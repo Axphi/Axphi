@@ -31,6 +31,12 @@ internal static class TimelinePalette
     public static readonly IBrush AudioBarLocked = Brush("#2A4236");
     public static readonly IBrush Waveform = Brush("#6FD39A");
     public static readonly IBrush ErrorText = Brush("#E07070");
+    public static readonly IBrush BarEdge = Brush("#59FFFFFF");
+    public static readonly IBrush NoteSpan = Brush("#80E6E6E6");
+    public static readonly IBrush WorkAreaBarBg = Brush("#1E1E1E");
+    public static readonly IBrush WorkArea = Brush("#5C6F8F");
+    public static readonly IBrush WorkAreaHandle = Brush("#9FB4D6");
+    public static readonly IBrush SpeedModeBg = Brush("#303030");
 
     public static readonly IPen RowSeparator = Pen("#141414", 1);
     public static readonly IPen[] Grid = [Pen("#242424", 1), Pen("#2D2D2D", 1), Pen("#3A3A3A", 1)];
@@ -42,6 +48,7 @@ internal static class TimelinePalette
     public static readonly IPen AccentPen = Pen("#4DA3FF", 1);
     public static readonly IPen DurationEnd = Pen("#80FFFFFF", 1);
     public static readonly IPen NoteTickPen = Pen("#E6FFFFFF", 1);
+    public static readonly IPen WhipPen = Pen("#9A9A9A", 1.2);
 
     /// <summary>AE 的标签色。</summary>
     public static readonly Color[] LabelColors =

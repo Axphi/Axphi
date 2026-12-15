@@ -30,7 +30,7 @@ public sealed class TimelineGraphCanvas : TimelineCanvasBase
             if (row.Bottom < top) continue;
             if (row.Top > bottom) break;
             double y = row.Top - top;
-            var bg = row switch { LineRow => P.GraphLineRowBg, GroupRow => P.GraphGroupRowBg, _ => null };
+            var bg = row switch { LineRow => P.GraphLineRowBg, GroupRow => P.GraphGroupRowBg, NoteRow => P.GraphLineRowBg, _ => null };
             if (bg is not null) dc.DrawRectangle(bg, null, new Rect(0, y, b.Width, row.Height));
         }
 
@@ -50,6 +50,7 @@ public sealed class TimelineGraphCanvas : TimelineCanvasBase
             switch (row)
             {
                 case LineRow l: DrawLineBar(dc, vm, l, y, b.Width, msL, msR); break;
+                case NoteRow n: DrawNoteSpan(dc, vm, n, y, b.Width); break;
                 case PropertyRow p: DrawKeyframes(dc, vm, p, y + row.Height / 2, msL, msR); break;
                 case AudioRow: DrawAudio(dc, vm, row, y, b.Width); break;
             }
@@ -80,6 +81,12 @@ public sealed class TimelineGraphCanvas : TimelineCanvasBase
         var bar = new Rect(x0, y + 3, x1 - x0, row.Height - 6);
         dc.DrawRectangle(P.LabelBar(row.LabelIndex, vm.IsSelected(row)), null, bar, 2, 2);
 
+        // 有限的一端画出修剪把手
+        if (row.Line.Start is not null && vm.MsToX(s) >= -2)
+            dc.DrawRectangle(P.BarEdge, null, new Rect(x0, y + 3, 3, row.Height - 6));
+        if (row.Line.End is not null && vm.MsToX(e) <= width + 2)
+            dc.DrawRectangle(P.BarEdge, null, new Rect(x1 - 3, y + 3, 3, row.Height - 6));
+
         // note 打击刻度
         var times = vm.NoteTimesOf(row.Line);
         int i = LowerBound(times, msL);
@@ -88,6 +95,22 @@ public sealed class TimelineGraphCanvas : TimelineCanvasBase
             double x = Math.Round(vm.MsToX(times[i])) + 0.5;
             dc.DrawLine(P.NoteTickPen, new Point(x, y + 6), new Point(x, y + row.Height - 6));
         }
+    }
+
+    /// <summary>选中的 note: 打击时刻画一个标记, Hold 画出持续区间。</summary>
+    private static void DrawNoteSpan(DrawingContext dc, TimelineViewModel vm, NoteRow row, double y, double width)
+    {
+        var note = row.Note;
+        double hit = vm.MsToX(vm.Rulers.ToMs(note.HitTime));
+        double cy = y + row.Height / 2;
+        if (note.HoldEnd is { } he && note.JudgedKind(vm.Rulers) == Core.Model.NoteKind.Hold)
+        {
+            double x1 = Math.Min(width + 2, vm.MsToX(vm.Rulers.ToMs(he)));
+            double x0 = Math.Max(-2, hit);
+            if (x1 > x0) dc.DrawRectangle(P.NoteSpan, null, new Rect(x0, cy - 3, x1 - x0, 6), 2, 2);
+        }
+        if (hit >= -8 && hit <= width + 8)
+            P.DrawAt(dc, P.Diamond, P.NoteTick, P.KeyframeOutline, Math.Round(hit) + 0.5, Math.Round(cy) + 0.5);
     }
 
     private static void DrawKeyframes(DrawingContext dc, TimelineViewModel vm, PropertyRow row, double cy, double msL, double msR)
@@ -180,6 +203,7 @@ public sealed class TimelineGraphCanvas : TimelineCanvasBase
         var p = e.GetPosition(this);
         vm.GraphPointerPressed(p.X, p.Y, Mods(e.KeyModifiers), ButtonOf(e), e.ClickCount);
         e.Pointer.Capture(this);
+        StartAutoScroll();
         e.Handled = true;
     }
 
@@ -190,7 +214,10 @@ public sealed class TimelineGraphCanvas : TimelineCanvasBase
         if (vm is null || TryPan(e)) return;
         var p = e.GetPosition(this);
         vm.GraphPointerMoved(p.X, p.Y, Mods(e.KeyModifiers));
-        Cursor = vm.HitTestKeyframe(p.X, p.Y) is not null ? new Cursor(StandardCursorType.Hand) : Cursor.Default;
+        if (vm.IsInteracting) return;
+        if (vm.HitTestKeyframe(p.X, p.Y) is not null) Cursor = HandCursor;
+        else if (vm.RowAtY(p.Y) is LineRow l && vm.HitTestLayerBar(l, p.X) is LayerBarZone.StartEdge or LayerBarZone.EndEdge) Cursor = ResizeCursor;
+        else Cursor = Cursor.Default;
     }
 
     protected override void OnPointerReleased(PointerReleasedEventArgs e)
@@ -199,6 +226,7 @@ public sealed class TimelineGraphCanvas : TimelineCanvasBase
         var vm = ViewModel;
         if (vm is null || TryEndPan(e)) return;
         var p = e.GetPosition(this);
+        StopAutoScroll();
         vm.GraphPointerReleased(p.X, p.Y, Mods(e.KeyModifiers));
         e.Pointer.Capture(null);
     }

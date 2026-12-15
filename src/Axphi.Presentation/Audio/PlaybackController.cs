@@ -65,6 +65,7 @@ public sealed partial class PlaybackController : ObservableObject
             OnPropertyChanged(nameof(PreservePitch));
             OnPropertyChanged(nameof(HitsoundsEnabled));
             OnPropertyChanged(nameof(MetronomeEnabled));
+            OnPropertyChanged(nameof(LoopWorkArea));
             _engine.HitsoundVolume = (float)_session.Metadata.HitsoundVolume;
         };
         _engine.HitsoundVolume = (float)_session.Metadata.HitsoundVolume;
@@ -135,6 +136,21 @@ public sealed partial class PlaybackController : ObservableObject
     [RelayCommand]
     private void ToggleMetronome() => MetronomeEnabled = !MetronomeEnabled;
 
+    /// <summary>在工作区内循环播放 (工程设置): 播过工作区终点 (或合成结尾) 时跳回工作区起点。</summary>
+    public bool LoopWorkArea
+    {
+        get => _session.Metadata.LoopWorkArea;
+        set
+        {
+            if (value == LoopWorkArea) return;
+            _session.Metadata.LoopWorkArea = value;
+            OnPropertyChanged();
+        }
+    }
+
+    [RelayCommand]
+    private void ToggleLoopWorkArea() => LoopWorkArea = !LoopWorkArea;
+
     private double DurationMs => _session.Chart.Rulers.ToMs(_session.Chart.Duration);
 
     [RelayCommand]
@@ -158,12 +174,17 @@ public sealed partial class PlaybackController : ObservableObject
     [RelayCommand]
     private void TogglePreservePitch() => PreservePitch = !PreservePitch;
 
-    /// <summary>从游标处开始播放; 游标在结尾 (或之后) 时从头开始。</summary>
+    /// <summary>
+    /// 从游标处开始播放; 游标在结尾 (或之后) 时从头开始。
+    /// 循环工作区时, 游标在工作区终点 (或之后) 则从工作区起点开始。
+    /// </summary>
     public void Play()
     {
         if (IsPlaying) return;
         double start = Playhead.Ms;
-        if (start >= DurationMs - 1) start = 0;
+        var (ws, we) = WorkArea.Resolve(_session.Project);
+        if (LoopWorkArea && we > ws && start >= we - 1) start = ws;
+        else if (start >= DurationMs - 1) start = 0;
         _playOriginMs = start;
         IsPlaying = true;
         if (start != Playhead.Ms) MovePlayhead(start);
@@ -188,12 +209,26 @@ public sealed partial class PlaybackController : ObservableObject
         MovePlayhead(_playOriginMs);
     }
 
-    /// <summary>每帧调用: 把游标推进到当前播放位置; 播到结尾时停止。</summary>
+    /// <summary>
+    /// 每帧调用: 把游标推进到当前播放位置; 播到结尾时停止。
+    /// 循环工作区时, 从工作区内越过终点、或播到合成结尾, 都跳回工作区起点继续播放。
+    /// </summary>
     public void Tick()
     {
         if (!IsPlaying) return;
+        double prev = Playhead.Ms;
         double pos = CurrentMs();
         double end = DurationMs;
+        if (LoopWorkArea)
+        {
+            var (ws, we) = WorkArea.Resolve(_session.Project);
+            if (we > ws && ((prev < we && pos >= we) || pos >= end))
+            {
+                MovePlayhead(ws);
+                StartAt(ws);
+                return;
+            }
+        }
         if (pos >= end)
         {
             Halt();

@@ -5,6 +5,7 @@ using Axphi.Core.Model;
 using Axphi.Core.Timing;
 using Axphi.Presentation.Audio;
 using Axphi.Presentation.Documents;
+using Axphi.Presentation.Editing;
 using Axphi.Presentation.Preview;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
@@ -36,8 +37,10 @@ public sealed partial class TimelineViewModel : ObservableObject
     private List<TimelineRow> _rows = [];
     private bool _rowsDirty = true;
     private TrackNode? _rangeAnchor;
+    private bool _noteRowsExpanded = true;
 
-    public TimelineViewModel(DocumentSession session, Playhead playhead, AudioTrack audio, PlaybackController playback, FrameCache cache)
+    public TimelineViewModel(DocumentSession session, Playhead playhead, AudioTrack audio, PlaybackController playback, FrameCache cache,
+        NoteSelection notes)
     {
         Cache = cache;
         cache.Changed += (_, _) => Invalidate();
@@ -45,6 +48,9 @@ public sealed partial class TimelineViewModel : ObservableObject
         Playhead = playhead;
         Audio = audio;
         Playback = playback;
+        Notes = notes;
+        // 只选中一个 note 时, 它的属性显示在所属判定线下
+        notes.Changed += (_, _) => { _rowsDirty = true; Invalidate(); };
         session.ChartChanged += (_, _) => { _rowsDirty = true; PruneSelection(); Invalidate(); };
         session.DocumentReplaced += (_, _) => ResetForNewDocument();
         playhead.PropertyChanged += (_, _) =>
@@ -63,6 +69,9 @@ public sealed partial class TimelineViewModel : ObservableObject
     public Playhead Playhead { get; }
     public AudioTrack Audio { get; }
     public PlaybackController Playback { get; }
+
+    /// <summary>选中的 note (预览、判定线编辑区共用)。</summary>
+    public NoteSelection Notes { get; }
 
     /// <summary>帧缓存: 时间尺底部的绿条显示已缓存的区间。</summary>
     public FrameCache Cache { get; }
@@ -240,6 +249,8 @@ public sealed partial class TimelineViewModel : ObservableObject
         var labelIndex = new Dictionary<string, int>();
         for (int i = 0; i < Chart.Lines.Count; i++) labelIndex[Chart.Lines[i].Id] = i;
         var props = PropertyCatalog.Visible(PropertyCatalog.Line, Chart.IsIllegalMode).ToList();
+        var noteProps = PropertyCatalog.Visible(PropertyCatalog.Note, Chart.IsIllegalMode).ToList();
+        var single = SingleSelectedNote();
 
         void Walk(LineGroup group, int depth)
         {
@@ -256,6 +267,14 @@ public sealed partial class TimelineViewModel : ObservableObject
                     rows.Add(new LineRow(line, t, labelIndex[line.Id], expanded) { Depth = depth });
                     if (expanded)
                         foreach (var p in props) rows.Add(new PropertyRow(line, p) { Depth = depth + 1 });
+
+                    // 选中的那个 note 的属性: 不论判定线是否展开都显示 (选中 note 就是想看它的关键帧)
+                    if (single is { } sn && ReferenceEquals(sn.Line, line))
+                    {
+                        rows.Add(new NoteRow(line, sn.Note, _noteRowsExpanded) { Depth = depth + 1 });
+                        if (_noteRowsExpanded)
+                            foreach (var p in noteProps) rows.Add(new PropertyRow(line, sn.Note, p) { Depth = depth + 2 });
+                    }
                 }
             }
         }
@@ -281,11 +300,22 @@ public sealed partial class TimelineViewModel : ObservableObject
             case LineRow l:
                 if (!_expandedLines.Remove(l.Line.Id)) _expandedLines.Add(l.Line.Id);
                 break;
+            case NoteRow:
+                _noteRowsExpanded = !_noteRowsExpanded;
+                break;
             default:
                 return;
         }
         _rowsDirty = true;
         Session.NotifyViewStateChanged();
+    }
+
+    /// <summary>恰好选中一个 note 时返回它和所在的判定线。</summary>
+    public (JudgeLine Line, Note Note)? SingleSelectedNote()
+    {
+        if (Notes.Count != 1) return null;
+        var note = Notes.Items.First();
+        return Notes.Locate(note) is { } loc ? (loc.Line, note) : null;
     }
 
     public bool IsLineExpanded(JudgeLine line) => _expandedLines.Contains(line.Id);
@@ -660,6 +690,9 @@ public sealed partial class TimelineViewModel : ObservableObject
                 break;
             case GroupRow g when g.Group.Name != name:
                 Session.Execute(new SetValueCommand<string>("重命名", g.Group, "name", v => g.Group.Name = v, g.Group.Name, name));
+                break;
+            case NoteRow n when n.Note.Name != name:
+                Session.Execute(new SetValueCommand<string>("重命名", n.Note, "name", v => n.Note.Name = v, n.Note.Name, name));
                 break;
         }
     }

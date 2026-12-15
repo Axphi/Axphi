@@ -39,6 +39,12 @@ public enum HeaderZone
     AudioOffset,
     /// <summary>音频行 (展开后第二行): 音量数值。</summary>
     AudioVolume,
+    /// <summary>判定线行: 父级关联器 (拖到另一条判定线上设为父级)。</summary>
+    ParentWhip,
+    /// <summary>判定线行: 父级下拉。</summary>
+    ParentMenu,
+    /// <summary>速度属性行: 流速模式 (积分/实时) 切换。</summary>
+    SpeedMode,
 }
 
 public readonly record struct HeaderHit(TimelineRow? Row, HeaderZone Zone);
@@ -54,6 +60,13 @@ public readonly record struct HeaderLayout(double Width)
     public double ValueX => Width - 140;
     public double ValueWidth => 134;
 
+    /// <summary>判定线行的父级关联器 (螺旋图标) 左边缘。</summary>
+    public double ParentWhipX => ValueX - 22;
+
+    /// <summary>速度属性行的流速模式按钮。</summary>
+    public double SpeedModeX => NavX - 40;
+    public const double SpeedModeWidth = 36;
+
     public (double X, double Width) ValueComponent(int index, int count) =>
         count <= 1 ? (ValueX, ValueWidth) : (ValueX + index * ValueWidth / 2, ValueWidth / 2);
 }
@@ -62,7 +75,7 @@ public readonly record struct HeaderLayout(double Width)
 public sealed record DropTarget(LineGroup Parent, int Index, double IndicatorY, int Depth, GroupRow? IntoGroup);
 
 /// <summary>右键菜单项。<see cref="Execute"/> 为 null 表示分隔线。</summary>
-public sealed record TimelineAction(string Header, Action? Execute, bool IsEnabled = true)
+public sealed record TimelineAction(string Header, Action? Execute, bool IsEnabled = true, bool IsChecked = false)
 {
     public static TimelineAction Separator { get; } = new("-", null);
 }
@@ -75,6 +88,7 @@ public sealed partial class TimelineViewModel
     {
         None, PendingRowDrag, RowDrag, PendingScrub, Scrub, PendingAudioScrub, AudioScrub,
         PendingKeyframeDrag, KeyframeDrag, Marquee, Playhead, PendingAudioDrag, AudioDrag,
+        PendingLayerMove, LayerMove, PendingTrim, Trim, WorkArea, PickWhip,
     }
 
     private sealed class DragItem(IAnimatedProperty property, IKeyframe original)
@@ -135,8 +149,16 @@ public sealed partial class TimelineViewModel
             }
             return new(row, HeaderZone.None);
         }
+        if (row is LineRow)
+        {
+            if (x >= l.ParentWhipX && x < l.ParentWhipX + HeaderLayout.NavButtonWidth) return new(row, HeaderZone.ParentWhip);
+            if (x >= l.ValueX && x < l.ValueX + l.ValueWidth) return new(row, HeaderZone.ParentMenu);
+            return new(row, HeaderZone.Name);
+        }
         if (row is PropertyRow p)
         {
+            if (IsSpeedModeRow(p) && x >= l.SpeedModeX && x < l.SpeedModeX + HeaderLayout.SpeedModeWidth)
+                return new(row, HeaderZone.SpeedMode);
             for (int i = 0; i < 3; i++)
             {
                 double bx = l.NavX + i * HeaderLayout.NavButtonWidth;
@@ -194,6 +216,18 @@ public sealed partial class TimelineViewModel
             case HeaderZone.AudioLock:
                 Audio.ToggleLock();
                 return;
+            case HeaderZone.SpeedMode:
+                ToggleSpeedMode(((PropertyRow)hit.Row).Owner!);
+                return;
+            case HeaderZone.ParentMenu:
+                // 松开时再弹出菜单 (同右键菜单)
+                _parentMenuPending = true;
+                return;
+            case HeaderZone.ParentWhip:
+                _drag = DragKind.PickWhip;
+                PickWhip = (hit.Row.Top + hit.Row.Height / 2, x, y);
+                Invalidate();
+                return;
             case HeaderZone.AudioOffset or HeaderZone.AudioVolume:
                 _audioZone = hit.Zone;
                 _drag = DragKind.PendingAudioScrub;
@@ -227,6 +261,10 @@ public sealed partial class TimelineViewModel
                 CurrentDrop = ComputeDrop(y);
                 Invalidate();
                 break;
+            case DragKind.PickWhip when PickWhip is { } w:
+                PickWhip = w with { X = x, Y = y };
+                Invalidate();
+                break;
             case DragKind.PendingScrub when Math.Abs(x - _pressX) > 2:
                 _drag = DragKind.Scrub;
                 _scrubStart = CurrentValue((PropertyRow)_pressRow!);
@@ -253,10 +291,16 @@ public sealed partial class TimelineViewModel
 
     public void HeaderPointerReleased(double x, double y, InputModifiers mods)
     {
+        if (_parentMenuPending && _pressRow is LineRow pr && ReferenceEquals(RowAtY(y), pr))
+            ParentMenuRequested?.Invoke(this, pr);
+        _parentMenuPending = false;
         switch (_drag)
         {
             case DragKind.RowDrag:
                 if (CurrentDrop is { } drop) MoveSelectedTo(drop);
+                break;
+            case DragKind.PickWhip when _pressRow is LineRow child && LineAtY(y) is { } parent:
+                if (!ReferenceEquals(parent, child.Line)) SetParent(child.Line, parent);
                 break;
             case DragKind.PendingScrub:
                 ValueEditRequested?.Invoke(this, ((PropertyRow)_pressRow!, _scrubComponent));
@@ -294,6 +338,7 @@ public sealed partial class TimelineViewModel
         var row = RowAtY(y);
         // 属性行算作所属判定线行的一部分
         if (row is PropertyRow { Owner: { } owner }) row = rows.OfType<LineRow>().First(l => ReferenceEquals(l.Line, owner));
+        else if (row is NoteRow nr) row = rows.OfType<LineRow>().First(l => ReferenceEquals(l.Line, nr.Line));
         if (row is null or AudioRow or PropertyRow)
             return Valid(new DropTarget(Chart.Layout, 0, structural[0].Top, 0, null));
 
@@ -323,6 +368,7 @@ public sealed partial class TimelineViewModel
     private bool IsUnder(TimelineRow r, TrackNode node) => r switch
     {
         PropertyRow { Owner: { } o } => node is LineTrack t && t.LineId == o.Id || node is LineGroup g && IsInGroup(o.Id, g),
+        NoteRow { Line: var o } => node is LineTrack t && t.LineId == o.Id || node is LineGroup g && IsInGroup(o.Id, g),
         LineRow l => node is LineGroup g && l.Track.Parent is { } lp && (ReferenceEquals(lp, g) || lp.IsDescendantOf(g)),
         GroupRow gr => node is LineGroup g && gr.Group.IsDescendantOf(g),
         _ => false,
@@ -367,6 +413,11 @@ public sealed partial class TimelineViewModel
     {
         _pressX = x;
         _pressY = y;
+        _lastX = x;
+        _lastY = y;
+        _lastMods = mods;
+        _rulerDrag = false;
+        _pressTimeMs = XToMs(x);
         if (button != PointerButton.Left) return;
         bool toggle = mods.HasFlag(InputModifiers.Ctrl), add = mods.HasFlag(InputModifiers.Shift);
 
@@ -401,6 +452,7 @@ public sealed partial class TimelineViewModel
             }
             return;
         }
+        if (row is LineRow lr && !toggle && TryBeginLayerBarDrag(lr, x, add, clickCount)) return;
         if (row is LineRow or GroupRow)
         {
             if (clickCount >= 2) ToggleExpand(row);
@@ -416,12 +468,31 @@ public sealed partial class TimelineViewModel
 
     public void GraphPointerMoved(double x, double y, InputModifiers mods)
     {
+        _lastX = x;
+        _lastY = y;
+        _lastMods = mods;
         switch (_drag)
         {
             case DragKind.PendingKeyframeDrag when Math.Abs(x - _pressX) > 2:
                 _drag = DragKind.KeyframeDrag;
                 _tx = Session.BeginTransaction("移动关键帧");
+                _snapTargets = CollectSnapTargets(
+                    excludeKeyframes: _dragItems.Select(d => d.Original).ToHashSet<IKeyframe>(ReferenceEqualityComparer.Instance));
                 goto case DragKind.KeyframeDrag;
+            case DragKind.PendingLayerMove when Math.Abs(x - _pressX) > 2:
+                _drag = DragKind.LayerMove;
+                _tx = Session.BeginTransaction("移动图层");
+                goto case DragKind.LayerMove;
+            case DragKind.LayerMove:
+                MoveLayersTo(x, snap: !mods.HasFlag(InputModifiers.Alt));
+                break;
+            case DragKind.PendingTrim when Math.Abs(x - _pressX) > 2:
+                _drag = DragKind.Trim;
+                _tx = Session.BeginTransaction(_trimStart ? "修改入点" : "修改出点");
+                goto case DragKind.Trim;
+            case DragKind.Trim:
+                TrimTo(x, snap: !mods.HasFlag(InputModifiers.Alt));
+                break;
             case DragKind.KeyframeDrag:
                 DragKeyframesTo(x, snap: !mods.HasFlag(InputModifiers.Alt));
                 break;
@@ -441,7 +512,7 @@ public sealed partial class TimelineViewModel
 
     public void GraphPointerReleased(double x, double y, InputModifiers mods)
     {
-        if (_drag is DragKind.KeyframeDrag or DragKind.AudioDrag) _tx?.Commit();
+        if (_drag is DragKind.KeyframeDrag or DragKind.AudioDrag or DragKind.LayerMove or DragKind.Trim) _tx?.Commit();
         else if (_drag == DragKind.PendingKeyframeDrag && !mods.HasFlag(InputModifiers.Shift))
         {
             // 单击已选中的关键帧 (没有拖动): 只选它
@@ -490,14 +561,14 @@ public sealed partial class TimelineViewModel
     private void DragKeyframesTo(double x, bool snap)
     {
         if (_dragAnchor is null) return;
-        double ms = _dragAnchorMs + (x - _pressX) / PxPerMs;
+        double ms = _dragAnchorMs + XToMs(x) - _pressTimeMs;
         var targets = new List<(DragItem Item, TimeRef Time)>();
 
         // 拖的是 BPM 关键帧时, 目标位置按"没有它们"的节拍换算 (否则被拖的 BPM 会改变自己的落点, 来回跳)
         var tempo = _dragItems.Select(d => d.Current).OfType<TempoKeyframe>().ToList();
         using (Chart.Tempo.Suspend(tempo))
         {
-            var anchorTo = snap ? Snapper.Snap(ms, Rulers, PxPerMs, Playhead.Ms) : Snapper.Free(ms, Rulers);
+            var anchorTo = snap ? Snapper.Snap(ms, Rulers, PxPerMs, Playhead.Ms, targets: _snapTargets) : Snapper.Free(ms, Rulers);
             var anchorFrom = _dragAnchor.Original.Time;
             foreach (var d in _dragItems)
             {
@@ -537,15 +608,45 @@ public sealed partial class TimelineViewModel
 
     // ================= 时间尺 =================
 
-    public void RulerPointerPressed(double x, InputModifiers mods)
+    /// <summary>
+    /// 时间尺按下。<paramref name="onWorkAreaBar"/> 为 true 表示按在时间尺底部的工作区条上:
+    /// 按住手柄拖动起止, 按住中间整体移动, 双击恢复为整个合成; 其他位置设置游标。
+    /// </summary>
+    public void RulerPointerPressed(double x, InputModifiers mods, bool onWorkAreaBar = false, int clickCount = 1)
     {
+        _pressX = x;
+        _pressTimeMs = XToMs(x);
+        _lastX = x;
+        _lastMods = mods;
+        _rulerDrag = true;
+        if (onWorkAreaBar)
+        {
+            if (clickCount >= 2)
+            {
+                ResetWorkArea();
+                return;
+            }
+            var zone = HitTestWorkArea(x);
+            if (zone != WorkAreaZone.None)
+            {
+                BeginWorkAreaDrag(zone);
+                return;
+            }
+        }
         _drag = DragKind.Playhead;
         RulerPointerMoved(x, mods);
     }
 
-    /// <summary>拖动游标。按住 Shift 吸附到网格。</summary>
+    /// <summary>拖动游标 (按住 Shift 吸附到网格) 或工作区手柄。</summary>
     public void RulerPointerMoved(double x, InputModifiers mods)
     {
+        _lastX = x;
+        _lastMods = mods;
+        if (_drag == DragKind.WorkArea)
+        {
+            DragWorkAreaTo(x, snap: !mods.HasFlag(InputModifiers.Alt));
+            return;
+        }
         if (_drag != DragKind.Playhead) return;
         double ms = XToMs(x);
         if (mods.HasFlag(InputModifiers.Shift)) ms = Rulers.ToMs(Snapper.Snap(ms, Rulers, PxPerMs, thresholdPx: 1e9));
@@ -560,6 +661,7 @@ public sealed partial class TimelineViewModel
     public void CancelInteraction()
     {
         if (_drag == DragKind.AudioScrub && _audioZone == HeaderZone.AudioVolume) Audio.SetVolume(_audioStart);
+        if (_drag == DragKind.WorkArea) RestoreWorkArea();
         if (_tx is not null)
         {
             // 先把选择映射回原关键帧, 再回滚 (回滚会触发清理失效选择)
@@ -576,6 +678,12 @@ public sealed partial class TimelineViewModel
         _dragItems = [];
         _dragAnchor = null;
         _pressRow = null;
+        _snapTargets = null;
+        _layerLines = [];
+        _layerNotes = [];
+        _layerAnchor = null;
+        _trimLine = null;
+        PickWhip = null;
         CurrentDrop = null;
         Marquee = null;
         Invalidate();
@@ -607,6 +715,13 @@ public sealed partial class TimelineViewModel
             new("编组", () => GroupSelectionCommand.Execute(null), hasNodes),
             new("解散线组", () => UngroupCommand.Execute(null), hasGroup),
         };
+        if (row is LineRow lr)
+        {
+            var line = lr.Line;
+            list.Add(TimelineAction.Separator);
+            list.Add(new("入点设为开头 (无限)", () => ResetLineEdge(line, start: true), line.Start is not null));
+            list.Add(new("出点设为结尾 (无限)", () => ResetLineEdge(line, start: false), line.End is not null));
+        }
         return list;
     }
 }

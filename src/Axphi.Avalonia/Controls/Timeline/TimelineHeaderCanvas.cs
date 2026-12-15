@@ -6,7 +6,10 @@ using P = Axphi.Controls.Timeline.TimelinePalette;
 
 namespace Axphi.Controls.Timeline;
 
-/// <summary>轨道头: 小三角、标签色、名称; 属性行有关键帧导航 (◀ ◆ ▶) 和数值 (可拖动、可点击输入)。</summary>
+/// <summary>
+/// 轨道头: 小三角、标签色、名称; 判定线行有父级关联器 (拖到另一条线上) 和父级下拉;
+/// 属性行有关键帧导航 (◀ ◆ ▶) 和数值 (可拖动、可点击输入), 速度行还有流速模式开关。
+/// </summary>
 public sealed class TimelineHeaderCanvas : TimelineCanvasBase
 {
     /// <summary>右键请求菜单 (视图负责弹出)。</summary>
@@ -40,6 +43,15 @@ public sealed class TimelineHeaderCanvas : TimelineCanvasBase
                 dc.DrawLine(P.DropIndicator, new Point(layout.TwirlX(drop.Depth), y), new Point(b.Width, y));
             }
         }
+
+        // 父级关联器拖动中: 从螺旋图标拉一条线到指针
+        if (vm.PickWhip is var (fromY, px, py))
+        {
+            var from = new Point(layout.ParentWhipX + HeaderLayout.NavButtonWidth / 2, fromY - vm.ScrollY);
+            dc.DrawLine(P.DropIndicator, from, new Point(px, py));
+            if (vm.RowAtY(py) is { } target)
+                dc.DrawRectangle(null, P.AccentPen, new Rect(1, target.Top - vm.ScrollY + 0.5, b.Width - 2, target.Height - 1));
+        }
     }
 
     private static void DrawRow(DrawingContext dc, TimelineViewModel vm, HeaderLayout layout, TimelineRow row, double y, double width)
@@ -66,6 +78,9 @@ public sealed class TimelineHeaderCanvas : TimelineCanvasBase
             case AudioRow:
                 dc.DrawText(P.TextOf("♪", P.TextDim, 13), new Point(lx + 2, cy - 9));
                 break;
+            case NoteRow:
+                P.DrawAt(dc, P.Diamond, P.NoteTick, null, lx + 7, cy);
+                break;
         }
 
         double nameX = layout.NameX(row.Depth);
@@ -77,6 +92,15 @@ public sealed class TimelineHeaderCanvas : TimelineCanvasBase
                 // 谱面级属性 (BPM): 和图层一样顶格显示
                 dc.DrawText(P.TextOf("♩", P.TextDim, 13), new Point(lx + 2, cy - 9));
                 P.DrawTextClipped(dc, P.TextOf(p.Name, P.Text), nameX, cy, nameRight);
+            }
+            else if (TimelineViewModel.IsSpeedModeRow(p))
+            {
+                // 流速模式开关 (点击切换)
+                double sx = layout.SpeedModeX;
+                P.DrawTextClipped(dc, P.TextOf(p.Name, P.TextDim), nameX - 18, cy, sx - 4);
+                dc.DrawRectangle(P.SpeedModeBg, null, new Rect(sx, cy - 8, HeaderLayout.SpeedModeWidth, 16), 3, 3);
+                var mode = P.TextOf(TimelineViewModel.SpeedModeName(p.Owner!.SpeedMode), P.Value, 11);
+                dc.DrawText(mode, new Point(Math.Round(sx + (HeaderLayout.SpeedModeWidth - mode.Width) / 2), Math.Round(cy - mode.Height / 2)));
             }
             else
             {
@@ -108,6 +132,17 @@ public sealed class TimelineHeaderCanvas : TimelineCanvasBase
         else if (row is AudioRow)
         {
             DrawAudioRow(dc, vm, layout, row, y, cy, nameX, width);
+        }
+        else if (row is LineRow l)
+        {
+            P.DrawTextClipped(dc, P.TextOf(row.Name, P.Text), nameX, cy, layout.ParentWhipX - 4);
+            // 父级关联器 (螺旋) + 父级名称 (点击弹出下拉)
+            var c = new Point(layout.ParentWhipX + HeaderLayout.NavButtonWidth / 2, cy);
+            dc.DrawEllipse(null, P.WhipPen, c, 5, 5);
+            dc.DrawEllipse(null, P.WhipPen, c, 2.5, 2.5);
+            bool hasParent = l.Line.ParentId is not null;
+            P.DrawTextClipped(dc, P.TextOf(vm.ParentName(l.Line), hasParent ? P.Value : P.TextDim), layout.ValueX, cy, width - 16);
+            P.DrawAt(dc, P.TwirlExpanded, P.TextDim, null, width - 9, cy);
         }
         else
         {
@@ -151,8 +186,14 @@ public sealed class TimelineHeaderCanvas : TimelineCanvasBase
         if (vm is null || TryPan(e)) return;
         var p = e.GetPosition(this);
         vm.HeaderPointerMoved(p.X, p.Y, Mods(e.KeyModifiers));
+        if (vm.IsInteracting) return;
         var zone = vm.HitTestHeader(p.X, p.Y).Zone;
-        Cursor = zone is HeaderZone.Value0 or HeaderZone.Value1 or HeaderZone.AudioOffset or HeaderZone.AudioVolume ? new Cursor(StandardCursorType.SizeWestEast) : Cursor.Default;
+        Cursor = zone switch
+        {
+            HeaderZone.Value0 or HeaderZone.Value1 or HeaderZone.AudioOffset or HeaderZone.AudioVolume => ResizeCursor,
+            HeaderZone.ParentWhip or HeaderZone.ParentMenu or HeaderZone.SpeedMode => HandCursor,
+            _ => Cursor.Default,
+        };
     }
 
     protected override void OnPointerReleased(PointerReleasedEventArgs e)

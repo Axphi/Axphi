@@ -51,6 +51,7 @@ public partial class TimelineView : UserControl
             _vm.RenameRequested -= OnRenameRequested;
             _vm.ValueEditRequested -= OnValueEditRequested;
             _vm.AudioValueEditRequested -= OnAudioValueEditRequested;
+            _vm.ParentMenuRequested -= OnParentMenuRequested;
         }
         _vm = DataContext as TimelineViewModel;
         Ruler.ViewModel = Header.ViewModel = Graph.ViewModel = _vm;
@@ -61,6 +62,7 @@ public partial class TimelineView : UserControl
         _vm.RenameRequested += OnRenameRequested;
         _vm.ValueEditRequested += OnValueEditRequested;
         _vm.AudioValueEditRequested += OnAudioValueEditRequested;
+        _vm.ParentMenuRequested += OnParentMenuRequested;
         SnapToggle.IsChecked = _vm.Snapper.Enabled;
         DivisionCombo.SelectedIndex = Array.IndexOf(Divisions, _vm.Snapper.BeatDivision);
         if (Graph.Bounds.Width > 0) _vm.SetViewport(Graph.Bounds.Width, Graph.Bounds.Height);
@@ -173,11 +175,28 @@ public partial class TimelineView : UserControl
     private void ShowContextMenu(TimelineRow? row)
     {
         if (_vm is null) return;
+        ShowMenu(_vm.ContextActions(row), radio: false);
+    }
+
+    /// <summary>判定线行的父级下拉: "无" + 其他判定线, 当前父级打点。</summary>
+    private void OnParentMenuRequested(object? sender, LineRow row)
+    {
+        if (_vm is null) return;
+        ShowMenu(_vm.ParentChoices(row.Line), radio: true);
+    }
+
+    private void ShowMenu(IReadOnlyList<TimelineAction> actions, bool radio)
+    {
         var items = new List<Control>();
-        foreach (var a in _vm.ContextActions(row))
+        foreach (var a in actions)
         {
             if (a.Execute is null) { items.Add(new Separator()); continue; }
             var mi = new MenuItem { Header = a.Header, IsEnabled = a.IsEnabled };
+            if (radio)
+            {
+                mi.ToggleType = MenuItemToggleType.Radio;
+                mi.IsChecked = a.IsChecked;
+            }
             var exec = a.Execute;
             mi.Click += (_, _) => exec();
             items.Add(mi);

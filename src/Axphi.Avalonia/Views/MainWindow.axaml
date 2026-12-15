@@ -82,9 +82,13 @@
                 </MenuItem>
                 <MenuItem Header="打击音" ToggleType="CheckBox" IsChecked="{Binding Playback.HitsoundsEnabled}" Tag="playback.hitsounds" />
                 <MenuItem Header="节拍器" ToggleType="CheckBox" IsChecked="{Binding Playback.MetronomeEnabled}" Tag="playback.metronome" />
+                <MenuItem Header="在工作区内循环" ToggleType="CheckBox" IsChecked="{Binding Playback.LoopWorkArea}" Tag="playback.loopWorkArea" />
                 <Separator />
                 <MenuItem Header="跳到开头" Command="{Binding Timeline.GoToStartCommand}" Tag="time.start" />
                 <MenuItem Header="跳到结尾" Command="{Binding Timeline.GoToEndCommand}" Tag="time.end" />
+                <Separator />
+                <MenuItem Header="设置工作区开头" Command="{Binding Timeline.SetWorkAreaStartCommand}" Tag="time.workStart" />
+                <MenuItem Header="设置工作区结尾" Command="{Binding Timeline.SetWorkAreaEndCommand}" Tag="time.workEnd" />
                 <Separator />
                 <MenuItem Header="上一个刻度" Command="{Binding Timeline.PreviousTickCommand}" Tag="time.prevTick" />
                 <MenuItem Header="下一个刻度" Command="{Binding Timeline.NextTickCommand}" Tag="time.nextTick" />

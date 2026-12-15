@@ -131,6 +131,7 @@ public sealed class AudioTests
     {
         var (s, t, e, time) = Create(withAudio: false);
         e.IsAvailable = false;
+        t.Playback.LoopWorkArea = false;
         double end = s.Chart.Rulers.ToMs(s.Chart.Duration);
         t.Playhead.Ms = end - 100;
         t.Playback.Play();
@@ -142,6 +143,39 @@ public sealed class AudioTests
         t.Playback.Play();
         Assert.AreEqual(0, t.Playhead.Ms, 1e-9);
         Assert.IsTrue(t.Playback.IsPlaying);
+    }
+
+    [TestMethod]
+    public void Playback_LoopsInsideWorkArea()
+    {
+        var (_, t, e, time) = Create(withAudio: false);
+        e.IsAvailable = false;
+        Assert.IsTrue(t.Playback.LoopWorkArea); // 默认开启
+        t.Playhead.Ms = 1000;
+        t.SetWorkAreaStartCommand.Execute(null);
+        t.Playhead.Ms = 2000;
+        t.SetWorkAreaEndCommand.Execute(null);
+        Assert.AreEqual((1000.0, 2000.0), t.WorkAreaMs);
+
+        // 游标在终点: 从起点开始
+        t.Playback.Play();
+        Assert.AreEqual(1000, t.Playhead.Ms, 1e-9);
+        time.Ms += 600;
+        t.Playback.Tick();
+        Assert.AreEqual(1600, t.Playhead.Ms, 1e-9);
+        time.Ms += 600;   // 越过终点 => 跳回起点继续播
+        t.Playback.Tick();
+        Assert.AreEqual(1000, t.Playhead.Ms, 1e-9);
+        Assert.IsTrue(t.Playback.IsPlaying);
+        time.Ms += 100;
+        t.Playback.Tick();
+        Assert.AreEqual(1100, t.Playhead.Ms, 1e-9);
+
+        // 关闭循环后越过终点照常播放
+        t.Playback.LoopWorkArea = false;
+        time.Ms += 1000;
+        t.Playback.Tick();
+        Assert.AreEqual(2100, t.Playhead.Ms, 1e-9);
     }
 
     // ================= 播放 (有音频: 音频时钟) =================

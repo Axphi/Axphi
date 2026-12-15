@@ -23,8 +23,14 @@ public sealed class ProjectMetadata
     /// <summary>时间线缩放: 每毫秒多少像素。</summary>
     public double TimelineZoom { get; set; } = 0.1;
 
+    /// <summary>工作区起点; null 表示合成开头。</summary>
     public TimeRef? WorkAreaStart { get; set; }
+
+    /// <summary>工作区终点; null 表示合成结尾。</summary>
     public TimeRef? WorkAreaEnd { get; set; }
+
+    /// <summary>播放时在工作区内循环。</summary>
+    public bool LoopWorkArea { get; set; } = true;
 
     public double PlaybackSpeed { get; set; } = 1;
     public bool PreservePitch { get; set; } = true;

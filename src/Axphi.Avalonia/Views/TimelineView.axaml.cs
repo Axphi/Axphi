@@ -8,7 +8,8 @@ using Axphi.Presentation.Timeline;
 namespace Axphi.Views;
 
 /// <summary>
-/// 时间线面板: 组合时间尺、轨道头、关键帧区域三个自绘控件, 同步滚动条, 管理浮动输入框 (改名、输入数值) 和右键菜单。
+/// 时间线面板: 组合时间尺、轨道头、关键帧区域三个自绘控件, 同步滚动条,
+/// 管理浮动输入框 (改名、输入数值、编辑表达式) 和右键菜单。
 /// </summary>
 public partial class TimelineView : UserControl
 {
@@ -17,6 +18,9 @@ public partial class TimelineView : UserControl
     private TimelineViewModel? _vm;
     private bool _syncingScroll;
     private Action<string>? _commitEdit;
+
+    /// <summary>正在编辑表达式的属性行 (null 表示没有在编辑)。</summary>
+    private PropertyRow? _exprRow;
 
     public TimelineView()
     {
@@ -39,6 +43,10 @@ public partial class TimelineView : UserControl
         EditBox.LostFocus += (_, _) => CommitEdit();
         Header.ContextMenuRequested += (_, a) => ShowContextMenu(a.Row);
 
+        ExprBox.AddHandler(KeyDownEvent, OnExprBoxKeyDown, RoutingStrategies.Tunnel);
+        ExprBox.LostFocus += (_, _) => CommitExpressionEdit();
+        ExprBox.TextChanged += (_, _) => UpdateExpressionSyntax();
+
         AddHandler(KeyDownEvent, OnKeyDownTunnel, RoutingStrategies.Tunnel);
     }
 
@@ -52,7 +60,9 @@ public partial class TimelineView : UserControl
             _vm.ValueEditRequested -= OnValueEditRequested;
             _vm.AudioValueEditRequested -= OnAudioValueEditRequested;
             _vm.ParentMenuRequested -= OnParentMenuRequested;
+            _vm.ExpressionEditRequested -= OnExpressionEditRequested;
         }
+        CancelExpressionEdit();
         _vm = DataContext as TimelineViewModel;
         Ruler.ViewModel = Header.ViewModel = Graph.ViewModel = _vm;
         if (_vm is null) return;
@@ -63,13 +73,19 @@ public partial class TimelineView : UserControl
         _vm.ValueEditRequested += OnValueEditRequested;
         _vm.AudioValueEditRequested += OnAudioValueEditRequested;
         _vm.ParentMenuRequested += OnParentMenuRequested;
+        _vm.ExpressionEditRequested += OnExpressionEditRequested;
+        ExprHelp.Text = TimelineViewModel.ExpressionHelp;
         SnapToggle.IsChecked = _vm.Snapper.Enabled;
         DivisionCombo.SelectedIndex = Array.IndexOf(Divisions, _vm.Snapper.BeatDivision);
         if (Graph.Bounds.Width > 0) _vm.SetViewport(Graph.Bounds.Width, Graph.Bounds.Height);
         SyncScrollBars();
     }
 
-    private void OnInvalidated(object? sender, EventArgs e) => SyncScrollBars();
+    private void OnInvalidated(object? sender, EventArgs e)
+    {
+        SyncScrollBars();
+        PlaceExpressionEditor();
+    }
 
     private void SyncScrollBars()
     {
@@ -168,6 +184,77 @@ public partial class TimelineView : UserControl
     {
         if (e.Key == Key.Enter) { CommitEdit(); e.Handled = true; }
         else if (e.Key == Key.Escape) { CancelEdit(); e.Handled = true; }
+    }
+
+    // ---------------- 表达式编辑框 ----------------
+
+    private void OnExpressionEditRequested(object? sender, ExpressionRow row)
+    {
+        if (_vm is null) return;
+        if (_exprRow is not null) CommitExpressionEdit();
+        // 提交上一个可能重建了行: 按属性重新找
+        if (_vm.ExpressionRowOf(row.Property) is not { } current) return;
+        _exprRow = current.PropertyRow;
+        ExprBox.Text = current.Target.ExpressionText;
+        UpdateExpressionSyntax();
+        ExprEditor.IsVisible = true;
+        PlaceExpressionEditor();
+        ExprBox.Focus();
+        ExprBox.SelectAll();
+    }
+
+    /// <summary>编辑框盖在表达式行上 (随滚动移动); 行消失了 (例如被撤销) 就放弃编辑。</summary>
+    private void PlaceExpressionEditor()
+    {
+        if (_vm is null || _exprRow is null) return;
+        if (_vm.ExpressionRowOf(_exprRow.Property) is not { } row)
+        {
+            CancelExpressionEdit();
+            return;
+        }
+        Canvas.SetLeft(ExprEditor, 3);
+        Canvas.SetTop(ExprEditor, row.Top - _vm.ScrollY + 1);
+        ExprEditor.Width = Math.Max(120, Graph.Bounds.Width - 6);
+        ExprBox.MinHeight = Math.Max(20, row.Height - 4);
+    }
+
+    private void UpdateExpressionSyntax()
+    {
+        if (_vm is null || _exprRow is null) return;
+        var error = _vm.CheckExpressionSyntax(ExprBox.Text ?? string.Empty);
+        ExprSyntaxError.Text = error;
+        ExprSyntaxError.IsVisible = error is not null;
+    }
+
+    private void CommitExpressionEdit()
+    {
+        if (_vm is null || _exprRow is not { } row) return;
+        _exprRow = null; // 先清掉: 隐藏编辑框会再次触发失去焦点, 提交引起的重绘也不再摆放编辑框
+        ExprEditor.IsVisible = false;
+        _vm.CommitExpression(row, ExprBox.Text ?? string.Empty);
+        Graph.Focus();
+    }
+
+    private void CancelExpressionEdit()
+    {
+        if (_exprRow is null) return;
+        _exprRow = null;
+        ExprEditor.IsVisible = false;
+        Graph.Focus();
+    }
+
+    private void OnExprBoxKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Escape)
+        {
+            CancelExpressionEdit();
+            e.Handled = true;
+        }
+        else if (e.Key == Key.Enter && e.KeyModifiers.HasFlag(KeyModifiers.Control))
+        {
+            CommitExpressionEdit();
+            e.Handled = true;
+        }
     }
 
     // ---------------- 菜单与按键 ----------------

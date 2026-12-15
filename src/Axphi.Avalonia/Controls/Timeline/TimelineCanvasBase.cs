@@ -39,6 +39,14 @@ public abstract class TimelineCanvasBase : Control, ICustomHitTest
 
     protected static readonly Cursor HandCursor = new(StandardCursorType.Hand);
     protected static readonly Cursor ResizeCursor = new(StandardCursorType.SizeWestEast);
+    protected static readonly Cursor TextCursor = new(StandardCursorType.Ibeam);
+
+    /// <summary>按指针所在位置更换悬停提示 (自绘控件整体只有一个 ToolTip)。</summary>
+    protected void SetTip(string? tip)
+    {
+        if (Equals(ToolTip.GetTip(this), tip)) return;
+        ToolTip.SetTip(this, tip);
+    }
 
     private DispatcherTimer? _autoScroll;
 

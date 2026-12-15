@@ -45,6 +45,10 @@ public enum HeaderZone
     ParentMenu,
     /// <summary>速度属性行: 流速模式 (积分/实时) 切换。</summary>
     SpeedMode,
+    /// <summary>属性行: 表达式按钮 ("=", 没有表达式时添加, 有时启用/停用)。</summary>
+    ExpressionToggle,
+    /// <summary>表达式行: 启用开关。</summary>
+    ExpressionEnable,
 }
 
 public readonly record struct HeaderHit(TimelineRow? Row, HeaderZone Zone);
@@ -155,8 +159,14 @@ public sealed partial class TimelineViewModel
             if (x >= l.ValueX && x < l.ValueX + l.ValueWidth) return new(row, HeaderZone.ParentMenu);
             return new(row, HeaderZone.Name);
         }
+        if (row is ExpressionRow)
+        {
+            if (x >= tx - 2 && x < tx + 14) return new(row, HeaderZone.ExpressionEnable);
+            return new(row, HeaderZone.Name);
+        }
         if (row is PropertyRow p)
         {
+            if (p.ExpressionTarget is not null && x >= tx - 2 && x < tx + 12) return new(row, HeaderZone.ExpressionToggle);
             if (IsSpeedModeRow(p) && x >= l.SpeedModeX && x < l.SpeedModeX + HeaderLayout.SpeedModeWidth)
                 return new(row, HeaderZone.SpeedMode);
             for (int i = 0; i < 3; i++)
@@ -211,7 +221,18 @@ public sealed partial class TimelineViewModel
                 JumpKeyframe((PropertyRow)hit.Row, 1);
                 return;
             case HeaderZone.KeyframeToggle:
-                ToggleKeyframeAtPlayhead((PropertyRow)hit.Row);
+                // Alt+单击 (AE 的 Alt+单击码表): 添加/删除表达式
+                if (mods.HasFlag(InputModifiers.Alt)) ToggleExpression((PropertyRow)hit.Row);
+                else ToggleKeyframeAtPlayhead((PropertyRow)hit.Row);
+                return;
+            case HeaderZone.ExpressionToggle:
+                var er = (PropertyRow)hit.Row;
+                if (mods.HasFlag(InputModifiers.Alt) || er.ExpressionTarget is not { } et || !HasExpression(et)) ToggleExpression(er);
+                else SetExpressionEnabled(er, !et.ExpressionEnabled);
+                return;
+            case HeaderZone.ExpressionEnable:
+                var en = ((ExpressionRow)hit.Row).PropertyRow;
+                SetExpressionEnabled(en, en.ExpressionTarget?.ExpressionEnabled != true);
                 return;
             case HeaderZone.AudioLock:
                 Audio.ToggleLock();
@@ -238,6 +259,11 @@ public sealed partial class TimelineViewModel
                 if (_drag == DragKind.None) ValueEditRequested?.Invoke(this, ((PropertyRow)hit.Row, -1));
                 return;
             case HeaderZone.Name:
+                if (hit.Row is ExpressionRow exprRow)
+                {
+                    if (clickCount >= 2) ExpressionEditRequested?.Invoke(this, exprRow);
+                    return;
+                }
                 if (clickCount >= 2)
                 {
                     RenameRequested?.Invoke(this, hit.Row);
@@ -336,7 +362,8 @@ public sealed partial class TimelineViewModel
             return Valid(new DropTarget(Chart.Layout, Chart.Layout.Children.Count, rows[^1].Bottom, 0, null));
 
         var row = RowAtY(y);
-        // 属性行算作所属判定线行的一部分
+        // 属性行 (及其表达式行) 算作所属判定线行的一部分
+        if (row is ExpressionRow xr) row = xr.PropertyRow;
         if (row is PropertyRow { Owner: { } owner }) row = rows.OfType<LineRow>().First(l => ReferenceEquals(l.Line, owner));
         else if (row is NoteRow nr) row = rows.OfType<LineRow>().First(l => ReferenceEquals(l.Line, nr.Line));
         if (row is null or AudioRow or PropertyRow)
@@ -368,6 +395,7 @@ public sealed partial class TimelineViewModel
     private bool IsUnder(TimelineRow r, TrackNode node) => r switch
     {
         PropertyRow { Owner: { } o } => node is LineTrack t && t.LineId == o.Id || node is LineGroup g && IsInGroup(o.Id, g),
+        ExpressionRow e => IsUnder(e.PropertyRow, node),
         NoteRow { Line: var o } => node is LineTrack t && t.LineId == o.Id || node is LineGroup g && IsInGroup(o.Id, g),
         LineRow l => node is LineGroup g && l.Track.Parent is { } lp && (ReferenceEquals(lp, g) || lp.IsDescendantOf(g)),
         GroupRow gr => node is LineGroup g && gr.Group.IsDescendantOf(g),
@@ -450,6 +478,12 @@ public sealed partial class TimelineViewModel
                 _audioStart = Audio.OffsetMs;
                 _drag = DragKind.PendingAudioDrag;
             }
+            return;
+        }
+        if (row is ExpressionRow exprRow)
+        {
+            // 表达式行: 点击文本区域打开编辑框
+            ExpressionEditRequested?.Invoke(this, exprRow);
             return;
         }
         if (row is LineRow lr && !toggle && TryBeginLayerBarDrag(lr, x, add, clickCount)) return;
@@ -726,6 +760,7 @@ public sealed partial class TimelineViewModel
             list.Add(new("入点设为开头 (无限)", () => ResetLineEdge(line, start: true), line.Start is not null));
             list.Add(new("出点设为结尾 (无限)", () => ResetLineEdge(line, start: false), line.End is not null));
         }
+        list.AddRange(ExpressionActions(row));
         return list;
     }
 }

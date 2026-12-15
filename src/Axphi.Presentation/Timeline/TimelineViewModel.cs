@@ -280,19 +280,26 @@ public sealed partial class TimelineViewModel : ObservableObject
                     bool expanded = _expandedLines.Contains(line.Id);
                     rows.Add(new LineRow(line, t, labelIndex[line.Id], expanded) { Depth = depth });
                     if (expanded)
-                        foreach (var p in props) rows.Add(new PropertyRow(line, p) { Depth = depth + 1 });
+                        foreach (var p in props) AddProperty(new PropertyRow(line, p) { Depth = depth + 1 });
 
                     // 选中的那个 note 的属性: 不论判定线是否展开都显示 (选中 note 就是想看它的关键帧)
                     if (single is { } sn && ReferenceEquals(sn.Line, line))
                     {
                         rows.Add(new NoteRow(line, sn.Note, _noteRowsExpanded) { Depth = depth + 1 });
                         if (_noteRowsExpanded)
-                            foreach (var p in noteProps) rows.Add(new PropertyRow(line, sn.Note, p) { Depth = depth + 2 });
+                            foreach (var p in noteProps) AddProperty(new PropertyRow(line, sn.Note, p) { Depth = depth + 2 });
                     }
                 }
             }
         }
         Walk(Chart.Layout, 0);
+
+        // 属性行; 有表达式时紧跟一行表达式
+        void AddProperty(PropertyRow row)
+        {
+            rows.Add(row);
+            if (CreateExpressionRow(row) is { } e) rows.Add(e);
+        }
 
         double y = 0;
         foreach (var r in rows) { r.Top = y; y += r.Height; }

@@ -45,6 +45,13 @@ internal static class TimelinePalette
     public static readonly IBrush WorkAreaHandle = Brush("#9FB4D6");
     public static readonly IBrush SpeedModeBg = Brush("#303030");
 
+    // 表达式: 由表达式决定的值用橙红色 (同 AE), 出错用黄色警告
+    public static readonly IBrush ExpressionValue = Brush("#F0704A");
+    public static readonly IBrush ExpressionMarkIdle = Brush("#4A4A4A");
+    public static readonly IBrush ExpressionWarning = Brush("#F2C14E");
+    public static readonly IBrush ExpressionFieldBg = Brush("#141414");
+    public static readonly IBrush ExpressionText = Brush("#D8C8A8");
+
     public static readonly IPen RowSeparator = Pen("#141414", 1);
     public static readonly IPen[] Grid = [Pen("#242424", 1), Pen("#2D2D2D", 1), Pen("#3A3A3A", 1)];
     public static readonly IPen RulerTick = Pen("#6A6A6A", 1);
@@ -56,6 +63,7 @@ internal static class TimelinePalette
     public static readonly IPen DurationEnd = Pen("#80FFFFFF", 1);
     public static readonly IPen NoteTickPen = Pen("#E6FFFFFF", 1);
     public static readonly IPen WhipPen = Pen("#9A9A9A", 1.2);
+    public static readonly IPen ExpressionFieldBorder = Pen("#3A3A3A", 1);
 
     /// <summary>AE 的标签色。</summary>
     public static readonly Color[] LabelColors =
@@ -89,7 +97,20 @@ internal static class TimelinePalette
     public static readonly Geometry PlayheadHead = Geometry.Parse("M -6,0 L 6,0 L 6,7 L 0,12 L -6,7 Z");
 
     private static readonly Typeface UiTypeface = new(FontFamily.Default);
+    private static readonly Typeface CodeTypeface = new(new FontFamily("Cascadia Mono, Consolas, Menlo, monospace"));
     private static readonly Dictionary<(string, double, IBrush), FormattedText> TextCache = new();
+    private static readonly Dictionary<(string, IBrush), FormattedText> CodeTextCache = new();
+
+    /// <summary>等宽字体的文字 (表达式), 同样缓存。</summary>
+    public static FormattedText CodeTextOf(string text, IBrush brush)
+    {
+        var key = (text, brush);
+        if (CodeTextCache.TryGetValue(key, out var ft)) return ft;
+        if (CodeTextCache.Count > 1000) CodeTextCache.Clear();
+        ft = new FormattedText(text, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, CodeTypeface, 12, brush);
+        CodeTextCache[key] = ft;
+        return ft;
+    }
 
     /// <summary>缓存排好版的文字 (时间线每帧都画大量相同的文字)。</summary>
     public static FormattedText TextOf(string text, IBrush brush, double size = 12)

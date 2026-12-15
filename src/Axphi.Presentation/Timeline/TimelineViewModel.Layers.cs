@@ -219,6 +219,7 @@ public sealed partial class TimelineViewModel
     {
         LineRow l => l.Line,
         PropertyRow { Owner: { } o } => o,
+        ExpressionRow { PropertyRow.Owner: { } eo } => eo,
         NoteRow n => n.Line,
         _ => null,
     };

@@ -3,6 +3,8 @@ using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.LogicalTree;
 using Axphi.Input;
+using Axphi.Core.Model;
+using Axphi.Presentation.LineEditor;
 using Axphi.Presentation.ViewModels;
 
 namespace Axphi.Views;
@@ -26,6 +28,14 @@ public partial class MainWindow : Window
         base.OnDataContextChanged(e);
         if (ViewModel is not { } vm) return;
         Preview.ViewModel = vm.Preview;
+        LineEditorView.ViewModel = vm.LineEditor;
+        vm.LineEditor.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName is nameof(LineEditorViewModel.Layout)) ApplyCenterLayout(vm.LineEditor);
+            else if (e.PropertyName is nameof(LineEditorViewModel.PlacementKind)) ApplyPlacementKind(vm.LineEditor);
+        };
+        ApplyCenterLayout(vm.LineEditor);
+        ApplyPlacementKind(vm.LineEditor);
         _shortcuts = new ShortcutDispatcher(vm.Registry);
         vm.Registry.Changed += (_, _) => ApplyMenuGestures();
         ApplyMenuGestures();
@@ -33,6 +43,30 @@ public partial class MainWindow : Window
         {
             if (e.PropertyName == nameof(vm.Playback.IsPlaying) && vm.Playback.IsPlaying) RequestAnimationFrame(OnPlaybackFrame);
         };
+    }
+
+    /// <summary>中间区域: 只有预览 / 编辑区叠在预览上 / 左右并排。</summary>
+    private void ApplyCenterLayout(LineEditorViewModel editor)
+    {
+        var layout = editor.Layout;
+        bool split = layout == CenterLayout.Split;
+        CenterGrid.ColumnDefinitions = split ? new ColumnDefinitions("*,4,*") : new ColumnDefinitions("*,0,0");
+        Grid.SetColumnSpan(Preview, split ? 1 : 3);
+        Grid.SetColumn(LineEditorView, split ? 2 : 0);
+        Grid.SetColumnSpan(LineEditorView, split ? 1 : 3);
+        CenterSplitter.IsVisible = split;
+        LineEditorView.IsVisible = layout != CenterLayout.Preview;
+        LineEditorView.InvalidateVisual();
+        OverlayToggle.IsChecked = layout == CenterLayout.Overlay;
+        SplitToggle.IsChecked = split;
+    }
+
+    private void ApplyPlacementKind(LineEditorViewModel editor)
+    {
+        KindTap.IsChecked = editor.PlacementKind == NoteKind.Tap;
+        KindHold.IsChecked = editor.PlacementKind == NoteKind.Hold;
+        KindDrag.IsChecked = editor.PlacementKind == NoteKind.Drag;
+        KindFlick.IsChecked = editor.PlacementKind == NoteKind.Flick;
     }
 
     /// <summary>播放期间每帧推进游标。</summary>

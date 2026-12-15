@@ -5,6 +5,7 @@
         xmlns:vm="using:Axphi.Presentation.ViewModels"
         xmlns:views="using:Axphi.Views"
         xmlns:preview="using:Axphi.Controls.Preview"
+        xmlns:lineEditor="using:Axphi.Controls.LineEditor"
         mc:Ignorable="d" d:DesignWidth="1600" d:DesignHeight="900"
         x:Class="Axphi.Views.MainWindow"
         x:DataType="vm:MainWindowViewModel"
@@ -82,6 +83,9 @@
                 <Separator />
                 <MenuItem Header="重置预览视图" Command="{Binding Preview.ResetViewCommand}" Tag="view.resetPreview" />
                 <MenuItem Header="清除帧缓存" Command="{Binding Preview.ClearCacheCommand}" Tag="view.clearCache" />
+                <Separator />
+                <MenuItem Header="叠加判定线编辑区" Command="{Binding LineEditor.ToggleOverlayCommand}" Tag="view.editorOverlay" />
+                <MenuItem Header="并排判定线编辑区" Command="{Binding LineEditor.ToggleSplitCommand}" Tag="view.editorSplit" />
             </MenuItem>
         </Menu>
 
@@ -141,10 +145,34 @@
                                     <Button Content="{Binding Preview.ZoomText}" Command="{Binding Preview.ResetViewCommand}"
                                             ToolTip.Tip="重置视图" Focusable="False" Padding="6,0" FontSize="11" Height="20" MinWidth="48" />
                                 </StackPanel>
-                                <TextBlock Text="预览" />
+                                <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                                    <TextBlock Text="预览" VerticalAlignment="Center" Margin="0,0,6,0" />
+                                    <ToggleButton x:Name="OverlayToggle" Content="叠加编辑" Command="{Binding LineEditor.ToggleOverlayCommand}"
+                                                  ToolTip.Tip="判定线编辑区叠在预览上 (Ctrl+E)" Focusable="False" Padding="6,0" FontSize="11" Height="20" />
+                                    <ToggleButton x:Name="SplitToggle" Content="并排编辑" Command="{Binding LineEditor.ToggleSplitCommand}"
+                                                  ToolTip.Tip="预览与判定线编辑区并排 (Ctrl+Shift+E)" Focusable="False" Padding="6,0" FontSize="11" Height="20" />
+                                </StackPanel>
                             </DockPanel>
                         </Border>
-                        <preview:PreviewCanvas x:Name="Preview" />
+                        <!-- 编辑区工具条 (编辑区显示时) -->
+                        <Border Classes="panelHeader" DockPanel.Dock="Top" IsVisible="{Binding LineEditor.IsVisible}">
+                            <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                                <TextBlock Classes="label" Text="放置" VerticalAlignment="Center" />
+                                <ToggleButton x:Name="KindTap" Content="Tap (Q)" Command="{Binding LineEditor.PlaceTapCommand}" Focusable="False" Padding="6,0" FontSize="11" Height="20" />
+                                <ToggleButton x:Name="KindHold" Content="Hold (W)" Command="{Binding LineEditor.PlaceHoldCommand}" Focusable="False" Padding="6,0" FontSize="11" Height="20" />
+                                <ToggleButton x:Name="KindDrag" Content="Drag (E)" Command="{Binding LineEditor.PlaceDragCommand}" Focusable="False" Padding="6,0" FontSize="11" Height="20" />
+                                <ToggleButton x:Name="KindFlick" Content="Flick (R)" Command="{Binding LineEditor.PlaceFlickCommand}" Focusable="False" Padding="6,0" FontSize="11" Height="20" />
+                                <TextBlock Classes="label" Text="横向分割" VerticalAlignment="Center" Margin="10,0,0,0" />
+                                <ComboBox ItemsSource="{Binding LineEditor.DivisionPresets}" SelectedItem="{Binding LineEditor.XDivisions}"
+                                          Focusable="False" FontSize="11" MinHeight="20" Height="22" Padding="6,0" />
+                                <TextBlock Classes="label" Text="{Binding LineEditor.Title}" VerticalAlignment="Center" Margin="10,0,0,0" />
+                            </StackPanel>
+                        </Border>
+                        <Grid x:Name="CenterGrid" ColumnDefinitions="*,0,0">
+                            <preview:PreviewCanvas x:Name="Preview" Grid.ColumnSpan="3" />
+                            <GridSplitter x:Name="CenterSplitter" Grid.Column="1" ResizeDirection="Columns" IsVisible="False" />
+                            <lineEditor:LineEditorCanvas x:Name="LineEditorView" Grid.ColumnSpan="3" IsVisible="False" />
+                        </Grid>
                     </DockPanel>
                 </Border>
 

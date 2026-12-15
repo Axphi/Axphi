@@ -1,0 +1,327 @@
+using Axphi.Core.Animation;
+using Axphi.Core.Editing;
+using Axphi.Core.History;
+using Axphi.Core.Mathematics;
+using Axphi.Core.Model;
+using Axphi.Core.Timing;
+using Axphi.Presentation.Timeline;
+using CommunityToolkit.Mvvm.Input;
+
+namespace Axphi.Presentation.LineEditor;
+
+public enum EditorHitPart
+{
+    None,
+    Note,
+    /// <summary>选中的 Hold 的尾部手柄 (拖动改长度)。</summary>
+    HoldTail,
+}
+
+public readonly record struct EditorHit(EditorHitPart Part, EditorNote Note);
+
+/// <summary>
+/// 编辑区的指针交互:
+/// <list type="bullet">
+/// <item>空白处单击: 放置当前种类的 note (横向按分割吸附, 时间按节拍细分吸附, Alt 不吸附); Hold 按住向上拖出长度。</item>
+/// <item>空白处拖动 (或按住 Ctrl/Shift): 框选。</item>
+/// <item>点 note 选中 (Ctrl 切换, Shift 追加), 拖动移动选中的 note (横向 + 时间); 选中 Hold 的尾部可拖动改长度。</item>
+/// <item>Esc 取消拖动 (回滚)。</item>
+/// </list>
+/// 横向移动对有位置动画的 note 是整体平移 (初始值和所有关键帧), 看到的落点就是移动的东西。
+/// </summary>
+public sealed partial class LineEditorViewModel
+{
+    private const double HitTolerancePx = 7;
+    private const double DragThresholdPx = 4;
+
+    private enum DragKind { None, PendingPlace, PlacingHold, PendingMove, Moving, ResizeTail, Marquee }
+
+    private sealed class MoveItem(Note note)
+    {
+        public Note Note { get; } = note;
+        public TimeRef Hit { get; } = note.HitTime;
+        public TimeRef? End { get; } = note.HoldEnd;
+        public Vec2 Initial { get; } = note.Properties.Position.InitialValue;
+        public IKeyframe[] Original { get; } = [.. ((IAnimatedProperty)note.Properties.Position).KeyframeList];
+        public IKeyframe[] Current { get; set; } = [.. ((IAnimatedProperty)note.Properties.Position).KeyframeList];
+    }
+
+    private DragKind _drag;
+    private double _pressX, _pressY;
+    private Transaction? _tx;
+    private List<MoveItem> _moving = [];
+    private EditorNote _anchor;
+    private Note? _placed;
+    private TimeRef _placeStart;
+    private double _placeX;
+    private HashSet<Note> _marqueeBase = new(ReferenceEqualityComparer.Instance);
+
+    /// <summary>鼠标悬停处的放置预览 (吸附后的 x 与时间); null 表示不显示。</summary>
+    public (double X, double Ms)? Ghost { get; private set; }
+
+    public (double X0, double Y0, double X1, double Y1)? Marquee { get; private set; }
+
+    public bool IsInteracting => _drag != DragKind.None;
+
+    [RelayCommand] private void PlaceTap() => SetPlacementKind(NoteKind.Tap);
+    [RelayCommand] private void PlaceHold() => SetPlacementKind(NoteKind.Hold);
+    [RelayCommand] private void PlaceDrag() => SetPlacementKind(NoteKind.Drag);
+    [RelayCommand] private void PlaceFlick() => SetPlacementKind(NoteKind.Flick);
+
+    // ================= 命中测试 =================
+
+    public EditorHit HitTest(double x, double y)
+    {
+        var notes = Notes;
+        double hw = NoteScreenWidth / 2;
+        for (int i = notes.Count - 1; i >= 0; i--)
+        {
+            var n = notes[i];
+            double cx = XToScreen(n.X);
+            if (Math.Abs(x - cx) > hw) continue;
+            double headY = MsToY(n.HitMs);
+            if (n.IsHold)
+            {
+                double tailY = MsToY(n.EndMs);
+                if (Selection.Contains(n.Note) && Math.Abs(y - tailY) <= HitTolerancePx) return new(EditorHitPart.HoldTail, n);
+                if (y >= tailY - HitTolerancePx && y <= headY + HitTolerancePx) return new(EditorHitPart.Note, n);
+            }
+            else if (Math.Abs(y - headY) <= HitTolerancePx)
+            {
+                return new(EditorHitPart.Note, n);
+            }
+        }
+        return new(EditorHitPart.None, default);
+    }
+
+    // ================= 指针 =================
+
+    public void PointerPressed(double x, double y, InputModifiers mods)
+    {
+        if (ActiveLine is null) return;
+        if (Timeline.Playback.IsPlaying) Timeline.Playback.Pause();
+        _pressX = x;
+        _pressY = y;
+        Ghost = null;
+        bool toggle = mods.HasFlag(InputModifiers.Ctrl), add = mods.HasFlag(InputModifiers.Shift);
+        bool snap = !mods.HasFlag(InputModifiers.Alt);
+        var hit = HitTest(x, y);
+
+        switch (hit.Part)
+        {
+            case EditorHitPart.HoldTail:
+                _anchor = hit.Note;
+                _moving = [new MoveItem(hit.Note.Note)];
+                _drag = DragKind.ResizeTail;
+                return;
+            case EditorHitPart.Note:
+                var note = hit.Note.Note;
+                if (toggle)
+                {
+                    Selection.Toggle(note);
+                    return;
+                }
+                if (!Selection.Contains(note))
+                {
+                    if (add) Selection.Add([note]);
+                    else Selection.Set([note]);
+                }
+                _anchor = hit.Note;
+                var inLine = ActiveLine.Notes.Where(Selection.Contains).ToList();
+                _moving = inLine.Select(n => new MoveItem(n)).ToList();
+                _drag = DragKind.PendingMove;
+                return;
+        }
+
+        if (toggle || add)
+        {
+            StartMarquee(x, y, keep: true);
+            return;
+        }
+        _placeX = SnapX(ScreenToX(x), snap);
+        _placeStart = SnapTime(YToMs(y), snap);
+        _drag = DragKind.PendingPlace;
+    }
+
+    public void PointerMoved(double x, double y, InputModifiers mods)
+    {
+        bool snap = !mods.HasFlag(InputModifiers.Alt);
+        bool moved = Math.Abs(x - _pressX) > DragThresholdPx || Math.Abs(y - _pressY) > DragThresholdPx;
+        switch (_drag)
+        {
+            case DragKind.None:
+                Ghost = ActiveLine is null || HitTest(x, y).Part != EditorHitPart.None
+                    ? null
+                    : (SnapX(ScreenToX(x), snap), Rulers.ToMs(SnapTime(YToMs(y), snap)));
+                Invalidate();
+                break;
+            case DragKind.PendingPlace when moved:
+                if (PlacementKind == NoteKind.Hold && Math.Abs(y - _pressY) >= Math.Abs(x - _pressX))
+                {
+                    _tx = Session.BeginTransaction("添加 Hold");
+                    _placed = CreateNote(NoteKind.Hold, _placeX, _placeStart, MinimumEnd(_placeStart));
+                    Session.Execute(new AddNotesCommand([(ActiveLine!, _placed)], "添加 Hold"));
+                    Selection.Set([_placed]);
+                    _drag = DragKind.PlacingHold;
+                    goto case DragKind.PlacingHold;
+                }
+                StartMarquee(_pressX, _pressY, keep: false);
+                goto case DragKind.Marquee;
+            case DragKind.PlacingHold:
+                SetHoldEnd(_placed!, _placeStart, SnapTime(YToMs(y), snap), "添加 Hold");
+                break;
+            case DragKind.PendingMove when moved:
+                _tx = Session.BeginTransaction("移动 note");
+                _drag = DragKind.Moving;
+                goto case DragKind.Moving;
+            case DragKind.Moving:
+                MoveSelected(x, y, snap);
+                break;
+            case DragKind.ResizeTail:
+                _tx ??= Session.BeginTransaction("修改 Hold 长度");
+                SetHoldEnd(_moving[0].Note, _moving[0].Hit, SnapTime(YToMs(y), snap), "修改 Hold 长度");
+                break;
+            case DragKind.Marquee:
+                Marquee = (_pressX, _pressY, x, y);
+                UpdateMarquee();
+                Invalidate();
+                break;
+        }
+    }
+
+    public void PointerReleased(InputModifiers mods)
+    {
+        switch (_drag)
+        {
+            case DragKind.PendingPlace:
+                PlaceAt(_placeX, _placeStart);
+                break;
+            case DragKind.PendingMove when !mods.HasFlag(InputModifiers.Shift) && Selection.Count > 1:
+                Selection.Set([_anchor.Note]); // 单击多选中的一个: 只选它
+                break;
+            case DragKind.PlacingHold or DragKind.Moving or DragKind.ResizeTail:
+                _tx?.Commit();
+                break;
+        }
+        EndInteraction();
+    }
+
+    public void PointerExited()
+    {
+        if (Ghost is null) return;
+        Ghost = null;
+        Invalidate();
+    }
+
+    public void CancelInteraction()
+    {
+        _tx?.Rollback();
+        EndInteraction();
+    }
+
+    private void EndInteraction()
+    {
+        _tx = null;
+        _drag = DragKind.None;
+        _moving = [];
+        _placed = null;
+        Marquee = null;
+        Invalidate();
+    }
+
+    // ================= 编辑 =================
+
+    private void PlaceAt(double x, TimeRef time)
+    {
+        if (ActiveLine is not { } line) return;
+        var note = CreateNote(PlacementKind, x, time, PlacementKind == NoteKind.Hold ? MinimumEnd(time) : null);
+        Session.Execute(new AddNotesCommand([(line, note)], "添加 " + ValueFormat.KindName(PlacementKind)));
+        Selection.Set([note]);
+    }
+
+    private static Note CreateNote(NoteKind kind, double x, TimeRef time, TimeRef? end)
+    {
+        var note = new Note(kind, time) { HoldEnd = end };
+        note.Properties.Position.InitialValue = new Vec2(x, 0);
+        return note;
+    }
+
+    /// <summary>Hold 的最短长度: 一个节拍细分。</summary>
+    private TimeRef MinimumEnd(TimeRef start)
+    {
+        double beat = Rulers.ToBeat(start);
+        return TimeRef.Beat(Snapper.Normalize(beat + 1.0 / Math.Max(1, Snapper.BeatDivision)));
+    }
+
+    private void SetHoldEnd(Note note, TimeRef hit, TimeRef end, string description)
+    {
+        if (Rulers.ToMs(end) <= Rulers.ToMs(hit)) end = MinimumEnd(hit);
+        if (note.HoldEnd == end) return;
+        Session.Execute(new SetNoteTimesCommand([(note, note.HitTime, end)], description));
+    }
+
+    private void MoveSelected(double x, double y, bool snap)
+    {
+        var anchorItem = _moving.FirstOrDefault(m => ReferenceEquals(m.Note, _anchor.Note));
+        if (anchorItem is null) return;
+
+        // 时间: 拖动的 note 吸附, 其余等量平移
+        double targetMs = _anchor.HitMs + (YToMs(y) - YToMs(_pressY));
+        var anchorTo = SnapTime(targetMs, snap);
+        var times = _moving.Select(m => (m.Note,
+            Hit: Snapper.Shift(m.Hit, anchorItem.Hit, anchorTo, Rulers),
+            End: m.End is { } e ? Snapper.Shift(e, anchorItem.Hit, anchorTo, Rulers) : (TimeRef?)null)).ToList();
+        if (times.Any(t => t.Note.HitTime != t.Hit || t.Note.HoldEnd != t.End))
+            Session.Execute(new SetNoteTimesCommand(times));
+
+        // 横向: 拖动的 note 吸附, 其余等量平移
+        double dx = SnapX(_anchor.X + ScreenToX(x) - ScreenToX(_pressX), snap) - _anchor.X;
+        foreach (var m in _moving) ShiftX(m, dx);
+    }
+
+    /// <summary>把 note 的位置 (初始值和所有关键帧) 整体平移到原值 + dx。</summary>
+    private void ShiftX(MoveItem m, double dx)
+    {
+        var prop = m.Note.Properties.Position;
+        var init = new Vec2(Math.Round(m.Initial.X + dx, 6), m.Initial.Y);
+        if (prop.InitialValue != init)
+            Session.Execute(new SetValueCommand<Vec2>("移动 note", prop, "init", v => prop.InitialValue = v, prop.InitialValue, init));
+
+        if (m.Original.Length == 0) return;
+        var changes = new List<KeyframeChange>();
+        for (int i = 0; i < m.Original.Length; i++)
+        {
+            var v = (Vec2)m.Original[i].BoxedValue;
+            var target = new Vec2(Math.Round(v.X + dx, 6), v.Y);
+            if ((Vec2)m.Current[i].BoxedValue == target) continue;
+            var nk = ((IAnimatedProperty)prop).CreateKeyframe(m.Current[i].Time, target, m.Current[i].Easing);
+            changes.Add(new KeyframeChange(prop, m.Current[i], nk));
+            m.Current[i] = nk;
+        }
+        if (changes.Count > 0) Session.Execute(new KeyframesCommand("移动 note", changes, "line-editor-move"));
+    }
+
+    // ================= 框选 =================
+
+    private void StartMarquee(double x, double y, bool keep)
+    {
+        _marqueeBase = keep ? [.. Selection.Items] : new(ReferenceEqualityComparer.Instance);
+        if (!keep) Selection.Clear();
+        _drag = DragKind.Marquee;
+        Marquee = (x, y, x, y);
+    }
+
+    private void UpdateMarquee()
+    {
+        if (Marquee is not var (x0, y0, x1, y1)) return;
+        double left = Math.Min(x0, x1), right = Math.Max(x0, x1), top = Math.Min(y0, y1), bottom = Math.Max(y0, y1);
+        var picked = new List<Note>(_marqueeBase);
+        foreach (var n in Notes)
+        {
+            double cx = XToScreen(n.X), headY = MsToY(n.HitMs), tailY = MsToY(n.EndMs);
+            if (cx >= left && cx <= right && headY >= top && tailY <= bottom) picked.Add(n.Note);
+            else if (cx >= left && cx <= right && headY >= top && headY <= bottom) picked.Add(n.Note);
+        }
+        Selection.Set(picked);
+    }
+}

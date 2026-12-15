@@ -1,0 +1,196 @@
+using Axphi.Core.Animation;
+using Axphi.Core.Mathematics;
+using Axphi.Core.Model;
+using Axphi.Core.Timing;
+using Axphi.Presentation.Documents;
+using Axphi.Presentation.Editing;
+using Axphi.Presentation.LineEditor;
+using Axphi.Presentation.Timeline;
+
+namespace Axphi.Presentation.Tests;
+
+/// <summary>
+/// 视口 1700×1000: 每单位 100 像素, x=0 在 850; 判定线 y=820; 0.25 px/ms; 120 BPM → 每拍 125 像素。
+/// 游标在 0, 所以第 b 拍在 y = 820 - 125b。
+/// </summary>
+[TestClass]
+public sealed class LineEditorTests
+{
+    private const double Cx = 850, Ppu = 100, JudgeY = 820, BeatPx = 125;
+
+    private static double Y(double beat) => JudgeY - beat * BeatPx;
+    private static double X(double x) => Cx + x * Ppu;
+
+    private static (DocumentSession S, LineEditorViewModel E, JudgeLine Line) Create()
+    {
+        var s = new DocumentSession();
+        var t = Fakes.CreateTimeline(s);
+        var e = new LineEditorViewModel(s, t.Playhead, t, new NoteSelection(s));
+        e.SetViewport(1700, 1000);
+        return (s, e, s.Chart.Lines[0]);
+    }
+
+    private static void Click(LineEditorViewModel e, double x, double y, InputModifiers mods = InputModifiers.None)
+    {
+        e.PointerPressed(x, y, mods);
+        e.PointerReleased(mods);
+    }
+
+    private static void Drag(LineEditorViewModel e, double x0, double y0, double x1, double y1, InputModifiers mods = InputModifiers.None)
+    {
+        e.PointerPressed(x0, y0, mods);
+        e.PointerMoved((x0 + x1) / 2, (y0 + y1) / 2, mods);
+        e.PointerMoved(x1, y1, mods);
+        e.PointerReleased(mods);
+    }
+
+    [TestMethod]
+    public void Click_PlacesSnappedTap_AndSelectsIt()
+    {
+        var (s, e, line) = Create();
+        Click(e, X(1.9), Y(0.96));
+
+        Assert.HasCount(1, line.Notes);
+        var n = line.Notes[0];
+        Assert.AreEqual(NoteKind.Tap, n.Properties.Kind.InitialValue);
+        Assert.AreEqual(TimeRef.Beat(1), n.HitTime);
+        Assert.AreEqual(new Vec2(2, 0), n.Properties.Position.InitialValue);
+        Assert.IsTrue(e.Selection.Contains(n));
+
+        s.History.Undo();
+        Assert.IsEmpty(line.Notes);
+    }
+
+    [TestMethod]
+    public void AltClick_DoesNotSnap()
+    {
+        var (_, e, line) = Create();
+        Click(e, X(1.234), Y(0.5), InputModifiers.Alt);
+        Assert.AreEqual(1.234, line.Notes[0].Properties.Position.InitialValue.X, 1e-9);
+        Assert.AreEqual(250, e.Rulers.ToMs(line.Notes[0].HitTime), 1e-6);
+    }
+
+    [TestMethod]
+    public void Hold_DragUpSetsLength_OneUndoStep_ClickGivesOneDivision()
+    {
+        var (s, e, line) = Create();
+        e.SetPlacementKindCommand.Execute(NoteKind.Hold);
+        Drag(e, X(0), Y(1), X(0), Y(3));
+
+        Assert.HasCount(1, line.Notes);
+        Assert.AreEqual(TimeRef.Beat(1), line.Notes[0].HitTime);
+        Assert.AreEqual(TimeRef.Beat(3), line.Notes[0].HoldEnd);
+        Assert.AreEqual(1, s.History.UndoCount);
+
+        Click(e, X(4), Y(2));
+        Assert.HasCount(2, line.Notes);
+        Assert.AreEqual(TimeRef.Beat(2.25), line.Notes[1].HoldEnd);
+    }
+
+    [TestMethod]
+    public void DragNote_MovesTimeAndX_Snapped_OneUndoStep()
+    {
+        var (s, e, line) = Create();
+        Click(e, X(0), Y(1));
+        int before = s.History.UndoCount;
+
+        Drag(e, X(0), Y(1), X(1.1), Y(2.05));
+        var n = line.Notes[0];
+        Assert.AreEqual(TimeRef.Beat(2), n.HitTime);
+        Assert.AreEqual(new Vec2(1, 0), n.Properties.Position.InitialValue);
+        Assert.AreEqual(before + 1, s.History.UndoCount);
+
+        s.History.Undo();
+        Assert.AreEqual(TimeRef.Beat(1), n.HitTime);
+        Assert.AreEqual(Vec2.Zero, n.Properties.Position.InitialValue);
+    }
+
+    [TestMethod]
+    public void DragAnimatedNote_TranslatesAllKeyframes()
+    {
+        var (s, e, line) = Create();
+        var note = new Note(NoteKind.Tap, TimeRef.Beat(1));
+        IAnimatedProperty pos = note.Properties.Position;
+        pos.AddKeyframe(pos.CreateKeyframe(TimeRef.Beat(0), new Vec2(-2, 1), Easing.Linear));
+        pos.AddKeyframe(pos.CreateKeyframe(TimeRef.Beat(2), new Vec2(2, 1), Easing.Linear));
+        s.Execute(new Core.Editing.AddNotesCommand([(line, note)], "add"));
+
+        Assert.AreEqual(0, e.Notes[0].X, 1e-9); // 打击时刻在两帧中间
+        Drag(e, X(0), Y(1), X(3), Y(1));
+
+        Assert.AreEqual(new Vec2(1, 1), (Vec2)pos.KeyframeList[0].BoxedValue);
+        Assert.AreEqual(new Vec2(5, 1), (Vec2)pos.KeyframeList[1].BoxedValue);
+        Assert.AreEqual(3, e.Notes[0].X, 1e-9);
+        Assert.AreEqual(TimeRef.Beat(1), note.HitTime);
+
+        s.History.Undo();
+        Assert.AreEqual(new Vec2(-2, 1), (Vec2)pos.KeyframeList[0].BoxedValue);
+    }
+
+    [TestMethod]
+    public void DragSelectedHoldTail_ChangesLength()
+    {
+        var (_, e, line) = Create();
+        e.SetPlacementKindCommand.Execute(NoteKind.Hold);
+        Drag(e, X(0), Y(1), X(0), Y(2));
+        Assert.AreEqual(EditorHitPart.HoldTail, e.HitTest(X(0), Y(2)).Part);
+
+        Drag(e, X(0), Y(2), X(0.4), Y(4));
+        Assert.AreEqual(TimeRef.Beat(1), line.Notes[0].HitTime);
+        Assert.AreEqual(TimeRef.Beat(4), line.Notes[0].HoldEnd);
+        Assert.AreEqual(Vec2.Zero, line.Notes[0].Properties.Position.InitialValue);
+    }
+
+    [TestMethod]
+    public void CancelDuringMove_RollsBack()
+    {
+        var (_, e, line) = Create();
+        Click(e, X(0), Y(1));
+        e.PointerPressed(X(0), Y(1), InputModifiers.None);
+        e.PointerMoved(X(2), Y(3), InputModifiers.None);
+        Assert.AreEqual(TimeRef.Beat(3), line.Notes[0].HitTime);
+        e.CancelInteraction();
+        Assert.AreEqual(TimeRef.Beat(1), line.Notes[0].HitTime);
+        Assert.AreEqual(Vec2.Zero, line.Notes[0].Properties.Position.InitialValue);
+    }
+
+    [TestMethod]
+    public void DragOnEmpty_MarqueeSelects_DoesNotPlace()
+    {
+        var (_, e, line) = Create();
+        Click(e, X(-2), Y(1));
+        Click(e, X(2), Y(1));
+        Click(e, X(2), Y(3));
+        Assert.HasCount(3, line.Notes);
+
+        Drag(e, X(-4), Y(0.5), X(4), Y(1.5));
+        Assert.HasCount(3, line.Notes);
+        Assert.AreEqual(2, e.Selection.Count);
+        Assert.IsFalse(e.Selection.Contains(line.Notes[2]));
+
+        // Ctrl 点击切换
+        Click(e, X(2), Y(3), InputModifiers.Ctrl);
+        Assert.AreEqual(3, e.Selection.Count);
+    }
+
+    [TestMethod]
+    public void Wheel_ScrubsPlayhead_CtrlZooms()
+    {
+        var (_, e, _) = Create();
+        e.Wheel(1, ctrl: false);
+        Assert.IsGreaterThan(0, e.Playhead.Ms);
+        double z = e.PxPerMs;
+        e.Wheel(1, ctrl: true);
+        Assert.IsGreaterThan(z, e.PxPerMs);
+    }
+
+    [TestMethod]
+    public void TimelineSelectingOneLine_SwitchesActiveLine()
+    {
+        var (s, e, _) = Create();
+        var second = new JudgeLine { Name = "判定线 2" };
+        s.Execute(new Core.Editing.AddLineCommand(s.Chart, second));
+        e.Timeline.SelectLine(second, toggle: false);
+        Assert.AreSame(second, e.ActiveLine);
+    }
+}

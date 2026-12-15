@@ -4,6 +4,7 @@ using Axphi.Core.Model;
 using Axphi.Presentation.Audio;
 using Axphi.Presentation.Documents;
 using Axphi.Presentation.Input;
+using Axphi.Presentation.LineEditor;
 using Axphi.Presentation.Preview;
 using Axphi.Presentation.Services;
 using Axphi.Presentation.Timeline;
@@ -20,9 +21,10 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
     public MainWindowViewModel(
         DocumentSession session, IDialogService dialogs, IInstanceLauncher launcher, CommandRegistry registry,
-        ProjectInfoViewModel projectInfo, TimelineViewModel timeline, PreviewViewModel preview)
+        ProjectInfoViewModel projectInfo, TimelineViewModel timeline, PreviewViewModel preview, LineEditorViewModel lineEditor)
     {
         Preview = preview;
+        LineEditor = lineEditor;
         Session = session;
         ProjectInfo = projectInfo;
         Timeline = timeline;
@@ -57,6 +59,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
     public PlaybackController Playback { get; }
 
     public PreviewViewModel Preview { get; }
+
+    public LineEditorViewModel LineEditor { get; }
 
     public CommandRegistry Registry { get; }
 
@@ -111,6 +115,13 @@ public sealed partial class MainWindowViewModel : ObservableObject
         Registry.Register("view.resetPreview", "重置预览视图", Preview.ResetViewCommand, "Ctrl+D0");
         Registry.Register("view.clearCache", "清除帧缓存", Preview.ClearCacheCommand);
         Registry.Register("playback.hitsounds", "打击音", Playback.ToggleHitsoundsCommand);
+        var le = LineEditor;
+        Registry.Register("view.editorOverlay", "叠加判定线编辑区", le.ToggleOverlayCommand, "Ctrl+E");
+        Registry.Register("view.editorSplit", "并排判定线编辑区", le.ToggleSplitCommand, "Ctrl+Shift+E");
+        Registry.Register("note.tap", "放置 Tap", le.PlaceTapCommand, "Q");
+        Registry.Register("note.hold", "放置 Hold", le.PlaceHoldCommand, "W");
+        Registry.Register("note.drag", "放置 Drag", le.PlaceDragCommand, "E");
+        Registry.Register("note.flick", "放置 Flick", le.PlaceFlickCommand, "R");
     }
 
     // ---------------- 文件 ----------------

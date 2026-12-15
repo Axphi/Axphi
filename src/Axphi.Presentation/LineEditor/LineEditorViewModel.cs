@@ -1,0 +1,257 @@
+using Axphi.Core.Model;
+using Axphi.Core.Timing;
+using Axphi.Presentation.Documents;
+using Axphi.Presentation.Editing;
+using Axphi.Presentation.Timeline;
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+
+namespace Axphi.Presentation.LineEditor;
+
+/// <summary>判定线编辑区里一个 note 的显示数据 (按打击时间排序)。</summary>
+public readonly record struct EditorNote(
+    Note Note, double HitMs, double EndMs, double X, NoteKind Kind, bool IsHold, bool IsFake, bool IsMultiHit);
+
+/// <summary>编辑区里的一条网格线。Level: 0 细分, 1 拍, 2 小节。</summary>
+public readonly record struct EditorGridLine(double Y, int Level, string? Label);
+
+/// <summary>中间区域的布局。</summary>
+public enum CenterLayout
+{
+    /// <summary>只有预览。</summary>
+    Preview,
+    /// <summary>判定线编辑区叠在预览上。</summary>
+    Overlay,
+    /// <summary>预览与编辑区左右并排。</summary>
+    Split,
+}
+
+/// <summary>
+/// 判定线编辑区 (放 note 的地方, 与 UI 框架无关): 把一条判定线"摊平"显示,
+/// 横向是 note 的位置 X (±8, 按横向分割吸附), 纵向是时间 (线性, 向上为未来; 游标时刻落在判定线上)。
+/// 编辑的是时间线上选中的那条判定线。指针交互见 Interaction 部分。
+/// </summary>
+public sealed partial class LineEditorViewModel : ObservableObject
+{
+    public const double HalfRange = 8;
+    public const double MinPxPerMs = 0.02;
+    public const double MaxPxPerMs = 2;
+    public static IReadOnlyList<int> DivisionPresets { get; } = [4, 8, 12, 16, 24, 32];
+
+    private List<EditorNote>? _notes;
+
+    public LineEditorViewModel(DocumentSession session, Playhead playhead, TimelineViewModel timeline, NoteSelection selection)
+    {
+        Session = session;
+        Playhead = playhead;
+        Timeline = timeline;
+        Selection = selection;
+        playhead.PropertyChanged += (_, _) => Invalidate();
+        selection.Changed += (_, _) => Invalidate();
+        session.ModelChanged += (_, _) =>
+        {
+            _notes = null;
+            if (ActiveLine is { } l && session.Chart.FindLine(l.Id) is null) ActiveLine = null;
+            Invalidate();
+        };
+        timeline.SelectionChanged += (_, _) =>
+        {
+            // 时间线上正好选了一条判定线时, 编辑它
+            var lines = timeline.SelectedLines.Take(2).ToList();
+            if (lines.Count == 1) ActiveLine = lines[0];
+        };
+        ActiveLine = session.Chart.Lines.FirstOrDefault();
+        session.DocumentReplaced += (_, _) => ActiveLine = session.Chart.Lines.FirstOrDefault();
+    }
+
+    public DocumentSession Session { get; }
+    public Playhead Playhead { get; }
+    public TimelineViewModel Timeline { get; }
+    public NoteSelection Selection { get; }
+    public RulerGraph Rulers => Session.Chart.Rulers;
+
+    public event EventHandler? Invalidated;
+
+    public void Invalidate() => Invalidated?.Invoke(this, EventArgs.Empty);
+
+    /// <summary>正在编辑的判定线。</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(Title))]
+    private JudgeLine? _activeLine;
+
+    partial void OnActiveLineChanged(JudgeLine? value)
+    {
+        _notes = null;
+        Invalidate();
+    }
+
+    public string Title => ActiveLine is { } l ? $"编辑: {l.Name}" : "在时间线上选择一条判定线";
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(Title))]
+    private CenterLayout _layout = CenterLayout.Preview;
+
+    public bool IsVisible => Layout != CenterLayout.Preview;
+
+    partial void OnLayoutChanged(CenterLayout value) => OnPropertyChanged(nameof(IsVisible));
+
+    [RelayCommand]
+    private void SetLayout(CenterLayout layout) => Layout = layout;
+
+    /// <summary>切换: 预览 ↔ 叠加编辑。</summary>
+    [RelayCommand]
+    private void ToggleOverlay() => Layout = Layout == CenterLayout.Overlay ? CenterLayout.Preview : CenterLayout.Overlay;
+
+    [RelayCommand]
+    private void ToggleSplit() => Layout = Layout == CenterLayout.Split ? CenterLayout.Preview : CenterLayout.Split;
+
+    // ================= 放置设置 =================
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(PlacementName))]
+    private NoteKind _placementKind = NoteKind.Tap;
+
+    public string PlacementName => ValueFormat.KindName(PlacementKind);
+
+    [RelayCommand]
+    private void SetPlacementKind(NoteKind kind)
+    {
+        if (PlacementKind == kind) OnPropertyChanged(nameof(PlacementKind)); // 让工具条按钮的选中状态复位
+        else PlacementKind = kind;
+        Invalidate();
+    }
+
+    /// <summary>横向分割数 (把 16 个单位等分), 放置和拖动时按它吸附。</summary>
+    [ObservableProperty] private int _xDivisions = 16;
+
+    partial void OnXDivisionsChanged(int value) => Invalidate();
+
+    /// <summary>时间吸附用时间线的吸附器 (节拍细分与开关和时间线一致)。</summary>
+    public Snapper Snapper => Timeline.Snapper;
+
+    // ================= 视口与坐标 =================
+
+    public double ViewportWidth { get; private set; } = 600;
+    public double ViewportHeight { get; private set; } = 400;
+
+    [ObservableProperty] private double _pxPerMs = 0.25;
+
+    partial void OnPxPerMsChanged(double value) => Invalidate();
+
+    public void SetViewport(double w, double h)
+    {
+        ViewportWidth = Math.Max(1, w);
+        ViewportHeight = Math.Max(1, h);
+        Invalidate();
+    }
+
+    /// <summary>判定线 (游标时刻) 在视图中的 y。</summary>
+    public double JudgeY => ViewportHeight * 0.82;
+
+    public double PxPerUnit => ViewportWidth / (HalfRange * 2 + 1);
+
+    public double XToScreen(double x) => ViewportWidth / 2 + x * PxPerUnit;
+    public double ScreenToX(double sx) => (sx - ViewportWidth / 2) / PxPerUnit;
+    public double MsToY(double ms) => JudgeY - (ms - Playhead.Ms) * PxPerMs;
+    public double YToMs(double y) => Playhead.Ms + (JudgeY - y) / PxPerMs;
+
+    public double NoteScreenWidth => Core.Scene.SceneMetrics.NoteWidth * PxPerUnit;
+
+    public double SnapX(double x, bool snap)
+    {
+        x = Math.Clamp(x, -HalfRange, HalfRange);
+        if (!snap) return Math.Round(x, 3);
+        double step = HalfRange * 2 / Math.Max(1, XDivisions);
+        return Math.Round(Math.Round(x / step) * step, 6);
+    }
+
+    /// <summary>时间吸附到节拍细分 (编辑区网格上的线); 不吸附时取自由时间。</summary>
+    public TimeRef SnapTime(double ms, bool snap)
+    {
+        if (!snap) return Snapper.Free(ms, Rulers);
+        int div = Math.Max(1, Snapper.BeatDivision);
+        double beat = Rulers.ToLocal(RulerId.Beat, ms);
+        return TimeRef.Beat(Snapper.Normalize(Math.Round(beat * div) / div));
+    }
+
+    /// <summary>滚轮: Ctrl 缩放时间轴, 否则拖动时间 (移动游标)。</summary>
+    public void Wheel(double deltaY, bool ctrl)
+    {
+        if (ctrl)
+        {
+            PxPerMs = Math.Clamp(PxPerMs * Math.Pow(1.15, deltaY), MinPxPerMs, MaxPxPerMs);
+            return;
+        }
+        if (Timeline.Playback.IsPlaying) Timeline.Playback.Pause();
+        Playhead.Ms = Math.Max(Timeline.MinScrollMs, Playhead.Ms + deltaY * 60 / PxPerMs);
+    }
+
+    // ================= 绘制数据 =================
+
+    /// <summary>当前判定线的 note (按打击时间排序, 谱面修改后重建)。</summary>
+    public IReadOnlyList<EditorNote> Notes => _notes ??= BuildNotes();
+
+    private List<EditorNote> BuildNotes()
+    {
+        if (ActiveLine is not { } line) return [];
+        var chart = Session.Chart;
+        var time = chart.Rulers;
+        var counts = new Dictionary<long, int>();
+        foreach (var l in chart.Lines)
+            foreach (var n in l.Notes)
+            {
+                double hit = time.ToMs(n.HitTime);
+                if (n.Properties.IsFake.Evaluate(hit, time)) continue;
+                long key = (long)Math.Round(hit * 2);
+                counts[key] = counts.GetValueOrDefault(key) + 1;
+            }
+
+        var list = new List<EditorNote>(line.Notes.Count);
+        foreach (var n in line.Notes)
+        {
+            double hit = time.ToMs(n.HitTime);
+            var kind = n.JudgedKind(time);
+            bool hold = kind == NoteKind.Hold && n.HoldEnd is not null;
+            double end = hold ? Math.Max(hit, time.ToMs(n.HoldEnd!.Value)) : hit;
+            bool fake = n.Properties.IsFake.Evaluate(hit, time);
+            list.Add(new EditorNote(n, hit, end, n.Properties.Position.Evaluate(hit, time).X, kind, hold, fake,
+                !fake && counts.GetValueOrDefault((long)Math.Round(hit * 2)) > 1));
+        }
+        list.Sort((a, b) => a.HitMs.CompareTo(b.HitMs));
+        return list;
+    }
+
+    /// <summary>横向分割线 (x 坐标, 是否为主线)。</summary>
+    public IEnumerable<(double X, bool Major, double Value)> VerticalGrid()
+    {
+        int div = Math.Max(1, XDivisions);
+        int majorEvery = Math.Max(1, div / 4);
+        for (int i = 0; i <= div; i++)
+        {
+            double v = -HalfRange + i * HalfRange * 2 / div;
+            yield return (XToScreen(v), i % majorEvery == 0, v);
+        }
+    }
+
+    /// <summary>可见时间范围内的节拍线 (细分按吸附器的节拍细分)。</summary>
+    public List<EditorGridLine> BeatGrid()
+    {
+        var result = new List<EditorGridLine>();
+        double msBottom = YToMs(ViewportHeight + 10), msTop = YToMs(-10);
+        double b0 = Math.Floor(Rulers.ToLocal(RulerId.Beat, msBottom)), b1 = Math.Ceiling(Rulers.ToLocal(RulerId.Beat, msTop));
+        int div = Math.Max(1, Snapper.BeatDivision);
+        double beatPx = (b1 - b0) > 0 ? (MsToY(Rulers.ToMs(TimeRef.Beat(b0))) - MsToY(Rulers.ToMs(TimeRef.Beat(b1)))) / (b1 - b0) : 0;
+        if (!(beatPx > 0)) return result;
+        while (div > 1 && beatPx / div < 6) div /= 2;
+        int guard = 0;
+        for (double k = b0 * div; k <= b1 * div && guard++ < 5000; k++)
+        {
+            double beat = k / div;
+            double y = MsToY(Rulers.ToMs(TimeRef.Beat(beat)));
+            bool isBeat = k % div == 0;
+            bool isBar = isBeat && Math.Abs(beat % 4) < 1e-9;
+            result.Add(new EditorGridLine(y, isBar ? 2 : isBeat ? 1 : 0, isBeat ? TimeFormat.Beat(beat) : null));
+        }
+        return result;
+    }
+}

@@ -66,6 +66,7 @@ public partial class App : Application
         s.AddSingleton<FrameCache>(sp => new FrameCache(sp.GetRequiredService<DocumentSession>()));
         s.AddSingleton<PreviewViewModel>();
         s.AddSingleton<NoteSelection>();
+        s.AddSingleton<Axphi.Presentation.LineEditor.LineEditorViewModel>();
         return s.BuildServiceProvider();
     }
 }

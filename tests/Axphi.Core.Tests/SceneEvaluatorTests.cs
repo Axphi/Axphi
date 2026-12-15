@@ -66,6 +66,20 @@ public sealed class SceneEvaluatorTests
     }
 
     [TestMethod]
+    public void LineAnchor_IsReportedInLocalSpace_AndMapsToWorld()
+    {
+        var (_, line, eval) = Create();
+        line.Properties.Position.InitialValue = new Vec2(2, 1);
+        line.Properties.Anchor.InitialValue = new Vec2(1, 0);
+        line.Properties.Rotation.InitialValue = 90;
+
+        var l = eval.Evaluate(0).Lines[0];
+        Assert.AreEqual(new Vector2(1, 0), l.Anchor);
+        // 绕锚点旋转, 锚点自身不动, 只被平移
+        AssertNear(3, 1, Vector2.Transform(l.Anchor, l.World));
+    }
+
+    [TestMethod]
     public void IntegralMode_UsesSpeedIntegral()
     {
         var (_, line, eval) = Create();

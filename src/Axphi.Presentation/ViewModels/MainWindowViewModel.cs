@@ -128,6 +128,11 @@ public sealed partial class MainWindowViewModel : ObservableObject
         Registry.Register("note.hold", "放置 Hold", le.PlaceHoldCommand, "W");
         Registry.Register("note.drag", "放置 Drag", le.PlaceDragCommand, "E");
         Registry.Register("note.flick", "放置 Flick", le.PlaceFlickCommand, "R");
+        Registry.Register("playback.stop", "停止 (回到开始播放处)", Playback.StopCommand, "Shift+Space");
+        Registry.Register("playback.metronome", "节拍器", Playback.ToggleMetronomeCommand);
+        Registry.Register("view.auxUi", "显示辅助 UI", Preview.ToggleAuxiliaryUiCommand);
+        Registry.Register("view.lineNames", "显示判定线名称", Preview.ToggleLineNamesCommand);
+        Registry.Register("view.noteCenters", "显示 note 中心", Preview.ToggleNoteCentersCommand);
     }
 
     // ---------------- 文件 ----------------

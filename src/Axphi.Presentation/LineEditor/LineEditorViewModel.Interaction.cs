@@ -25,7 +25,7 @@ public readonly record struct EditorHit(EditorHitPart Part, EditorNote Note);
 /// <item>空白处单击: 放置当前种类的 note (横向按分割吸附, 时间按节拍细分吸附, Alt 不吸附); Hold 按住向上拖出长度。</item>
 /// <item>空白处拖动 (或按住 Ctrl/Shift): 框选。</item>
 /// <item>点 note 选中 (Ctrl 切换, Shift 追加), 拖动移动选中的 note (横向 + 时间); 选中 Hold 的尾部可拖动改长度。</item>
-/// <item>Esc 取消拖动 (回滚)。</item>
+/// <item>Esc 取消拖动 (回滚); 没在拖动时关闭编辑区。Delete / X 删除选中的 note。</item>
 /// </list>
 /// 横向移动对有位置动画的 note 是整体平移 (初始值和所有关键帧), 看到的落点就是移动的东西。
 /// </summary>
@@ -58,6 +58,9 @@ public sealed partial class LineEditorViewModel
 
     /// <summary>鼠标悬停处的放置预览 (吸附后的 x 与时间); null 表示不显示。</summary>
     public (double X, double Ms)? Ghost { get; private set; }
+
+    /// <summary>放置预览旁的标签: 吸附后的拍 (如 "12 + 3/16") 与 x。</summary>
+    public string? GhostLabel { get; private set; }
 
     public (double X0, double Y0, double X1, double Y1)? Marquee { get; private set; }
 
@@ -103,6 +106,7 @@ public sealed partial class LineEditorViewModel
         _pressX = x;
         _pressY = y;
         Ghost = null;
+        GhostLabel = null;
         bool toggle = mods.HasFlag(InputModifiers.Ctrl), add = mods.HasFlag(InputModifiers.Shift);
         bool snap = !mods.HasFlag(InputModifiers.Alt);
         var hit = HitTest(x, y);
@@ -150,9 +154,18 @@ public sealed partial class LineEditorViewModel
         switch (_drag)
         {
             case DragKind.None:
-                Ghost = ActiveLine is null || HitTest(x, y).Part != EditorHitPart.None
-                    ? null
-                    : (SnapX(ScreenToX(x), snap), Rulers.ToMs(SnapTime(YToMs(y), snap)));
+                if (ActiveLine is null || HitTest(x, y).Part != EditorHitPart.None)
+                {
+                    Ghost = null;
+                    GhostLabel = null;
+                }
+                else
+                {
+                    double gx = SnapX(ScreenToX(x), snap);
+                    var time = SnapTime(YToMs(y), snap);
+                    Ghost = (gx, Rulers.ToMs(time));
+                    GhostLabel = $"{FormatBeat(Rulers.ToBeat(time), snap ? Snapper.BeatDivision : 0)}  x {TimeFormat.Number(gx)}";
+                }
                 Invalidate();
                 break;
             case DragKind.PendingPlace when moved:
@@ -210,6 +223,7 @@ public sealed partial class LineEditorViewModel
     {
         if (Ghost is null) return;
         Ghost = null;
+        GhostLabel = null;
         Invalidate();
     }
 
@@ -217,6 +231,49 @@ public sealed partial class LineEditorViewModel
     {
         _tx?.Rollback();
         EndInteraction();
+    }
+
+    /// <summary>Esc: 拖动中取消拖动, 否则关闭编辑区。返回是否处理了。</summary>
+    public bool Escape()
+    {
+        if (IsInteracting)
+        {
+            CancelInteraction();
+            return true;
+        }
+        if (Layout == CenterLayout.Preview) return false;
+        Layout = CenterLayout.Preview;
+        return true;
+    }
+
+    /// <summary>删除选中的 note (编辑区获得焦点时 Delete / X)。</summary>
+    [RelayCommand]
+    private void DeleteSelected()
+    {
+        if (IsInteracting) return;
+        var notes = Selection.WithLines();
+        if (notes.Count > 0) Session.Execute(new RemoveNotesCommand(notes));
+    }
+
+    /// <summary>
+    /// 拍 → "12" / "12 + 3/16" / "3/16" (第 0 拍内): 分母是节拍细分 <paramref name="division"/> (不约分, 和网格对应);
+    /// 不在细分上或 <paramref name="division"/> ≤ 0 (不吸附) 时退回通用格式。
+    /// </summary>
+    public static string FormatBeat(double beat, int division)
+    {
+        if (!double.IsFinite(beat)) return "-";
+        if (division > 0)
+        {
+            double k = Math.Round(beat * division);
+            if (Math.Abs(k / division - beat) < 1e-6)
+            {
+                long whole = (long)Math.Floor(k / division);
+                long num = (long)k - whole * division;
+                if (num == 0) return whole.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                return whole == 0 ? $"{num}/{division}" : $"{whole} + {num}/{division}";
+            }
+        }
+        return TimeFormat.Beat(beat);
     }
 
     private void EndInteraction()

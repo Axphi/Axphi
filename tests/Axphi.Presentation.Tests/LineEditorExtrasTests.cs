@@ -1,0 +1,137 @@
+using Axphi.Core.Model;
+using Axphi.Core.Timing;
+using Axphi.Presentation.Documents;
+using Axphi.Presentation.Editing;
+using Axphi.Presentation.LineEditor;
+using Axphi.Presentation.Preview;
+using Axphi.Presentation.Timeline;
+
+namespace Axphi.Presentation.Tests;
+
+/// <summary>
+/// 编辑区的悬停标签、横向分割、Esc、删除、中键平移、叠加模式与预览对齐。
+/// 视口 1700×1000 (并排时每单位 100 像素, x=0 在 850); 判定线 y=820; 0.25 px/ms; 120 BPM → 每拍 125 像素。
+/// </summary>
+[TestClass]
+public sealed class LineEditorExtrasTests
+{
+    private const double Cx = 850, Ppu = 100, JudgeY = 820, BeatPx = 125;
+
+    private static double Y(double beat) => JudgeY - beat * BeatPx;
+    private static double X(double x) => Cx + x * Ppu;
+
+    private static (DocumentSession S, LineEditorViewModel E, PreviewViewModel P, JudgeLine Line) Create()
+    {
+        var s = new DocumentSession();
+        var t = Fakes.CreateTimeline(s);
+        var sel = new NoteSelection(s);
+        var p = new PreviewViewModel(s, t.Playhead, t.Cache, t, sel);
+        p.SetViewport(1700, 1000);
+        var e = new LineEditorViewModel(s, t.Playhead, t, sel, p);
+        e.SetViewport(1700, 1000);
+        e.Layout = CenterLayout.Split;
+        return (s, e, p, s.Chart.Lines[0]);
+    }
+
+    [TestMethod]
+    public void FormatBeat_ShowsFractionOverDivision()
+    {
+        Assert.AreEqual("12 + 3/16", LineEditorViewModel.FormatBeat(12 + 3.0 / 16, 16));
+        Assert.AreEqual("3/16", LineEditorViewModel.FormatBeat(3.0 / 16, 16));
+        Assert.AreEqual("2/4", LineEditorViewModel.FormatBeat(0.5, 4)); // 不约分, 与网格对应
+        Assert.AreEqual("7", LineEditorViewModel.FormatBeat(7, 4));
+        Assert.AreEqual("1+1/3", LineEditorViewModel.FormatBeat(1 + 1.0 / 3, 0)); // 不吸附: 通用格式
+    }
+
+    [TestMethod]
+    public void Hover_ShowsSnappedBeatAndX()
+    {
+        var (_, e, _, _) = Create();
+        e.PointerMoved(X(1.9), Y(1.26), InputModifiers.None);
+        Assert.AreEqual((2.0, 625.0), e.Ghost);
+        Assert.AreEqual("1 + 1/4  x 2", e.GhostLabel);
+
+        e.PointerExited();
+        Assert.IsNull(e.GhostLabel);
+    }
+
+    [TestMethod]
+    public void XDivisions_AnyValueFrom1To64()
+    {
+        var (_, e, _, _) = Create();
+        e.XDivisions = 5;
+        Assert.AreEqual(5, e.XDivisions);
+        Assert.AreEqual(3.2, e.SnapX(2, snap: true), 1e-9);
+        Assert.HasCount(6, e.VerticalGrid().ToList());
+
+        e.XDivisions = 0;
+        Assert.AreEqual(1, e.XDivisions);
+        e.XDivisions = 100;
+        Assert.AreEqual(64, e.XDivisions);
+    }
+
+    [TestMethod]
+    public void Escape_CancelsDrag_ThenClosesEditor()
+    {
+        var (_, e, _, line) = Create();
+        e.PointerPressed(X(0), Y(1), InputModifiers.None);
+        e.PointerMoved(X(3), Y(1), InputModifiers.None); // 框选中
+        Assert.IsTrue(e.IsInteracting);
+        Assert.IsTrue(e.Escape());
+        Assert.IsFalse(e.IsInteracting);
+        Assert.AreEqual(CenterLayout.Split, e.Layout);
+
+        Assert.IsTrue(e.Escape());
+        Assert.AreEqual(CenterLayout.Preview, e.Layout);
+        Assert.IsFalse(e.Escape()); // 已经关了: 不处理
+        Assert.IsEmpty(line.Notes);
+    }
+
+    [TestMethod]
+    public void DeleteSelected_RemovesSelectedNotes_Undoable()
+    {
+        var (s, e, _, line) = Create();
+        e.PointerPressed(X(1), Y(1), InputModifiers.None);
+        e.PointerReleased(InputModifiers.None);
+        e.PointerPressed(X(-1), Y(2), InputModifiers.None);
+        e.PointerReleased(InputModifiers.None);
+        Assert.HasCount(2, line.Notes);
+
+        e.DeleteSelectedCommand.Execute(null); // 只选中了刚放的第二个
+        Assert.HasCount(1, line.Notes);
+        Assert.AreEqual(TimeRef.Beat(1), line.Notes[0].HitTime);
+
+        s.History.Undo();
+        Assert.HasCount(2, line.Notes);
+    }
+
+    [TestMethod]
+    public void MiddleDrag_ScrubsTime()
+    {
+        var (_, e, _, _) = Create();
+        e.PanByPixels(30, 125); // 向下拖一拍: 往后
+        Assert.AreEqual(500, e.Playhead.Ms, 1e-9);
+        e.PanByPixels(0, -125);
+        Assert.AreEqual(0, e.Playhead.Ms, 1e-9);
+        Assert.AreEqual(Cx, e.XToScreen(0), 1e-9); // 并排时横向不动
+    }
+
+    [TestMethod]
+    public void Overlay_MatchesPreviewScaleAndPan()
+    {
+        var (_, e, p, _) = Create();
+        Assert.AreEqual(Ppu, e.PxPerUnit, 1e-9);
+
+        e.Layout = CenterLayout.Overlay;
+        Assert.AreEqual(p.PixelsPerUnit, e.PxPerUnit, 1e-9);
+        Assert.AreEqual(p.WorldToScreenAffine.Transform(new Core.Mathematics.Vec2(2, 0)).X, e.XToScreen(2), 1e-9);
+        Assert.AreEqual(Core.Scene.SceneMetrics.NoteWidth * p.PixelsPerUnit, e.NoteScreenWidth, 1e-9);
+
+        // 预览缩放、平移后仍然对齐; 编辑区里横向平移也会带动预览
+        p.ZoomAt(1.5, 300, 200);
+        e.PanByPixels(40, 0);
+        e.Wheel(1, ctrl: false, shift: true);
+        Assert.AreEqual(p.WorldToScreenAffine.Transform(new Core.Mathematics.Vec2(-3, 0)).X, e.XToScreen(-3), 1e-9);
+        Assert.AreEqual(-3, e.ScreenToX(e.XToScreen(-3)), 1e-9);
+    }
+}

@@ -2,6 +2,7 @@ using Axphi.Core.Model;
 using Axphi.Core.Timing;
 using Axphi.Presentation.Documents;
 using Axphi.Presentation.Editing;
+using Axphi.Presentation.Preview;
 using Axphi.Presentation.Timeline;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
@@ -30,23 +31,34 @@ public enum CenterLayout
 /// 判定线编辑区 (放 note 的地方, 与 UI 框架无关): 把一条判定线"摊平"显示,
 /// 横向是 note 的位置 X (±8, 按横向分割吸附), 纵向是时间 (线性, 向上为未来; 游标时刻落在判定线上)。
 /// 编辑的是时间线上选中的那条判定线。指针交互见 Interaction 部分。
+/// <para>并排模式下横向撑满面板; 叠加模式下横向与预览的缩放、平移一致 (note 宽度和预览里画出来的一样)。</para>
 /// </summary>
 public sealed partial class LineEditorViewModel : ObservableObject
 {
     public const double HalfRange = 8;
     public const double MinPxPerMs = 0.02;
     public const double MaxPxPerMs = 2;
-    public static IReadOnlyList<int> DivisionPresets { get; } = [4, 8, 12, 16, 24, 32];
+    public const int MinDivisions = 1;
+    public const int MaxDivisions = 64;
 
     private List<EditorNote>? _notes;
 
-    public LineEditorViewModel(DocumentSession session, Playhead playhead, TimelineViewModel timeline, NoteSelection selection)
+    public LineEditorViewModel(DocumentSession session, Playhead playhead, TimelineViewModel timeline, NoteSelection selection,
+        PreviewViewModel? preview = null)
     {
         Session = session;
         Playhead = playhead;
         Timeline = timeline;
         Selection = selection;
+        Preview = preview;
         playhead.PropertyChanged += (_, _) => Invalidate();
+        if (preview is not null)
+            preview.PropertyChanged += (_, e) =>
+            {
+                // 叠加模式下横向跟着预览的缩放、平移
+                if (Layout == CenterLayout.Overlay && e.PropertyName is nameof(PreviewViewModel.Zoom) or nameof(PreviewViewModel.Pan))
+                    Invalidate();
+            };
         selection.Changed += (_, _) => Invalidate();
         session.ModelChanged += (_, _) =>
         {
@@ -68,6 +80,10 @@ public sealed partial class LineEditorViewModel : ObservableObject
     public Playhead Playhead { get; }
     public TimelineViewModel Timeline { get; }
     public NoteSelection Selection { get; }
+
+    /// <summary>预览 (叠加模式下共用它的横向缩放与平移); 可以为 null。</summary>
+    public PreviewViewModel? Preview { get; }
+
     public RulerGraph Rulers => Session.Chart.Rulers;
 
     public event EventHandler? Invalidated;
@@ -93,7 +109,13 @@ public sealed partial class LineEditorViewModel : ObservableObject
 
     public bool IsVisible => Layout != CenterLayout.Preview;
 
-    partial void OnLayoutChanged(CenterLayout value) => OnPropertyChanged(nameof(IsVisible));
+    partial void OnLayoutChanged(CenterLayout value)
+    {
+        OnPropertyChanged(nameof(IsVisible));
+        Ghost = null;
+        GhostLabel = null;
+        Invalidate();
+    }
 
     [RelayCommand]
     private void SetLayout(CenterLayout layout) => Layout = layout;
@@ -121,10 +143,19 @@ public sealed partial class LineEditorViewModel : ObservableObject
         Invalidate();
     }
 
-    /// <summary>横向分割数 (把 16 个单位等分), 放置和拖动时按它吸附。</summary>
-    [ObservableProperty] private int _xDivisions = 16;
+    /// <summary>横向分割数 (把 16 个单位等分, 1~64), 放置和拖动时按它吸附。</summary>
+    public int XDivisions
+    {
+        get => _xDivisions;
+        set
+        {
+            int clamped = Math.Clamp(value, MinDivisions, MaxDivisions);
+            if (SetProperty(ref _xDivisions, clamped)) Invalidate();
+            else if (clamped != value) OnPropertyChanged(); // 超出范围被夹住时, 让输入框显示夹住后的值
+        }
+    }
 
-    partial void OnXDivisionsChanged(int value) => Invalidate();
+    private int _xDivisions = 16;
 
     /// <summary>时间吸附用时间线的吸附器 (节拍细分与开关和时间线一致)。</summary>
     public Snapper Snapper => Timeline.Snapper;
@@ -148,10 +179,17 @@ public sealed partial class LineEditorViewModel : ObservableObject
     /// <summary>判定线 (游标时刻) 在视图中的 y。</summary>
     public double JudgeY => ViewportHeight * 0.82;
 
-    public double PxPerUnit => ViewportWidth / (HalfRange * 2 + 1);
+    /// <summary>叠加在预览上 (横向与预览对齐)。</summary>
+    private bool FollowsPreview => Layout == CenterLayout.Overlay && Preview is not null;
 
-    public double XToScreen(double x) => ViewportWidth / 2 + x * PxPerUnit;
-    public double ScreenToX(double sx) => (sx - ViewportWidth / 2) / PxPerUnit;
+    /// <summary>横向每单位多少像素: 叠加模式下等于预览的比例, 否则 ±8 撑满面板 (两边各留半个单位)。</summary>
+    public double PxPerUnit => FollowsPreview ? Preview!.PixelsPerUnit : ViewportWidth / (HalfRange * 2 + 1);
+
+    /// <summary>x = 0 在屏幕上的位置 (叠加模式下随预览平移)。</summary>
+    private double OriginX => FollowsPreview ? ViewportWidth / 2 - Preview!.Pan.X * PxPerUnit : ViewportWidth / 2;
+
+    public double XToScreen(double x) => OriginX + x * PxPerUnit;
+    public double ScreenToX(double sx) => (sx - OriginX) / PxPerUnit;
     public double MsToY(double ms) => JudgeY - (ms - Playhead.Ms) * PxPerMs;
     public double YToMs(double y) => Playhead.Ms + (JudgeY - y) / PxPerMs;
 
@@ -174,16 +212,36 @@ public sealed partial class LineEditorViewModel : ObservableObject
         return TimeRef.Beat(Snapper.Normalize(Math.Round(beat * div) / div));
     }
 
-    /// <summary>滚轮: Ctrl/Alt 缩放时间轴, 否则拖动时间 (移动游标)。</summary>
-    public void Wheel(double deltaY, bool ctrl)
+    /// <summary>滚轮: Ctrl/Alt 缩放时间轴, Shift 横向平移 (只在叠加模式下, 与预览一起), 否则拖动时间 (移动游标)。</summary>
+    public void Wheel(double deltaY, bool ctrl, bool shift = false)
     {
         if (ctrl)
         {
             PxPerMs = Math.Clamp(PxPerMs * Math.Pow(1.15, deltaY), MinPxPerMs, MaxPxPerMs);
             return;
         }
+        if (shift)
+        {
+            if (FollowsPreview) Preview!.PanByPixels(deltaY * 60, 0);
+            return;
+        }
+        ScrollTime(deltaY * 60);
+    }
+
+    /// <summary>
+    /// 中键拖动: 内容跟着指针走。纵向拖动时间 (向下拖 = 往后), 叠加模式下横向同时平移预览。
+    /// </summary>
+    public void PanByPixels(double dx, double dy)
+    {
+        if (dx != 0 && FollowsPreview) Preview!.PanByPixels(dx, 0);
+        if (dy != 0) ScrollTime(dy);
+    }
+
+    /// <summary>游标移动 <paramref name="px"/> 像素对应的时间 (正数 = 往后)。播放中先暂停。</summary>
+    private void ScrollTime(double px)
+    {
         if (Timeline.Playback.IsPlaying) Timeline.Playback.Pause();
-        Playhead.Ms = Math.Max(Timeline.MinScrollMs, Playhead.Ms + deltaY * 60 / PxPerMs);
+        Playhead.Ms = Math.Max(Timeline.MinScrollMs, Playhead.Ms + px / PxPerMs);
     }
 
     // ================= 绘制数据 =================

@@ -156,7 +156,8 @@ public sealed partial class TimelineViewModel
     /// </summary>
     public bool AutoScrollTick()
     {
-        if (_drag is not (DragKind.Playhead or DragKind.KeyframeDrag or DragKind.LayerMove or DragKind.Trim or DragKind.WorkArea))
+        if (_drag is not (DragKind.Playhead or DragKind.KeyframeDrag or DragKind.LayerMove or DragKind.Trim or DragKind.WorkArea
+            or DragKind.NoteDrag or DragKind.HoldTail or DragKind.AudioDrag))
             return false;
         double x = _lastX, over = 0;
         if (x < AutoScrollMargin) over = x - AutoScrollMargin;
@@ -173,5 +174,15 @@ public sealed partial class TimelineViewModel
         if (_rulerDrag) RulerPointerMoved(_lastX, _lastMods);
         else GraphPointerMoved(_lastX, _lastY, _lastMods);
         return true;
+    }
+
+    /// <summary>修饰键单独按下/松开 (指针没动): 拖动中按新的吸附状态 (Shift) 重新放置被拖动的东西。</summary>
+    public void ModifiersChanged(InputModifiers mods)
+    {
+        if (_drag is not (DragKind.Playhead or DragKind.KeyframeDrag or DragKind.LayerMove or DragKind.Trim or DragKind.WorkArea
+            or DragKind.NoteDrag or DragKind.HoldTail or DragKind.AudioDrag))
+            return;
+        if (_rulerDrag) RulerPointerMoved(_lastX, mods);
+        else GraphPointerMoved(_lastX, _lastY, mods);
     }
 }

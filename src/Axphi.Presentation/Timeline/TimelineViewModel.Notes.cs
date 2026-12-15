@@ -13,7 +13,7 @@ public readonly record struct NoteHit(JudgeLine Line, Note Note, bool Tail);
 
 /// <summary>
 /// 时间线的 note 行 (同旧版): 列出判定线上的所有 note。单击选中 (Shift 加选, Ctrl 切换), 拖动改打击时间 (选中的一起移动),
-/// 拖 Hold 尾巴改长度; 都吸附, 按住 Alt 不吸附; 拖动合并为一步撤销。框选也能选 note。
+/// 拖 Hold 尾巴改长度; 按住 Shift 吸附 (同旧版; 打开"吸附"后反过来); 拖动合并为一步撤销。框选也能选 note。
 /// </summary>
 public sealed partial class TimelineViewModel
 {

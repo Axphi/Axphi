@@ -73,7 +73,7 @@ public sealed class TimelineLayerTests
         double y = CenterY(t, RowOf(t, line));
 
         t.GraphPointerPressed(200, y, InputModifiers.None, PointerButton.Left, 1);
-        t.GraphPointerMoved(223, y, InputModifiers.Alt);
+        t.GraphPointerMoved(223, y, InputModifiers.Shift);
         Assert.AreEqual(1230, s.Chart.Rulers.ToMs(line.Start!.Value), 1e-6);
         Assert.IsNull(line.End);
         t.CancelInteraction();
@@ -119,8 +119,8 @@ public sealed class TimelineLayerTests
         line.End = TimeRef.Beat(6);
         s.MarkDirty();
         t.GraphPointerPressed(300, y, InputModifiers.None, PointerButton.Left, 1);
-        t.GraphPointerMoved(10, y, InputModifiers.Alt);
-        t.GraphPointerReleased(10, y, InputModifiers.Alt);
+        t.GraphPointerMoved(10, y, InputModifiers.Shift);
+        t.GraphPointerReleased(10, y, InputModifiers.Shift);
         Assert.IsGreaterThan(s.Chart.Rulers.ToMs(line.Start!.Value), s.Chart.Rulers.ToMs(line.End!.Value));
     }
 
@@ -233,8 +233,8 @@ public sealed class TimelineLayerTests
         s.History.Undo();
         Assert.AreEqual(TimeRef.Beat(2), a.HitTime);
 
-        // Alt: 不吸附
-        Drag(100, 152, InputModifiers.Alt);
+        // 一直吸附时按住 Shift: 不吸附
+        Drag(100, 152, InputModifiers.Shift);
         Assert.AreEqual(1520, s.Chart.Rulers.ToMs(a.HitTime), 1e-6);
         s.History.Undo();
 
@@ -325,9 +325,14 @@ public sealed class TimelineLayerTests
         Assert.AreEqual(Snapper.Free(1100, rulers), free);
         // 游标严格更近时选游标
         Assert.AreEqual(Snapper.Free(1239, rulers), snapper.Snap(1240, rulers, 0.1, playheadMs: 1239, targets: [TimeRef.Ms(1230)]));
-        // 关闭吸附
-        snapper.Enabled = false;
-        Assert.IsFalse(snapper.TrySnap(1250, rulers, 0.1, out _, out _, targets: [TimeRef.Ms(1250)]));
+        // 是否吸附: "吸附"开关与 Shift 异或 (默认关闭, 同旧版: 按住 Shift 才吸附); Alt 不再影响
+        Assert.IsFalse(snapper.Enabled);
+        Assert.IsFalse(snapper.ShouldSnap(InputModifiers.None));
+        Assert.IsTrue(snapper.ShouldSnap(InputModifiers.Shift));
+        Assert.IsFalse(snapper.ShouldSnap(InputModifiers.Alt));
+        snapper.Enabled = true;
+        Assert.IsTrue(snapper.ShouldSnap(InputModifiers.None));
+        Assert.IsFalse(snapper.ShouldSnap(InputModifiers.Shift));
     }
 
     // ================= 工作区 =================
@@ -373,7 +378,7 @@ public sealed class TimelineLayerTests
         t.Playhead.Ms = 3000;
         t.SetWorkAreaEndCommand.Execute(null);
         t.RulerPointerPressed(200, InputModifiers.None, onWorkAreaBar: true);
-        t.RulerPointerMoved(900, InputModifiers.Alt);
+        t.RulerPointerMoved(900, InputModifiers.Shift);
         t.RulerPointerReleased();
         Assert.IsLessThan(3000, t.WorkAreaMs.Start);
 
@@ -443,10 +448,10 @@ public sealed class TimelineLayerTests
         s.MarkDirty();
         double y = CenterY(t, rot);
         t.GraphPointerPressed(50, y, InputModifiers.None, PointerButton.Left, 1);
-        t.GraphPointerMoved(990, y, InputModifiers.Alt);
+        t.GraphPointerMoved(990, y, InputModifiers.Shift);
         for (int i = 0; i < 5; i++) t.AutoScrollTick();
         Assert.AreEqual(t.XToMs(990), s.Chart.Rulers.ToMs(line.Properties.Rotation.Keyframes.Single().Time), 1e-6);
-        t.GraphPointerReleased(990, y, InputModifiers.Alt);
+        t.GraphPointerReleased(990, y, InputModifiers.Shift);
     }
 
     // ================= 父级 =================

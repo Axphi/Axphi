@@ -69,7 +69,10 @@ internal static class Fakes
         var playhead = new Playhead();
         var audio = new AudioTrack(s, engine);
         var playback = new PlaybackController(s, playhead, audio, engine, time);
-        return new TimelineViewModel(s, playhead, audio, playback, new FrameCache(s), new Editing.NoteSelection(s));
+        var t = new TimelineViewModel(s, playhead, audio, playback, new FrameCache(s), new Editing.NoteSelection(s));
+        // 大部分交互测试按"一直吸附"写 (按住 Shift 临时不吸附); 默认关闭 (同旧版: 按住 Shift 才吸附) 的行为见 SnapModifierTests
+        t.Snapper.Enabled = true;
+        return t;
     }
 
     /// <summary>预览 (视口 1600×900: 每单位 96 像素, 世界原点在 (800, 450))。</summary>

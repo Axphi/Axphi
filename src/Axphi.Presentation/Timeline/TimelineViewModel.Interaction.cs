@@ -540,29 +540,29 @@ public sealed partial class TimelineViewModel
                 _tx = Session.BeginTransaction("移动图层");
                 goto case DragKind.LayerMove;
             case DragKind.LayerMove:
-                MoveLayersTo(x, snap: !mods.HasFlag(InputModifiers.Alt));
+                MoveLayersTo(x, snap: Snapper.ShouldSnap(mods));
                 break;
             case DragKind.PendingTrim when Math.Abs(x - _pressX) > 2:
                 _drag = DragKind.Trim;
                 _tx = Session.BeginTransaction(_trimStart ? "修改入点" : "修改出点");
                 goto case DragKind.Trim;
             case DragKind.Trim:
-                TrimTo(x, snap: !mods.HasFlag(InputModifiers.Alt));
+                TrimTo(x, snap: Snapper.ShouldSnap(mods));
                 break;
             case DragKind.KeyframeDrag:
-                DragKeyframesTo(x, snap: !mods.HasFlag(InputModifiers.Alt));
+                DragKeyframesTo(x, snap: Snapper.ShouldSnap(mods));
                 break;
             case DragKind.PendingNoteDrag when Math.Abs(x - _pressX) > 2:
                 BeginNoteDrag();
                 goto case DragKind.NoteDrag;
             case DragKind.NoteDrag:
-                DragNotesTo(x, snap: !mods.HasFlag(InputModifiers.Alt));
+                DragNotesTo(x, snap: Snapper.ShouldSnap(mods));
                 break;
             case DragKind.PendingHoldTail when Math.Abs(x - _pressX) > 2:
                 BeginNoteDrag();
                 goto case DragKind.HoldTail;
             case DragKind.HoldTail:
-                DragHoldTailTo(x, snap: !mods.HasFlag(InputModifiers.Alt));
+                DragHoldTailTo(x, snap: Snapper.ShouldSnap(mods));
                 break;
             case DragKind.Marquee:
                 Marquee = (_pressX, _pressY, x, y);
@@ -571,10 +571,17 @@ public sealed partial class TimelineViewModel
             case DragKind.PendingAudioDrag when Math.Abs(x - _pressX) > 2:
                 _drag = DragKind.AudioDrag;
                 _tx = Session.BeginTransaction("移动音频");
+                _snapTargets = CollectSnapTargets();
                 goto case DragKind.AudioDrag;
             case DragKind.AudioDrag:
-                Audio.SetOffset(Math.Round(_audioStart + (x - _pressX) / PxPerMs));
+            {
+                // 音频起点吸附到网格、关键帧、note 等 (同旧版, 按住 Shift)
+                double start = _audioStart + (x - _pressX) / PxPerMs;
+                if (Snapper.ShouldSnap(mods) && Snapper.TrySnap(start, Rulers, PxPerMs, out var at, out _, Playhead.Ms, targets: _snapTargets))
+                    start = Rulers.ToMs(at);
+                Audio.SetOffset(Math.Round(start));
                 break;
+            }
         }
     }
 
@@ -714,7 +721,7 @@ public sealed partial class TimelineViewModel
         _lastMods = mods;
         if (_drag == DragKind.WorkArea)
         {
-            DragWorkAreaTo(x, snap: !mods.HasFlag(InputModifiers.Alt));
+            DragWorkAreaTo(x, snap: Snapper.ShouldSnap(mods));
             return;
         }
         if (_drag != DragKind.Playhead) return;

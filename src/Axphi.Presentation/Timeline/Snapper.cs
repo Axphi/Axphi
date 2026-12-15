@@ -14,14 +14,34 @@ public sealed class Snapper
     /// <summary>B0 每拍细分数 (1, 2, 3, 4, 6, 8, 12, 16 ...)。</summary>
     public int BeatDivision { get; set; } = 4;
 
-    public bool Enabled { get; set; } = true;
+    /// <summary>
+    /// 一直吸附 (时间线工具条上的"吸附"开关)。关闭时 (默认, 同旧版 / AE) 拖动不吸附, 按住 Shift 才吸附;
+    /// 打开后拖动一直吸附, 按住 Shift 临时不吸附。见 <see cref="ShouldSnap"/>。
+    /// </summary>
+    public bool Enabled
+    {
+        get => _enabled;
+        set
+        {
+            if (_enabled == value) return;
+            _enabled = value;
+            EnabledChanged?.Invoke(this, EventArgs.Empty);
+        }
+    }
+
+    private bool _enabled;
+
+    public event EventHandler? EnabledChanged;
+
+    /// <summary>这次拖动是否吸附: <see cref="Enabled"/> 与 Shift 异或。</summary>
+    public bool ShouldSnap(InputModifiers mods) => Enabled != mods.HasFlag(InputModifiers.Shift);
 
     public TimeRef Snap(double ms, RulerGraph rulers, double pxPerMs, double? playheadMs = null, double thresholdPx = DefaultThresholdPx,
         IReadOnlyCollection<TimeRef>? targets = null) =>
         TrySnap(ms, rulers, pxPerMs, out var result, out _, playheadMs, thresholdPx, targets) ? result : Free(ms, rulers);
 
     /// <summary>
-    /// 吸附; 没有候选在阈值内 (或吸附关闭) 时返回 false, <paramref name="result"/> 为自由放置。
+    /// 吸附; 没有候选在阈值内时返回 false, <paramref name="result"/> 为自由放置。是否要吸附由调用方决定 (<see cref="ShouldSnap"/>)。
     /// <paramref name="targets"/> 是额外的吸附目标 (其他关键帧、note、图层起止等), 吸上时原样返回该目标。
     /// 距离相同时网格优先于额外目标; 游标严格更近时才选游标。
     /// </summary>
@@ -29,12 +49,6 @@ public sealed class Snapper
         double? playheadMs = null, double thresholdPx = DefaultThresholdPx, IReadOnlyCollection<TimeRef>? targets = null)
     {
         distanceMs = double.PositiveInfinity;
-        if (!Enabled)
-        {
-            result = Free(ms, rulers);
-            return false;
-        }
-
         double bestDist = thresholdPx / pxPerMs;
         TimeRef? best = null;
 

@@ -73,6 +73,7 @@ public sealed partial class LineEditorViewModel : ObservableObject
             if (lines.Count == 1) ActiveLine = lines[0];
         };
         timeline.EditLineRequested += (_, line) => OpenFor(line);
+        timeline.Snapper.EnabledChanged += (_, _) => OnPropertyChanged(nameof(PlacementHint));
         ActiveLine = session.Chart.Lines.FirstOrDefault();
         session.DocumentReplaced += (_, _) => ActiveLine = session.Chart.Lines.FirstOrDefault();
     }

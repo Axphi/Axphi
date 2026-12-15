@@ -22,9 +22,10 @@ public readonly record struct EditorHit(EditorHitPart Part, EditorNote Note);
 /// <summary>
 /// 编辑区的指针交互:
 /// <list type="bullet">
-/// <item>空白处单击: 放置当前种类的 note (横向按分割吸附, 时间按节拍细分吸附, Alt 不吸附); Hold 按住向上拖出长度。</item>
-/// <item>空白处拖动 (或按住 Ctrl/Shift): 框选。</item>
-/// <item>点 note 选中 (Ctrl 切换, Shift 追加), 拖动移动选中的 note (横向 + 时间); 选中 Hold 的尾部可拖动改长度。</item>
+/// <item>空白处单击: 放置当前种类的 note。横向总是按分割吸附; 时间按住 Shift 时吸附到节拍细分 (同旧版; 打开"吸附"后反过来)。
+/// Hold: 单击起点再单击终点, 或按住向上拖出长度。</item>
+/// <item>空白处拖动: 框选 (Shift 追加, Ctrl 切换)。</item>
+/// <item>点 note 选中 (Ctrl 切换, Shift 追加), 拖动移动选中的 note (横向 + 时间, 按住 Shift 吸附); 选中 Hold 的尾部可拖动改长度。</item>
 /// <item>Esc 取消拖动 (回滚); 没在拖动时关闭编辑区。Delete / X 删除选中的 note。</item>
 /// </list>
 /// 横向移动对有位置动画的 note 是整体平移 (初始值和所有关键帧), 看到的落点就是移动的东西。
@@ -54,6 +55,7 @@ public sealed partial class LineEditorViewModel
     private Note? _placed;
     private TimeRef _placeStart;
     private double _placeX;
+    private bool _marqueeKeep;
     private HashSet<Note> _marqueeBase = new(ReferenceEqualityComparer.Instance);
 
     /// <summary>鼠标悬停处的放置预览 (吸附后的 x 与时间); null 表示不显示。</summary>
@@ -75,8 +77,23 @@ public sealed partial class LineEditorViewModel
     public string PlacementHint => PendingHold is not null
         ? "Hold: 单击结束位置完成放置 · 可滚动时间 · Esc 取消"
         : PlacementKind == NoteKind.Hold
-            ? "Hold: 先单击起点, 再单击终点 (也可按住向上拖出长度) · 拖动 note 移动 · Delete 删除 · Alt 不吸附 · Esc 关闭"
-            : "单击空白处放置当前种类 · 拖动空白处框选 · 拖动 note 移动 · Delete 删除 · Alt 不吸附 · Esc 关闭";
+            ? "Hold: 先单击起点, 再单击终点 (也可按住向上拖出长度) · 拖动 note 移动 · " + SnapHint + " · Delete 删除 · Esc 关闭"
+            : "单击空白处放置当前种类 · 拖动空白处框选 · 拖动 note 移动 · " + SnapHint + " · Delete 删除 · Esc 关闭";
+
+    private string SnapHint => Snapper.Enabled ? "Shift 不吸附" : "Shift 吸附";
+
+    /// <summary>修饰键单独按下/松开 (指针没动): 让放置预览和进行中的拖动按新的吸附状态更新。</summary>
+    public void ModifiersChanged(InputModifiers mods)
+    {
+        if (_drag == DragKind.None)
+        {
+            if (!double.IsNaN(_hoverX)) UpdateGhost(_hoverX, _hoverY, Snapper.ShouldSnap(mods));
+        }
+        else if (_drag is DragKind.Moving or DragKind.ResizeTail or DragKind.PlacingHold)
+        {
+            PointerMoved(_lastX, _lastY, mods);
+        }
+    }
 
     /// <summary>取消待定的 Hold。返回是否有待定的。</summary>
     public bool CancelPendingHold()
@@ -89,7 +106,8 @@ public sealed partial class LineEditorViewModel
     }
 
     private double _hoverX = double.NaN, _hoverY;
-    private bool _hoverSnap = true;
+    private bool _hoverSnap;
+    private double _lastX, _lastY;
 
     public bool IsInteracting => _drag != DragKind.None;
 
@@ -132,8 +150,10 @@ public sealed partial class LineEditorViewModel
         if (Timeline.Playback.IsPlaying) Timeline.Playback.Pause();
         _pressX = x;
         _pressY = y;
+        _lastX = x;
+        _lastY = y;
         bool toggle = mods.HasFlag(InputModifiers.Ctrl), add = mods.HasFlag(InputModifiers.Shift);
-        bool snap = !mods.HasFlag(InputModifiers.Alt);
+        bool snap = Snapper.ShouldSnap(mods);
         if (PendingHold is var (hx, hStart))
         {
             // 第二次单击: 确定结尾 (不早于最短长度)
@@ -177,19 +197,23 @@ public sealed partial class LineEditorViewModel
                 return;
         }
 
-        if (toggle || add)
+        if (toggle)
         {
             StartMarquee(x, y, keep: true);
             return;
         }
-        _placeX = SnapX(ScreenToX(x), snap);
+        // 放置 (Shift+单击: 时间吸附, 同旧版); 拖动则框选 (Shift 追加)
+        _marqueeKeep = add;
+        _placeX = SnapX(ScreenToX(x), snap: true);
         _placeStart = SnapTime(YToMs(y), snap);
         _drag = DragKind.PendingPlace;
     }
 
     public void PointerMoved(double x, double y, InputModifiers mods)
     {
-        bool snap = !mods.HasFlag(InputModifiers.Alt);
+        _lastX = x;
+        _lastY = y;
+        bool snap = Snapper.ShouldSnap(mods);
         bool moved = Math.Abs(x - _pressX) > DragThresholdPx || Math.Abs(y - _pressY) > DragThresholdPx;
         switch (_drag)
         {
@@ -206,7 +230,7 @@ public sealed partial class LineEditorViewModel
                     _drag = DragKind.PlacingHold;
                     goto case DragKind.PlacingHold;
                 }
-                StartMarquee(_pressX, _pressY, keep: false);
+                StartMarquee(_pressX, _pressY, keep: _marqueeKeep);
                 goto case DragKind.Marquee;
             case DragKind.PlacingHold:
                 SetHoldEnd(_placed!, _placeStart, SnapTime(YToMs(y), snap), "添加 Hold");
@@ -324,7 +348,7 @@ public sealed partial class LineEditorViewModel
         }
         else
         {
-            double gx = PendingHold?.X ?? SnapX(ScreenToX(x), snap);
+            double gx = PendingHold?.X ?? SnapX(ScreenToX(x), snap: true); // 放置时横向总是按分割吸附 (同旧版)
             var time = SnapTime(YToMs(y), snap);
             Ghost = (gx, Rulers.ToMs(time));
             GhostLabel = $"{FormatBeat(Rulers.ToBeat(time), snap ? Snapper.BeatDivision : 0)}  x {TimeFormat.Number(gx)}";

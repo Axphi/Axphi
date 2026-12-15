@@ -298,9 +298,21 @@ public class LineEditorCanvas : Control, ICustomHitTest
         if (_vm?.IsInteracting == true) _vm.CancelInteraction();
     }
 
+    protected override void OnKeyUp(KeyEventArgs e)
+    {
+        base.OnKeyUp(e);
+        if (e.Key is Key.LeftShift or Key.RightShift) _vm?.ModifiersChanged(Mods(e.KeyModifiers & ~KeyModifiers.Shift));
+    }
+
     protected override void OnKeyDown(KeyEventArgs e)
     {
         base.OnKeyDown(e);
+        // 单独按下 Shift: 放置预览、拖动立刻按吸附更新
+        if (e.Key is Key.LeftShift or Key.RightShift)
+        {
+            _vm?.ModifiersChanged(Mods(e.KeyModifiers | KeyModifiers.Shift));
+            return;
+        }
         if (_vm is null || e.KeyModifiers != KeyModifiers.None) return;
         switch (e.Key)
         {

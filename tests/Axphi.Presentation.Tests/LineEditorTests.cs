@@ -62,15 +62,6 @@ public sealed class LineEditorTests
     }
 
     [TestMethod]
-    public void AltClick_DoesNotSnap()
-    {
-        var (_, e, line) = Create();
-        Click(e, X(1.234), Y(0.5), InputModifiers.Alt);
-        Assert.AreEqual(1.234, line.Notes[0].Properties.Position.InitialValue.X, 1e-9);
-        Assert.AreEqual(250, e.Rulers.ToMs(line.Notes[0].HitTime), 1e-6);
-    }
-
-    [TestMethod]
     public void Hold_DragUpSetsLength_OneUndoStep()
     {
         var (s, e, line) = Create();

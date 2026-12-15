@@ -119,4 +119,17 @@ public abstract class TimelineCanvasBase : Control, ICustomHitTest
         StopAutoScroll();
         if (_vm?.IsInteracting == true) _vm.CancelInteraction();
     }
+
+    // 拖动中单独按下/松开 Shift (吸附) 时立刻生效, 不用再动一下鼠标
+    protected override void OnKeyDown(KeyEventArgs e)
+    {
+        base.OnKeyDown(e);
+        if (e.Key is Key.LeftShift or Key.RightShift) _vm?.ModifiersChanged(Mods(e.KeyModifiers | KeyModifiers.Shift));
+    }
+
+    protected override void OnKeyUp(KeyEventArgs e)
+    {
+        base.OnKeyUp(e);
+        if (e.Key is Key.LeftShift or Key.RightShift) _vm?.ModifiersChanged(Mods(e.KeyModifiers & ~KeyModifiers.Shift));
+    }
 }

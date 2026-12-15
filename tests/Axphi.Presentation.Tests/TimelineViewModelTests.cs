@@ -102,7 +102,7 @@ public sealed class TimelineViewModelTests
         double y = RowCenterY(t, row);
 
         t.GraphPointerPressed(50, y, InputModifiers.None, PointerButton.Left, 1);
-        t.GraphPointerMoved(73, y, InputModifiers.Alt);
+        t.GraphPointerMoved(73, y, InputModifiers.Shift);
         Assert.AreEqual(1.46, row.Property.KeyframeList.Single().Time.Local, 1e-9); // 730ms
         t.CancelInteraction();
         Assert.AreEqual(TimeRef.Beat(1), row.Property.KeyframeList.Single().Time);

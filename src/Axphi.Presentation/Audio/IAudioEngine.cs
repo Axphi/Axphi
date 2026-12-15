@@ -1,0 +1,39 @@
+namespace Axphi.Presentation.Audio;
+
+/// <summary>
+/// 音频解码与输出 (平台相关, 由各前端实现)。
+/// 播放位置是“音频时间”(毫秒, 相对于音频开头); 谱面时间 = 音频时间 + 偏移, 由 <see cref="PlaybackController"/> 换算。
+/// </summary>
+public interface IAudioEngine : IDisposable
+{
+    /// <summary>输出设备是否可用。不可用时播放改用系统时钟, 没有声音。</summary>
+    bool IsAvailable { get; }
+
+    /// <summary>输出采样率。<see cref="Decode"/> 得到的音频都会重采样到这个采样率。</summary>
+    int SampleRate { get; }
+
+    /// <summary>解码 (耗时, 应在后台线程调用)。格式不支持或文件损坏时抛异常。</summary>
+    AudioClip Decode(string fileName, byte[] data, CancellationToken ct);
+
+    /// <summary>设置要播放的音频 (null 表示无)。正在播放时会停止。</summary>
+    void SetClip(AudioClip? clip);
+
+    /// <summary>从音频时间 <paramref name="clipMs"/> 开始播放, 可以是负数 (先静音一段)。</summary>
+    void Play(double clipMs);
+
+    void Pause();
+
+    bool IsPlaying { get; }
+
+    /// <summary>当前正在发声的音频时间 (已扣除输出延迟)。</summary>
+    double PositionMs { get; }
+
+    /// <summary>音量 0~1, 立即生效。</summary>
+    float Volume { get; set; }
+
+    /// <summary>播放速度, 下次 <see cref="Play"/> 时生效。</summary>
+    double Speed { get; set; }
+
+    /// <summary>变速时是否保持音高, 下次 <see cref="Play"/> 时生效。</summary>
+    bool PreservePitch { get; set; }
+}

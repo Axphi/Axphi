@@ -47,6 +47,24 @@
                 <MenuItem Header="重命名" Command="{Binding Timeline.RenameSelectionCommand}" Tag="layer.rename" />
             </MenuItem>
             <MenuItem Header="播放(_P)">
+                <MenuItem Header="{Binding Playback.PlayPauseHeader}" Command="{Binding Playback.TogglePlayCommand}" Tag="playback.toggle" />
+                <MenuItem Header="{Binding Playback.SpeedHeader}">
+                    <MenuItem Header="0.25x" Command="{Binding Playback.SetSpeedCommand}">
+                        <MenuItem.CommandParameter><x:Double>0.25</x:Double></MenuItem.CommandParameter>
+                    </MenuItem>
+                    <MenuItem Header="0.5x" Command="{Binding Playback.SetSpeedCommand}">
+                        <MenuItem.CommandParameter><x:Double>0.5</x:Double></MenuItem.CommandParameter>
+                    </MenuItem>
+                    <MenuItem Header="0.75x" Command="{Binding Playback.SetSpeedCommand}">
+                        <MenuItem.CommandParameter><x:Double>0.75</x:Double></MenuItem.CommandParameter>
+                    </MenuItem>
+                    <MenuItem Header="1x" Command="{Binding Playback.SetSpeedCommand}">
+                        <MenuItem.CommandParameter><x:Double>1</x:Double></MenuItem.CommandParameter>
+                    </MenuItem>
+                    <Separator />
+                    <MenuItem Header="变速时保持音高" ToggleType="CheckBox" IsChecked="{Binding Playback.PreservePitch}" />
+                </MenuItem>
+                <Separator />
                 <MenuItem Header="跳到开头" Command="{Binding Timeline.GoToStartCommand}" Tag="time.start" />
                 <MenuItem Header="跳到结尾" Command="{Binding Timeline.GoToEndCommand}" Tag="time.end" />
                 <Separator />

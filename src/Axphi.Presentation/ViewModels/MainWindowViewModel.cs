@@ -1,6 +1,7 @@
 using Axphi.Core.History;
 using Axphi.Core.IO;
 using Axphi.Core.Model;
+using Axphi.Presentation.Audio;
 using Axphi.Presentation.Documents;
 using Axphi.Presentation.Input;
 using Axphi.Presentation.Services;
@@ -23,6 +24,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         Session = session;
         ProjectInfo = projectInfo;
         Timeline = timeline;
+        Playback = timeline.Playback;
         _dialogs = dialogs;
         _launcher = launcher;
         Registry = registry;
@@ -49,6 +51,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
     public ProjectInfoViewModel ProjectInfo { get; }
 
     public TimelineViewModel Timeline { get; }
+
+    public PlaybackController Playback { get; }
 
     public CommandRegistry Registry { get; }
 
@@ -90,6 +94,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         Registry.Register("layer.group", "编组", t.GroupSelectionCommand, "Ctrl+G");
         Registry.Register("layer.ungroup", "解散线组", t.UngroupCommand, "Ctrl+Shift+G");
         Registry.Register("layer.rename", "重命名", t.RenameSelectionCommand, "Enter");
+        Registry.Register("playback.toggle", "播放/暂停", Playback.TogglePlayCommand, "Space");
         Registry.Register("time.start", "跳到开头", t.GoToStartCommand, "Home");
         Registry.Register("time.end", "跳到结尾", t.GoToEndCommand, "End");
         Registry.Register("time.prevTick", "上一个刻度", t.PreviousTickCommand, "PageUp");

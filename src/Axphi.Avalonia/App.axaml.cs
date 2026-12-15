@@ -1,6 +1,8 @@
 ﻿using Avalonia;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Markup.Xaml;
+using Axphi.Audio;
+using Axphi.Presentation.Audio;
 using Axphi.Presentation.Documents;
 using Axphi.Presentation.Input;
 using Axphi.Presentation.Services;
@@ -33,6 +35,7 @@ public partial class App : Application
             var vm = Services.GetRequiredService<MainWindowViewModel>();
             var window = new MainWindow { DataContext = vm };
             desktop.MainWindow = window;
+            desktop.Exit += (_, _) => (Services as IDisposable)?.Dispose();
 
             if (StartupArgs.FirstOrDefault(a => !a.StartsWith('-') && File.Exists(a)) is { } path)
                 window.Opened += async (_, _) => await vm.OpenPathAsync(path);
@@ -52,6 +55,11 @@ public partial class App : Application
         s.AddSingleton<MainWindowViewModel>();
         s.AddSingleton<ProjectInfoViewModel>();
         s.AddSingleton<Playhead>();
+        s.AddSingleton<IAudioEngine, NAudioEngine>();
+        s.AddSingleton<AudioTrack>();
+        s.AddSingleton<PlaybackController>(sp => new PlaybackController(
+            sp.GetRequiredService<DocumentSession>(), sp.GetRequiredService<Playhead>(),
+            sp.GetRequiredService<AudioTrack>(), sp.GetRequiredService<IAudioEngine>()));
         s.AddSingleton<TimelineViewModel>();
         return s.BuildServiceProvider();
     }

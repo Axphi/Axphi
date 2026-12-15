@@ -14,7 +14,7 @@ public sealed class TimelineViewModelTests
     private static (DocumentSession S, TimelineViewModel T) Create()
     {
         var s = new DocumentSession();
-        var t = new TimelineViewModel(s, new Playhead());
+        var t = Fakes.CreateTimeline(s);
         t.SetViewport(1000, 400);
         t.ScrollTo(ms: 0, y: 0);
         return (s, t);

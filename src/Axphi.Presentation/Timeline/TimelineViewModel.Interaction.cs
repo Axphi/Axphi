@@ -32,6 +32,12 @@ public enum HeaderZone
     KeyframeNext,
     Value0,
     Value1,
+    /// <summary>音频行: 锁定开关。</summary>
+    AudioLock,
+    /// <summary>音频行: 偏移数值。</summary>
+    AudioOffset,
+    /// <summary>音频行 (展开后第二行): 音量数值。</summary>
+    AudioVolume,
 }
 
 public readonly record struct HeaderHit(TimelineRow? Row, HeaderZone Zone);
@@ -64,7 +70,11 @@ public sealed partial class TimelineViewModel
 {
     private const double DragThreshold = 4;
 
-    private enum DragKind { None, PendingRowDrag, RowDrag, PendingScrub, Scrub, PendingKeyframeDrag, KeyframeDrag, Marquee, Playhead }
+    private enum DragKind
+    {
+        None, PendingRowDrag, RowDrag, PendingScrub, Scrub, PendingAudioScrub, AudioScrub,
+        PendingKeyframeDrag, KeyframeDrag, Marquee, Playhead, PendingAudioDrag, AudioDrag,
+    }
 
     private sealed class DragItem(IAnimatedProperty property, IKeyframe original)
     {
@@ -83,6 +93,8 @@ public sealed partial class TimelineViewModel
     private DragItem? _dragAnchor;
     private double _dragAnchorMs;
     private HashSet<KeyframeRef> _marqueeBase = [];
+    private HeaderZone _audioZone;
+    private double _audioStart;
 
     public HeaderLayout Layout => new(HeaderWidth);
 
@@ -94,6 +106,9 @@ public sealed partial class TimelineViewModel
 
     public bool IsInteracting => _drag != DragKind.None;
 
+    /// <summary>请求视图在音频行的偏移或音量上显示数值输入框。</summary>
+    public event EventHandler<HeaderZone>? AudioValueEditRequested;
+
     // ================= 轨道头 =================
 
     public HeaderHit HitTestHeader(double x, double y)
@@ -103,6 +118,22 @@ public sealed partial class TimelineViewModel
         var l = Layout;
         double tx = l.TwirlX(row.Depth);
         if (row.CanExpand && x >= tx - 2 && x < tx + 14) return new(row, HeaderZone.Twirl);
+        if (row is AudioRow)
+        {
+            bool inValue = x >= l.ValueX && x < l.ValueX + l.ValueWidth;
+            double ly = y + ScrollY - row.Top;
+            if (ly < RowHeight)
+            {
+                double lockX = l.NavX + HeaderLayout.NavButtonWidth;
+                if (x >= lockX && x < lockX + HeaderLayout.NavButtonWidth) return new(row, HeaderZone.AudioLock);
+                if (inValue && !Audio.IsLocked) return new(row, HeaderZone.AudioOffset);
+            }
+            else if (ly < RowHeight * 2 && inValue)
+            {
+                return new(row, HeaderZone.AudioVolume);
+            }
+            return new(row, HeaderZone.None);
+        }
         if (row is PropertyRow p)
         {
             for (int i = 0; i < 3; i++)
@@ -159,6 +190,13 @@ public sealed partial class TimelineViewModel
             case HeaderZone.KeyframeToggle:
                 ToggleKeyframeAtPlayhead((PropertyRow)hit.Row);
                 return;
+            case HeaderZone.AudioLock:
+                Audio.ToggleLock();
+                return;
+            case HeaderZone.AudioOffset or HeaderZone.AudioVolume:
+                _audioZone = hit.Zone;
+                _drag = DragKind.PendingAudioScrub;
+                return;
             case HeaderZone.Value0 or HeaderZone.Value1:
                 _scrubComponent = hit.Zone == HeaderZone.Value0 ? 0 : 1;
                 _drag = ValueFormat.ScrubComponents(((PropertyRow)hit.Row).Property.ValueType) > 0 ? DragKind.PendingScrub : DragKind.None;
@@ -198,6 +236,17 @@ public sealed partial class TimelineViewModel
                 double step = ScrubStep(row) * (mods.HasFlag(InputModifiers.Shift) ? 10 : mods.HasFlag(InputModifiers.Ctrl) ? 0.1 : 1);
                 SetValue(row, ValueFormat.AddToComponent(_scrubStart!, _scrubComponent, (x - _pressX) * step), "scrub");
                 break;
+            case DragKind.PendingAudioScrub when Math.Abs(x - _pressX) > 2:
+                _drag = DragKind.AudioScrub;
+                _audioStart = _audioZone == HeaderZone.AudioOffset ? Audio.OffsetMs : Audio.Volume;
+                if (_audioZone == HeaderZone.AudioOffset) _tx = Session.BeginTransaction("修改音频偏移");
+                goto case DragKind.AudioScrub;
+            case DragKind.AudioScrub:
+                double f = mods.HasFlag(InputModifiers.Shift) ? 10 : mods.HasFlag(InputModifiers.Ctrl) ? 0.1 : 1;
+                double dx = x - _pressX;
+                if (_audioZone == HeaderZone.AudioOffset) Audio.SetOffset(Math.Round(_audioStart + dx * f, f < 1 ? 1 : 0));
+                else Audio.SetVolume(_audioStart + dx * 0.005 * f);
+                break;
         }
     }
 
@@ -211,8 +260,11 @@ public sealed partial class TimelineViewModel
             case DragKind.PendingScrub:
                 ValueEditRequested?.Invoke(this, ((PropertyRow)_pressRow!, _scrubComponent));
                 break;
-            case DragKind.Scrub:
+            case DragKind.Scrub or DragKind.AudioScrub:
                 _tx?.Commit();
+                break;
+            case DragKind.PendingAudioScrub:
+                AudioValueEditRequested?.Invoke(this, _audioZone);
                 break;
         }
         EndInteraction();
@@ -338,6 +390,15 @@ public sealed partial class TimelineViewModel
         }
 
         var row = RowAtY(y);
+        if (row is AudioRow && HitTestAudioBar(x))
+        {
+            if (!Audio.IsLocked)
+            {
+                _audioStart = Audio.OffsetMs;
+                _drag = DragKind.PendingAudioDrag;
+            }
+            return;
+        }
         if (row is LineRow or GroupRow)
         {
             if (clickCount >= 2) ToggleExpand(row);
@@ -366,12 +427,19 @@ public sealed partial class TimelineViewModel
                 Marquee = (_pressX, _pressY, x, y);
                 UpdateMarqueeSelection();
                 break;
+            case DragKind.PendingAudioDrag when Math.Abs(x - _pressX) > 2:
+                _drag = DragKind.AudioDrag;
+                _tx = Session.BeginTransaction("移动音频");
+                goto case DragKind.AudioDrag;
+            case DragKind.AudioDrag:
+                Audio.SetOffset(Math.Round(_audioStart + (x - _pressX) / PxPerMs));
+                break;
         }
     }
 
     public void GraphPointerReleased(double x, double y, InputModifiers mods)
     {
-        if (_drag == DragKind.KeyframeDrag) _tx?.Commit();
+        if (_drag is DragKind.KeyframeDrag or DragKind.AudioDrag) _tx?.Commit();
         else if (_drag == DragKind.PendingKeyframeDrag && !mods.HasFlag(InputModifiers.Shift))
         {
             // 单击已选中的关键帧 (没有拖动): 只选它
@@ -384,6 +452,37 @@ public sealed partial class TimelineViewModel
             }
         }
         EndInteraction();
+    }
+
+    /// <summary>音频条在时间线上的范围 (毫秒)。音频还没解码完时长度未知, 一直延伸到右边。</summary>
+    public (double Start, double End)? AudioBarSpan()
+    {
+        if (Session.Project.Audio is null) return null;
+        double start = Audio.OffsetMs;
+        return (start, Audio.Clip is { } c ? start + c.DurationMs : double.PositiveInfinity);
+    }
+
+    private bool HitTestAudioBar(double x) =>
+        AudioBarSpan() is var (s, e) && x >= MsToX(s) && x <= MsToX(e);
+
+    /// <summary>输入音频偏移 (毫秒) 或音量 (百分数), 支持 "+=" 等相对写法。</summary>
+    public bool TrySetAudioValueFromText(HeaderZone zone, string text)
+    {
+        text = text.Trim().TrimEnd('%').Trim();
+        if (text.EndsWith("ms", StringComparison.OrdinalIgnoreCase)) text = text[..^2].Trim();
+        switch (zone)
+        {
+            case HeaderZone.AudioOffset:
+                if (!ValueFormat.TryParse(typeof(double), text, Audio.OffsetMs, out var off)) return false;
+                Audio.SetOffset((double)off);
+                return true;
+            case HeaderZone.AudioVolume:
+                if (!ValueFormat.TryParse(typeof(double), text, Audio.Volume * 100, out var vol)) return false;
+                Audio.SetVolume((double)vol / 100);
+                return true;
+            default:
+                return false;
+        }
     }
 
     private void DragKeyframesTo(double x, bool snap)
@@ -447,6 +546,7 @@ public sealed partial class TimelineViewModel
     /// <summary>取消当前交互 (Esc、失去鼠标捕获): 拖动中的修改全部回滚。</summary>
     public void CancelInteraction()
     {
+        if (_drag == DragKind.AudioScrub && _audioZone == HeaderZone.AudioVolume) Audio.SetVolume(_audioStart);
         if (_tx is not null)
         {
             // 先把选择映射回原关键帧, 再回滚 (回滚会触发清理失效选择)

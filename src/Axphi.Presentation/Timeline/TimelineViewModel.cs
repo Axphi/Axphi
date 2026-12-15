@@ -3,6 +3,7 @@ using Axphi.Core.Editing;
 using Axphi.Core.History;
 using Axphi.Core.Model;
 using Axphi.Core.Timing;
+using Axphi.Presentation.Audio;
 using Axphi.Presentation.Documents;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
@@ -32,10 +33,12 @@ public sealed partial class TimelineViewModel : ObservableObject
     private bool _rowsDirty = true;
     private TrackNode? _rangeAnchor;
 
-    public TimelineViewModel(DocumentSession session, Playhead playhead)
+    public TimelineViewModel(DocumentSession session, Playhead playhead, AudioTrack audio, PlaybackController playback)
     {
         Session = session;
         Playhead = playhead;
+        Audio = audio;
+        Playback = playback;
         session.ChartChanged += (_, _) => { _rowsDirty = true; PruneSelection(); Invalidate(); };
         session.DocumentReplaced += (_, _) => ResetForNewDocument();
         playhead.PropertyChanged += (_, _) =>
@@ -43,13 +46,17 @@ public sealed partial class TimelineViewModel : ObservableObject
             Session.Metadata.PlayheadMs = playhead.Ms;
             OnPropertyChanged(nameof(PlayheadClock));
             OnPropertyChanged(nameof(PlayheadBeat));
+            if (Playback.IsPlaying) FollowPlayhead();
             Invalidate();
         };
+        audio.PropertyChanged += (_, _) => Invalidate();
         ResetForNewDocument();
     }
 
     public DocumentSession Session { get; }
     public Playhead Playhead { get; }
+    public AudioTrack Audio { get; }
+    public PlaybackController Playback { get; }
     public Snapper Snapper { get; } = new();
     public Chart Chart => Session.Chart;
     public RulerGraph Rulers => Chart.Rulers;
@@ -167,6 +174,14 @@ public sealed partial class TimelineViewModel : ObservableObject
     {
         double x = MsToX(Playhead.Ms);
         if (x < 0 || x > ViewportWidth) ScrollTo(ms: Playhead.Ms - ViewportWidth * 0.1 / PxPerMs);
+    }
+
+    /// <summary>播放时游标走出可见范围就翻页 (正在拖动时不翻, 免得画面跳走)。</summary>
+    private void FollowPlayhead()
+    {
+        if (IsInteracting) return;
+        double x = MsToX(Playhead.Ms);
+        if (x < 0 || x > ViewportWidth - 4) ScrollTo(ms: Playhead.Ms - ViewportWidth * 0.02 / PxPerMs);
     }
 
     private void ClampScroll()

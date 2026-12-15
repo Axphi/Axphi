@@ -28,6 +28,18 @@ public partial class MainWindow : Window
         _shortcuts = new ShortcutDispatcher(vm.Registry);
         vm.Registry.Changed += (_, _) => ApplyMenuGestures();
         ApplyMenuGestures();
+        vm.Playback.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(vm.Playback.IsPlaying) && vm.Playback.IsPlaying) RequestAnimationFrame(OnPlaybackFrame);
+        };
+    }
+
+    /// <summary>播放期间每帧推进游标。</summary>
+    private void OnPlaybackFrame(TimeSpan _)
+    {
+        if (ViewModel?.Playback is not { IsPlaying: true } playback) return;
+        playback.Tick();
+        if (playback.IsPlaying) RequestAnimationFrame(OnPlaybackFrame);
     }
 
     /// <summary>根据注册表给菜单项显示快捷键 (菜单项的 Tag 是命令 Id)。</summary>

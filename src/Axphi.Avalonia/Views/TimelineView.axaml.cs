@@ -50,6 +50,7 @@ public partial class TimelineView : UserControl
             _vm.Invalidated -= OnInvalidated;
             _vm.RenameRequested -= OnRenameRequested;
             _vm.ValueEditRequested -= OnValueEditRequested;
+            _vm.AudioValueEditRequested -= OnAudioValueEditRequested;
         }
         _vm = DataContext as TimelineViewModel;
         Ruler.ViewModel = Header.ViewModel = Graph.ViewModel = _vm;
@@ -59,6 +60,7 @@ public partial class TimelineView : UserControl
         _vm.Invalidated += OnInvalidated;
         _vm.RenameRequested += OnRenameRequested;
         _vm.ValueEditRequested += OnValueEditRequested;
+        _vm.AudioValueEditRequested += OnAudioValueEditRequested;
         SnapToggle.IsChecked = _vm.Snapper.Enabled;
         DivisionCombo.SelectedIndex = Array.IndexOf(Divisions, _vm.Snapper.BeatDivision);
         if (Graph.Bounds.Width > 0) _vm.SetViewport(Graph.Bounds.Width, Graph.Bounds.Height);
@@ -119,10 +121,21 @@ public partial class TimelineView : UserControl
             t => _vm.TrySetValueFromText(row, t, comps == 2 ? comp : -1));
     }
 
-    private void ShowEditBox(double x, TimelineRow row, double width, string text, Action<string> commit)
+    private void OnAudioValueEditRequested(object? sender, HeaderZone zone)
+    {
+        if (_vm is null || _vm.Rows.OfType<AudioRow>().FirstOrDefault() is not { } row) return;
+        var l = _vm.Layout;
+        var audio = _vm.Audio;
+        bool volume = zone == HeaderZone.AudioVolume;
+        string text = volume ? TimeFormat.Number(Math.Round(audio.Volume * 100, 1)) : TimeFormat.Number(audio.OffsetMs);
+        ShowEditBox(l.ValueX - 4, row, l.ValueWidth, text, t => _vm.TrySetAudioValueFromText(zone, t),
+            volume ? TimelineViewModel.RowHeight : 0);
+    }
+
+    private void ShowEditBox(double x, TimelineRow row, double width, string text, Action<string> commit, double yOffset = 0)
     {
         if (_vm is null) return;
-        double y = row.Top - _vm.ScrollY + (TimelineViewModel.RowHeight - 20) / 2;
+        double y = row.Top + yOffset - _vm.ScrollY + (TimelineViewModel.RowHeight - 20) / 2;
         Canvas.SetLeft(EditBox, x);
         Canvas.SetTop(EditBox, y);
         EditBox.Width = Math.Max(40, width);

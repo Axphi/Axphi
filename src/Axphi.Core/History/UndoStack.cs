@@ -34,6 +34,9 @@ public sealed class UndoStack(int capacity = 500)
     public bool CanRedo => _redo.Count > 0 && !InTransaction;
     public bool InTransaction => _transactions.Count > 0;
 
+    /// <summary>可撤销的步数。</summary>
+    public int UndoCount => _undo.Count;
+
     public string? UndoDescription => CanUndo ? _undo.Last!.Value.Description : null;
     public string? RedoDescription => CanRedo ? _redo.Peek().Description : null;
 

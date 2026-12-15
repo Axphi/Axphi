@@ -27,6 +27,9 @@ internal static class TimelinePalette
     public static readonly IBrush Folder = Brush("#C9A64B");
     public static readonly IBrush NoteTick = Brush("#E6FFFFFF");
     public static readonly IBrush AudioBar = Brush("#2E5E44");
+    public static readonly IBrush AudioBarLocked = Brush("#2A4236");
+    public static readonly IBrush Waveform = Brush("#6FD39A");
+    public static readonly IBrush ErrorText = Brush("#E07070");
 
     public static readonly IPen RowSeparator = Pen("#141414", 1);
     public static readonly IPen[] Grid = [Pen("#242424", 1), Pen("#2D2D2D", 1), Pen("#3A3A3A", 1)];
@@ -65,6 +68,9 @@ internal static class TimelinePalette
     public static readonly Geometry NavNext = Geometry.Parse("M -3,-4 L 3,0 L -3,4 Z");
     public static readonly Geometry NavDiamond = Geometry.Parse("M 0,-4.5 L 4.5,0 L 0,4.5 L -4.5,0 Z");
     public static readonly Geometry FolderIcon = Geometry.Parse("M -6,-4 L -2,-4 L -1,-2.5 L 6,-2.5 L 6,4.5 L -6,4.5 Z");
+    /// <summary>锁 (闭合)。</summary>
+    public static readonly Geometry LockClosed = Geometry.Parse("M -4,-1 L 4,-1 L 4,5 L -4,5 Z M -2.5,-1 L -2.5,-3 A 2.5,2.5 0 0 1 2.5,-3 L 2.5,-1 L 1.5,-1 L 1.5,-3 A 1.5,1.5 0 0 0 -1.5,-3 L -1.5,-1 Z");
+    public static readonly Geometry LockOpen = Geometry.Parse("M -4,-1 L 4,-1 L 4,5 L -4,5 Z M -2.5,-1 L -2.5,-3 A 2.5,2.5 0 0 1 2.5,-3 L 2.5,-2 L 1.5,-2 L 1.5,-3 A 1.5,1.5 0 0 0 -1.5,-3 L -1.5,-1 Z");
     public static readonly Geometry PlayheadHead = Geometry.Parse("M -6,0 L 6,0 L 6,7 L 0,12 L -6,7 Z");
 
     private static readonly Typeface UiTypeface = new(FontFamily.Default);

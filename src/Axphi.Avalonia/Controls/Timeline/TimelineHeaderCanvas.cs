@@ -96,10 +96,30 @@ public sealed class TimelineHeaderCanvas : TimelineCanvasBase
                 P.DrawTextClipped(dc, P.TextOf(text, P.Value), layout.ValueX, cy, width - 4);
             }
         }
+        else if (row is AudioRow)
+        {
+            DrawAudioRow(dc, vm, layout, row, y, cy, nameX, width);
+        }
         else
         {
             P.DrawTextClipped(dc, P.TextOf(row.Name, P.Text), nameX, cy, width - 6);
         }
+    }
+
+    private static void DrawAudioRow(DrawingContext dc, TimelineViewModel vm, HeaderLayout layout, TimelineRow row, double y, double cy, double nameX, double width)
+    {
+        var audio = vm.Audio;
+        P.DrawTextClipped(dc, P.TextOf(row.Name, P.Text), nameX, cy, layout.NavX - 4);
+        bool locked = audio.IsLocked;
+        P.DrawAt(dc, locked ? P.LockClosed : P.LockOpen, locked ? P.Accent : P.TextDim, null,
+            layout.NavX + HeaderLayout.NavButtonWidth * 1.5, cy);
+        string offset = (audio.OffsetMs >= 0 ? "+" : "") + TimeFormat.Number(audio.OffsetMs) + " ms";
+        P.DrawTextClipped(dc, P.TextOf(offset, locked ? P.TextDim : P.Value), layout.ValueX, cy, width - 4);
+        if (!row.IsExpanded) return;
+
+        double cy2 = y + TimelineViewModel.RowHeight * 1.5;
+        P.DrawTextClipped(dc, P.TextOf("音量", P.TextDim), nameX, cy2, layout.ValueX - 4);
+        P.DrawTextClipped(dc, P.TextOf(Math.Round(audio.Volume * 100) + "%", P.Value), layout.ValueX, cy2, width - 4);
     }
 
     protected override void OnPointerPressed(PointerPressedEventArgs e)
@@ -123,7 +143,7 @@ public sealed class TimelineHeaderCanvas : TimelineCanvasBase
         var p = e.GetPosition(this);
         vm.HeaderPointerMoved(p.X, p.Y, Mods(e.KeyModifiers));
         var zone = vm.HitTestHeader(p.X, p.Y).Zone;
-        Cursor = zone is HeaderZone.Value0 or HeaderZone.Value1 ? new Cursor(StandardCursorType.SizeWestEast) : Cursor.Default;
+        Cursor = zone is HeaderZone.Value0 or HeaderZone.Value1 or HeaderZone.AudioOffset or HeaderZone.AudioVolume ? new Cursor(StandardCursorType.SizeWestEast) : Cursor.Default;
     }
 
     protected override void OnPointerReleased(PointerReleasedEventArgs e)

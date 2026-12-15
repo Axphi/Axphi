@@ -2,6 +2,7 @@ using Avalonia;
 using Avalonia.Input;
 using Avalonia.Media;
 using Axphi.Core.Animation;
+using Axphi.Presentation.Audio;
 using Axphi.Presentation.Timeline;
 using P = Axphi.Controls.Timeline.TimelinePalette;
 
@@ -107,13 +108,56 @@ public sealed class TimelineGraphCanvas : TimelineCanvasBase
         }
     }
 
-    private static void DrawAudio(DrawingContext dc, TimelineViewModel vm, TimelineRow row, double y, double width)
+    private float[] _waveMin = [], _waveMax = [];
+
+    private void DrawAudio(DrawingContext dc, TimelineViewModel vm, TimelineRow row, double y, double width)
     {
-        if (vm.Session.Project.Audio is not { } audio) return;
-        double x0 = Math.Max(-2, vm.MsToX(vm.Session.Metadata.AudioOffsetMs));
-        var bar = new Rect(x0, y + 2, Math.Max(0, width - x0 + 2), row.Height - 4);
-        dc.DrawRectangle(P.AudioBar, null, bar, 2, 2);
-        P.DrawTextClipped(dc, P.TextOf(audio.FileName, P.Text, 11), Math.Max(4, x0 + 4), y + TimelineViewModel.RowHeight / 2, width);
+        if (vm.AudioBarSpan() is not var (s, e)) return;
+        var audio = vm.Audio;
+        double x0 = Math.Max(-2, vm.MsToX(s)), x1 = Math.Min(width + 2, vm.MsToX(e));
+        if (x1 <= x0) return;
+        var bar = new Rect(x0, y + 2, x1 - x0, row.Height - 4);
+        dc.DrawRectangle(audio.IsLocked ? P.AudioBarLocked : P.AudioBar, null, bar, 2, 2);
+
+        string label = audio.State switch
+        {
+            AudioTrackState.Loading => audio.FileName + "  (解码中…)",
+            AudioTrackState.Failed => audio.FileName + "  (无法解码: " + audio.Error + ")",
+            _ => audio.FileName ?? "",
+        };
+        var brush = audio.State == AudioTrackState.Failed ? P.ErrorText : P.Text;
+        P.DrawTextClipped(dc, P.TextOf(label, brush, 11), Math.Max(4, x0 + 4), y + TimelineViewModel.RowHeight / 2, width);
+
+        if (!row.IsExpanded || audio.Peaks is not { } peaks) return;
+        DrawWaveform(dc, vm, peaks, x0, x1, y + TimelineViewModel.RowHeight, row.Height - TimelineViewModel.RowHeight - 4);
+    }
+
+    /// <summary>每像素一列的波形, 画成一个填充多边形 (上包络正向、下包络反向)。</summary>
+    private void DrawWaveform(DrawingContext dc, TimelineViewModel vm, WaveformPeaks peaks, double x0, double x1, double top, double height)
+    {
+        int left = (int)Math.Floor(Math.Max(0, x0)), right = (int)Math.Ceiling(Math.Min(Bounds.Width, x1));
+        int n = right - left;
+        if (n <= 1 || height <= 2) return;
+        if (_waveMin.Length < n)
+        {
+            _waveMin = new float[n];
+            _waveMax = new float[n];
+        }
+        var min = _waveMin.AsSpan(0, n);
+        var max = _waveMax.AsSpan(0, n);
+        double msPerPx = 1 / vm.PxPerMs;
+        peaks.Sample(vm.XToMs(left) - vm.Audio.OffsetMs, msPerPx, min, max);
+
+        double mid = top + height / 2, half = height / 2 * Math.Max(0.15, vm.Audio.Volume);
+        var geo = new StreamGeometry();
+        using (var ctx = geo.Open())
+        {
+            ctx.BeginFigure(new Point(left, mid - Math.Max(max[0] * half, 0.5)), true);
+            for (int i = 1; i < n; i++) ctx.LineTo(new Point(left + i, mid - Math.Max(max[i] * half, 0.5)));
+            for (int i = n - 1; i >= 0; i--) ctx.LineTo(new Point(left + i, mid - Math.Min(min[i] * half, -0.5)));
+            ctx.EndFigure(true);
+        }
+        dc.DrawGeometry(P.Waveform, null, geo);
     }
 
     private static int LowerBound(IReadOnlyList<double> a, double v)

@@ -14,9 +14,9 @@
                     <TextBlock Text="{Binding PlayheadBeat}" FontSize="10" Foreground="#8A8A8A" />
                 </StackPanel>
                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
-                    <ToggleButton x:Name="SnapToggle" Content="吸附" Padding="8,2" FontSize="11"
+                    <ToggleButton x:Name="SnapToggle" Content="吸附" Focusable="False" Padding="8,2" FontSize="11"
                                   ToolTip.Tip="拖动关键帧时吸附到网格 (按住 Alt 临时关闭)" />
-                    <ComboBox x:Name="DivisionCombo" FontSize="11" MinWidth="64" Padding="6,2"
+                    <ComboBox x:Name="DivisionCombo" Focusable="False" FontSize="11" MinWidth="64" Padding="6,2"
                               ToolTip.Tip="网格细分 (每拍几份)" />
                 </StackPanel>
             </DockPanel>

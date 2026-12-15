@@ -9,6 +9,7 @@
   </Folder>
   <Folder Name="/src/">
     <Project Path="src/Axphi.Core/Axphi.Core.csproj" />
+    <Project Path="src/Axphi.Audio/Axphi.Audio.csproj" />
     <Project Path="src/Axphi.Avalonia/Axphi.Avalonia.csproj" />
     <Project Path="src/Axphi.Presentation/Axphi.Presentation.csproj" />
   </Folder>

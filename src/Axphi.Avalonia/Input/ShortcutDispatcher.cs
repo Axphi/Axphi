@@ -35,20 +35,14 @@ public sealed class ShortcutDispatcher
 
     /// <summary>某命令的第一个快捷键, 用于菜单上的提示。</summary>
     public KeyGesture? GestureOf(string id) =>
-        _registry.Find(id)?.Gestures.Select(TryParse).FirstOrDefault(g => g is not null);
+        _registry.Find(id)?.Gestures.Select(GestureFormatter.TryParse).FirstOrDefault(g => g is not null);
 
     private void Rebuild()
     {
         var map = new Dictionary<KeyGesture, AppCommand>();
         foreach (var c in _registry.Commands)
             foreach (var g in c.Gestures)
-                if (TryParse(g) is { } kg) map[kg] = c;
+                if (GestureFormatter.TryParse(g) is { } kg) map[kg] = c;
         _map = map;
-    }
-
-    private static KeyGesture? TryParse(string text)
-    {
-        try { return KeyGesture.Parse(text); }
-        catch (Exception ex) when (ex is ArgumentException or FormatException) { return null; }
     }
 }

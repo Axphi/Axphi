@@ -146,6 +146,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         Registry.Register("view.auxUi", "显示辅助 UI", Preview.ToggleAuxiliaryUiCommand);
         Registry.Register("view.lineNames", "显示判定线名称", Preview.ToggleLineNamesCommand);
         Registry.Register("view.noteCenters", "显示 note 中心", Preview.ToggleNoteCentersCommand);
+        Registry.Register("edit.keybindings", "快捷键设置", EditKeybindingsCommand, "Ctrl+Shift+Alt+K");
     }
 
     // ---------------- 文件 ----------------
@@ -287,4 +288,12 @@ public sealed partial class MainWindowViewModel : ObservableObject
     private void Redo() => Session.History.Redo();
 
     private bool CanRedo() => Session.History.CanRedo;
+
+    /// <summary>快捷键设置: 在草稿上编辑, 点确定才写回注册表。</summary>
+    [RelayCommand]
+    private async Task EditKeybindings()
+    {
+        var vm = new KeybindingsViewModel(Registry);
+        if (await _dialogs.ShowKeybindingsAsync(vm)) vm.Apply();
+    }
 }

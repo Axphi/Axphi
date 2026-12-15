@@ -1,0 +1,440 @@
+using Axphi.Presentation.Documents;
+using Axphi.Presentation.Editing;
+using Axphi.Presentation.Input;
+using Axphi.Presentation.Inspector;
+using Axphi.Presentation.LineEditor;
+using Axphi.Presentation.Services;
+using Axphi.Presentation.ViewModels;
+using CommunityToolkit.Mvvm.Input;
+
+namespace Axphi.Presentation.Tests;
+
+[TestClass]
+public sealed class KeybindingsTests
+{
+    private string _dir = null!;
+
+    [TestInitialize]
+    public void Init()
+    {
+        _dir = Path.Combine(Path.GetTempPath(), "axphi-keybindings-tests", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(_dir);
+    }
+
+    [TestCleanup]
+    public void Cleanup()
+    {
+        try { Directory.Delete(_dir, true); }
+        catch (IOException) { }
+    }
+
+    private string OverridesPath => Path.Combine(_dir, "keybindings.json");
+
+    private static readonly RelayCommand Noop = new(() => { });
+
+    private CommandRegistry CreateRegistry()
+    {
+        var r = new CommandRegistry(OverridesPath);
+        r.Register("edit.undo", "撤销", Noop, "Ctrl+Z");
+        r.Register("edit.redo", "重做", Noop, "Ctrl+Shift+Z");
+        r.Register("edit.delete", "删除", Noop, "Delete", "X");
+        r.Register("playback.toggle", "播放/暂停", Noop, "Space");
+        r.Register("view.clearCache", "清除帧缓存", Noop);
+        r.Register("custom.thing", "自定义", Noop);
+        return r;
+    }
+
+    private static string[] Gestures(KeybindingsViewModel vm, string id) => vm.Find(id)!.CurrentGestures().ToArray();
+
+    // ---------------- GestureText ----------------
+
+    [TestMethod]
+    [DataRow("Ctrl+Shift+Z", "Ctrl+Shift+Z")]
+    [DataRow("shift+control+z", "Ctrl+Shift+z")]
+    [DataRow("Alt+Ctrl+K", "Ctrl+Alt+K")]
+    [DataRow("Win+A", "Meta+A")]
+    [DataRow(" Space ", "Space")]
+    [DataRow("Ctrl++", "Ctrl++")]
+    [DataRow("", "")]
+    [DataRow("Ctrl+", "")]
+    [DataRow("Hyper+A", "")]
+    public void GestureText_Normalize(string input, string expected) =>
+        Assert.AreEqual(expected, GestureText.Normalize(input));
+
+    [TestMethod]
+    public void GestureText_AreEqual_IgnoresOrderAndCase()
+    {
+        Assert.IsTrue(GestureText.AreEqual("Shift+Ctrl+Z", "ctrl+shift+z"));
+        Assert.IsFalse(GestureText.AreEqual("Ctrl+Z", "Ctrl+Shift+Z"));
+    }
+
+    // ---------------- CommandRegistry ----------------
+
+    [TestMethod]
+    public void Registry_FindConflicts_ReportsSharedGestures()
+    {
+        var r = CreateRegistry();
+        Assert.IsEmpty(r.FindConflicts());
+        r.SetGestures("edit.redo", ["Ctrl+Y", "ctrl+z"]);
+        var conflicts = r.FindConflicts();
+        Assert.HasCount(1, conflicts);
+        Assert.AreEqual("Ctrl+z", conflicts[0].Gesture, ignoreCase: true);
+        CollectionAssert.AreEquivalent(new[] { "edit.undo", "edit.redo" }, conflicts[0].Commands.Select(c => c.Id).ToArray());
+    }
+
+    [TestMethod]
+    public void Registry_ResetAll_RestoresDefaultsAndPersists()
+    {
+        var r = CreateRegistry();
+        r.SetGestures("edit.undo", ["Ctrl+U"]);
+        r.SetGestures("playback.toggle", []);
+        int changed = 0;
+        r.Changed += (_, _) => changed++;
+
+        r.ResetAll();
+
+        Assert.AreEqual(1, changed);
+        CollectionAssert.AreEqual(new[] { "Ctrl+Z" }, r.Find("edit.undo")!.Gestures.ToArray());
+        CollectionAssert.AreEqual(new[] { "Space" }, r.Find("playback.toggle")!.Gestures.ToArray());
+        var reloaded = CreateRegistry();
+        CollectionAssert.AreEqual(new[] { "Ctrl+Z" }, reloaded.Find("edit.undo")!.Gestures.ToArray());
+    }
+
+    [TestMethod]
+    public void Registry_ResetGestures_RestoresOneCommand()
+    {
+        var r = CreateRegistry();
+        r.SetGestures("edit.undo", ["Ctrl+U"]);
+        r.SetGestures("edit.redo", ["Ctrl+R"]);
+        r.ResetGestures("edit.undo");
+        CollectionAssert.AreEqual(new[] { "Ctrl+Z" }, r.Find("edit.undo")!.Gestures.ToArray());
+        CollectionAssert.AreEqual(new[] { "Ctrl+R" }, r.Find("edit.redo")!.Gestures.ToArray());
+    }
+
+    [TestMethod]
+    public void Registry_BatchSetGestures_SavesOnceAndRaisesChangedOnce()
+    {
+        var r = CreateRegistry();
+        int changed = 0;
+        r.Changed += (_, _) => changed++;
+        r.SetGestures(new Dictionary<string, IReadOnlyList<string>>
+        {
+            ["edit.undo"] = ["Ctrl+U"],
+            ["edit.redo"] = ["Ctrl+R"],
+            ["no.such"] = ["F1"],
+        });
+        Assert.AreEqual(1, changed);
+        var reloaded = CreateRegistry();
+        CollectionAssert.AreEqual(new[] { "Ctrl+U" }, reloaded.Find("edit.undo")!.Gestures.ToArray());
+        CollectionAssert.AreEqual(new[] { "Ctrl+R" }, reloaded.Find("edit.redo")!.Gestures.ToArray());
+    }
+
+    // ---------------- KeybindingsViewModel ----------------
+
+    [TestMethod]
+    public void Groups_FollowIdPrefixes_InKnownOrder()
+    {
+        var vm = new KeybindingsViewModel(CreateRegistry());
+        CollectionAssert.AreEqual(new[] { "编辑", "播放", "视图", "custom" }, vm.Groups.Select(g => g.Name).ToArray());
+        CollectionAssert.AreEqual(new[] { "撤销", "重做", "删除" }, vm.Groups[0].Items.Select(i => i.DisplayName).ToArray());
+        CollectionAssert.AreEqual(new[] { "Delete", "X" }, Gestures(vm, "edit.delete"));
+    }
+
+    [TestMethod]
+    public void Search_MatchesNameIdAndGesture()
+    {
+        var vm = new KeybindingsViewModel(CreateRegistry());
+        vm.SearchText = "重做";
+        CollectionAssert.AreEqual(new[] { "edit.redo" }, vm.Groups.SelectMany(g => g.Items).Select(i => i.Id).ToArray());
+
+        vm.SearchText = "shift+ctrl+z"; // 修饰键顺序不同也能搜到
+        CollectionAssert.AreEqual(new[] { "edit.redo" }, vm.Groups.SelectMany(g => g.Items).Select(i => i.Id).ToArray());
+
+        vm.SearchText = "space";
+        CollectionAssert.AreEqual(new[] { "playback.toggle" }, vm.Groups.SelectMany(g => g.Items).Select(i => i.Id).ToArray());
+
+        vm.SearchText = "clearCache";
+        CollectionAssert.AreEqual(new[] { "view.clearCache" }, vm.Groups.SelectMany(g => g.Items).Select(i => i.Id).ToArray());
+
+        vm.SearchText = "";
+        Assert.HasCount(6, vm.Groups.SelectMany(g => g.Items));
+    }
+
+    [TestMethod]
+    public void AddGesture_RecordsIntoNewSlot()
+    {
+        var vm = new KeybindingsViewModel(CreateRegistry());
+        var item = vm.Find("view.clearCache")!;
+        item.AddGestureCommand.Execute(null);
+        Assert.IsTrue(vm.IsRecording);
+        Assert.AreEqual("按下快捷键…", item.Slots[0].DisplayText);
+
+        vm.CommitRecording("shift+ctrl+F5");
+
+        Assert.IsFalse(vm.IsRecording);
+        CollectionAssert.AreEqual(new[] { "Ctrl+Shift+F5" }, Gestures(vm, "view.clearCache"));
+        Assert.IsTrue(item.IsModified);
+    }
+
+    [TestMethod]
+    public void Record_ReplacesExistingGesture()
+    {
+        var vm = new KeybindingsViewModel(CreateRegistry());
+        var item = vm.Find("edit.delete")!;
+        item.Slots[1].RecordCommand.Execute(null);
+        vm.CommitRecording("Backspace");
+        CollectionAssert.AreEqual(new[] { "Delete", "Backspace" }, Gestures(vm, "edit.delete"));
+    }
+
+    [TestMethod]
+    public void CancelRecording_KeepsOldGesture_AndDropsNewEmptySlot()
+    {
+        var vm = new KeybindingsViewModel(CreateRegistry());
+        var item = vm.Find("edit.delete")!;
+        item.Slots[0].RecordCommand.Execute(null);
+        vm.CancelRecording();
+        CollectionAssert.AreEqual(new[] { "Delete", "X" }, Gestures(vm, "edit.delete"));
+
+        item.AddGestureCommand.Execute(null);
+        vm.CancelRecording();
+        Assert.HasCount(2, item.Slots);
+    }
+
+    [TestMethod]
+    public void ClearRecording_RemovesGesture()
+    {
+        var vm = new KeybindingsViewModel(CreateRegistry());
+        var item = vm.Find("edit.delete")!;
+        item.Slots[1].RecordCommand.Execute(null);
+        vm.ClearRecording();
+        CollectionAssert.AreEqual(new[] { "Delete" }, Gestures(vm, "edit.delete"));
+        Assert.IsTrue(item.IsModified);
+    }
+
+    [TestMethod]
+    public void RemoveCommand_RemovesSlot()
+    {
+        var vm = new KeybindingsViewModel(CreateRegistry());
+        var item = vm.Find("edit.delete")!;
+        item.Slots[0].RemoveCommand.Execute(null);
+        CollectionAssert.AreEqual(new[] { "X" }, Gestures(vm, "edit.delete"));
+    }
+
+    [TestMethod]
+    public void Recording_DuplicateWithinSameCommand_IsDropped()
+    {
+        var vm = new KeybindingsViewModel(CreateRegistry());
+        var item = vm.Find("edit.delete")!;
+        item.AddGestureCommand.Execute(null);
+        vm.CommitRecording("x");
+        CollectionAssert.AreEqual(new[] { "Delete", "X" }, Gestures(vm, "edit.delete"));
+    }
+
+    [TestMethod]
+    public void StartingAnotherRecording_CancelsThePreviousOne()
+    {
+        var vm = new KeybindingsViewModel(CreateRegistry());
+        var undo = vm.Find("edit.undo")!;
+        var cache = vm.Find("view.clearCache")!;
+        cache.AddGestureCommand.Execute(null);
+        undo.Slots[0].RecordCommand.Execute(null);
+        Assert.IsEmpty(cache.Slots);
+        Assert.AreSame(undo.Slots[0], vm.RecordingSlot);
+        Assert.IsTrue(undo.Slots[0].IsRecording);
+    }
+
+    [TestMethod]
+    public void Conflict_IsDetected_AndCanBeRemovedFromOthers()
+    {
+        var vm = new KeybindingsViewModel(CreateRegistry());
+        Assert.AreEqual(0, vm.ConflictCount);
+        var redo = vm.Find("edit.redo")!;
+        redo.AddGestureCommand.Execute(null);
+        vm.CommitRecording("Ctrl+Z");
+
+        Assert.AreEqual(1, vm.ConflictCount);
+        Assert.IsTrue(vm.HasConflicts);
+        var slot = redo.Slots.Single(s => s.Text == "Ctrl+Z");
+        Assert.IsTrue(slot.HasConflict);
+        CollectionAssert.AreEqual(new[] { "edit.undo" }, slot.ConflictsWith.Select(i => i.Id).ToArray());
+        StringAssert.Contains(slot.ConflictText, "撤销");
+        Assert.IsTrue(vm.Find("edit.undo")!.Slots[0].HasConflict);
+
+        slot.RemoveFromOthersCommand.Execute(null);
+
+        Assert.AreEqual(0, vm.ConflictCount);
+        Assert.IsFalse(slot.HasConflict);
+        Assert.IsEmpty(vm.Find("edit.undo")!.Slots);
+    }
+
+    [TestMethod]
+    public void Reset_OneCommand_AndAll()
+    {
+        var vm = new KeybindingsViewModel(CreateRegistry());
+        var undo = vm.Find("edit.undo")!;
+        var del = vm.Find("edit.delete")!;
+        undo.Slots[0].RemoveCommand.Execute(null);
+        del.Slots[0].RemoveCommand.Execute(null);
+        Assert.IsTrue(undo.IsModified);
+
+        undo.ResetCommand.Execute(null);
+        CollectionAssert.AreEqual(new[] { "Ctrl+Z" }, Gestures(vm, "edit.undo"));
+        Assert.IsFalse(undo.IsModified);
+        Assert.IsTrue(del.IsModified);
+
+        vm.ResetAllCommand.Execute(null);
+        CollectionAssert.AreEqual(new[] { "Delete", "X" }, Gestures(vm, "edit.delete"));
+        Assert.IsFalse(vm.Items.Any(i => i.IsModified));
+    }
+
+    [TestMethod]
+    public void ResetAll_RestoresDefaultsOverridenInRegistry()
+    {
+        var r = CreateRegistry();
+        r.SetGestures("edit.undo", ["Ctrl+U"]);
+        var vm = new KeybindingsViewModel(r);
+        Assert.IsTrue(vm.Find("edit.undo")!.IsModified);
+        vm.ResetAllCommand.Execute(null);
+        vm.Apply();
+        CollectionAssert.AreEqual(new[] { "Ctrl+Z" }, r.Find("edit.undo")!.Gestures.ToArray());
+        Assert.AreEqual("{}", File.ReadAllText(OverridesPath).Trim());
+    }
+
+    [TestMethod]
+    public void EditsAreDraft_UntilApply()
+    {
+        var r = CreateRegistry();
+        var vm = new KeybindingsViewModel(r);
+        vm.Find("edit.undo")!.Slots[0].RecordCommand.Execute(null);
+        vm.CommitRecording("Ctrl+U");
+
+        // 取消 = 不调用 Apply: 注册表和配置文件都不变
+        CollectionAssert.AreEqual(new[] { "Ctrl+Z" }, r.Find("edit.undo")!.Gestures.ToArray());
+        Assert.IsFalse(File.Exists(OverridesPath));
+        var again = new KeybindingsViewModel(r);
+        CollectionAssert.AreEqual(new[] { "Ctrl+Z" }, Gestures(again, "edit.undo"));
+    }
+
+    [TestMethod]
+    public void Apply_WritesChangedCommandsAndPersists()
+    {
+        var r = CreateRegistry();
+        int changed = 0;
+        r.Changed += (_, _) => changed++;
+        var vm = new KeybindingsViewModel(r);
+        vm.Find("edit.undo")!.Slots[0].RecordCommand.Execute(null);
+        vm.CommitRecording("Ctrl+U");
+        vm.Find("playback.toggle")!.Slots[0].RemoveCommand.Execute(null);
+        vm.Find("custom.thing")!.AddGestureCommand.Execute(null);
+        vm.CommitRecording("Alt+F1");
+
+        vm.Apply();
+
+        Assert.AreEqual(1, changed);
+        CollectionAssert.AreEqual(new[] { "Ctrl+U" }, r.Find("edit.undo")!.Gestures.ToArray());
+        Assert.IsEmpty(r.Find("playback.toggle")!.Gestures);
+
+        var reloaded = CreateRegistry();
+        CollectionAssert.AreEqual(new[] { "Ctrl+U" }, reloaded.Find("edit.undo")!.Gestures.ToArray());
+        Assert.IsEmpty(reloaded.Find("playback.toggle")!.Gestures);
+        CollectionAssert.AreEqual(new[] { "Alt+F1" }, reloaded.Find("custom.thing")!.Gestures.ToArray());
+        CollectionAssert.AreEqual(new[] { "Ctrl+Shift+Z" }, reloaded.Find("edit.redo")!.Gestures.ToArray());
+    }
+
+    [TestMethod]
+    public void Apply_WithoutChanges_DoesNothing()
+    {
+        var r = CreateRegistry();
+        int changed = 0;
+        r.Changed += (_, _) => changed++;
+        new KeybindingsViewModel(r).Apply();
+        Assert.AreEqual(0, changed);
+        Assert.IsFalse(File.Exists(OverridesPath));
+    }
+
+    [TestMethod]
+    public void Apply_BackToDefault_RemovesOverride()
+    {
+        var r = CreateRegistry();
+        r.SetGestures("edit.undo", ["Ctrl+U"]);
+        var vm = new KeybindingsViewModel(r);
+        vm.Find("edit.undo")!.Slots[0].RecordCommand.Execute(null);
+        vm.CommitRecording("Ctrl+Z");
+        vm.Apply();
+        Assert.AreEqual("{}", File.ReadAllText(OverridesPath).Trim());
+    }
+
+    // ---------------- 主窗口注册的命令 ----------------
+
+    private sealed class NullDialogs : IDialogService
+    {
+        public Task<string?> PickProjectToOpenAsync() => Task.FromResult<string?>(null);
+        public Task<string?> PickProjectSavePathAsync(string suggestedName) => Task.FromResult<string?>(null);
+        public Task<string?> PickAudioAsync() => Task.FromResult<string?>(null);
+        public Task<string?> PickImageAsync() => Task.FromResult<string?>(null);
+        public Task<UnsavedChangesChoice> AskSaveChangesAsync(string documentName) => Task.FromResult(UnsavedChangesChoice.Cancel);
+        public Task ShowErrorAsync(string title, string message) => Task.CompletedTask;
+
+        public bool KeybindingsResult { get; set; }
+        public Func<KeybindingsViewModel, Task>? OnKeybindings { get; set; }
+
+        public async Task<bool> ShowKeybindingsAsync(KeybindingsViewModel viewModel)
+        {
+            if (OnKeybindings is not null) await OnKeybindings(viewModel);
+            return KeybindingsResult;
+        }
+    }
+
+    private sealed class NullLauncher : IInstanceLauncher
+    {
+        public void LaunchNewInstance(string? projectPath = null) { }
+    }
+
+    private MainWindowViewModel CreateMainWindow(NullDialogs dialogs)
+    {
+        var s = new DocumentSession();
+        var preview = Fakes.CreatePreview(s);
+        var t = preview.Timeline;
+        var notes = t.Notes;
+        var editor = new LineEditorViewModel(s, t.Playhead, t, notes, preview);
+        return new MainWindowViewModel(s, dialogs, new NullLauncher(), new CommandRegistry(OverridesPath),
+            new ProjectInfoViewModel(s), t, preview, editor, new NoteInspectorViewModel(s, t, notes),
+            new ClipboardController(s, t, notes, editor, new FakeClipboard()));
+    }
+
+    [TestMethod]
+    public void MainWindow_DefaultGestures_HaveNoConflicts()
+    {
+        var main = CreateMainWindow(new NullDialogs());
+        var conflicts = main.Registry.FindConflicts();
+        Assert.IsEmpty(conflicts, string.Join("; ", conflicts.Select(c => $"{c.Gesture}: {string.Join(", ", c.Commands.Select(x => x.Id))}")));
+        Assert.IsNotNull(main.Registry.Find("edit.keybindings"));
+        // 所有默认手势都能规范化 (没有拼写错误的修饰键)
+        foreach (var c in main.Registry.Commands)
+            foreach (var g in c.DefaultGestures)
+                Assert.AreNotEqual("", GestureText.Normalize(g), $"{c.Id}: {g}");
+    }
+
+    [TestMethod]
+    public async Task MainWindow_EditKeybindings_AppliesOnOkOnly()
+    {
+        var dialogs = new NullDialogs
+        {
+            OnKeybindings = vm =>
+            {
+                vm.Find("edit.undo")!.Slots[0].RecordCommand.Execute(null);
+                vm.CommitRecording("Ctrl+U");
+                return Task.CompletedTask;
+            },
+        };
+        var main = CreateMainWindow(dialogs);
+
+        dialogs.KeybindingsResult = false;
+        await main.EditKeybindingsCommand.ExecuteAsync(null);
+        CollectionAssert.AreEqual(new[] { "Ctrl+Z" }, main.Registry.Find("edit.undo")!.Gestures.ToArray());
+
+        dialogs.KeybindingsResult = true;
+        await main.EditKeybindingsCommand.ExecuteAsync(null);
+        CollectionAssert.AreEqual(new[] { "Ctrl+U" }, main.Registry.Find("edit.undo")!.Gestures.ToArray());
+    }
+}

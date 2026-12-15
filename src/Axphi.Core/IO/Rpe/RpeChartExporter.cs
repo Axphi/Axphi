@@ -1,0 +1,449 @@
+using System.Globalization;
+using System.IO.Compression;
+using System.Text;
+using Axphi.Core.Animation;
+using Axphi.Core.Mathematics;
+using Axphi.Core.Model;
+using Axphi.Core.Timing;
+
+namespace Axphi.Core.IO.Rpe;
+
+public sealed record RpeExportResult(string Json, RpeChart Chart, IReadOnlyList<string> Warnings);
+
+/// <summary>
+/// 导出 Re:PhiEdit (RPE 1.6, RPEVersion 160) 谱面或谱面包 (.pez)。
+/// <para>关键帧 → 事件: 每段 (相邻两个关键帧) 一个事件; 定格段不写事件 (RPE 在事件之间本来就保持)。
+/// 预设缓动 → easingType (RPE 没有 QuintInOut、ExpoInOut, 这两种烘焙); 贝塞尔 → bezier 事件;
+/// 导入时生成的截取曲线表达式 → easingType + easingLeft/Right; 其他数学表达式缓动、属性表达式、非零锚点 → 自适应采样成线性事件。
+/// 速度事件只写线性 (RPE 1.6 的速度事件没有缓动), 非线性段烘焙。</para>
+/// <para>判定线的存在区间 (开始/结束) 用不透明度 -255 表示 (Phira: 负不透明度隐藏判定线和它的 note)。
+/// 子线写 rotateWithFather = true (Axphi 的子线完整继承父线变换)。</para>
+/// <para>note 自身的动画 (位置、速度、角度、锚点、种类) RPE 无法表示, 按打击时刻的值导出并给出提示。</para>
+/// </summary>
+public static class RpeChartExporter
+{
+    public const int RpeVersion = 160;
+
+    private const double XTolerance = 0.2;      // RPE 像素
+    private const double YTolerance = 0.2;
+    private const double RotationTolerance = 0.05;
+    private const double AlphaTolerance = 0.5;
+    private const double SpeedTolerance = 0.005;
+    private const double ScaleTolerance = 0.001;
+
+    public static RpeExportResult Export(Project project)
+    {
+        var warnings = new RpeWarnings();
+        var rpe = ToRpe(project, warnings);
+        return new RpeExportResult(RpeJson.Write(rpe), rpe, warnings.Messages);
+    }
+
+    /// <summary>按扩展名导出: .json 只写谱面; 其他 (.pez / .zip) 写谱面包。返回提示。</summary>
+    public static IReadOnlyList<string> ExportFile(Project project, string path)
+    {
+        string full = Path.GetFullPath(path);
+        string temp = full + ".exporting";
+        IReadOnlyList<string> warnings;
+        using (var fs = new FileStream(temp, FileMode.Create, FileAccess.Write, FileShare.None))
+        {
+            if (string.Equals(Path.GetExtension(path), ".json", StringComparison.OrdinalIgnoreCase))
+            {
+                var w = new RpeWarnings();
+                var rpe = ToRpe(project, w);
+                RpeJson.Write(rpe, fs, Indent(rpe));
+                warnings = w.Messages;
+            }
+            else warnings = ExportPackage(project, fs);
+        }
+        File.Move(temp, full, overwrite: true);
+        return warnings;
+    }
+
+    /// <summary>谱面包: info.txt + 谱面 JSON + 音乐 + 曲绘 (有的话)。</summary>
+    public static IReadOnlyList<string> ExportPackage(Project project, Stream stream)
+    {
+        var warnings = new RpeWarnings();
+        var rpe = ToRpe(project, warnings);
+        var meta = rpe.Meta;
+        using var zip = new ZipArchive(stream, ZipArchiveMode.Create, leaveOpen: true);
+        string chartName = meta.Id + ".json";
+        var info = new StringBuilder();
+        info.Append("#\n");
+        info.Append($"Name: {meta.Name}\n");
+        info.Append($"Path: {meta.Id}\n");
+        info.Append($"Song: {meta.Song}\n");
+        info.Append($"Picture: {meta.Background}\n");
+        info.Append($"Chart: {chartName}\n");
+        info.Append($"Level: {meta.Level}\n");
+        info.Append($"Composer: {meta.Composer}\n");
+        info.Append($"Charter: {meta.Charter}\n");
+        if (meta.Illustration.Length > 0) info.Append($"Illustrator: {meta.Illustration}\n");
+        WriteEntry(zip, "info.txt", Encoding.UTF8.GetBytes(info.ToString()), CompressionLevel.Optimal);
+        using (var s = zip.CreateEntry(chartName, CompressionLevel.Optimal).Open())
+            RpeJson.Write(rpe, s, Indent(rpe));
+        if (project.Audio is { } audio) WriteEntry(zip, meta.Song, audio.Data, CompressionLevel.NoCompression);
+        if (project.Illustration is { } ill) WriteEntry(zip, meta.Background, ill.Data, CompressionLevel.NoCompression);
+        return warnings.Messages;
+    }
+
+    /// <summary>事件不多时按 RPE 自己的习惯缩进; 很大的谱面不缩进 (体积约 1/4)。</summary>
+    private static bool Indent(RpeChart rpe) =>
+        rpe.Lines.Sum(l => l.Notes.Count + l.EventLayers.Sum(e => (e.MoveX?.Count ?? 0) + (e.MoveY?.Count ?? 0) + (e.Rotate?.Count ?? 0) + (e.Alpha?.Count ?? 0) + (e.Speed?.Count ?? 0))) < 50_000;
+
+    private static void WriteEntry(ZipArchive zip, string name, byte[] data, CompressionLevel level)
+    {
+        using var s = zip.CreateEntry(name, level).Open();
+        s.Write(data);
+    }
+
+    // ================= 谱面 =================
+
+    public static RpeChart ToRpe(Project project, RpeWarnings warnings)
+    {
+        var chart = project.Chart;
+        var time = chart.Time;
+        var rpe = new RpeChart();
+
+        // BPM
+        rpe.BpmList.Add((new RpeTime(0, 0, 1), chart.Tempo.InitialBpm > 0 ? chart.Tempo.InitialBpm : 120));
+        if (!(chart.Tempo.InitialBpm > 0)) warnings.Add("RPE 不支持 BPM 为 0, 已跳过。");
+        foreach (var k in chart.Tempo.Keyframes.Select(k => (Beat: time.ToBeat(k.Time), k.Bpm)).OrderBy(k => k.Beat))
+        {
+            if (!(k.Bpm > 0)) { warnings.Add("RPE 不支持 BPM 为 0, 已跳过。"); continue; }
+            var t = RpeTime.FromBeats(Math.Max(0, k.Beat));
+            if (t.Beats <= 0) rpe.BpmList[0] = (t, k.Bpm);
+            else rpe.BpmList.Add((t, k.Bpm));
+        }
+
+        // 元信息
+        var info = chart.Info;
+        string id = StableId(project);
+        rpe.Meta = new RpeMeta
+        {
+            RpeVersion = RpeVersion,
+            Offset = -project.Metadata.AudioOffsetMs,
+            Name = info.SongName,
+            Id = id,
+            Song = project.Audio is { } a ? SafeFileName(a.FileName, id + ".ogg") : id + ".ogg",
+            Background = project.Illustration is { } ill ? SafeFileName(ill.FileName, id + ".png") : id + ".png",
+            Charter = info.Charter,
+            Composer = info.Composer,
+            Illustration = info.Illustrator,
+            Level = info.CustomDifficulty is { Length: > 0 } custom ? custom
+                : $"{info.Difficulty} Lv.{info.Level.ToString("0.##", CultureInfo.InvariantCulture)}",
+            Duration = time.ToMs(chart.Duration) / 1000,
+        };
+
+        // 线组: 每条线所在线组的路径
+        var groupOf = new Dictionary<string, int>();
+        rpe.Groups = ["Default"];
+        void Walk(LineGroup g, string path)
+        {
+            foreach (var node in g.Children)
+            {
+                if (node is LineGroup sub) Walk(sub, path.Length == 0 ? sub.Name : path + "/" + sub.Name);
+                else if (node is LineTrack track)
+                {
+                    int gi = 0;
+                    if (path.Length > 0)
+                    {
+                        gi = rpe.Groups.IndexOf(path);
+                        if (gi < 0) { rpe.Groups.Add(path); gi = rpe.Groups.Count - 1; }
+                    }
+                    groupOf[track.LineId] = gi;
+                }
+            }
+        }
+        Walk(chart.Layout, "");
+
+        var index = new Dictionary<string, int>();
+        for (int i = 0; i < chart.Lines.Count; i++) index[chart.Lines[i].Id] = i;
+        var ctx = new Context(chart, warnings);
+        foreach (var line in chart.Lines)
+        {
+            var l = ctx.ConvertLine(line);
+            l.Group = groupOf.GetValueOrDefault(line.Id);
+            if (line.ParentId is { } pid && index.TryGetValue(pid, out int fi))
+            {
+                l.Father = fi;
+                l.RotateWithFather = true;
+            }
+            rpe.Lines.Add(l);
+        }
+        if (chart.Lines.Any(l => l.ParentId is not null))
+            warnings.Add("子线导出为 rotateWithFather = true (Axphi 的子线继承父线旋转); 不支持该字段的旧版 RPE 中子线角度会不同。");
+        return rpe;
+    }
+
+    private static string StableId(Project project)
+    {
+        // 16 位数字 (RPE 的谱面 id 形式), 由曲名决定, 重复导出不变
+        ulong h = 1469598103934665603;
+        foreach (char c in project.Chart.Info.SongName) h = (h ^ c) * 1099511628211;
+        return (h % 10_000_000_000_000_000UL).ToString("D16", CultureInfo.InvariantCulture);
+    }
+
+    private static string SafeFileName(string name, string fallback)
+    {
+        name = Path.GetFileName(name);
+        return string.IsNullOrWhiteSpace(name) || name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 ? fallback : name;
+    }
+
+    private sealed class Context(Chart chart, RpeWarnings warnings)
+    {
+        private readonly ITimeResolver _time = chart.Time;
+        private double MsToBeat(double ms) => chart.Tempo.MsToBeat(ms);
+        private double EndMs => Math.Max(_time.ToMs(chart.Duration), 1000);
+
+        public RpeLine ConvertLine(JudgeLine line)
+        {
+            var p = line.Properties;
+            var l = new RpeLine { Name = line.Name.Length > 0 ? line.Name : "Untitled" };
+            var layer = new RpeEventLayer();
+            l.EventLayers.Add(layer);
+
+            // 位置: 锚点非零时 RPE 判定线中心 = 位置 + 锚点 - R(角度)·锚点, 采样
+            bool anchored = p.Anchor.IsAnimated || p.Anchor.HasActiveExpression || p.Anchor.InitialValue != Vec2.Zero;
+            Curve x, y;
+            if (anchored)
+            {
+                warnings.Add("判定线锚点不为 0: 位置按采样导出。");
+                var breaks = Times(p.Position).Concat(Times(p.Anchor)).Concat(Times(p.Rotation)).ToList();
+                Vec2 Center(double ms)
+                {
+                    var pos = p.Position.Evaluate(ms, _time);
+                    var anchor = p.Anchor.Evaluate(ms, _time);
+                    var rotated = Affine2.Rotation(p.Rotation.Evaluate(ms, _time)).TransformVector(anchor);
+                    return pos + anchor - rotated;
+                }
+                x = Curve.Sample(ms => Center(ms).X / RpeUnits.XScale, 0, EndMs, breaks, XTolerance, MsToBeat, BeatGrid());
+                y = Curve.Sample(ms => Center(ms).Y / RpeUnits.YScale, 0, EndMs, breaks, YTolerance, MsToBeat, BeatGrid());
+            }
+            else
+            {
+                x = FromProperty(p.Position, v => v.X / RpeUnits.XScale, XTolerance);
+                y = FromProperty(p.Position, v => v.Y / RpeUnits.YScale, YTolerance);
+            }
+            layer.MoveX = ToEvents(x, XTolerance, linearOnly: false);
+            layer.MoveY = ToEvents(y, YTolerance, linearOnly: false);
+
+            layer.Rotate = ToEvents(FromProperty(p.Rotation, v => -v, RotationTolerance), RotationTolerance, linearOnly: false);
+
+            // 不透明度 + 存在区间
+            var opacity = FromProperty(p.Opacity, v => Math.Clamp(v, 0, 1) * 255, AlphaTolerance);
+            if (line.Start is not null || line.End is not null)
+            {
+                var active = ActiveCurve(line);
+                opacity = Curve.Merge([opacity, active], 1, v => [v[1] >= 0.5 ? v[0] : -255], [AlphaTolerance], MsToBeat)[0];
+            }
+            layer.Alpha = ToEvents(opacity, AlphaTolerance, linearOnly: false);
+
+            // 速度
+            if (line.SpeedMode == SpeedMode.Realtime && (p.Speed.IsAnimated || p.Speed.HasActiveExpression))
+                warnings.Add("RPE 只有积分式流速: 实时模式且速度有动画的判定线, note 距离会与 Axphi 不同。");
+            layer.Speed = ToEvents(FromProperty(p.Speed, v => v / RpeUnits.SpeedScale, SpeedTolerance), SpeedTolerance, linearOnly: true);
+
+            // 缩放 (非法)
+            if (chart.IsIllegalMode && (p.Scale.IsAnimated || p.Scale.HasActiveExpression || p.Scale.InitialValue != Vec2.One))
+            {
+                l.ScaleX = ToEvents(FromProperty(p.Scale, v => v.X, ScaleTolerance), ScaleTolerance, linearOnly: false);
+                l.ScaleY = ToEvents(FromProperty(p.Scale, v => v.Y, ScaleTolerance), ScaleTolerance, linearOnly: false);
+            }
+
+            foreach (var n in line.Notes.Select(n => ConvertNote(n)).OrderBy(n => n.StartTime.Beats)) l.Notes.Add(n);
+            return l;
+        }
+
+        private double BeatGrid() => Math.Max(10, 60000 / Math.Max(1, chart.Tempo.InitialBpm));
+
+        private IEnumerable<double> Times<T>(AnimatedProperty<T> prop) where T : struct =>
+            prop.Resolve(_time).Times;
+
+        private Curve ActiveCurve(JudgeLine line)
+        {
+            var segs = new List<Segment>();
+            if (line.Start is { } s)
+            {
+                var t = Point(s);
+                segs.Add(new Segment(t, t, 0, 1, LinearSeg.Instance));
+            }
+            if (line.End is { } e)
+            {
+                var t = Point(e);
+                segs.Add(new Segment(t, t, 1, 0, LinearSeg.Instance));
+            }
+            return new Curve(segs.OrderBy(x => x.T0.Ms).ToList(), 1);
+        }
+
+        private CurveTime Point(TimeRef t) => new(_time.ToBeat(t), _time.ToMs(t));
+
+        /// <summary>属性 → 曲线 (按 <paramref name="map"/> 换成 RPE 单位)。有生效的表达式时整条采样。</summary>
+        private Curve FromProperty<T>(AnimatedProperty<T> prop, Func<T, double> map, double tolerance) where T : struct
+        {
+            if (prop.HasActiveExpression)
+            {
+                warnings.Add("属性表达式无法表示, 已采样成线性事件。");
+                return Curve.Sample(ms => map(prop.Evaluate(ms, _time)), 0, EndMs, prop.Resolve(_time).Times, tolerance, MsToBeat, BeatGrid());
+            }
+            var (kfs, times) = prop.Resolve(_time);
+            int n = kfs.Count;
+            var ct = new CurveTime[n];
+            var values = new double[n];
+            var easings = new Easing[n];
+            bool fromPrevious = _time.EasingDirection == EasingDirection.FromPrevious;
+            for (int i = 0; i < n; i++)
+            {
+                ct[i] = new CurveTime(_time.ToBeat(kfs[i].Time), times[i]);
+                values[i] = map(kfs[i].Value);
+                easings[i] = Interpolation.IsDiscrete<T>() ? Easing.Hold : fromPrevious ? (i + 1 < n ? kfs[i + 1].Easing : Easing.Hold) : kfs[i].Easing;
+            }
+            return Curve.FromKeyframes(ct, values, easings, map(prop.InitialValue));
+        }
+
+        /// <summary>曲线 → RPE 事件 (语义相同: 事件之间保持前一个事件的结束值)。</summary>
+        private List<RpeEvent> ToEvents(Curve curve, double tolerance, bool linearOnly)
+        {
+            var events = new List<RpeEvent>();
+            var segs = curve.Segments;
+            if (segs.Count == 0)
+            {
+                events.Add(Constant(new CurveTime(0, 0), new CurveTime(1, _time.ToMs(TimeRef.Beat(1))), curve.Constant));
+                return events;
+            }
+
+            double? held = null; // RPE 此刻保持的值
+            for (int i = 0; i < segs.Count; i++)
+            {
+                var s = segs[i];
+                if (s.IsInstant)
+                {
+                    // 第一段就是跳变: 跳变之前的值要先写出来
+                    if (held is null && s.T0.Beat > 0)
+                    {
+                        events.Add(Constant(new CurveTime(0, 0), s.T0, s.V0));
+                        held = s.V0;
+                    }
+                    if (held == s.V1) continue;
+                    bool superseded = i + 1 < segs.Count && segs[i + 1].T0.Ms <= s.T0.Ms;
+                    if (superseded) continue; // 同一时刻还有下一段, 由它的起始值决定
+                    var next = i + 1 < segs.Count ? segs[i + 1].T0 : (CurveTime?)null;
+                    var end = Beat(s.T0.Beat + 1);
+                    if (next is { } nx && nx.Beat < end.Beat) end = nx;
+                    events.Add(Constant(s.T0, end, s.V1));
+                    held = s.V1;
+                    continue;
+                }
+                if (s.IsConstant)
+                {
+                    if (held == s.V0) continue;
+                    events.Add(Constant(s.T0, s.T1, s.V0));
+                    held = s.V0;
+                    continue;
+                }
+
+                var e = TryEvent(s, linearOnly);
+                if (e is not null) events.Add(e);
+                else foreach (var b in Curve.BakeSegment(s, tolerance, MsToBeat)) events.Add(Linear(b));
+                held = s.V1;
+            }
+            if (events.Count == 0) events.Add(Constant(segs[0].T0, segs[0].T1.Ms > segs[0].T0.Ms ? segs[0].T1 : Beat(segs[0].T0.Beat + 1), segs[0].V0));
+            return events;
+        }
+
+        private CurveTime Beat(double beat) => new(beat, chart.Tempo.BeatToMs(beat));
+
+        private static RpeEvent Constant(CurveTime a, CurveTime b, double v) => new()
+        {
+            StartTime = RpeTime.FromBeats(a.Beat), EndTime = RpeTime.FromBeats(b.Beat), Start = v, End = v, EasingType = 1,
+        };
+
+        private static RpeEvent Linear(Segment s) => new()
+        {
+            StartTime = RpeTime.FromBeats(s.T0.Beat), EndTime = RpeTime.FromBeats(s.T1.Beat), Start = s.V0, End = s.V1, EasingType = 1,
+        };
+
+        private RpeEvent? TryEvent(Segment s, bool linearOnly)
+        {
+            var e = Linear(s);
+            switch (s.Ease)
+            {
+                case LinearSeg:
+                    return e;
+                case PresetSeg p when !linearOnly && RpeEasings.ToEasingType(p.Preset) is int type:
+                    e.EasingType = type;
+                    if (!p.IsFull) { e.EasingLeft = p.L; e.EasingRight = p.R; }
+                    return e;
+                case BezierSeg b when !linearOnly:
+                    e.Bezier = true;
+                    e.BezierPoints = [b.X1, b.Y1, b.X2, b.Y2];
+                    return e;
+                default:
+                    if (!linearOnly) warnings.Add("RPE 没有对应的缓动 (QuintInOut、ExpoInOut 或数学表达式), 已采样成线性事件。");
+                    else warnings.Add("RPE 1.6 的速度事件只能是线性, 带缓动的速度段已采样成线性事件。");
+                    return null;
+            }
+        }
+
+        private RpeNote ConvertNote(Note note)
+        {
+            var np = note.Properties;
+            double hit = _time.ToMs(note.HitTime);
+            var kind = note.JudgedKind(_time);
+            double speed = np.Speed.Evaluate(hit, _time);
+            var pos = np.Position.Evaluate(hit, _time);
+            double side = speed < 0 ? -1 : 1;
+            double absSpeed = Math.Abs(speed);
+
+            if (np.Kind.IsAnimated) warnings.Add("note 的种类动画无法表示, 按打击时刻的种类导出。");
+            bool moving = np.Position.IsAnimated || np.Speed.IsAnimated || np.Rotation.IsAnimated || np.Anchor.IsAnimated
+                          || np.Position.HasActiveExpression || np.Speed.HasActiveExpression || np.Rotation.HasActiveExpression
+                          || np.Rotation.InitialValue != 0;
+            if (moving)
+            {
+                warnings.Add("note 自身的位置/速度/角度动画 (或旋转) 无法表示, 按打击时刻的值导出。");
+            }
+            if (np.IsFake.IsAnimated) warnings.Add("note 的假 note 动画无法表示, 按打击时刻导出。");
+
+            var r = new RpeNote
+            {
+                Type = kind switch { NoteKind.Hold => 2, NoteKind.Flick => 3, NoteKind.Drag => 4, _ => 1 },
+                Above = side > 0 ? 1 : 2,
+                StartTime = RpeTime.FromBeats(_time.ToBeat(note.HitTime)),
+                PositionX = pos.X / RpeUnits.XScale,
+                YOffset = pos.Y / RpeUnits.YScale / side / (absSpeed > 1e-9 ? absSpeed : 1),
+                Speed = absSpeed,
+                IsFake = np.IsFake.Evaluate(hit, _time),
+            };
+            r.EndTime = kind == NoteKind.Hold && note.HoldEnd is { } end
+                ? RpeTime.FromBeats(Math.Max(_time.ToBeat(end), _time.ToBeat(note.HitTime)))
+                : r.StartTime;
+            if (chart.IsIllegalMode)
+            {
+                r.Size = np.Scale.Evaluate(hit, _time).X;
+                if (np.Scale.IsAnimated) warnings.Add("note 的缩放动画无法表示, 按打击时刻的值导出 (size)。");
+                ConvertOpacity(note, hit, r);
+            }
+            return r;
+        }
+
+        /// <summary>note 不透明度: 常值 → alpha; "先隐藏后出现" 的两帧定格 (导入 visibleTime 时生成的形式) → visibleTime。</summary>
+        private void ConvertOpacity(Note note, double hit, RpeNote r)
+        {
+            var op = note.Properties.Opacity;
+            if (!op.IsAnimated)
+            {
+                r.Alpha = Math.Clamp(op.InitialValue, 0, 1) * 255;
+                return;
+            }
+            var (kfs, times) = op.Resolve(_time);
+            if (kfs.Count == 2 && times[0] == times[1] && kfs[0].Value == 0 && times[0] < hit)
+            {
+                r.Alpha = Math.Clamp(kfs[1].Value, 0, 1) * 255;
+                r.VisibleTime = (hit - times[0]) / 1000;
+                return;
+            }
+            r.Alpha = Math.Clamp(op.Evaluate(hit, _time), 0, 1) * 255;
+            warnings.Add("note 的不透明度动画无法表示, 按打击时刻的值导出。");
+        }
+    }
+}

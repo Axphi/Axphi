@@ -1,6 +1,7 @@
 using Axphi.Core.History;
 using Axphi.Core.IO;
 using Axphi.Core.IO.Official;
+using Axphi.Core.IO.Rpe;
 using Axphi.Core.Model;
 using Axphi.Presentation.Audio;
 using Axphi.Presentation.Documents;
@@ -117,6 +118,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
         Registry.Register("file.saveAs", "另存为", SaveAsCommand, "Ctrl+Shift+S");
         Registry.Register("file.newWindow", "新建窗口", NewWindowCommand, "Ctrl+Shift+N");
         Registry.Register("file.importAudio", "导入音频", ImportAudioCommand, "Ctrl+I");
+        Registry.Register("file.importRpe", "导入 RPE 谱面", ImportRpeCommand);
+        Registry.Register("file.exportRpe", "导出 RPE 谱面", ExportRpeCommand);
         Registry.Register("edit.undo", "撤销", UndoCommand, "Ctrl+Z");
         Registry.Register("edit.redo", "重做", RedoCommand, "Ctrl+Shift+Z");
         // 文本框获得焦点时让给文本框 (它自己的复制粘贴, 以及不该在打字时触发的 Ctrl+D)
@@ -290,6 +293,64 @@ public sealed partial class MainWindowViewModel : ObservableObject
         var asset = new ProjectAsset(Path.GetFileName(path), data);
         Session.Execute(new SetValueCommand<ProjectAsset?>(description, project, description, a => set(project, a), get(project), asset));
         AssetImported?.Invoke(this, EventArgs.Empty);
+    }
+
+    // ---------------- RPE ----------------
+
+    /// <summary>导入 RPE 谱面 (.pez / .zip 谱面包或 .json), 作为新工程打开 (有音乐、曲绘一并导入)。</summary>
+    [RelayCommand]
+    private async Task ImportRpe()
+    {
+        if (!await ConfirmDiscardChangesAsync()) return;
+        var path = await _dialogs.PickImportFileAsync("导入 RPE 谱面", "RPE 谱面", ["*.pez", "*.zip", "*.json"]);
+        if (path is null) return;
+        await ImportRpePathAsync(path);
+    }
+
+    /// <summary>导入指定的 RPE 谱面。失败时提示并保留当前工程。</summary>
+    public async Task ImportRpePathAsync(string path)
+    {
+        RpeImportResult result;
+        try
+        {
+            // 解析和转换只产生新对象, 放到后台线程
+            result = await Task.Run(() => RpeChartImporter.ImportFile(path));
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException
+                                       or System.Text.Json.JsonException or InvalidOperationException or ArgumentException)
+        {
+            await _dialogs.ShowErrorAsync("无法导入 RPE 谱面", $"{path}\n\n{ex.Message}");
+            return;
+        }
+        Session.OpenImported(result.Project, Path.GetFileNameWithoutExtension(path));
+        if (result.Warnings.Count > 0)
+            await _dialogs.ShowErrorAsync("RPE 导入提示", string.Join("\n", result.Warnings));
+    }
+
+    /// <summary>导出 RPE 谱面包 (.pez, 含音乐和曲绘) 或只导出谱面 (.json)。</summary>
+    [RelayCommand]
+    private async Task ExportRpe()
+    {
+        var path = await _dialogs.PickExportPathAsync("导出 RPE 谱面", Session.DisplayName + ".pez", "RPE 谱面", ["*.pez", "*.json"]);
+        if (path is null) return;
+        await ExportRpePathAsync(path);
+    }
+
+    public async Task ExportRpePathAsync(string path)
+    {
+        IReadOnlyList<string> warnings;
+        try
+        {
+            // 在界面线程上做: 求值会用到表达式引擎和属性的排序缓存
+            warnings = RpeChartExporter.ExportFile(Session.Project, path);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            await _dialogs.ShowErrorAsync("导出失败", $"{path}\n\n{ex.Message}");
+            return;
+        }
+        if (warnings.Count > 0)
+            await _dialogs.ShowErrorAsync("RPE 导出提示", string.Join("\n", warnings));
     }
 
     /// <summary>音频或曲绘被导入 (界面据此重新加载)。</summary>

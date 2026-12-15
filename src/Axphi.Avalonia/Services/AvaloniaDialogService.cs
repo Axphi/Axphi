@@ -32,6 +32,22 @@ public sealed class AvaloniaDialogService : IDialogService
     public Task<string?> PickAudioAsync() => PickOne("导入音频", AudioType);
     public Task<string?> PickImageAsync() => PickOne("导入曲绘", ImageType);
 
+    public Task<string?> PickImportFileAsync(string title, string typeName, IReadOnlyList<string> patterns) =>
+        PickOne(title, new FilePickerFileType(typeName) { Patterns = [.. patterns] });
+
+    public async Task<string?> PickExportPathAsync(string title, string suggestedName, string typeName, IReadOnlyList<string> patterns)
+    {
+        var file = await Owner.StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+        {
+            Title = title,
+            SuggestedFileName = suggestedName,
+            DefaultExtension = patterns.Count > 0 ? patterns[0].TrimStart('*', '.') : null,
+            FileTypeChoices = patterns.Select(p => new FilePickerFileType($"{typeName} ({p})") { Patterns = [p] }).ToList(),
+            ShowOverwritePrompt = true,
+        });
+        return file?.TryGetLocalPath();
+    }
+
     public async Task<string?> PickProjectSavePathAsync(string suggestedName)
     {
         var file = await Owner.StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions

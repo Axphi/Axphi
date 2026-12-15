@@ -21,6 +21,12 @@ public interface IDialogService
     Task<string?> PickAudioAsync();
     Task<string?> PickImageAsync();
 
+    /// <summary>选择要导入的文件。<paramref name="patterns"/> 形如 <c>*.pez</c>。</summary>
+    Task<string?> PickImportFileAsync(string title, string typeName, IReadOnlyList<string> patterns);
+
+    /// <summary>选择导出路径。每个 <paramref name="patterns"/> 是一种可选的文件类型, 第一个为默认。</summary>
+    Task<string?> PickExportPathAsync(string title, string suggestedName, string typeName, IReadOnlyList<string> patterns);
+
     Task<UnsavedChangesChoice> AskSaveChangesAsync(string documentName);
     Task ShowErrorAsync(string title, string message);
 

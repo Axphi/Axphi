@@ -174,7 +174,7 @@ public sealed partial class LineEditorViewModel : ObservableObject
         return TimeRef.Beat(Snapper.Normalize(Math.Round(beat * div) / div));
     }
 
-    /// <summary>滚轮: Ctrl 缩放时间轴, 否则拖动时间 (移动游标)。</summary>
+    /// <summary>滚轮: Ctrl/Alt 缩放时间轴, 否则拖动时间 (移动游标)。</summary>
     public void Wheel(double deltaY, bool ctrl)
     {
         if (ctrl)

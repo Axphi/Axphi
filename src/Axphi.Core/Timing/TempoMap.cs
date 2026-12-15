@@ -1,7 +1,21 @@
+using Axphi.Core.Animation;
+
 namespace Axphi.Core.Timing;
 
-/// <summary>BPM 关键帧。插值固定为常值 (constant)。位置只能在 B0 或 T0 上, 否则会循环依赖。</summary>
-public readonly record struct TempoKeyframe(TimeRef Time, double Bpm);
+/// <summary>
+/// BPM 关键帧。插值固定为常值 (constant)。位置只能在 B0 或 T0 上, 否则会循环依赖。
+/// 与其他关键帧一样按引用区分 (时间线的选择、拖动、撤销都靠引用)。
+/// </summary>
+public sealed record TempoKeyframe(TimeRef Time, double Bpm) : IKeyframe
+{
+    public Easing Easing => Easing.Hold;
+    public object BoxedValue => Bpm;
+    public IKeyframe WithTime(TimeRef time) => this with { Time = time };
+    public IKeyframe WithEasing(Easing easing) => new TempoKeyframe(Time, Bpm);
+
+    public bool Equals(TempoKeyframe? other) => ReferenceEquals(this, other);
+    public override int GetHashCode() => System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(this);
+}
 
 /// <summary>一段恒定 BPM 的区间, 从 (<see cref="Ms"/>, <see cref="Beat"/>) 开始, 到下一段开始为止。</summary>
 public readonly record struct TempoSegment(double Ms, double Beat, double Bpm);
@@ -64,7 +78,9 @@ public sealed class TempoMap
 
     public bool RemoveKeyframe(TempoKeyframe keyframe)
     {
-        if (!_keyframes.Remove(keyframe)) return false;
+        int i = IndexOf(keyframe);
+        if (i < 0) return false;
+        _keyframes.RemoveAt(i);
         Invalidate();
         return true;
     }
@@ -74,6 +90,45 @@ public sealed class TempoMap
         Validate(keyframe);
         _keyframes[index] = keyframe;
         Invalidate();
+    }
+
+    public void InsertKeyframe(int index, TempoKeyframe keyframe)
+    {
+        Validate(keyframe);
+        _keyframes.Insert(index, keyframe);
+        Invalidate();
+    }
+
+    /// <summary>按引用查找, 找不到返回 -1。</summary>
+    public int IndexOf(TempoKeyframe keyframe) => _keyframes.FindIndex(k => ReferenceEquals(k, keyframe));
+
+    /// <summary>
+    /// 暂时拿掉一些关键帧 (Dispose 时原样放回, 不记撤销)。拖动 BPM 关键帧时用:
+    /// 目标位置要按"没有它们"的节拍换算, 否则被拖的关键帧会影响自己的落点。
+    /// </summary>
+    public IDisposable Suspend(IReadOnlyCollection<TempoKeyframe> keyframes)
+    {
+        var removed = new List<(int Index, TempoKeyframe Keyframe)>();
+        for (int i = 0; i < _keyframes.Count; i++)
+            if (keyframes.Any(k => ReferenceEquals(k, _keyframes[i]))) removed.Add((i, _keyframes[i]));
+        if (removed.Count == 0) return new Restore(null);
+        for (int i = removed.Count - 1; i >= 0; i--) _keyframes.RemoveAt(removed[i].Index);
+        Invalidate();
+        return new Restore(() =>
+        {
+            foreach (var (index, k) in removed) _keyframes.Insert(index, k);
+            Invalidate();
+        });
+    }
+
+    private sealed class Restore(Action? action) : IDisposable
+    {
+        private Action? _action = action;
+        public void Dispose()
+        {
+            _action?.Invoke();
+            _action = null;
+        }
     }
 
     public double BpmAtMs(double ms)

@@ -1,3 +1,4 @@
+using Axphi.Core.Timing;
 using Axphi.Core.Animation;
 using Axphi.Core.Editing;
 using Axphi.Core.History;
@@ -271,8 +272,9 @@ public sealed partial class TimelineViewModel
     }
 
     /// <summary>拖动数值时每像素的变化量。</summary>
-    private static double ScrubStep(PropertyRow row) => row.Descriptor.Id switch
+    private static double ScrubStep(PropertyRow row) => row.Id switch
     {
+        TimelineViewModel.BpmRowId => 0.5,
         "rotation" => 1,
         "opacity" => 0.005,
         _ => 0.02,
@@ -291,8 +293,8 @@ public sealed partial class TimelineViewModel
 
         var row = RowAtY(y);
         // 属性行算作所属判定线行的一部分
-        if (row is PropertyRow pr) row = rows.OfType<LineRow>().First(l => ReferenceEquals(l.Line, pr.Owner));
-        if (row is null or AudioRow)
+        if (row is PropertyRow { Owner: { } owner }) row = rows.OfType<LineRow>().First(l => ReferenceEquals(l.Line, owner));
+        if (row is null or AudioRow or PropertyRow)
             return Valid(new DropTarget(Chart.Layout, 0, structural[0].Top, 0, null));
 
         var node = NodeOf(row)!;
@@ -320,7 +322,7 @@ public sealed partial class TimelineViewModel
 
     private bool IsUnder(TimelineRow r, TrackNode node) => r switch
     {
-        PropertyRow p => node is LineTrack t && t.LineId == p.Owner.Id || node is LineGroup g && IsInGroup(p.Owner.Id, g),
+        PropertyRow { Owner: { } o } => node is LineTrack t && t.LineId == o.Id || node is LineGroup g && IsInGroup(o.Id, g),
         LineRow l => node is LineGroup g && l.Track.Parent is { } lp && (ReferenceEquals(lp, g) || lp.IsDescendantOf(g)),
         GroupRow gr => node is LineGroup g && gr.Group.IsDescendantOf(g),
         _ => false,
@@ -489,13 +491,24 @@ public sealed partial class TimelineViewModel
     {
         if (_dragAnchor is null) return;
         double ms = _dragAnchorMs + (x - _pressX) / PxPerMs;
-        var anchorTo = snap ? Snapper.Snap(ms, Rulers, PxPerMs, Playhead.Ms) : Snapper.Free(ms, Rulers);
-        var anchorFrom = _dragAnchor.Original.Time;
+        var targets = new List<(DragItem Item, TimeRef Time)>();
+
+        // 拖的是 BPM 关键帧时, 目标位置按"没有它们"的节拍换算 (否则被拖的 BPM 会改变自己的落点, 来回跳)
+        var tempo = _dragItems.Select(d => d.Current).OfType<TempoKeyframe>().ToList();
+        using (Chart.Tempo.Suspend(tempo))
+        {
+            var anchorTo = snap ? Snapper.Snap(ms, Rulers, PxPerMs, Playhead.Ms) : Snapper.Free(ms, Rulers);
+            var anchorFrom = _dragAnchor.Original.Time;
+            foreach (var d in _dragItems)
+            {
+                var t = ReferenceEquals(d, _dragAnchor) ? anchorTo : Snapper.Shift(d.Original.Time, anchorFrom, anchorTo, Rulers);
+                targets.Add((d, d.Property.CoerceTime(t)));
+            }
+        }
 
         var changes = new List<KeyframeChange>();
-        foreach (var d in _dragItems)
+        foreach (var (d, t) in targets)
         {
-            var t = ReferenceEquals(d, _dragAnchor) ? anchorTo : Snapper.Shift(d.Original.Time, anchorFrom, anchorTo, Rulers);
             if (t == d.Current.Time) continue;
             var nk = d.Current.WithTime(t);
             changes.Add(new KeyframeChange(d.Property, d.Current, nk));
@@ -568,10 +581,10 @@ public sealed partial class TimelineViewModel
         Invalidate();
     }
 
-    /// <summary>滚轮: Ctrl 或在时间尺上 → 缩放; Shift → 横向滚动; 否则纵向滚动。</summary>
+    /// <summary>滚轮: Alt、Ctrl 或在时间尺上 → 以鼠标处为中心缩放; Shift → 横向滚动; 否则纵向滚动。</summary>
     public void Wheel(double x, double deltaX, double deltaY, InputModifiers mods, bool overRuler)
     {
-        if (mods.HasFlag(InputModifiers.Ctrl) || overRuler)
+        if (mods.HasFlag(InputModifiers.Alt) || mods.HasFlag(InputModifiers.Ctrl) || overRuler)
             ZoomAt(Math.Pow(1.2, deltaY), x);
         else if (mods.HasFlag(InputModifiers.Shift))
             ScrollBy(-deltaY * 60, 0);

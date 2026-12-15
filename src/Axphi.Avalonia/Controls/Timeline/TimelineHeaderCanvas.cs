@@ -72,7 +72,16 @@ public sealed class TimelineHeaderCanvas : TimelineCanvasBase
         if (row is PropertyRow p)
         {
             double nameRight = layout.NavX - 6;
-            P.DrawTextClipped(dc, P.TextOf(p.Name, P.TextDim), nameX - 18, cy, nameRight);
+            if (p.Owner is null)
+            {
+                // 谱面级属性 (BPM): 和图层一样顶格显示
+                dc.DrawText(P.TextOf("♩", P.TextDim, 13), new Point(lx + 2, cy - 9));
+                P.DrawTextClipped(dc, P.TextOf(p.Name, P.Text), nameX, cy, nameRight);
+            }
+            else
+            {
+                P.DrawTextClipped(dc, P.TextOf(p.Name, P.TextDim), nameX - 18, cy, nameRight);
+            }
 
             bool animated = p.Property.IsAnimated;
             bool atPlayhead = animated && vm.KeyframeAtPlayhead(p) is not null;
@@ -92,7 +101,7 @@ public sealed class TimelineHeaderCanvas : TimelineCanvasBase
             }
             else
             {
-                string text = ValueFormat.Format(value) + (p.Descriptor.Id == "rotation" ? "°" : "");
+                string text = ValueFormat.Format(value) + (p.Id == "rotation" ? "°" : "");
                 P.DrawTextClipped(dc, P.TextOf(text, P.Value), layout.ValueX, cy, width - 4);
             }
         }

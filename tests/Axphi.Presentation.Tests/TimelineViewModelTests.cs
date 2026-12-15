@@ -24,7 +24,7 @@ public sealed class TimelineViewModelTests
     {
         var lineRow = t.Rows.OfType<LineRow>().First();
         if (!lineRow.IsExpanded) t.ToggleExpand(lineRow);
-        return t.Rows.OfType<PropertyRow>().First(r => r.Descriptor.Id == propId);
+        return t.Rows.OfType<PropertyRow>().First(r => r.Id == propId);
     }
 
     private static double RowCenterY(TimelineViewModel t, TimelineRow row) => row.Top + row.Height / 2 - t.ScrollY;
@@ -34,13 +34,14 @@ public sealed class TimelineViewModelTests
     {
         var (_, t) = Create();
         Assert.IsInstanceOfType<AudioRow>(t.Rows[0]);
-        Assert.IsInstanceOfType<LineRow>(t.Rows[1]);
-        Assert.HasCount(2, t.Rows);
+        Assert.AreEqual(TimelineViewModel.BpmRowId, ((PropertyRow)t.Rows[1]).Id);
+        Assert.IsInstanceOfType<LineRow>(t.Rows[2]);
+        Assert.HasCount(3, t.Rows);
 
         ExpandAndGet(t, "position");
         // 合法模式: 判定线没有缩放
         CollectionAssert.AreEqual(new[] { "anchor", "position", "rotation", "opacity", "speed" },
-            t.Rows.OfType<PropertyRow>().Select(r => r.Descriptor.Id).ToArray());
+            t.Rows.OfType<PropertyRow>().Where(r => r.Owner is not null).Select(r => r.Id).ToArray());
     }
 
     [TestMethod]
@@ -50,7 +51,7 @@ public sealed class TimelineViewModelTests
         s.Chart.IsIllegalMode = true;
         s.MarkDirty();
         ExpandAndGet(t, "position");
-        Assert.IsTrue(t.Rows.OfType<PropertyRow>().Any(r => r.Descriptor.Id == "scale"));
+        Assert.IsTrue(t.Rows.OfType<PropertyRow>().Any(r => r.Id == "scale"));
     }
 
     [TestMethod]

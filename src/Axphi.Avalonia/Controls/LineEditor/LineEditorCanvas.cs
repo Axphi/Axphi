@@ -177,7 +177,7 @@ public class LineEditorCanvas : Control
     protected override void OnPointerWheelChanged(PointerWheelEventArgs e)
     {
         base.OnPointerWheelChanged(e);
-        _vm?.Wheel(e.Delta.Y, e.KeyModifiers.HasFlag(KeyModifiers.Control));
+        _vm?.Wheel(e.Delta.Y, e.KeyModifiers.HasFlag(KeyModifiers.Control) || e.KeyModifiers.HasFlag(KeyModifiers.Alt));
         e.Handled = true;
     }
 

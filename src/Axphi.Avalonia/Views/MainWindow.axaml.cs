@@ -19,6 +19,17 @@ public partial class MainWindow : Window
         InitializeComponent();
         // 冒泡阶段处理快捷键: 文本框等控件先处理自己的按键
         AddHandler(KeyDownEvent, OnKeyDownBubble, RoutingStrategies.Bubble);
+        AddHandler(PointerWheelChangedEvent, OnWheelTunnel, RoutingStrategies.Tunnel, handledEventsToo: true);
+    }
+
+    /// <summary>
+    /// Alt+滚轮 (缩放时间轴) 之后松开 Alt 不应激活菜单栏。菜单的访问键处理只在 Alt 按下期间"按过别的键"时才忽略这次松开,
+    /// 所以在这里补发一个无意义的按键告诉它 Alt 被组合使用了。
+    /// </summary>
+    private void OnWheelTunnel(object? sender, PointerWheelEventArgs e)
+    {
+        if (!e.KeyModifiers.HasFlag(KeyModifiers.Alt)) return;
+        RaiseEvent(new KeyEventArgs { RoutedEvent = KeyDownEvent, Key = Key.None, KeyModifiers = e.KeyModifiers, Source = this });
     }
 
     private MainWindowViewModel? ViewModel => DataContext as MainWindowViewModel;

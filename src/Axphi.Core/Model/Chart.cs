@@ -1,3 +1,4 @@
+using Axphi.Core.Animation;
 using Axphi.Core.Timing;
 
 namespace Axphi.Core.Model;
@@ -28,6 +29,7 @@ public sealed class Chart
     {
         Tempo = new TempoMap(initialBpm);
         Rulers = new RulerGraph(Tempo);
+        TempoProperty = new TempoProperty(Tempo, Rulers);
     }
 
     public ChartInfo Info { get; } = new();
@@ -38,6 +40,9 @@ public sealed class Chart
     public TempoMap Tempo { get; }
 
     public RulerGraph Rulers { get; }
+
+    /// <summary>BPM 作为可动画属性的视图 (时间线的 BPM 图层)。</summary>
+    public TempoProperty TempoProperty { get; }
 
     /// <summary>时间解析入口。</summary>
     public ITimeResolver Time => Rulers;

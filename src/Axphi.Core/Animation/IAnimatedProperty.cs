@@ -39,4 +39,7 @@ public interface IAnimatedProperty
     int IndexOfKeyframe(IKeyframe keyframe);
 
     void InsertKeyframe(int index, IKeyframe keyframe);
+
+    /// <summary>把时间换成这个属性允许的形式 (BPM 只允许 B0/T0)。拖动关键帧时对目标时间调用。</summary>
+    TimeRef CoerceTime(TimeRef time) => time;
 }

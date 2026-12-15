@@ -23,6 +23,9 @@ public sealed partial class TimelineViewModel : ObservableObject
     public const double RowHeight = 22;
     public const double AudioExpandedHeight = 72;
     public const double IndentWidth = 14;
+
+    /// <summary>BPM 图层的属性 Id。</summary>
+    public const string BpmRowId = "bpm";
     public const double MinPxPerMs = 0.002;
     public const double MaxPxPerMs = 2;
 
@@ -232,6 +235,7 @@ public sealed partial class TimelineViewModel : ObservableObject
             {
                 Height = Session.Metadata.AudioTrackExpanded ? AudioExpandedHeight : RowHeight,
             },
+            new PropertyRow(BpmRowId, "BPM", Chart.TempoProperty),
         };
         var labelIndex = new Dictionary<string, int>();
         for (int i = 0; i < Chart.Lines.Count; i++) labelIndex[Chart.Lines[i].Id] = i;

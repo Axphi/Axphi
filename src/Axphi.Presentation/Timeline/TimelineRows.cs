@@ -47,13 +47,31 @@ public sealed class LineRow(JudgeLine line, LineTrack track, int labelIndex, boo
     public override string Name => string.IsNullOrEmpty(Line.Name) ? "判定线" : Line.Name;
 }
 
-/// <summary>判定线的一个可动画属性。</summary>
-public sealed class PropertyRow(JudgeLine owner, PropertyDescriptor<JudgeLine> descriptor) : TimelineRow
+/// <summary>一个可动画属性: 判定线的属性, 或谱面级的属性 (BPM, <see cref="Owner"/> 为 null)。</summary>
+public sealed class PropertyRow : TimelineRow
 {
-    public JudgeLine Owner { get; } = owner;
-    public PropertyDescriptor<JudgeLine> Descriptor { get; } = descriptor;
-    public IAnimatedProperty Property { get; } = descriptor.Get(owner);
-    public override string Name => Descriptor.DisplayName;
+    public PropertyRow(JudgeLine owner, PropertyDescriptor<JudgeLine> descriptor)
+        : this(descriptor.Id, descriptor.DisplayName, descriptor.Get(owner), owner)
+    {
+    }
+
+    public PropertyRow(string id, string name, IAnimatedProperty property, JudgeLine? owner = null)
+    {
+        Id = id;
+        Name = name;
+        Property = property;
+        Owner = owner;
+    }
+
+    /// <summary>所属判定线; 谱面级属性 (BPM) 为 null。</summary>
+    public JudgeLine? Owner { get; }
+
+    /// <summary>属性 Id (例如 "rotation", "bpm")。</summary>
+    public string Id { get; }
+
+    public IAnimatedProperty Property { get; }
+
+    public override string Name { get; }
 }
 
 /// <summary>选中的关键帧 (按引用区分)。</summary>

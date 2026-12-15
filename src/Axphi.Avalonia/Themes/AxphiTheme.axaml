@@ -1,0 +1,61 @@
+<!-- Axphi 暗色主题: 配色参考 AE (深灰面板、蓝色高亮、紧凑排版) -->
+<Styles xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <Styles.Resources>
+        <ResourceDictionary>
+            <Color x:Key="AxWindowColor">#161616</Color>
+            <Color x:Key="AxPanelColor">#232323</Color>
+            <Color x:Key="AxPanelHeaderColor">#2B2B2B</Color>
+            <Color x:Key="AxBorderColor">#0E0E0E</Color>
+            <Color x:Key="AxTextColor">#C8C8C8</Color>
+            <Color x:Key="AxTextDimColor">#808080</Color>
+            <Color x:Key="AxAccentColor">#2D8CEB</Color>
+
+            <SolidColorBrush x:Key="AxWindowBrush" Color="{StaticResource AxWindowColor}" />
+            <SolidColorBrush x:Key="AxPanelBrush" Color="{StaticResource AxPanelColor}" />
+            <SolidColorBrush x:Key="AxPanelHeaderBrush" Color="{StaticResource AxPanelHeaderColor}" />
+            <SolidColorBrush x:Key="AxBorderBrush" Color="{StaticResource AxBorderColor}" />
+            <SolidColorBrush x:Key="AxTextBrush" Color="{StaticResource AxTextColor}" />
+            <SolidColorBrush x:Key="AxTextDimBrush" Color="{StaticResource AxTextDimColor}" />
+            <SolidColorBrush x:Key="AxAccentBrush" Color="{StaticResource AxAccentColor}" />
+        </ResourceDictionary>
+    </Styles.Resources>
+
+    <Style Selector="Window">
+        <Setter Property="Background" Value="{StaticResource AxWindowBrush}" />
+        <Setter Property="Foreground" Value="{StaticResource AxTextBrush}" />
+        <Setter Property="FontSize" Value="12" />
+    </Style>
+
+    <Style Selector="Menu">
+        <Setter Property="Background" Value="{StaticResource AxPanelHeaderBrush}" />
+    </Style>
+
+    <!-- 面板: 一个标题条 + 内容 -->
+    <Style Selector="Border.panel">
+        <Setter Property="Background" Value="{StaticResource AxPanelBrush}" />
+        <Setter Property="BorderBrush" Value="{StaticResource AxBorderBrush}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="CornerRadius" Value="3" />
+        <Setter Property="ClipToBounds" Value="True" />
+    </Style>
+    <Style Selector="Border.panelHeader">
+        <Setter Property="Background" Value="{StaticResource AxPanelHeaderBrush}" />
+        <Setter Property="Height" Value="24" />
+        <Setter Property="Padding" Value="8,0" />
+    </Style>
+    <Style Selector="Border.panelHeader > TextBlock">
+        <Setter Property="VerticalAlignment" Value="Center" />
+        <Setter Property="FontWeight" Value="SemiBold" />
+        <Setter Property="Foreground" Value="{StaticResource AxTextBrush}" />
+    </Style>
+
+    <Style Selector="TextBlock.label">
+        <Setter Property="Foreground" Value="{StaticResource AxTextDimBrush}" />
+        <Setter Property="VerticalAlignment" Value="Center" />
+    </Style>
+
+    <Style Selector="GridSplitter">
+        <Setter Property="Background" Value="Transparent" />
+    </Style>
+</Styles>

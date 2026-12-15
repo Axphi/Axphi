@@ -10,8 +10,10 @@
   <Folder Name="/src/">
     <Project Path="src/Axphi.Core/Axphi.Core.csproj" />
     <Project Path="src/Axphi.Avalonia/Axphi.Avalonia.csproj" />
+    <Project Path="src/Axphi.Presentation/Axphi.Presentation.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/Axphi.Core.Tests/Axphi.Core.Tests.csproj" />
+    <Project Path="tests/Axphi.Presentation.Tests/Axphi.Presentation.Tests.csproj" />
   </Folder>
 </Solution>

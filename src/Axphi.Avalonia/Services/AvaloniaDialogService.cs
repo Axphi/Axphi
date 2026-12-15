@@ -1,0 +1,62 @@
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Controls.ApplicationLifetimes;
+using Avalonia.Platform.Storage;
+using Axphi.Core.IO;
+using Axphi.Presentation.Services;
+using Axphi.Views.Dialogs;
+
+namespace Axphi.Services;
+
+public sealed class AvaloniaDialogService : IDialogService
+{
+    private static readonly FilePickerFileType ProjectType = new("Axphi 工程") { Patterns = ["*" + AxpFile.Extension] };
+    private static readonly FilePickerFileType AudioType = new("音频") { Patterns = ["*.ogg", "*.mp3", "*.wav", "*.flac"] };
+    private static readonly FilePickerFileType ImageType = new("图片") { Patterns = ["*.png", "*.jpg", "*.jpeg", "*.webp"] };
+
+    private static Window Owner =>
+        (Application.Current?.ApplicationLifetime as IClassicDesktopStyleApplicationLifetime)?.MainWindow
+        ?? throw new InvalidOperationException("主窗口尚未创建。");
+
+    public Task<string?> PickProjectToOpenAsync() => PickOne("打开工程", ProjectType);
+    public Task<string?> PickAudioAsync() => PickOne("导入音频", AudioType);
+    public Task<string?> PickImageAsync() => PickOne("导入曲绘", ImageType);
+
+    public async Task<string?> PickProjectSavePathAsync(string suggestedName)
+    {
+        var file = await Owner.StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+        {
+            Title = "保存工程",
+            SuggestedFileName = suggestedName,
+            DefaultExtension = AxpFile.Extension.TrimStart('.'),
+            FileTypeChoices = [ProjectType],
+            ShowOverwritePrompt = true,
+        });
+        return file?.TryGetLocalPath();
+    }
+
+    public async Task<UnsavedChangesChoice> AskSaveChangesAsync(string documentName)
+    {
+        int r = await MessageDialog.ShowAsync(Owner, "Axphi", $"是否保存对 “{documentName}” 的修改?", ["保存", "不保存", "取消"]);
+        return r switch
+        {
+            0 => UnsavedChangesChoice.Save,
+            1 => UnsavedChangesChoice.Discard,
+            _ => UnsavedChangesChoice.Cancel,
+        };
+    }
+
+    public Task ShowErrorAsync(string title, string message) =>
+        MessageDialog.ShowAsync(Owner, title, message, ["确定"]);
+
+    private static async Task<string?> PickOne(string title, FilePickerFileType type)
+    {
+        var files = await Owner.StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+        {
+            Title = title,
+            AllowMultiple = false,
+            FileTypeFilter = [type],
+        });
+        return files.Count > 0 ? files[0].TryGetLocalPath() : null;
+    }
+}

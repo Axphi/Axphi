@@ -40,16 +40,21 @@ public sealed class UndoStack(int capacity = 500)
     /// <summary>撤销栈或重做栈发生变化。</summary>
     public event EventHandler? Changed;
 
+    /// <summary>模型被修改了 (执行、撤销、重做、事务回滚, 包括事务进行中的每一步)。界面据此刷新。</summary>
+    public event EventHandler? Applied;
+
+    /// <summary>撤销栈顶的命令。保存时记下它, 之后比较即可判断工程是否有未保存的修改。</summary>
+    public IUndoableCommand? Top => _undo.Last?.Value;
+
     /// <summary>执行命令并记录。在事务内时记录到事务里。</summary>
     public void Execute(IUndoableCommand command)
     {
         command.Execute();
         if (_transactions.TryPeek(out var tx))
-        {
             tx.Append(command);
-            return;
-        }
-        Push(command);
+        else
+            Push(command);
+        Applied?.Invoke(this, EventArgs.Empty);
     }
 
     public bool Undo()
@@ -60,6 +65,7 @@ public sealed class UndoStack(int capacity = 500)
         cmd.Undo();
         _redo.Push(cmd);
         Changed?.Invoke(this, EventArgs.Empty);
+        Applied?.Invoke(this, EventArgs.Empty);
         return true;
     }
 
@@ -70,6 +76,7 @@ public sealed class UndoStack(int capacity = 500)
         cmd.Execute();
         _undo.AddLast(cmd);
         Changed?.Invoke(this, EventArgs.Empty);
+        Applied?.Invoke(this, EventArgs.Empty);
         return true;
     }
 
@@ -101,7 +108,9 @@ public sealed class UndoStack(int capacity = 500)
 
         if (!commit)
         {
+            bool any = !tx.IsEmpty;
             tx.UndoAll();
+            if (any) Applied?.Invoke(this, EventArgs.Empty);
             return;
         }
         if (tx.IsEmpty) return;

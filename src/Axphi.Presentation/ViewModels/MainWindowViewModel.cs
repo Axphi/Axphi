@@ -1,0 +1,208 @@
+using Axphi.Core.History;
+using Axphi.Core.IO;
+using Axphi.Core.Model;
+using Axphi.Presentation.Documents;
+using Axphi.Presentation.Input;
+using Axphi.Presentation.Services;
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+
+namespace Axphi.Presentation.ViewModels;
+
+/// <summary>主窗口: 菜单命令、标题、文件操作。</summary>
+public sealed partial class MainWindowViewModel : ObservableObject
+{
+    private readonly IDialogService _dialogs;
+    private readonly IInstanceLauncher _launcher;
+
+    public MainWindowViewModel(
+        DocumentSession session, IDialogService dialogs, IInstanceLauncher launcher, CommandRegistry registry,
+        ProjectInfoViewModel projectInfo)
+    {
+        Session = session;
+        ProjectInfo = projectInfo;
+        _dialogs = dialogs;
+        _launcher = launcher;
+        Registry = registry;
+
+        session.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName is nameof(DocumentSession.IsDirty) or nameof(DocumentSession.DisplayName))
+                OnPropertyChanged(nameof(Title));
+        };
+        session.HistoryChanged += (_, _) =>
+        {
+            OnPropertyChanged(nameof(UndoHeader));
+            OnPropertyChanged(nameof(RedoHeader));
+            UndoCommand.NotifyCanExecuteChanged();
+            RedoCommand.NotifyCanExecuteChanged();
+        };
+        session.ChartChanged += (_, _) => OnPropertyChanged(nameof(IsIllegalMode));
+
+        RegisterCommands();
+    }
+
+    public DocumentSession Session { get; }
+
+    public ProjectInfoViewModel ProjectInfo { get; }
+
+    public CommandRegistry Registry { get; }
+
+    public string Title => $"{(Session.IsDirty ? "● " : "")}{Session.DisplayName} - Axphi";
+
+    public string UndoHeader => Session.History.UndoDescription is { } d ? $"撤销 {d}" : "撤销";
+
+    public string RedoHeader => Session.History.RedoDescription is { } d ? $"重做 {d}" : "重做";
+
+    /// <summary>非法模式 (工程属性, 可撤销)。</summary>
+    public bool IsIllegalMode
+    {
+        get => Session.Chart.IsIllegalMode;
+        set
+        {
+            var chart = Session.Chart;
+            if (chart.IsIllegalMode == value) return;
+            Session.Execute(new SetValueCommand<bool>(value ? "开启非法模式" : "关闭非法模式",
+                chart, nameof(Chart.IsIllegalMode), v => chart.IsIllegalMode = v, chart.IsIllegalMode, value));
+        }
+    }
+
+    private void RegisterCommands()
+    {
+        Registry.Register("file.new", "新建", NewCommand, "Ctrl+N");
+        Registry.Register("file.open", "打开", OpenCommand, "Ctrl+O");
+        Registry.Register("file.save", "保存", SaveCommand, "Ctrl+S");
+        Registry.Register("file.saveAs", "另存为", SaveAsCommand, "Ctrl+Shift+S");
+        Registry.Register("file.newWindow", "新建窗口", NewWindowCommand, "Ctrl+Shift+N");
+        Registry.Register("file.importAudio", "导入音频", ImportAudioCommand, "Ctrl+I");
+        Registry.Register("edit.undo", "撤销", UndoCommand, "Ctrl+Z");
+        Registry.Register("edit.redo", "重做", RedoCommand, "Ctrl+Shift+Z", "Ctrl+Y");
+    }
+
+    // ---------------- 文件 ----------------
+
+    [RelayCommand]
+    private async Task New()
+    {
+        if (!await ConfirmDiscardChangesAsync()) return;
+        Session.New();
+    }
+
+    [RelayCommand]
+    private async Task Open()
+    {
+        if (!await ConfirmDiscardChangesAsync()) return;
+        var path = await _dialogs.PickProjectToOpenAsync();
+        if (path is not null) await OpenPathAsync(path);
+    }
+
+    /// <summary>打开指定工程 (启动参数、拖放文件等)。失败时提示并保留当前工程。</summary>
+    public async Task OpenPathAsync(string path)
+    {
+        try
+        {
+            Session.Open(path);
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or System.Text.Json.JsonException)
+        {
+            await _dialogs.ShowErrorAsync("无法打开工程", $"{path}\n\n{ex.Message}");
+        }
+    }
+
+    [RelayCommand]
+    private async Task<bool> Save()
+    {
+        if (Session.FilePath is null) return await SaveAsCore();
+        return await SaveTo(Session.FilePath);
+    }
+
+    [RelayCommand]
+    private Task<bool> SaveAs() => SaveAsCore();
+
+    private async Task<bool> SaveAsCore()
+    {
+        var path = await _dialogs.PickProjectSavePathAsync(Session.DisplayName + AxpFile.Extension);
+        return path is not null && await SaveTo(path);
+    }
+
+    private async Task<bool> SaveTo(string path)
+    {
+        try
+        {
+            Session.Save(path);
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            await _dialogs.ShowErrorAsync("保存失败", $"{path}\n\n{ex.Message}");
+            return false;
+        }
+    }
+
+    [RelayCommand]
+    private void NewWindow() => _launcher.LaunchNewInstance();
+
+    [RelayCommand]
+    private async Task ImportAudio()
+    {
+        var path = await _dialogs.PickAudioAsync();
+        if (path is null) return;
+        await ImportAsset(path, "导入音频", p => p.Audio, (p, a) => p.Audio = a);
+    }
+
+    [RelayCommand]
+    private async Task ImportIllustration()
+    {
+        var path = await _dialogs.PickImageAsync();
+        if (path is null) return;
+        await ImportAsset(path, "导入曲绘", p => p.Illustration, (p, a) => p.Illustration = a);
+    }
+
+    private async Task ImportAsset(string path, string description, Func<Project, ProjectAsset?> get, Action<Project, ProjectAsset?> set)
+    {
+        byte[] data;
+        try
+        {
+            data = await File.ReadAllBytesAsync(path);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            await _dialogs.ShowErrorAsync(description + "失败", ex.Message);
+            return;
+        }
+        var project = Session.Project;
+        var asset = new ProjectAsset(Path.GetFileName(path), data);
+        Session.Execute(new SetValueCommand<ProjectAsset?>(description, project, description, a => set(project, a), get(project), asset));
+        AssetImported?.Invoke(this, EventArgs.Empty);
+    }
+
+    /// <summary>音频或曲绘被导入 (界面据此重新加载)。</summary>
+    public event EventHandler? AssetImported;
+
+    /// <summary>
+    /// 如有未保存的修改, 询问是否保存。返回 true 表示可以继续 (已保存或选择不保存)。
+    /// 关闭窗口前也调用它。
+    /// </summary>
+    public async Task<bool> ConfirmDiscardChangesAsync()
+    {
+        if (!Session.IsDirty) return true;
+        return await _dialogs.AskSaveChangesAsync(Session.DisplayName) switch
+        {
+            UnsavedChangesChoice.Save => await Save(),
+            UnsavedChangesChoice.Discard => true,
+            _ => false,
+        };
+    }
+
+    // ---------------- 编辑 ----------------
+
+    [RelayCommand(CanExecute = nameof(CanUndo))]
+    private void Undo() => Session.History.Undo();
+
+    private bool CanUndo() => Session.History.CanUndo;
+
+    [RelayCommand(CanExecute = nameof(CanRedo))]
+    private void Redo() => Session.History.Redo();
+
+    private bool CanRedo() => Session.History.CanRedo;
+}

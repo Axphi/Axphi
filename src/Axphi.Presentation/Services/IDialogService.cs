@@ -1,0 +1,26 @@
+namespace Axphi.Presentation.Services;
+
+public enum UnsavedChangesChoice
+{
+    Save,
+    Discard,
+    Cancel,
+}
+
+/// <summary>对话框与文件选择。由各 UI 框架实现。</summary>
+public interface IDialogService
+{
+    Task<string?> PickProjectToOpenAsync();
+    Task<string?> PickProjectSavePathAsync(string suggestedName);
+    Task<string?> PickAudioAsync();
+    Task<string?> PickImageAsync();
+
+    Task<UnsavedChangesChoice> AskSaveChangesAsync(string documentName);
+    Task ShowErrorAsync(string title, string message);
+}
+
+/// <summary>启动新的 Axphi 进程 (多开)。</summary>
+public interface IInstanceLauncher
+{
+    void LaunchNewInstance(string? projectPath = null);
+}

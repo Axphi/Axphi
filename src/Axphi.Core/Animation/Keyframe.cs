@@ -6,9 +6,13 @@ using Axphi.Core.Timing;
 namespace Axphi.Core.Animation;
 
 /// <summary>关键帧: (时间, 数值, 到下一个关键帧的缓动)。</summary>
-public sealed record Keyframe<T>(TimeRef Time, T Value, Easing Easing) where T : struct
+public sealed record Keyframe<T>(TimeRef Time, T Value, Easing Easing) : IKeyframe where T : struct
 {
     public Keyframe(TimeRef time, T value) : this(time, value, Easing.Linear) { }
+
+    object IKeyframe.BoxedValue => Value;
+    IKeyframe IKeyframe.WithTime(TimeRef time) => this with { Time = time };
+    IKeyframe IKeyframe.WithEasing(Easing easing) => this with { Easing = easing };
 }
 
 /// <summary>

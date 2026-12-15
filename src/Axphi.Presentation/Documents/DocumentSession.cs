@@ -1,0 +1,122 @@
+using Axphi.Core.History;
+using Axphi.Core.IO;
+using Axphi.Core.Model;
+using Axphi.Core.Timing;
+using CommunityToolkit.Mvvm.ComponentModel;
+
+namespace Axphi.Presentation.Documents;
+
+/// <summary>
+/// 当前打开的工程: 工程数据 + 文件路径 + 撤销栈 + 是否有未保存的修改。
+/// 一个进程只有一个会话 (多开靠多进程)。
+/// <para>所有对谱面的修改都应通过 <see cref="Execute"/> 走撤销栈, 这样才能被撤销、才会标记为已修改、界面才会刷新。</para>
+/// </summary>
+public sealed partial class DocumentSession : ObservableObject
+{
+    private IUndoableCommand? _savedTop;
+
+    public DocumentSession()
+    {
+        _project = CreateDefaultProject();
+        History = NewHistory();
+    }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(Chart))]
+    private Project _project;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(DisplayName))]
+    private string? _filePath;
+
+    [ObservableProperty]
+    private bool _isDirty;
+
+    public UndoStack History { get; private set; }
+
+    public Chart Chart => Project.Chart;
+
+    public ProjectMetadata Metadata => Project.Metadata;
+
+    public string DisplayName => FilePath is null ? "未命名" : Path.GetFileNameWithoutExtension(FilePath);
+
+    /// <summary>换了一个工程 (新建、打开)。依赖旧工程的界面状态需要整体重建。</summary>
+    public event EventHandler? DocumentReplaced;
+
+    /// <summary>谱面内容被修改 (包括撤销、重做、拖拽中的每一步)。</summary>
+    public event EventHandler? ChartChanged;
+
+    /// <summary>撤销/重做可用性变化。</summary>
+    public event EventHandler? HistoryChanged;
+
+    public void Execute(IUndoableCommand command) => History.Execute(command);
+
+    public Transaction BeginTransaction(string description) => History.BeginTransaction(description);
+
+    /// <summary>不经撤销栈的修改 (例如展开/折叠线组) 之后调用, 让界面刷新但不算作修改。</summary>
+    public void NotifyViewStateChanged() => ChartChanged?.Invoke(this, EventArgs.Empty);
+
+    /// <summary>不经撤销栈、但需要保存的修改 (例如工程设置里的一些开关) 之后调用。</summary>
+    public void MarkDirty()
+    {
+        IsDirty = true;
+        ChartChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    public void New()
+    {
+        Replace(CreateDefaultProject(), null);
+    }
+
+    public void Open(string path)
+    {
+        var project = AxpFile.Load(path);
+        Replace(project, path);
+    }
+
+    public void Save(string path)
+    {
+        AxpFile.Save(Project, path);
+        FilePath = path;
+        _savedTop = History.Top;
+        IsDirty = false;
+    }
+
+    private void Replace(Project project, string? path)
+    {
+        History.Changed -= OnHistoryChanged;
+        History.Applied -= OnHistoryApplied;
+        Project = project;
+        FilePath = path;
+        History = NewHistory();
+        _savedTop = null;
+        IsDirty = false;
+        DocumentReplaced?.Invoke(this, EventArgs.Empty);
+        HistoryChanged?.Invoke(this, EventArgs.Empty);
+        ChartChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    private UndoStack NewHistory()
+    {
+        var h = new UndoStack();
+        h.Changed += OnHistoryChanged;
+        h.Applied += OnHistoryApplied;
+        return h;
+    }
+
+    private void OnHistoryChanged(object? sender, EventArgs e)
+    {
+        IsDirty = !ReferenceEquals(History.Top, _savedTop);
+        HistoryChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    private void OnHistoryApplied(object? sender, EventArgs e) => ChartChanged?.Invoke(this, EventArgs.Empty);
+
+    /// <summary>新工程: 一条居中的判定线, 120 BPM, 2 分钟。</summary>
+    public static Project CreateDefaultProject()
+    {
+        var chart = new Chart(120) { Duration = TimeRef.Ms(120_000) };
+        chart.AddLine(new JudgeLine { Name = "判定线 1" });
+        return new Project { Chart = chart };
+    }
+}

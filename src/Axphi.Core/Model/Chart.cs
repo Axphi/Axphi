@@ -53,14 +53,17 @@ public sealed class Chart
 
     public JudgeLine? FindLine(string id) => _lines.Find(l => l.Id == id);
 
-    /// <summary>添加判定线, 并放进布局 (默认放在根的末尾)。</summary>
-    public void AddLine(JudgeLine line, LineGroup? group = null, int? indexInGroup = null)
+    /// <summary>
+    /// 添加判定线, 并放进布局 (默认放在根的末尾)。
+    /// 撤销删除时传回原来的 <paramref name="track"/> 节点, 保证撤销历史里对它的引用仍然有效。
+    /// </summary>
+    public void AddLine(JudgeLine line, LineGroup? group = null, int? indexInGroup = null, int? lineIndex = null, LineTrack? track = null)
     {
         if (FindLine(line.Id) is not null) throw new InvalidOperationException($"判定线 {line.Id} 已存在。");
-        _lines.Add(line);
+        if (track is not null && track.LineId != line.Id) throw new ArgumentException("轨道节点与判定线不匹配。", nameof(track));
+        _lines.Insert(Math.Clamp(lineIndex ?? _lines.Count, 0, _lines.Count), line);
         var g = group ?? Layout;
-        var track = new LineTrack(line.Id);
-        g.Insert(indexInGroup ?? g.Children.Count, track);
+        g.Insert(Math.Clamp(indexInGroup ?? g.Children.Count, 0, g.Children.Count), track ?? new LineTrack(line.Id));
     }
 
     /// <summary>删除判定线。它的子线会解除父级 (变换不再继承)。</summary>

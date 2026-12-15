@@ -12,7 +12,7 @@ namespace Axphi.Core.Animation;
 /// 关键帧的时间是 <see cref="TimeRef"/>, 排序依赖尺子解析结果, 因此按 <see cref="ITimeResolver.Version"/> 懒缓存排序后的毫秒数组。
 /// 表达式 (第 4 阶段接入) 目前只保存, 不参与求值。
 /// </summary>
-public sealed class AnimatedProperty<T> where T : struct
+public sealed class AnimatedProperty<T> : IAnimatedProperty where T : struct
 {
     private readonly List<Keyframe<T>> _keyframes = [];
     private Keyframe<T>[] _sorted = [];
@@ -47,10 +47,13 @@ public sealed class AnimatedProperty<T> where T : struct
 
     public void Insert(int index, Keyframe<T> keyframe) { _keyframes.Insert(index, keyframe); Touch(); }
 
+    // 注意: 关键帧按引用区分。内容相同的两个关键帧是不同的关键帧。
+
     public bool Remove(Keyframe<T> keyframe)
     {
-        if (!_keyframes.Remove(keyframe)) return false;
-        Touch();
+        int i = IndexOfReference(keyframe);
+        if (i < 0) return false;
+        RemoveAt(i);
         return true;
     }
 
@@ -60,13 +63,13 @@ public sealed class AnimatedProperty<T> where T : struct
 
     public bool Replace(Keyframe<T> oldKeyframe, Keyframe<T> newKeyframe)
     {
-        int i = _keyframes.IndexOf(oldKeyframe);
+        int i = IndexOfReference(oldKeyframe);
         if (i < 0) return false;
         Replace(i, newKeyframe);
         return true;
     }
 
-    public int IndexOf(Keyframe<T> keyframe) => _keyframes.IndexOf(keyframe);
+    public int IndexOf(Keyframe<T> keyframe) => IndexOfReference(keyframe);
 
     public void SetAll(IEnumerable<Keyframe<T>> keyframes)
     {
@@ -133,5 +136,57 @@ public sealed class AnimatedProperty<T> where T : struct
         _times = idx.Select(i => times[i]).ToArray();
         _resolvedVersion = time.Version;
         _dirty = false;
+    }
+
+    // ---- IAnimatedProperty (按引用操作关键帧) ----
+
+    Type IAnimatedProperty.ValueType => typeof(T);
+
+    IReadOnlyList<IKeyframe> IAnimatedProperty.KeyframeList => _keyframes;
+
+    object IAnimatedProperty.BoxedInitialValue
+    {
+        get => InitialValue;
+        set => InitialValue = (T)value;
+    }
+
+    (IReadOnlyList<IKeyframe> Keyframes, IReadOnlyList<double> Times) IAnimatedProperty.ResolveSorted(ITimeResolver time)
+    {
+        EnsureSorted(time);
+        return (_sorted, _times);
+    }
+
+    object IAnimatedProperty.EvaluateBoxed(double ms, ITimeResolver time) => Evaluate(ms, time);
+
+    IKeyframe IAnimatedProperty.CreateKeyframe(TimeRef time, object value, Easing easing) =>
+        new Keyframe<T>(time, (T)value, Interpolation.IsDiscrete<T>() ? Easing.Hold : easing);
+
+    void IAnimatedProperty.AddKeyframe(IKeyframe keyframe) => Add((Keyframe<T>)keyframe);
+
+    bool IAnimatedProperty.RemoveKeyframe(IKeyframe keyframe)
+    {
+        int i = IndexOfReference(keyframe);
+        if (i < 0) return false;
+        RemoveAt(i);
+        return true;
+    }
+
+    bool IAnimatedProperty.ReplaceKeyframe(IKeyframe oldKeyframe, IKeyframe newKeyframe)
+    {
+        int i = IndexOfReference(oldKeyframe);
+        if (i < 0) return false;
+        Replace(i, (Keyframe<T>)newKeyframe);
+        return true;
+    }
+
+    int IAnimatedProperty.IndexOfKeyframe(IKeyframe keyframe) => IndexOfReference(keyframe);
+
+    void IAnimatedProperty.InsertKeyframe(int index, IKeyframe keyframe) => Insert(index, (Keyframe<T>)keyframe);
+
+    private int IndexOfReference(IKeyframe keyframe)
+    {
+        for (int i = 0; i < _keyframes.Count; i++)
+            if (ReferenceEquals(_keyframes[i], keyframe)) return i;
+        return -1;
     }
 }

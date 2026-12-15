@@ -1,11 +1,23 @@
 ﻿using Avalonia;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Markup.Xaml;
+using Axphi.Presentation.Documents;
+using Axphi.Presentation.Input;
+using Axphi.Presentation.Services;
+using Axphi.Presentation.ViewModels;
+using Axphi.Services;
+using Axphi.Views;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Axphi;
 
 public partial class App : Application
 {
+    /// <summary>命令行参数 (第一个非选项参数视为要打开的工程)。</summary>
+    public static string[] StartupArgs { get; set; } = [];
+
+    public static IServiceProvider Services { get; private set; } = null!;
+
     public override void Initialize()
     {
         AvaloniaXamlLoader.Load(this);
@@ -13,11 +25,31 @@ public partial class App : Application
 
     public override void OnFrameworkInitializationCompleted()
     {
+        Services = ConfigureServices();
+
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
-            desktop.MainWindow = new MainWindow();
+            var vm = Services.GetRequiredService<MainWindowViewModel>();
+            var window = new MainWindow { DataContext = vm };
+            desktop.MainWindow = window;
+
+            if (StartupArgs.FirstOrDefault(a => !a.StartsWith('-') && File.Exists(a)) is { } path)
+                window.Opened += async (_, _) => await vm.OpenPathAsync(path);
         }
 
         base.OnFrameworkInitializationCompleted();
+    }
+
+    /// <summary>一个进程一个窗口、一个工程 (多开靠多进程), 所以基本都是单例。</summary>
+    private static ServiceProvider ConfigureServices()
+    {
+        var s = new ServiceCollection();
+        s.AddSingleton<DocumentSession>();
+        s.AddSingleton<CommandRegistry>(_ => new CommandRegistry());
+        s.AddSingleton<IDialogService, AvaloniaDialogService>();
+        s.AddSingleton<IInstanceLauncher, ProcessInstanceLauncher>();
+        s.AddSingleton<MainWindowViewModel>();
+        s.AddSingleton<ProjectInfoViewModel>();
+        return s.BuildServiceProvider();
     }
 }

@@ -1,0 +1,123 @@
+﻿<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+        xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+        xmlns:vm="using:Axphi.Presentation.ViewModels"
+        mc:Ignorable="d" d:DesignWidth="1600" d:DesignHeight="900"
+        x:Class="Axphi.Views.MainWindow"
+        x:DataType="vm:MainWindowViewModel"
+        Title="{Binding Title}"
+        Width="1600" Height="900" MinWidth="960" MinHeight="600"
+        WindowStartupLocation="CenterScreen">
+
+    <DockPanel>
+        <!-- 菜单: Tag 是快捷键注册表里的命令 Id, 用于显示快捷键 -->
+        <Menu DockPanel.Dock="Top" x:Name="MainMenu">
+            <MenuItem Header="文件(_F)">
+                <MenuItem Header="新建" Command="{Binding NewCommand}" Tag="file.new" />
+                <MenuItem Header="打开..." Command="{Binding OpenCommand}" Tag="file.open" />
+                <Separator />
+                <MenuItem Header="保存" Command="{Binding SaveCommand}" Tag="file.save" />
+                <MenuItem Header="另存为..." Command="{Binding SaveAsCommand}" Tag="file.saveAs" />
+                <Separator />
+                <MenuItem Header="导入音频..." Command="{Binding ImportAudioCommand}" Tag="file.importAudio" />
+                <MenuItem Header="导入曲绘..." Command="{Binding ImportIllustrationCommand}" />
+                <Separator />
+                <MenuItem Header="新建窗口" Command="{Binding NewWindowCommand}" Tag="file.newWindow" />
+                <Separator />
+                <MenuItem Header="退出" Click="OnExitClick" />
+            </MenuItem>
+            <MenuItem Header="编辑(_E)">
+                <MenuItem Header="{Binding UndoHeader}" Command="{Binding UndoCommand}" Tag="edit.undo" />
+                <MenuItem Header="{Binding RedoHeader}" Command="{Binding RedoCommand}" Tag="edit.redo" />
+                <Separator />
+                <MenuItem Header="非法模式" ToggleType="CheckBox" IsChecked="{Binding IsIllegalMode}" />
+            </MenuItem>
+            <MenuItem Header="图层(_L)" x:Name="LayerMenu" />
+            <MenuItem Header="播放(_P)" x:Name="PlaybackMenu" />
+            <MenuItem Header="视图(_V)" x:Name="ViewMenu" />
+        </Menu>
+
+        <Grid RowDefinitions="*,4,340" Margin="4">
+            <Grid ColumnDefinitions="240,4,*,4,260">
+                <!-- 左: 工程信息 -->
+                <Border Classes="panel">
+                    <DockPanel>
+                        <Border Classes="panelHeader" DockPanel.Dock="Top">
+                            <TextBlock Text="工程" />
+                        </Border>
+                        <ScrollViewer>
+                            <Grid DataContext="{Binding ProjectInfo}" x:DataType="vm:ProjectInfoViewModel"
+                                  ColumnDefinitions="56,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto"
+                                  Margin="8" RowSpacing="6">
+                                <TextBlock Grid.Row="0" Classes="label" Text="曲名" />
+                                <TextBox Grid.Row="0" Grid.Column="1" Text="{Binding SongName, UpdateSourceTrigger=LostFocus}" />
+                                <TextBlock Grid.Row="1" Classes="label" Text="曲师" />
+                                <TextBox Grid.Row="1" Grid.Column="1" Text="{Binding Composer, UpdateSourceTrigger=LostFocus}" />
+                                <TextBlock Grid.Row="2" Classes="label" Text="谱师" />
+                                <TextBox Grid.Row="2" Grid.Column="1" Text="{Binding Charter, UpdateSourceTrigger=LostFocus}" />
+                                <TextBlock Grid.Row="3" Classes="label" Text="画师" />
+                                <TextBox Grid.Row="3" Grid.Column="1" Text="{Binding Illustrator, UpdateSourceTrigger=LostFocus}" />
+                                <TextBlock Grid.Row="4" Classes="label" Text="难度" />
+                                <ComboBox Grid.Row="4" Grid.Column="1" HorizontalAlignment="Stretch"
+                                          ItemsSource="{x:Static vm:ProjectInfoViewModel.Difficulties}"
+                                          SelectedItem="{Binding Difficulty}" />
+                                <TextBlock Grid.Row="5" Classes="label" Text="定数" />
+                                <NumericUpDown Grid.Row="5" Grid.Column="1" Value="{Binding Level}" Increment="0.1"
+                                               FormatString="0.0" Minimum="0" Maximum="99" />
+                                <TextBlock Grid.Row="6" Classes="label" Text="BPM" />
+                                <NumericUpDown Grid.Row="6" Grid.Column="1" Value="{Binding InitialBpm}" Increment="1"
+                                               FormatString="0.###" Minimum="0" Maximum="9999" />
+                                <TextBlock Grid.Row="7" Classes="label" Text="音频" />
+                                <TextBlock Grid.Row="7" Grid.Column="1" Text="{Binding AudioFileName}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                                <TextBlock Grid.Row="8" Classes="label" Text="曲绘" />
+                                <TextBlock Grid.Row="8" Grid.Column="1" Text="{Binding IllustrationFileName}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                            </Grid>
+                        </ScrollViewer>
+                    </DockPanel>
+                </Border>
+
+                <GridSplitter Grid.Column="1" ResizeDirection="Columns" />
+
+                <!-- 中: 预览 (第 3 阶段) -->
+                <Border Grid.Column="2" Classes="panel">
+                    <DockPanel>
+                        <Border Classes="panelHeader" DockPanel.Dock="Top">
+                            <TextBlock Text="预览" />
+                        </Border>
+                        <Viewbox Margin="12">
+                            <Border Width="1600" Height="900" Background="Black">
+                                <TextBlock Text="渲染区 (第 3 阶段)" FontSize="48" Foreground="#444"
+                                           HorizontalAlignment="Center" VerticalAlignment="Center" />
+                            </Border>
+                        </Viewbox>
+                    </DockPanel>
+                </Border>
+
+                <GridSplitter Grid.Column="3" ResizeDirection="Columns" />
+
+                <!-- 右: 尺子等工具面板 -->
+                <Border Grid.Column="4" Classes="panel" x:Name="RightPanel">
+                    <DockPanel>
+                        <Border Classes="panelHeader" DockPanel.Dock="Top">
+                            <TextBlock Text="尺子" />
+                        </Border>
+                        <ContentControl x:Name="RightPanelContent" />
+                    </DockPanel>
+                </Border>
+            </Grid>
+
+            <GridSplitter Grid.Row="1" ResizeDirection="Rows" />
+
+            <!-- 下: 时间轴 -->
+            <Border Grid.Row="2" Classes="panel">
+                <DockPanel>
+                    <Border Classes="panelHeader" DockPanel.Dock="Top">
+                        <TextBlock Text="时间轴" />
+                    </Border>
+                    <ContentControl x:Name="TimelineHost" />
+                </DockPanel>
+            </Border>
+        </Grid>
+    </DockPanel>
+</Window>

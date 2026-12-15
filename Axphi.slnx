@@ -7,5 +7,11 @@
   <Folder Name="/解决方案项/">
     <File Path="README.md" />
   </Folder>
-  <Project Path="Axphi/Axphi.csproj" />
+  <Folder Name="/src/">
+    <Project Path="src/Axphi.Core/Axphi.Core.csproj" />
+    <Project Path="src/Axphi.Avalonia/Axphi.Avalonia.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Axphi.Core.Tests/Axphi.Core.Tests.csproj" />
+  </Folder>
 </Solution>

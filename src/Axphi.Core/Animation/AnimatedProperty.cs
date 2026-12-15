@@ -1,0 +1,137 @@
+using Axphi.Core.Timing;
+
+namespace Axphi.Core.Animation;
+
+/// <summary>
+/// 可动画属性: 初始值 + 关键帧 + 可选表达式。
+/// <list type="bullet">
+/// <item>没有关键帧时, 值恒为 <see cref="InitialValue"/>。</item>
+/// <item>有关键帧时, 第一个关键帧之前取第一个关键帧的值, 最后一个之后取最后一个的值 (同 AE)。</item>
+/// <item>关键帧之间用左侧关键帧的缓动插值。</item>
+/// </list>
+/// 关键帧的时间是 <see cref="TimeRef"/>, 排序依赖尺子解析结果, 因此按 <see cref="ITimeResolver.Version"/> 懒缓存排序后的毫秒数组。
+/// 表达式 (第 4 阶段接入) 目前只保存, 不参与求值。
+/// </summary>
+public sealed class AnimatedProperty<T> where T : struct
+{
+    private readonly List<Keyframe<T>> _keyframes = [];
+    private Keyframe<T>[] _sorted = [];
+    private double[] _times = [];
+    private long _resolvedVersion = -1;
+    private bool _dirty = true;
+
+    public AnimatedProperty(T defaultValue = default)
+    {
+        DefaultValue = defaultValue;
+        InitialValue = defaultValue;
+    }
+
+    /// <summary>属性的出厂默认值 (例如缩放为 1)。用于"重置"和存文件时省略未修改的属性。</summary>
+    public T DefaultValue { get; }
+
+    public T InitialValue { get; set; }
+
+    public bool ExpressionEnabled { get; set; }
+
+    public string ExpressionText { get; set; } = string.Empty;
+
+    /// <summary>关键帧, 按添加顺序 (不保证按时间排序, 排序结果见 <see cref="Resolve"/>)。</summary>
+    public IReadOnlyList<Keyframe<T>> Keyframes => _keyframes;
+
+    public bool IsAnimated => _keyframes.Count > 0;
+
+    /// <summary>内容变化计数, 供上层 (缓存、积分器) 判断是否需要重算。</summary>
+    public long Revision { get; private set; }
+
+    public void Add(Keyframe<T> keyframe) { _keyframes.Add(keyframe); Touch(); }
+
+    public void Insert(int index, Keyframe<T> keyframe) { _keyframes.Insert(index, keyframe); Touch(); }
+
+    public bool Remove(Keyframe<T> keyframe)
+    {
+        if (!_keyframes.Remove(keyframe)) return false;
+        Touch();
+        return true;
+    }
+
+    public void RemoveAt(int index) { _keyframes.RemoveAt(index); Touch(); }
+
+    public void Replace(int index, Keyframe<T> keyframe) { _keyframes[index] = keyframe; Touch(); }
+
+    public bool Replace(Keyframe<T> oldKeyframe, Keyframe<T> newKeyframe)
+    {
+        int i = _keyframes.IndexOf(oldKeyframe);
+        if (i < 0) return false;
+        Replace(i, newKeyframe);
+        return true;
+    }
+
+    public int IndexOf(Keyframe<T> keyframe) => _keyframes.IndexOf(keyframe);
+
+    public void SetAll(IEnumerable<Keyframe<T>> keyframes)
+    {
+        _keyframes.Clear();
+        _keyframes.AddRange(keyframes);
+        Touch();
+    }
+
+    public void Clear() { _keyframes.Clear(); Touch(); }
+
+    /// <summary>按时间排序后的关键帧及其毫秒时间 (两个数组一一对应)。同一时刻的关键帧保持添加顺序。</summary>
+    public (IReadOnlyList<Keyframe<T>> Keyframes, IReadOnlyList<double> Times) Resolve(ITimeResolver time)
+    {
+        EnsureSorted(time);
+        return (_sorted, _times);
+    }
+
+    public T Evaluate(double ms, ITimeResolver time)
+    {
+        if (_keyframes.Count == 0) return InitialValue;
+        EnsureSorted(time);
+
+        var times = _times;
+        int n = times.Length;
+        if (ms < times[0]) return _sorted[0].Value;
+        if (ms >= times[n - 1]) return _sorted[n - 1].Value;
+
+        int i = UpperBound(times, ms) - 1; // 最后一个 times[i] <= ms
+        var k = _sorted[i];
+        double t0 = times[i], t1 = times[i + 1];
+        if (Interpolation.IsDiscrete<T>() || t1 <= t0) return k.Value;
+        double p = k.Easing.Evaluate((ms - t0) / (t1 - t0));
+        return Interpolation.Lerp(k.Value, _sorted[i + 1].Value, p);
+    }
+
+    private static int UpperBound(double[] a, double v)
+    {
+        int lo = 0, hi = a.Length;
+        while (lo < hi)
+        {
+            int mid = (lo + hi) >>> 1;
+            if (a[mid] <= v) lo = mid + 1; else hi = mid;
+        }
+        return lo;
+    }
+
+    private void Touch()
+    {
+        _dirty = true;
+        Revision++;
+    }
+
+    private void EnsureSorted(ITimeResolver time)
+    {
+        if (!_dirty && _resolvedVersion == time.Version) return;
+        int n = _keyframes.Count;
+        var sorted = _keyframes.ToArray();
+        var times = new double[n];
+        for (int i = 0; i < n; i++) times[i] = time.ToMs(sorted[i].Time);
+        // Array.Sort 不稳定, 用索引做次关键字保证同一时刻的关键帧保持添加顺序
+        var idx = Enumerable.Range(0, n).ToArray();
+        Array.Sort(idx, (a, b) => times[a] != times[b] ? times[a].CompareTo(times[b]) : a.CompareTo(b));
+        _sorted = idx.Select(i => sorted[i]).ToArray();
+        _times = idx.Select(i => times[i]).ToArray();
+        _resolvedVersion = time.Version;
+        _dirty = false;
+    }
+}

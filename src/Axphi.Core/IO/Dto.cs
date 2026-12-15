@@ -1,0 +1,146 @@
+using System.Text.Json.Serialization;
+using Axphi.Core.Animation;
+using Axphi.Core.Mathematics;
+using Axphi.Core.Model;
+using Axphi.Core.Timing;
+
+namespace Axphi.Core.IO;
+
+// 文件格式 (chart.json / metadata.json) 的数据传输对象。
+// 与运行时模型分开: 运行时模型可以自由重构, 文件格式只在这里演进并做版本迁移。
+
+internal sealed class ChartDto
+{
+    public int FormatVersion { get; set; }
+    public ChartInfoDto Info { get; set; } = new();
+    public bool IllegalMode { get; set; }
+    public TimeRef Duration { get; set; }
+    public TempoDto Tempo { get; set; } = new();
+    public List<RulerDto> Rulers { get; set; } = [];
+    public List<LineDto> Lines { get; set; } = [];
+    public List<LayoutNodeDto> Layout { get; set; } = [];
+}
+
+internal sealed class ChartInfoDto
+{
+    public string SongName { get; set; } = string.Empty;
+    public Difficulty Difficulty { get; set; }
+    public string? CustomDifficulty { get; set; }
+    public double Level { get; set; }
+    public string Composer { get; set; } = string.Empty;
+    public string Charter { get; set; } = string.Empty;
+    public string Illustrator { get; set; } = string.Empty;
+}
+
+internal sealed class TempoDto
+{
+    public double InitialBpm { get; set; } = 120;
+    public List<TempoKeyframeDto> Keyframes { get; set; } = [];
+}
+
+internal sealed class TempoKeyframeDto
+{
+    public TimeRef T { get; set; }
+    public double Bpm { get; set; }
+}
+
+internal sealed class RulerDto
+{
+    public string Id { get; set; } = string.Empty;
+    public string Name { get; set; } = string.Empty;
+    public RulerDomain Domain { get; set; }
+    public TimeRef Start { get; set; }
+    public TimeRef End { get; set; }
+    public int Divisions { get; set; } = 1;
+    public int Beats { get; set; } = 1;
+    public bool Visible { get; set; } = true;
+    public bool Snap { get; set; } = true;
+}
+
+internal sealed class KeyframeDto<TValue>
+{
+    public TimeRef T { get; set; }
+    public TValue V { get; set; } = default!;
+
+    /// <summary>缓动; 省略表示线性。</summary>
+    public Easing? E { get; set; }
+}
+
+internal sealed class PropertyDto<T>
+{
+    public T Init { get; set; } = default!;
+    public List<KeyframeDto<T>>? Kf { get; set; }
+    public string? Expr { get; set; }
+    public bool ExprOn { get; set; }
+}
+
+internal sealed class LinePropsDto
+{
+    public PropertyDto<Vec2>? Anchor { get; set; }
+    public PropertyDto<Vec2>? Position { get; set; }
+    public PropertyDto<Vec2>? Scale { get; set; }
+    public PropertyDto<double>? Rotation { get; set; }
+    public PropertyDto<double>? Opacity { get; set; }
+    public PropertyDto<double>? Speed { get; set; }
+}
+
+internal sealed class NotePropsDto
+{
+    public PropertyDto<NoteKind>? Kind { get; set; }
+    public PropertyDto<Vec2>? Anchor { get; set; }
+    public PropertyDto<Vec2>? Position { get; set; }
+    public PropertyDto<Vec2>? Scale { get; set; }
+    public PropertyDto<double>? Rotation { get; set; }
+    public PropertyDto<double>? Opacity { get; set; }
+    public PropertyDto<double>? Speed { get; set; }
+    public PropertyDto<bool>? IsFake { get; set; }
+}
+
+internal sealed class LineDto
+{
+    public string Id { get; set; } = string.Empty;
+    public string Name { get; set; } = string.Empty;
+    public string? Parent { get; set; }
+    public TimeRef? Start { get; set; }
+    public TimeRef? End { get; set; }
+    public SpeedMode SpeedMode { get; set; }
+    public LinePropsDto Props { get; set; } = new();
+    public List<NoteDto> Notes { get; set; } = [];
+}
+
+internal sealed class NoteDto
+{
+    public string Id { get; set; } = string.Empty;
+    public string? Name { get; set; }
+    public TimeRef Hit { get; set; }
+    public TimeRef? HoldEnd { get; set; }
+    public NoteAnchorMode AnchorMode { get; set; }
+    public NotePropsDto Props { get; set; } = new();
+}
+
+/// <summary>布局节点: 有 <see cref="Line"/> 的是判定线, 否则是线组。</summary>
+internal sealed class LayoutNodeDto
+{
+    public string? Line { get; set; }
+    public string? Group { get; set; }
+    public string? Name { get; set; }
+    public bool? Expanded { get; set; }
+    public List<LayoutNodeDto>? Children { get; set; }
+}
+
+internal sealed class MetadataDto
+{
+    public int FormatVersion { get; set; }
+    public ProjectMetadata Editor { get; set; } = new();
+    public string? AudioFileName { get; set; }
+    public string? IllustrationFileName { get; set; }
+}
+
+[JsonSourceGenerationOptions(
+    PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
+    DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
+    UseStringEnumConverter = true,
+    Converters = [typeof(TimeRefJsonConverter), typeof(Vec2JsonConverter), typeof(EasingJsonConverter)])]
+[JsonSerializable(typeof(ChartDto))]
+[JsonSerializable(typeof(MetadataDto))]
+internal sealed partial class AxpJsonContext : JsonSerializerContext;

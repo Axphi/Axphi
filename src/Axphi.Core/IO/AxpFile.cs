@@ -1,0 +1,112 @@
+using System.IO.Compression;
+using System.Text.Json;
+using Axphi.Core.Model;
+
+namespace Axphi.Core.IO;
+
+/// <summary>
+/// .axp 工程文件: 一个 zip, 包含
+/// <c>chart.json</c> (谱面), <c>metadata.json</c> (编辑器状态与素材文件名), <c>audio</c>, <c>illustration</c>。
+/// </summary>
+public static class AxpFile
+{
+    /// <summary>
+    /// 当前格式版本。旧版 (7fea886 及之前, WPF) 的工程没有此字段, 时间单位是 tick, 需要单独的迁移器。
+    /// </summary>
+    public const int CurrentFormatVersion = 2;
+
+    public const string Extension = ".axp";
+
+    private const string ChartEntry = "chart.json";
+    private const string MetadataEntry = "metadata.json";
+    private const string AudioEntry = "audio";
+    private const string IllustrationEntry = "illustration";
+
+    public static void Save(Project project, Stream stream)
+    {
+        using var zip = new ZipArchive(stream, ZipArchiveMode.Create, leaveOpen: true);
+
+        WriteJson(zip, ChartEntry, ChartMapper.ToDto(project.Chart), AxpJsonContext.Default.ChartDto);
+        WriteJson(zip, MetadataEntry, new MetadataDto
+        {
+            FormatVersion = CurrentFormatVersion,
+            Editor = project.Metadata,
+            AudioFileName = project.Audio?.FileName,
+            IllustrationFileName = project.Illustration?.FileName,
+        }, AxpJsonContext.Default.MetadataDto);
+
+        // 音频和图片本身已压缩, 再压一遍只浪费时间
+        if (project.Audio is { } audio) WriteBytes(zip, AudioEntry, audio.Data);
+        if (project.Illustration is { } ill) WriteBytes(zip, IllustrationEntry, ill.Data);
+    }
+
+    public static Project Load(Stream stream)
+    {
+        using var zip = new ZipArchive(stream, ZipArchiveMode.Read, leaveOpen: true);
+
+        var chartDto = ReadJson(zip, ChartEntry, AxpJsonContext.Default.ChartDto)
+                       ?? throw new InvalidDataException($"工程文件缺少 {ChartEntry}。");
+        if (chartDto.FormatVersion < CurrentFormatVersion)
+            throw new InvalidDataException("这是旧版 Axphi 的工程文件, 暂不支持直接打开。");
+        if (chartDto.FormatVersion > CurrentFormatVersion)
+            throw new InvalidDataException($"工程文件版本 {chartDto.FormatVersion} 比当前程序支持的 {CurrentFormatVersion} 新, 请升级 Axphi。");
+
+        var meta = ReadJson(zip, MetadataEntry, AxpJsonContext.Default.MetadataDto) ?? new MetadataDto();
+        var audio = ReadBytes(zip, AudioEntry);
+        var ill = ReadBytes(zip, IllustrationEntry);
+
+        return new Project
+        {
+            Chart = ChartMapper.FromDto(chartDto),
+            Metadata = meta.Editor,
+            Audio = audio is null ? null : new ProjectAsset(meta.AudioFileName ?? AudioEntry, audio),
+            Illustration = ill is null ? null : new ProjectAsset(meta.IllustrationFileName ?? IllustrationEntry, ill),
+        };
+    }
+
+    /// <summary>先写到同目录的临时文件再替换, 保存中途崩溃不会毁掉原文件。</summary>
+    public static void Save(Project project, string path)
+    {
+        string full = Path.GetFullPath(path);
+        string temp = full + ".saving";
+        using (var fs = new FileStream(temp, FileMode.Create, FileAccess.Write, FileShare.None))
+            Save(project, fs);
+        File.Move(temp, full, overwrite: true);
+    }
+
+    public static Project Load(string path)
+    {
+        using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+        return Load(fs);
+    }
+
+    private static void WriteJson<T>(ZipArchive zip, string name, T value, System.Text.Json.Serialization.Metadata.JsonTypeInfo<T> info)
+    {
+        using var s = zip.CreateEntry(name, CompressionLevel.Optimal).Open();
+        JsonSerializer.Serialize(s, value, info);
+    }
+
+    private static T? ReadJson<T>(ZipArchive zip, string name, System.Text.Json.Serialization.Metadata.JsonTypeInfo<T> info)
+    {
+        var entry = zip.GetEntry(name);
+        if (entry is null) return default;
+        using var s = entry.Open();
+        return JsonSerializer.Deserialize(s, info);
+    }
+
+    private static void WriteBytes(ZipArchive zip, string name, byte[] data)
+    {
+        using var s = zip.CreateEntry(name, CompressionLevel.NoCompression).Open();
+        s.Write(data);
+    }
+
+    private static byte[]? ReadBytes(ZipArchive zip, string name)
+    {
+        var entry = zip.GetEntry(name);
+        if (entry is null) return null;
+        using var s = entry.Open();
+        using var ms = new MemoryStream();
+        s.CopyTo(ms);
+        return ms.ToArray();
+    }
+}

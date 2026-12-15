@@ -1,6 +1,8 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
+    <!-- 命名空间保持 Axphi: 若用 Axphi.Avalonia, 会遮蔽 Avalonia 命名空间 -->
     <RootNamespace>Axphi</RootNamespace>
+    <AssemblyName>Axphi</AssemblyName>
     <OutputType>WinExe</OutputType>
     <TargetFramework>net10.0</TargetFramework>
     <Nullable>enable</Nullable>
@@ -16,5 +18,9 @@
       <IncludeAssets Condition="'$(Configuration)' != 'Debug'">None</IncludeAssets>
       <PrivateAssets Condition="'$(Configuration)' != 'Debug'">All</PrivateAssets>
     </PackageReference>
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Axphi.Core\Axphi.Core.csproj" />
   </ItemGroup>
 </Project>

@@ -1,0 +1,188 @@
+namespace Axphi.Core.History;
+
+/// <summary>可撤销的操作。</summary>
+public interface IUndoableCommand
+{
+    /// <summary>显示在"撤销 xxx"菜单里的描述。</summary>
+    string Description { get; }
+
+    void Execute();
+
+    void Undo();
+
+    /// <summary>
+    /// 尝试把紧随其后的 <paramref name="next"/> 合并进自己 (仅在事务内调用)。
+    /// 合并成功时 <paramref name="next"/> 已经执行过, 合并后撤销自己要撤销两者。
+    /// </summary>
+    bool TryMerge(IUndoableCommand next) => false;
+}
+
+/// <summary>
+/// 撤销/重做栈 (命令模式)。
+/// <para>拖拽等连续操作用 <see cref="BeginTransaction"/> 包起来: 过程中每一步都立即生效 (画面连贯),
+/// 能合并的步骤会被合并 (相当于覆盖栈顶), 提交后在栈里只占一条; 取消则全部回滚。</para>
+/// </summary>
+public sealed class UndoStack(int capacity = 500)
+{
+    private readonly LinkedList<IUndoableCommand> _undo = new();
+    private readonly Stack<IUndoableCommand> _redo = new();
+    private readonly Stack<Transaction> _transactions = new();
+
+    public int Capacity { get; } = capacity > 0 ? capacity : 500;
+
+    public bool CanUndo => _undo.Count > 0 && !InTransaction;
+    public bool CanRedo => _redo.Count > 0 && !InTransaction;
+    public bool InTransaction => _transactions.Count > 0;
+
+    public string? UndoDescription => CanUndo ? _undo.Last!.Value.Description : null;
+    public string? RedoDescription => CanRedo ? _redo.Peek().Description : null;
+
+    /// <summary>撤销栈或重做栈发生变化。</summary>
+    public event EventHandler? Changed;
+
+    /// <summary>执行命令并记录。在事务内时记录到事务里。</summary>
+    public void Execute(IUndoableCommand command)
+    {
+        command.Execute();
+        if (_transactions.TryPeek(out var tx))
+        {
+            tx.Append(command);
+            return;
+        }
+        Push(command);
+    }
+
+    public bool Undo()
+    {
+        if (!CanUndo) return false;
+        var cmd = _undo.Last!.Value;
+        _undo.RemoveLast();
+        cmd.Undo();
+        _redo.Push(cmd);
+        Changed?.Invoke(this, EventArgs.Empty);
+        return true;
+    }
+
+    public bool Redo()
+    {
+        if (!CanRedo) return false;
+        var cmd = _redo.Pop();
+        cmd.Execute();
+        _undo.AddLast(cmd);
+        Changed?.Invoke(this, EventArgs.Empty);
+        return true;
+    }
+
+    public void Clear()
+    {
+        if (InTransaction) throw new InvalidOperationException("事务进行中不能清空撤销栈。");
+        _undo.Clear();
+        _redo.Clear();
+        Changed?.Invoke(this, EventArgs.Empty);
+    }
+
+    /// <summary>
+    /// 开始一个事务。可嵌套: 内层提交后作为一条记录并入外层。
+    /// 必须调用 <see cref="Transaction.Commit"/> 或 <see cref="Transaction.Rollback"/>;
+    /// 只 Dispose 而不提交视为回滚。
+    /// </summary>
+    public Transaction BeginTransaction(string description)
+    {
+        var tx = new Transaction(this, description);
+        _transactions.Push(tx);
+        return tx;
+    }
+
+    internal void Complete(Transaction tx, bool commit)
+    {
+        if (!_transactions.TryPeek(out var top) || !ReferenceEquals(top, tx))
+            throw new InvalidOperationException("只能结束最内层的事务。");
+        _transactions.Pop();
+
+        if (!commit)
+        {
+            tx.UndoAll();
+            return;
+        }
+        if (tx.IsEmpty) return;
+
+        var composite = tx.ToCommand();
+        if (_transactions.TryPeek(out var outer)) outer.Append(composite);
+        else Push(composite);
+    }
+
+    private void Push(IUndoableCommand command)
+    {
+        _undo.AddLast(command);
+        while (_undo.Count > Capacity) _undo.RemoveFirst();
+        _redo.Clear();
+        Changed?.Invoke(this, EventArgs.Empty);
+    }
+}
+
+public sealed class Transaction : IDisposable
+{
+    private readonly UndoStack _owner;
+    private readonly List<IUndoableCommand> _commands = [];
+    private bool _completed;
+
+    internal Transaction(UndoStack owner, string description)
+    {
+        _owner = owner;
+        Description = description;
+    }
+
+    public string Description { get; }
+
+    internal bool IsEmpty => _commands.Count == 0;
+
+    internal void Append(IUndoableCommand command)
+    {
+        if (_commands.Count > 0 && _commands[^1].TryMerge(command)) return;
+        _commands.Add(command);
+    }
+
+    internal void UndoAll()
+    {
+        for (int i = _commands.Count - 1; i >= 0; i--) _commands[i].Undo();
+        _commands.Clear();
+    }
+
+    internal IUndoableCommand ToCommand() =>
+        _commands.Count == 1 && _commands[0].Description == Description
+            ? _commands[0]
+            : new CompositeCommand(Description, _commands.ToArray());
+
+    public void Commit()
+    {
+        if (_completed) return;
+        _completed = true;
+        _owner.Complete(this, commit: true);
+    }
+
+    public void Rollback()
+    {
+        if (_completed) return;
+        _completed = true;
+        _owner.Complete(this, commit: false);
+    }
+
+    public void Dispose() => Rollback();
+}
+
+/// <summary>按顺序执行、逆序撤销的一组命令。</summary>
+public sealed class CompositeCommand(string description, IReadOnlyList<IUndoableCommand> commands) : IUndoableCommand
+{
+    public string Description { get; } = description;
+    public IReadOnlyList<IUndoableCommand> Commands { get; } = commands;
+
+    public void Execute()
+    {
+        foreach (var c in Commands) c.Execute();
+    }
+
+    public void Undo()
+    {
+        for (int i = Commands.Count - 1; i >= 0; i--) Commands[i].Undo();
+    }
+}

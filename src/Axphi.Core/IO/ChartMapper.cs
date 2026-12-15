@@ -1,0 +1,212 @@
+using Axphi.Core.Animation;
+using Axphi.Core.Model;
+using Axphi.Core.Timing;
+
+namespace Axphi.Core.IO;
+
+/// <summary>运行时模型 ↔ 文件 DTO。</summary>
+internal static class ChartMapper
+{
+    public static ChartDto ToDto(Chart chart) => new()
+    {
+        FormatVersion = AxpFile.CurrentFormatVersion,
+        Info = new ChartInfoDto
+        {
+            SongName = chart.Info.SongName,
+            Difficulty = chart.Info.Difficulty,
+            CustomDifficulty = chart.Info.CustomDifficulty,
+            Level = chart.Info.Level,
+            Composer = chart.Info.Composer,
+            Charter = chart.Info.Charter,
+            Illustrator = chart.Info.Illustrator,
+        },
+        IllegalMode = chart.IsIllegalMode,
+        Duration = chart.Duration,
+        Tempo = new TempoDto
+        {
+            InitialBpm = chart.Tempo.InitialBpm,
+            Keyframes = chart.Tempo.Keyframes.Select(k => new TempoKeyframeDto { T = k.Time, Bpm = k.Bpm }).ToList(),
+        },
+        Rulers = chart.Rulers.Rulers.Select(r => new RulerDto
+        {
+            Id = r.Id.Value, Name = r.Name, Domain = r.Domain, Start = r.Start, End = r.End,
+            Divisions = r.DivisionsPerBeat, Beats = r.Beats, Visible = r.Visible, Snap = r.SnapEnabled,
+        }).ToList(),
+        Lines = chart.Lines.Select(ToDto).ToList(),
+        Layout = chart.Layout.Children.Select(ToDto).ToList(),
+    };
+
+    public static Chart FromDto(ChartDto dto)
+    {
+        var chart = new Chart(dto.Tempo.InitialBpm);
+        var i = dto.Info;
+        chart.Info.SongName = i.SongName;
+        chart.Info.Difficulty = i.Difficulty;
+        chart.Info.CustomDifficulty = i.CustomDifficulty;
+        chart.Info.Level = i.Level;
+        chart.Info.Composer = i.Composer;
+        chart.Info.Charter = i.Charter;
+        chart.Info.Illustrator = i.Illustrator;
+        chart.IsIllegalMode = dto.IllegalMode;
+        chart.Duration = dto.Duration;
+
+        chart.Tempo.SetKeyframes(dto.Tempo.Keyframes.Select(k => new TempoKeyframe(k.T, k.Bpm)));
+        LoadRulers(chart.Rulers, dto.Rulers);
+
+        foreach (var l in dto.Lines) chart.AddLine(FromDto(l));
+
+        // 用文件里的布局替换 AddLine 产生的默认布局
+        foreach (var node in chart.Layout.Children.ToList()) chart.Layout.Remove(node);
+        foreach (var node in dto.Layout) chart.Layout.Add(FromDto(node));
+        chart.Normalize();
+        return chart;
+    }
+
+    /// <summary>按依赖顺序添加尺子 (文件里的顺序不保证依赖在前)。</summary>
+    private static void LoadRulers(RulerGraph graph, List<RulerDto> rulers)
+    {
+        var pending = new List<Ruler>();
+        foreach (var r in rulers)
+        {
+            var ruler = new Ruler
+            {
+                Id = new RulerId(r.Id), Name = r.Name, Domain = r.Domain, Start = r.Start, End = r.End,
+                DivisionsPerBeat = r.Divisions, Beats = r.Beats, Visible = r.Visible, SnapEnabled = r.Snap,
+            };
+            if (ruler.IsRoot) graph.Replace(ruler);
+            else pending.Add(ruler);
+        }
+
+        while (pending.Count > 0)
+        {
+            int added = 0;
+            foreach (var r in pending.ToList())
+            {
+                if (!graph.Contains(r.Start.Ruler) || !graph.Contains(r.End.Ruler)) continue;
+                graph.Add(r);
+                pending.Remove(r);
+                added++;
+            }
+            if (added == 0)
+                throw new InvalidDataException($"尺子 {string.Join("、", pending.Select(r => r.Id))} 引用了不存在的尺子或存在循环依赖。");
+        }
+    }
+
+    private static LineDto ToDto(JudgeLine line) => new()
+    {
+        Id = line.Id,
+        Name = line.Name,
+        Parent = line.ParentId,
+        Start = line.Start,
+        End = line.End,
+        SpeedMode = line.SpeedMode,
+        Props = new LinePropsDto
+        {
+            Anchor = ToDto(line.Properties.Anchor),
+            Position = ToDto(line.Properties.Position),
+            Scale = ToDto(line.Properties.Scale),
+            Rotation = ToDto(line.Properties.Rotation),
+            Opacity = ToDto(line.Properties.Opacity),
+            Speed = ToDto(line.Properties.Speed),
+        },
+        Notes = line.Notes.Select(ToDto).ToList(),
+    };
+
+    private static JudgeLine FromDto(LineDto dto)
+    {
+        var line = new JudgeLine
+        {
+            Id = dto.Id, Name = dto.Name, ParentId = dto.Parent, Start = dto.Start, End = dto.End, SpeedMode = dto.SpeedMode,
+        };
+        var p = line.Properties;
+        Load(p.Anchor, dto.Props.Anchor);
+        Load(p.Position, dto.Props.Position);
+        Load(p.Scale, dto.Props.Scale);
+        Load(p.Rotation, dto.Props.Rotation);
+        Load(p.Opacity, dto.Props.Opacity);
+        Load(p.Speed, dto.Props.Speed);
+        foreach (var n in dto.Notes) line.AddNote(FromDto(n));
+        return line;
+    }
+
+    private static NoteDto ToDto(Note note) => new()
+    {
+        Id = note.Id,
+        Name = string.IsNullOrEmpty(note.Name) ? null : note.Name,
+        Hit = note.HitTime,
+        HoldEnd = note.HoldEnd,
+        AnchorMode = note.AnchorMode,
+        Props = new NotePropsDto
+        {
+            Kind = ToDto(note.Properties.Kind),
+            Anchor = ToDto(note.Properties.Anchor),
+            Position = ToDto(note.Properties.Position),
+            Scale = ToDto(note.Properties.Scale),
+            Rotation = ToDto(note.Properties.Rotation),
+            Opacity = ToDto(note.Properties.Opacity),
+            Speed = ToDto(note.Properties.Speed),
+            IsFake = ToDto(note.Properties.IsFake),
+        },
+    };
+
+    private static Note FromDto(NoteDto dto)
+    {
+        var note = new Note
+        {
+            Id = dto.Id, Name = dto.Name ?? string.Empty, HitTime = dto.Hit, HoldEnd = dto.HoldEnd, AnchorMode = dto.AnchorMode,
+        };
+        var p = note.Properties;
+        Load(p.Kind, dto.Props.Kind);
+        Load(p.Anchor, dto.Props.Anchor);
+        Load(p.Position, dto.Props.Position);
+        Load(p.Scale, dto.Props.Scale);
+        Load(p.Rotation, dto.Props.Rotation);
+        Load(p.Opacity, dto.Props.Opacity);
+        Load(p.Speed, dto.Props.Speed);
+        Load(p.IsFake, dto.Props.IsFake);
+        return note;
+    }
+
+    private static LayoutNodeDto ToDto(TrackNode node) => node switch
+    {
+        LineTrack t => new LayoutNodeDto { Line = t.LineId },
+        LineGroup g => new LayoutNodeDto
+        {
+            Group = g.Id, Name = g.Name, Expanded = g.IsExpanded, Children = g.Children.Select(ToDto).ToList(),
+        },
+        _ => throw new NotSupportedException(),
+    };
+
+    private static TrackNode FromDto(LayoutNodeDto dto)
+    {
+        if (dto.Line is { } lineId) return new LineTrack(lineId);
+        var g = new LineGroup { Id = dto.Group ?? Guid.NewGuid().ToString("N"), Name = dto.Name ?? string.Empty, IsExpanded = dto.Expanded ?? true };
+        foreach (var c in dto.Children ?? []) g.Add(FromDto(c));
+        return g;
+    }
+
+    /// <summary>未修改过的属性 (无关键帧、无表达式、值为默认) 不写出, 让文件更小。</summary>
+    private static PropertyDto<T>? ToDto<T>(AnimatedProperty<T> p) where T : struct
+    {
+        bool untouched = !p.IsAnimated && string.IsNullOrEmpty(p.ExpressionText) && !p.ExpressionEnabled;
+        if (untouched && EqualityComparer<T>.Default.Equals(p.InitialValue, p.DefaultValue)) return null;
+        return new PropertyDto<T>
+        {
+            Init = p.InitialValue,
+            Kf = p.IsAnimated
+                ? p.Keyframes.Select(k => new KeyframeDto<T> { T = k.Time, V = k.Value, E = k.Easing is LinearEasing ? null : k.Easing }).ToList()
+                : null,
+            Expr = string.IsNullOrEmpty(p.ExpressionText) ? null : p.ExpressionText,
+            ExprOn = p.ExpressionEnabled,
+        };
+    }
+
+    private static void Load<T>(AnimatedProperty<T> p, PropertyDto<T>? dto) where T : struct
+    {
+        if (dto is null) return;
+        p.InitialValue = dto.Init;
+        p.ExpressionText = dto.Expr ?? string.Empty;
+        p.ExpressionEnabled = dto.ExprOn;
+        if (dto.Kf is { } kfs) p.SetAll(kfs.Select(k => new Keyframe<T>(k.T, k.V, k.E ?? Easing.Linear)));
+    }
+}

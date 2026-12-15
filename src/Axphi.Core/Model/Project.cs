@@ -1,0 +1,39 @@
+using Axphi.Core.Timing;
+
+namespace Axphi.Core.Model;
+
+/// <summary>工程里嵌入的文件 (音频、曲绘)。</summary>
+public sealed record ProjectAsset(string FileName, byte[] Data);
+
+/// <summary>
+/// 工程元数据: 编辑器状态, 不属于谱面本身, 也不进撤销栈。
+/// </summary>
+public sealed class ProjectMetadata
+{
+    /// <summary>音频偏移 (毫秒, 正数表示音频推后)。</summary>
+    public double AudioOffsetMs { get; set; }
+    public double AudioVolume { get; set; } = 1;
+    public bool AudioTrackExpanded { get; set; }
+    public bool AudioTrackLocked { get; set; }
+
+    public double PlayheadMs { get; set; }
+    public double TimelineScrollOffset { get; set; }
+    public double TimelineZoom { get; set; } = 1;
+
+    public TimeRef? WorkAreaStart { get; set; }
+    public TimeRef? WorkAreaEnd { get; set; }
+
+    public double PlaybackSpeed { get; set; } = 1;
+    public bool PreservePitch { get; set; } = true;
+
+    /// <summary>背景 (曲绘) 变暗程度, 0~1。</summary>
+    public double BackgroundDim { get; set; } = 0.6;
+}
+
+public sealed class Project
+{
+    public Chart Chart { get; init; } = new();
+    public ProjectMetadata Metadata { get; init; } = new();
+    public ProjectAsset? Audio { get; set; }
+    public ProjectAsset? Illustration { get; set; }
+}

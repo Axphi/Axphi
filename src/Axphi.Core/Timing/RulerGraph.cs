@@ -1,0 +1,216 @@
+namespace Axphi.Core.Timing;
+
+/// <summary>把 <see cref="TimeRef"/> 解析成毫秒。<see cref="Version"/> 变化意味着之前的解析结果可能失效。</summary>
+public interface ITimeResolver
+{
+    long Version { get; }
+    double ToMs(TimeRef time);
+    double ToBeat(TimeRef time);
+}
+
+/// <summary>
+/// 尺子依赖图 (DAG)。负责: 拓扑求值并缓存每把尺子端点的 (毫秒, 拍),
+/// 拒绝循环依赖, 拒绝删除仍被引用的尺子, 查询"改它会影响谁"。
+/// <para>尺子数量通常是几十把, 任何修改后整体按拓扑序重算一次 (微秒级), 比逐边失效简单且不易出错。</para>
+/// </summary>
+public sealed class RulerGraph : ITimeResolver
+{
+    private readonly TempoMap _tempo;
+    private readonly Dictionary<RulerId, Ruler> _rulers = new();
+    private readonly List<RulerId> _order = []; // 插入顺序, 用于界面展示
+    private readonly Dictionary<RulerId, Endpoints> _cache = new();
+    private long _ownVersion;
+    private long _resolvedVersion = -1;
+
+    private readonly record struct Point(double Ms, double Beat);
+    private readonly record struct Endpoints(Point Start, Point End);
+
+    public RulerGraph(TempoMap tempo)
+    {
+        _tempo = tempo;
+        AddUnchecked(Ruler.BeatRoot);
+        AddUnchecked(Ruler.TimeRoot);
+    }
+
+    public TempoMap Tempo => _tempo;
+
+    public long Version => _ownVersion + _tempo.Version;
+
+    /// <summary>所有尺子 (含两把根尺子), 按添加顺序。</summary>
+    public IEnumerable<Ruler> Rulers => _order.Select(id => _rulers[id]);
+
+    public Ruler? Find(RulerId id) => _rulers.GetValueOrDefault(id);
+
+    public bool Contains(RulerId id) => _rulers.ContainsKey(id);
+
+    /// <summary>生成一个未被占用的标识 (R1, R2, ...)。</summary>
+    public RulerId NextFreeId(string prefix = "R")
+    {
+        for (int n = 1; ; n++)
+        {
+            var id = new RulerId(prefix + n);
+            if (!_rulers.ContainsKey(id)) return id;
+        }
+    }
+
+    public void Add(Ruler ruler)
+    {
+        if (_rulers.ContainsKey(ruler.Id))
+            throw new InvalidOperationException($"尺子 {ruler.Id} 已存在。");
+        if (Validate(ruler) is { } error) throw new InvalidOperationException(error);
+        AddUnchecked(ruler);
+        _ownVersion++;
+    }
+
+    /// <summary>用同标识的新定义替换。根尺子只能改名称/显隐/吸附。</summary>
+    public void Replace(Ruler ruler)
+    {
+        if (!_rulers.TryGetValue(ruler.Id, out var old))
+            throw new InvalidOperationException($"尺子 {ruler.Id} 不存在。");
+        if (ruler.IsRoot)
+        {
+            var root = ruler.Id == RulerId.Beat ? Ruler.BeatRoot : Ruler.TimeRoot;
+            ruler = root with { Name = ruler.Name, Visible = ruler.Visible, SnapEnabled = ruler.SnapEnabled };
+        }
+        else if (Validate(ruler) is { } error) throw new InvalidOperationException(error);
+
+        _rulers[ruler.Id] = ruler;
+        if (!old.SameDefinition(ruler)) _ownVersion++;
+    }
+
+    /// <summary>检查一个 (新的或修改后的) 尺子定义是否合法, 合法返回 null。</summary>
+    public string? Validate(Ruler ruler)
+    {
+        if (ruler.IsRoot) return "根尺子不能重新定义。";
+        if (ruler.DivisionsPerBeat < 1 || ruler.Beats < 1) return "等分数和拍数必须至少为 1。";
+        foreach (var dep in new[] { ruler.Start.Ruler, ruler.End.Ruler })
+        {
+            if (dep == ruler.Id) return $"尺子 {ruler.Id} 不能引用自己。";
+            if (!_rulers.ContainsKey(dep)) return $"引用了不存在的尺子 {dep}。";
+            if (DependsOn(dep, ruler.Id)) return $"引用 {dep} 会形成循环依赖。";
+        }
+        return null;
+    }
+
+    /// <summary>删除尺子。若仍被其他尺子引用则失败, 返回引用者。</summary>
+    public bool TryRemove(RulerId id, out IReadOnlyList<RulerId> referencedBy)
+    {
+        referencedBy = _rulers.Values.Where(r => !r.IsRoot && (r.Start.Ruler == id || r.End.Ruler == id))
+            .Select(r => r.Id).ToList();
+        if (id.IsRoot || referencedBy.Count > 0 || !_rulers.ContainsKey(id)) return false;
+        _rulers.Remove(id);
+        _order.Remove(id);
+        _ownVersion++;
+        return true;
+    }
+
+    /// <summary>直接或间接依赖 <paramref name="id"/> 的所有尺子 (修改它时要提示的那些)。</summary>
+    public IReadOnlyList<RulerId> GetDependents(RulerId id)
+    {
+        var result = new List<RulerId>();
+        foreach (var rid in _order)
+            if (rid != id && DependsOn(rid, id)) result.Add(rid);
+        return result;
+    }
+
+    /// <summary><paramref name="ruler"/> 是否 (传递地) 依赖 <paramref name="target"/>。</summary>
+    public bool DependsOn(RulerId ruler, RulerId target)
+    {
+        var stack = new Stack<RulerId>();
+        var seen = new HashSet<RulerId>();
+        stack.Push(ruler);
+        while (stack.Count > 0)
+        {
+            var cur = stack.Pop();
+            if (!_rulers.TryGetValue(cur, out var r) || r.IsRoot || !seen.Add(cur)) continue;
+            foreach (var dep in new[] { r.Start.Ruler, r.End.Ruler })
+            {
+                if (dep == target) return true;
+                stack.Push(dep);
+            }
+        }
+        return false;
+    }
+
+    public double ToMs(TimeRef time) => Resolve(time).Ms;
+
+    public double ToBeat(TimeRef time) => Resolve(time).Beat;
+
+    /// <summary>
+    /// 毫秒 → 某把尺子上的局部坐标 (可为小数)。用于吸附: 四舍五入后就是最近刻度。
+    /// 端点重合的退化尺子返回 0。
+    /// </summary>
+    public double ToLocal(RulerId id, double ms)
+    {
+        var r = GetRuler(id);
+        if (id == RulerId.Time) return ms;
+        if (id == RulerId.Beat) return _tempo.MsToBeat(ms);
+
+        EnsureResolved();
+        var e = _cache[id];
+        double f = r.Domain == RulerDomain.Beat
+            ? Fraction(_tempo.MsToBeat(ms), e.Start.Beat, e.End.Beat)
+            : Fraction(ms, e.Start.Ms, e.End.Ms);
+        return f * r.Segments;
+
+        static double Fraction(double v, double a, double b) => b == a ? 0 : (v - a) / (b - a);
+    }
+
+    private Point Resolve(TimeRef time)
+    {
+        var r = GetRuler(time.Ruler);
+        double local = time.Local;
+        if (time.Ruler == RulerId.Time) return new Point(local, _tempo.MsToBeat(local));
+        if (time.Ruler == RulerId.Beat) return new Point(_tempo.BeatToMs(local), local);
+
+        EnsureResolved();
+        var e = _cache[r.Id];
+        int n = r.Segments;
+        if (local == 0) return e.Start;
+        if (local == n) return e.End;
+        double f = local / n;
+        if (r.Domain == RulerDomain.Beat)
+        {
+            double beat = e.Start.Beat + (e.End.Beat - e.Start.Beat) * f;
+            return new Point(_tempo.BeatToMs(beat), beat);
+        }
+        double ms = e.Start.Ms + (e.End.Ms - e.Start.Ms) * f;
+        return new Point(ms, _tempo.MsToBeat(ms));
+    }
+
+    private Ruler GetRuler(RulerId id) =>
+        _rulers.TryGetValue(id, out var r) ? r : throw new KeyNotFoundException($"尺子 {id} 不存在。");
+
+    private void EnsureResolved()
+    {
+        long v = Version;
+        if (_resolvedVersion == v) return;
+        _cache.Clear();
+        // 先标记, 因为求值端点时会重入 Resolve; 拓扑序 (深度优先) 保证依赖已在缓存里
+        _resolvedVersion = v;
+        try
+        {
+            foreach (var id in _order) ResolveEndpoints(id);
+        }
+        catch
+        {
+            _resolvedVersion = -1;
+            throw;
+        }
+    }
+
+    private void ResolveEndpoints(RulerId id)
+    {
+        var r = _rulers[id];
+        if (r.IsRoot || _cache.ContainsKey(id)) return;
+        ResolveEndpoints(r.Start.Ruler);
+        ResolveEndpoints(r.End.Ruler);
+        _cache[id] = new Endpoints(Resolve(r.Start), Resolve(r.End));
+    }
+
+    private void AddUnchecked(Ruler ruler)
+    {
+        _rulers[ruler.Id] = ruler;
+        _order.Add(ruler.Id);
+    }
+}

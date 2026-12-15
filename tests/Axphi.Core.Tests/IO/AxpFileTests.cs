@@ -1,0 +1,189 @@
+using System.IO.Compression;
+using Axphi.Core.Animation;
+using Axphi.Core.IO;
+using Axphi.Core.Mathematics;
+using Axphi.Core.Model;
+using Axphi.Core.Timing;
+
+namespace Axphi.Core.Tests.IO;
+
+[TestClass]
+public sealed class AxpFileTests
+{
+    private static Project BuildProject()
+    {
+        var chart = new Chart(150);
+        chart.Info.SongName = "测试曲";
+        chart.Info.Difficulty = Difficulty.AT;
+        chart.Info.Level = 15.8;
+        chart.IsIllegalMode = true;
+        chart.Duration = TimeRef.Beat(256);
+        chart.Tempo.AddKeyframe(new TempoKeyframe(TimeRef.Beat(64), 0));
+        chart.Tempo.AddKeyframe(new TempoKeyframe(TimeRef.Ms(30000), 150));
+
+        // 故意让 R2 先于 R1 出现在添加顺序之外的依赖里: R2 依赖 R1
+        chart.Rulers.Add(new Ruler { Id = new RulerId("R1"), Start = TimeRef.Beat(16), End = TimeRef.Beat(48), DivisionsPerBeat = 11 });
+        chart.Rulers.Add(new Ruler
+        {
+            Id = new RulerId("R2"), Name = "冻结", Domain = RulerDomain.Time,
+            Start = new TimeRef(new RulerId("R1"), 5), End = TimeRef.Ms(30000), DivisionsPerBeat = 7, Visible = false,
+        });
+
+        var parent = new JudgeLine { Name = "主线", SpeedMode = SpeedMode.Integral };
+        parent.Properties.Position.Add(new Keyframe<Vec2>(TimeRef.Beat(0), new Vec2(0, -3), new PresetEasing(EasingPreset.CubicOut)));
+        parent.Properties.Position.Add(new Keyframe<Vec2>(TimeRef.Beat(4), new Vec2(1.5, 2), new BezierEasing(0.2, 1.4, 0.6, 1)));
+        parent.Properties.Rotation.Add(new Keyframe<double>(new TimeRef(new RulerId("R1"), 3), 370, new MathEasing("1 - (1 - t)^3")));
+        parent.Properties.Opacity.InitialValue = 0; // 非默认值, 必须写出
+
+        var tap = new Note(NoteKind.Tap, TimeRef.Beat(8)) { Name = "a" };
+        tap.Properties.Speed.InitialValue = -1;
+        tap.Properties.Kind.Add(new Keyframe<NoteKind>(TimeRef.Beat(6), NoteKind.Flick, Easing.Hold));
+        var hold = new Note(NoteKind.Hold, TimeRef.Beat(10)) { HoldEnd = new TimeRef(new RulerId("R1"), 40), AnchorMode = NoteAnchorMode.LineCenter };
+        hold.Properties.IsFake.InitialValue = true;
+        parent.AddNote(tap);
+        parent.AddNote(hold);
+
+        var deco = new JudgeLine { Name = "装饰", Start = TimeRef.Beat(2), End = TimeRef.Beat(30) };
+        chart.AddLine(parent);
+        var group = new LineGroup { Name = "装饰线", IsExpanded = false };
+        chart.Layout.Add(group);
+        chart.AddLine(deco, group);
+        chart.SetParent(deco, parent.Id);
+
+        return new Project
+        {
+            Chart = chart,
+            Metadata = new ProjectMetadata { AudioOffsetMs = 35, PlayheadMs = 1234, WorkAreaStart = TimeRef.Beat(4), PreservePitch = false },
+            Audio = new ProjectAsset("song.ogg", [1, 2, 3, 4]),
+            Illustration = new ProjectAsset("cover.png", [9, 8, 7]),
+        };
+    }
+
+    private static Project RoundTrip(Project p)
+    {
+        using var ms = new MemoryStream();
+        AxpFile.Save(p, ms);
+        ms.Position = 0;
+        return AxpFile.Load(ms);
+    }
+
+    [TestMethod]
+    public void RoundTrip_PreservesEverything()
+    {
+        var original = BuildProject();
+        var loaded = RoundTrip(original);
+        var c = loaded.Chart;
+
+        Assert.AreEqual("测试曲", c.Info.SongName);
+        Assert.AreEqual(Difficulty.AT, c.Info.Difficulty);
+        Assert.AreEqual(15.8, c.Info.Level);
+        Assert.IsTrue(c.IsIllegalMode);
+        Assert.AreEqual(TimeRef.Beat(256), c.Duration);
+        Assert.AreEqual(150, c.Tempo.InitialBpm);
+        Assert.HasCount(2, c.Tempo.Keyframes);
+
+        var r2 = c.Rulers.Find(new RulerId("R2"))!;
+        Assert.AreEqual(RulerDomain.Time, r2.Domain);
+        Assert.AreEqual("冻结", r2.Name);
+        Assert.IsFalse(r2.Visible);
+        Assert.AreEqual(7, r2.DivisionsPerBeat);
+
+        // 所有时间解析结果一致
+        var oc = original.Chart;
+        foreach (var (a, b) in oc.Lines.Zip(c.Lines))
+        {
+            Assert.AreEqual(a.Id, b.Id);
+            Assert.AreEqual(a.Name, b.Name);
+            for (double t = -1000; t < 40000; t += 777)
+            {
+                Assert.AreEqual(a.Properties.Position.Evaluate(t, oc.Time), b.Properties.Position.Evaluate(t, c.Time));
+                Assert.AreEqual(a.Properties.Rotation.Evaluate(t, oc.Time), b.Properties.Rotation.Evaluate(t, c.Time));
+                Assert.AreEqual(a.Properties.Opacity.Evaluate(t, oc.Time), b.Properties.Opacity.Evaluate(t, c.Time));
+            }
+        }
+
+        var line = c.Lines[0];
+        Assert.AreEqual(SpeedMode.Integral, line.SpeedMode);
+        Assert.AreEqual(0, line.Properties.Opacity.InitialValue);
+        Assert.IsInstanceOfType<MathEasing>(line.Properties.Rotation.Keyframes[0].Easing);
+        Assert.AreEqual(new BezierEasing(0.2, 1.4, 0.6, 1), line.Properties.Position.Keyframes[1].Easing);
+
+        var tap = line.Notes[0];
+        Assert.AreEqual("a", tap.Name);
+        Assert.AreEqual(-1, tap.Properties.Speed.InitialValue);
+        Assert.AreEqual(NoteKind.Flick, tap.JudgedKind(c.Time));
+        var hold = line.Notes[1];
+        Assert.AreEqual(NoteKind.Hold, hold.Properties.Kind.InitialValue);
+        Assert.AreEqual(new TimeRef(new RulerId("R1"), 40), hold.HoldEnd);
+        Assert.AreEqual(NoteAnchorMode.LineCenter, hold.AnchorMode);
+        Assert.IsTrue(hold.Properties.IsFake.InitialValue);
+
+        var deco = c.Lines[1];
+        Assert.AreEqual(line.Id, deco.ParentId);
+        Assert.AreEqual(TimeRef.Beat(2), deco.Start);
+
+        // 布局: [主线, 线组(装饰线: [装饰])]
+        Assert.HasCount(2, c.Layout.Children);
+        var group = (LineGroup)c.Layout.Children[1];
+        Assert.AreEqual("装饰线", group.Name);
+        Assert.IsFalse(group.IsExpanded);
+        Assert.AreEqual(deco.Id, ((LineTrack)group.Children[0]).LineId);
+
+        Assert.AreEqual(35, loaded.Metadata.AudioOffsetMs);
+        Assert.AreEqual(TimeRef.Beat(4), loaded.Metadata.WorkAreaStart);
+        Assert.IsFalse(loaded.Metadata.PreservePitch);
+        Assert.AreEqual("song.ogg", loaded.Audio!.FileName);
+        CollectionAssert.AreEqual(new byte[] { 1, 2, 3, 4 }, loaded.Audio.Data);
+        Assert.AreEqual("cover.png", loaded.Illustration!.FileName);
+    }
+
+    [TestMethod]
+    public void UntouchedPropertiesAreOmitted()
+    {
+        var chart = new Chart();
+        chart.AddLine(new JudgeLine());
+        using var ms = new MemoryStream();
+        AxpFile.Save(new Project { Chart = chart }, ms);
+        ms.Position = 0;
+        using var zip = new ZipArchive(ms);
+        using var reader = new StreamReader(zip.GetEntry("chart.json")!.Open());
+        string json = reader.ReadToEnd();
+        StringAssert.Contains(json, "\"props\":{}");
+    }
+
+    [TestMethod]
+    public void RejectsFutureAndLegacyVersions()
+    {
+        static MemoryStream Make(string chartJson)
+        {
+            var ms = new MemoryStream();
+            using (var zip = new ZipArchive(ms, ZipArchiveMode.Create, leaveOpen: true))
+            using (var w = new StreamWriter(zip.CreateEntry("chart.json").Open()))
+                w.Write(chartJson);
+            ms.Position = 0;
+            return ms;
+        }
+
+        Assert.ThrowsExactly<InvalidDataException>(() => AxpFile.Load(Make("{\"formatVersion\":99}")));
+        Assert.ThrowsExactly<InvalidDataException>(() => AxpFile.Load(Make("{\"judgementLines\":[]}")));
+    }
+
+    [TestMethod]
+    public void SaveToPath_IsAtomicReplace()
+    {
+        string dir = Path.Combine(Path.GetTempPath(), "axphi-tests-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            string path = Path.Combine(dir, "a.axp");
+            AxpFile.Save(BuildProject(), path);
+            AxpFile.Save(BuildProject(), path); // 覆盖
+            Assert.AreEqual("测试曲", AxpFile.Load(path).Chart.Info.SongName);
+            Assert.IsFalse(File.Exists(path + ".saving"));
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+}

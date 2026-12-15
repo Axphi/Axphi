@@ -4,17 +4,46 @@
         x:Class="Axphi.Views.Dialogs.SettingsDialog"
         x:DataType="vm:SettingsViewModel"
         Title="设置"
-        Width="520" SizeToContent="Height" MinWidth="420"
-        CanResize="False"
+        Width="760" Height="480" MinWidth="560" MinHeight="360"
         ShowInTaskbar="False"
         WindowStartupLocation="CenterOwner">
 
-    <!-- 设置: 修改即时生效 (工程设置每次修改是一步可撤销的操作), 所以只有"关闭"。逻辑都在 SettingsViewModel -->
+    <!-- 设置 (同 AE 首选项): 左侧分类导航, 右侧显示该分类的设置。
+         修改即时生效 (工程设置每次修改是一步可撤销的操作), 所以只有"关闭"。逻辑都在 SettingsViewModel -->
     <Window.Styles>
         <Style Selector="TextBlock.hint">
             <Setter Property="Foreground" Value="{StaticResource AxTextDimBrush}" />
             <Setter Property="FontSize" Value="11" />
             <Setter Property="TextWrapping" Value="Wrap" />
+        </Style>
+        <Style Selector="TextBlock.pageTitle">
+            <Setter Property="FontSize" Value="18" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+        </Style>
+        <Style Selector="TextBlock.section">
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Margin" Value="0,6,0,0" />
+        </Style>
+
+        <!-- 左侧导航 -->
+        <Style Selector="ListBox.nav">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Padding" Value="0,4" />
+        </Style>
+        <Style Selector="ListBox.nav ListBoxItem">
+            <Setter Property="Padding" Value="14,7" />
+            <Setter Property="MinHeight" Value="0" />
+            <Setter Property="CornerRadius" Value="0" />
+        </Style>
+        <Style Selector="ListBox.nav ListBoxItem:selected /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{StaticResource AxAccentBrush}" />
+        </Style>
+        <Style Selector="ListBox.nav ListBoxItem:selected:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{StaticResource AxAccentBrush}" />
+        </Style>
+        <Style Selector="ListBox.nav ListBoxItem:selected">
+            <Setter Property="Foreground" Value="White" />
         </Style>
     </Window.Styles>
 
@@ -26,55 +55,63 @@
                     IsDefault="True" IsCancel="True" Click="OnCloseClick" />
         </Grid>
 
-        <StackPanel Spacing="10">
-            <!-- 工程 -->
+        <Grid ColumnDefinitions="170,8,*">
+            <!-- 导航 -->
             <Border Classes="panel">
-                <StackPanel>
-                    <Border Classes="panelHeader">
-                        <TextBlock Text="工程" />
-                    </Border>
-                    <StackPanel Margin="10,8,10,10" Spacing="6">
-                        <CheckBox Content="非法模式" IsChecked="{Binding IsIllegalMode}" />
-                        <TextBlock Classes="hint" Margin="28,-4,0,4"
-                                   Text="显示缩放、不透明度等官谱不支持的属性。关闭只是隐藏, 不删数据。" />
-                        <Grid ColumnDefinitions="Auto,*">
-                            <TextBlock Classes="label" Text="缓动方向" Margin="0,0,10,0" />
-                            <ComboBox Grid.Column="1" HorizontalAlignment="Stretch"
-                                      ItemsSource="{x:Static vm:SettingsViewModel.EasingDirections}"
-                                      SelectedItem="{Binding SelectedEasingDirection}" />
-                        </Grid>
-                        <TextBlock Classes="hint"
-                                   Text="关键帧上的缓动曲线作用于哪一段: 向后 = 从这个关键帧到下一个关键帧 (默认); 向前 = 从上一个关键帧到这个关键帧。" />
+                <ListBox Classes="nav" ItemsSource="{x:Static vm:SettingsViewModel.Pages}"
+                         SelectedItem="{Binding SelectedPage}">
+                    <ListBox.ItemTemplate>
+                        <DataTemplate x:DataType="vm:SettingsPage">
+                            <TextBlock Text="{Binding Title}" />
+                        </DataTemplate>
+                    </ListBox.ItemTemplate>
+                </ListBox>
+            </Border>
+
+            <!-- 当前分类 -->
+            <Border Grid.Column="2" Classes="panel">
+                <ScrollViewer HorizontalScrollBarVisibility="Disabled">
+                    <StackPanel Margin="18,14,18,16" Spacing="8">
+                        <TextBlock Classes="pageTitle" Text="{Binding SelectedPage.Title}" />
+                        <TextBlock Classes="hint" Text="{Binding SelectedPage.Description}" Margin="0,-4,0,6" />
+
+                        <!-- 工程 -->
+                        <StackPanel Spacing="8" IsVisible="{Binding IsProjectPage}">
+                            <CheckBox Content="非法模式" IsChecked="{Binding IsIllegalMode}" />
+                            <TextBlock Classes="hint" Margin="28,-6,0,6"
+                                       Text="显示缩放、不透明度等官谱不支持的属性。关闭只是隐藏, 不删数据。" />
+                            <Grid ColumnDefinitions="Auto,*">
+                                <TextBlock Classes="label" Text="缓动方向" Margin="0,0,10,0" />
+                                <ComboBox Grid.Column="1" HorizontalAlignment="Stretch"
+                                          ItemsSource="{x:Static vm:SettingsViewModel.EasingDirections}"
+                                          SelectedItem="{Binding SelectedEasingDirection}" />
+                            </Grid>
+                            <TextBlock Classes="hint"
+                                       Text="关键帧上的缓动曲线作用于哪一段: 向后 = 从这个关键帧到下一个关键帧 (默认); 向前 = 从上一个关键帧到这个关键帧。" />
+                        </StackPanel>
+
+                        <!-- 媒体与缓存 -->
+                        <StackPanel Spacing="8" IsVisible="{Binding IsCachePage}">
+                            <TextBlock Classes="section" Text="帧缓存" />
+                            <Grid ColumnDefinitions="*,Auto">
+                                <TextBlock Classes="label" Text="{Binding CacheInfo}" />
+                                <Button Grid.Column="1" Content="清除缓存" Command="{Binding ClearCacheCommand}" />
+                            </Grid>
+                            <TextBlock Classes="hint"
+                                       Text="预览算过的帧会缓存下来 (时间尺下的绿条), 修改谱面时自动失效。清除后会重新计算。" />
+                        </StackPanel>
+
+                        <!-- 快捷键 -->
+                        <StackPanel Spacing="8" IsVisible="{Binding IsKeybindingsPage}">
+                            <Grid ColumnDefinitions="*,Auto">
+                                <TextBlock Classes="label" Text="查看、搜索、修改所有命令的快捷键, 并检查冲突。" />
+                                <Button Grid.Column="1" Content="编辑快捷键…" Command="{Binding EditKeybindingsCommand}" />
+                            </Grid>
+                            <TextBlock Classes="hint" Text="快捷键保存在本机, 对所有工程生效。" />
+                        </StackPanel>
                     </StackPanel>
-                </StackPanel>
+                </ScrollViewer>
             </Border>
-
-            <!-- 帧缓存 -->
-            <Border Classes="panel">
-                <StackPanel>
-                    <Border Classes="panelHeader">
-                        <TextBlock Text="帧缓存" />
-                    </Border>
-                    <Grid ColumnDefinitions="*,Auto" Margin="10,8,10,10">
-                        <TextBlock Classes="label" Text="{Binding CacheInfo}" />
-                        <Button Grid.Column="1" Content="清除缓存" Command="{Binding ClearCacheCommand}"
-                                ToolTip.Tip="清除预览的帧缓存 (时间尺下的绿条)" />
-                    </Grid>
-                </StackPanel>
-            </Border>
-
-            <!-- 快捷键 -->
-            <Border Classes="panel">
-                <StackPanel>
-                    <Border Classes="panelHeader">
-                        <TextBlock Text="快捷键" />
-                    </Border>
-                    <Grid ColumnDefinitions="*,Auto" Margin="10,8,10,10">
-                        <TextBlock Classes="label" Text="查看、修改所有命令的快捷键" />
-                        <Button Grid.Column="1" Content="快捷键设置…" Command="{Binding EditKeybindingsCommand}" />
-                    </Grid>
-                </StackPanel>
-            </Border>
-        </StackPanel>
+        </Grid>
     </DockPanel>
 </Window>

@@ -20,6 +20,30 @@ public sealed class SettingsTests
     }
 
     [TestMethod]
+    public void Navigation_SwitchesPage_IgnoresNull()
+    {
+        var (_, vm, _) = Create();
+        Assert.HasCount(3, SettingsViewModel.Pages);
+        Assert.IsTrue(vm.IsProjectPage);
+        Assert.IsFalse(vm.IsCachePage);
+
+        var changed = new List<string?>();
+        vm.PropertyChanged += (_, e) => changed.Add(e.PropertyName);
+        vm.ShowPage(SettingsViewModel.PageCache);
+        Assert.IsTrue(vm.IsCachePage);
+        Assert.IsFalse(vm.IsProjectPage);
+        CollectionAssert.Contains(changed, nameof(SettingsViewModel.IsCachePage));
+        CollectionAssert.Contains(changed, nameof(SettingsViewModel.IsProjectPage));
+
+        vm.SelectedPage = null!; // 列表取消选中
+        Assert.IsTrue(vm.IsCachePage);
+        vm.ShowPage("nope");
+        Assert.IsTrue(vm.IsCachePage);
+        vm.SelectedPage = SettingsViewModel.Pages[2];
+        Assert.IsTrue(vm.IsKeybindingsPage);
+    }
+
+    [TestMethod]
     public void IllegalMode_ToggleIsUndoable_AndNotifies()
     {
         var (s, vm, _) = Create();

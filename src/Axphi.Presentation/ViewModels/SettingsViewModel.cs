@@ -38,6 +38,47 @@ public sealed partial class SettingsViewModel : ObservableObject
 
     public DocumentSession Session { get; }
 
+    // ================= 导航 (同 AE 首选项: 左侧分类, 右侧显示该分类的设置) =================
+
+    public const string PageProject = "project";
+    public const string PageCache = "cache";
+    public const string PageKeybindings = "keybindings";
+
+    public static IReadOnlyList<SettingsPage> Pages { get; } =
+    [
+        new(PageProject, "工程", "保存在工程文件里, 修改可以撤销。"),
+        new(PageCache, "媒体与缓存", "预览的帧缓存。"),
+        new(PageKeybindings, "快捷键", "所有命令的快捷键都可以自定义。"),
+    ];
+
+    private SettingsPage _selectedPage = Pages[0];
+
+    /// <summary>当前显示的分类。对话框关掉再打开会停在上次的分类。</summary>
+    public SettingsPage SelectedPage
+    {
+        get => _selectedPage;
+        set
+        {
+            // 列表取消选中时会写回 null: 保持当前页
+            if (value is null || ReferenceEquals(value, _selectedPage)) return;
+            _selectedPage = value;
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(IsProjectPage));
+            OnPropertyChanged(nameof(IsCachePage));
+            OnPropertyChanged(nameof(IsKeybindingsPage));
+        }
+    }
+
+    public bool IsProjectPage => SelectedPage.Key == PageProject;
+    public bool IsCachePage => SelectedPage.Key == PageCache;
+    public bool IsKeybindingsPage => SelectedPage.Key == PageKeybindings;
+
+    /// <summary>切到指定分类 (按 <see cref="SettingsPage.Key"/>); 不存在的 key 忽略。</summary>
+    public void ShowPage(string key)
+    {
+        if (Pages.FirstOrDefault(p => p.Key == key) is { } page) SelectedPage = page;
+    }
+
     public PreviewViewModel Preview { get; }
 
     // ================= 工程 =================
@@ -96,3 +137,6 @@ public sealed partial class SettingsViewModel : ObservableObject
     [RelayCommand]
     private Task EditKeybindings() => _editKeybindings?.Invoke() ?? Task.CompletedTask;
 }
+
+/// <summary>设置对话框左侧导航的一项。</summary>
+public sealed record SettingsPage(string Key, string Title, string Description);

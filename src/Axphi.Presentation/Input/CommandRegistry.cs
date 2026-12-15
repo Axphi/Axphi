@@ -15,7 +15,7 @@ public sealed class AppCommand(string id, string displayName, ICommand command, 
     public IReadOnlyList<string> Gestures { get; internal set; } = defaultGestures;
 
     /// <summary>在文本框里输入时是否仍然响应 (带 Ctrl 的一般是, 单键的一般不是)。</summary>
-    public bool WorksInTextInput { get; init; }
+    public bool WorksInTextInput { get; set; }
 }
 
 /// <summary>

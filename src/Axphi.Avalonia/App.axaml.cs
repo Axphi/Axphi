@@ -53,6 +53,7 @@ public partial class App : Application
         s.AddSingleton<DocumentSession>();
         s.AddSingleton<CommandRegistry>(_ => new CommandRegistry());
         s.AddSingleton<IDialogService, AvaloniaDialogService>();
+        s.AddSingleton<IClipboardService, AvaloniaClipboardService>();
         s.AddSingleton<IInstanceLauncher, ProcessInstanceLauncher>();
         s.AddSingleton<MainWindowViewModel>();
         s.AddSingleton<ProjectInfoViewModel>();
@@ -68,6 +69,7 @@ public partial class App : Application
         s.AddSingleton<NoteSelection>();
         s.AddSingleton<Axphi.Presentation.LineEditor.LineEditorViewModel>();
         s.AddSingleton<Axphi.Presentation.Inspector.NoteInspectorViewModel>();
+        s.AddSingleton<ClipboardController>();
         return s.BuildServiceProvider();
     }
 }

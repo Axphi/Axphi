@@ -22,19 +22,23 @@ internal static class ChartMapper
         },
         IllegalMode = chart.IsIllegalMode,
         Duration = chart.Duration,
-        Tempo = new TempoDto
-        {
-            InitialBpm = chart.Tempo.InitialBpm,
-            Keyframes = chart.Tempo.Keyframes.Select(k => new TempoKeyframeDto { T = k.Time, Bpm = k.Bpm }).ToList(),
-        },
-        Rulers = chart.Rulers.Rulers.Select(r => new RulerDto
-        {
-            Id = r.Id.Value, Name = r.Name, Domain = r.Domain, Start = r.Start, End = r.End,
-            Divisions = r.DivisionsPerBeat, Beats = r.Beats, Visible = r.Visible, Snap = r.SnapEnabled,
-        }).ToList(),
+        Tempo = ToDto(chart.Tempo),
+        Rulers = ToDto(chart.Rulers),
         Lines = chart.Lines.Select(ToDto).ToList(),
         Layout = chart.Layout.Children.Select(ToDto).ToList(),
     };
+
+    internal static TempoDto ToDto(TempoMap tempo) => new()
+    {
+        InitialBpm = tempo.InitialBpm,
+        Keyframes = tempo.Keyframes.Select(k => new TempoKeyframeDto { T = k.Time, Bpm = k.Bpm }).ToList(),
+    };
+
+    internal static List<RulerDto> ToDto(RulerGraph rulers) => rulers.Rulers.Select(r => new RulerDto
+    {
+        Id = r.Id.Value, Name = r.Name, Domain = r.Domain, Start = r.Start, End = r.End,
+        Divisions = r.DivisionsPerBeat, Beats = r.Beats, Visible = r.Visible, Snap = r.SnapEnabled,
+    }).ToList();
 
     public static Chart FromDto(ChartDto dto)
     {
@@ -63,7 +67,7 @@ internal static class ChartMapper
     }
 
     /// <summary>按依赖顺序添加尺子 (文件里的顺序不保证依赖在前)。</summary>
-    private static void LoadRulers(RulerGraph graph, List<RulerDto> rulers)
+    internal static void LoadRulers(RulerGraph graph, List<RulerDto> rulers)
     {
         var pending = new List<Ruler>();
         foreach (var r in rulers)
@@ -92,7 +96,7 @@ internal static class ChartMapper
         }
     }
 
-    private static LineDto ToDto(JudgeLine line) => new()
+    internal static LineDto ToDto(JudgeLine line) => new()
     {
         Id = line.Id,
         Name = line.Name,
@@ -112,7 +116,7 @@ internal static class ChartMapper
         Notes = line.Notes.Select(ToDto).ToList(),
     };
 
-    private static JudgeLine FromDto(LineDto dto)
+    internal static JudgeLine FromDto(LineDto dto)
     {
         var line = new JudgeLine
         {
@@ -129,7 +133,7 @@ internal static class ChartMapper
         return line;
     }
 
-    private static NoteDto ToDto(Note note) => new()
+    internal static NoteDto ToDto(Note note) => new()
     {
         Id = note.Id,
         Name = string.IsNullOrEmpty(note.Name) ? null : note.Name,
@@ -149,7 +153,7 @@ internal static class ChartMapper
         },
     };
 
-    private static Note FromDto(NoteDto dto)
+    internal static Note FromDto(NoteDto dto)
     {
         var note = new Note
         {
@@ -167,7 +171,7 @@ internal static class ChartMapper
         return note;
     }
 
-    private static LayoutNodeDto ToDto(TrackNode node) => node switch
+    internal static LayoutNodeDto ToDto(TrackNode node) => node switch
     {
         LineTrack t => new LayoutNodeDto { Line = t.LineId },
         LineGroup g => new LayoutNodeDto

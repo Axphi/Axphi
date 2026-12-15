@@ -495,6 +495,27 @@ public sealed partial class TimelineViewModel : ObservableObject
         if (changed) RaiseSelectionChanged();
     }
 
+    /// <summary>只选中这些图层/线组 (粘贴、复制图层之后)。</summary>
+    public void SelectNodes(IEnumerable<TrackNode> nodes)
+    {
+        _selectedNodes.Clear();
+        _rangeAnchor = null;
+        foreach (var n in nodes)
+        {
+            _selectedNodes.Add(n);
+            _rangeAnchor = n;
+        }
+        RaiseSelectionChanged();
+    }
+
+    /// <summary>只选中这些关键帧 (粘贴关键帧之后)。</summary>
+    public void SelectKeyframes(IEnumerable<KeyframeRef> keyframes)
+    {
+        _selectedKeyframes.Clear();
+        _selectedKeyframes.UnionWith(keyframes);
+        RaiseSelectionChanged();
+    }
+
     [RelayCommand]
     private void SelectAllLayers()
     {
@@ -507,7 +528,7 @@ public sealed partial class TimelineViewModel : ObservableObject
     // ================= 编辑命令 =================
 
     /// <summary>新节点的插入位置: 选中项之后, 否则根末尾。</summary>
-    private (LineGroup Parent, int Index) InsertionPoint()
+    internal (LineGroup Parent, int Index) InsertionPoint()
     {
         var last = Rows.Select(NodeOf).LastOrDefault(n => n is not null && _selectedNodes.Contains(n));
         if (last?.Parent is { } p) return (p, p.IndexOf(last) + 1);
@@ -611,7 +632,7 @@ public sealed partial class TimelineViewModel : ObservableObject
     }
 
     /// <summary>选中的节点里, 祖先没被选中的那些 (按显示顺序)。</summary>
-    private List<TrackNode> TopLevelSelected()
+    internal List<TrackNode> TopLevelSelected()
     {
         var ordered = Chart.Layout.Descendants().Where(_selectedNodes.Contains).ToList();
         return ordered.Where(n => !Ancestors(n).Any(_selectedNodes.Contains)).ToList();

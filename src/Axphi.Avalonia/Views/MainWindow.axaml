@@ -34,6 +34,10 @@
                 <MenuItem Header="{Binding UndoHeader}" Command="{Binding UndoCommand}" Tag="edit.undo" />
                 <MenuItem Header="{Binding RedoHeader}" Command="{Binding RedoCommand}" Tag="edit.redo" />
                 <Separator />
+                <MenuItem Header="剪切" Command="{Binding Clipboard.CutCommand}" Tag="edit.cut" />
+                <MenuItem Header="复制" Command="{Binding Clipboard.CopyCommand}" Tag="edit.copy" />
+                <MenuItem Header="粘贴" Command="{Binding Clipboard.PasteCommand}" Tag="edit.paste" />
+                <MenuItem Header="重复图层" Command="{Binding Clipboard.DuplicateCommand}" Tag="edit.duplicate" />
                 <MenuItem Header="删除" Command="{Binding DeleteCommand}" Tag="edit.delete" />
                 <MenuItem Header="全选图层" Command="{Binding Timeline.SelectAllLayersCommand}" Tag="edit.selectAll" />
                 <Separator />

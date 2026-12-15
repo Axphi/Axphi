@@ -3,6 +3,7 @@ using Axphi.Core.IO;
 using Axphi.Core.Model;
 using Axphi.Presentation.Audio;
 using Axphi.Presentation.Documents;
+using Axphi.Presentation.Editing;
 using Axphi.Presentation.Input;
 using Axphi.Presentation.Inspector;
 using Axphi.Presentation.LineEditor;
@@ -23,9 +24,10 @@ public sealed partial class MainWindowViewModel : ObservableObject
     public MainWindowViewModel(
         DocumentSession session, IDialogService dialogs, IInstanceLauncher launcher, CommandRegistry registry,
         ProjectInfoViewModel projectInfo, TimelineViewModel timeline, PreviewViewModel preview, LineEditorViewModel lineEditor,
-        NoteInspectorViewModel inspector)
+        NoteInspectorViewModel inspector, ClipboardController clipboard)
     {
         Inspector = inspector;
+        Clipboard = clipboard;
         Preview = preview;
         LineEditor = lineEditor;
         Session = session;
@@ -68,6 +70,9 @@ public sealed partial class MainWindowViewModel : ObservableObject
     /// <summary>属性面板 (选中 note 的属性)。</summary>
     public NoteInspectorViewModel Inspector { get; }
 
+    /// <summary>复制、剪切、粘贴、重复图层。</summary>
+    public ClipboardController Clipboard { get; }
+
     public CommandRegistry Registry { get; }
 
     public string Title => $"{(Session.IsDirty ? "● " : "")}{Session.DisplayName} - Axphi";
@@ -99,6 +104,11 @@ public sealed partial class MainWindowViewModel : ObservableObject
         Registry.Register("file.importAudio", "导入音频", ImportAudioCommand, "Ctrl+I");
         Registry.Register("edit.undo", "撤销", UndoCommand, "Ctrl+Z");
         Registry.Register("edit.redo", "重做", RedoCommand, "Ctrl+Shift+Z");
+        // 文本框获得焦点时让给文本框 (它自己的复制粘贴, 以及不该在打字时触发的 Ctrl+D)
+        Registry.Register("edit.copy", "复制", Clipboard.CopyCommand, "Ctrl+C").WorksInTextInput = false;
+        Registry.Register("edit.cut", "剪切", Clipboard.CutCommand, "Ctrl+X").WorksInTextInput = false;
+        Registry.Register("edit.paste", "粘贴", Clipboard.PasteCommand, "Ctrl+V").WorksInTextInput = false;
+        Registry.Register("edit.duplicate", "重复图层", Clipboard.DuplicateCommand, "Ctrl+D").WorksInTextInput = false;
 
         var t = Timeline;
         Registry.Register("edit.delete", "删除", DeleteCommand, "Delete");

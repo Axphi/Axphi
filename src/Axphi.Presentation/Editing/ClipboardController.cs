@@ -1,0 +1,346 @@
+using Axphi.Core.Animation;
+using Axphi.Core.Editing;
+using Axphi.Core.IO;
+using Axphi.Core.Model;
+using Axphi.Core.Timing;
+using Axphi.Presentation.Documents;
+using Axphi.Presentation.LineEditor;
+using Axphi.Presentation.Services;
+using Axphi.Presentation.Timeline;
+using CommunityToolkit.Mvvm.Input;
+
+namespace Axphi.Presentation.Editing;
+
+/// <summary>
+/// 复制、剪切、粘贴、重复图层 (Ctrl+D)。数据经系统剪贴板以 JSON 文本传递 (<see cref="ClipboardPayload"/>),
+/// 所以可以在多开的窗口 (不同进程、不同工程) 之间复制。
+/// <para>复制什么: 选中了 note 就复制 note, 否则选中了关键帧就复制关键帧, 否则复制选中的图层 (与删除的优先级一致)。</para>
+/// <para>粘贴到哪:</para>
+/// <list type="bullet">
+/// <item>图层: 换新 Id, 插在选中项之后, 粘贴后选中它们。</item>
+/// <item>关键帧: 最早的一个落在游标上, 放进选中判定线的同名属性 (同一时刻已有关键帧则替换); BPM 关键帧放回 BPM 图层。</item>
+/// <item>note: 放到判定线编辑区正在编辑的判定线 (或时间线上唯一选中的判定线) 上, 最早的一个落在游标上, 粘贴后选中它们。</item>
+/// </list>
+/// 每次粘贴是一步撤销。
+/// </summary>
+public sealed partial class ClipboardController
+{
+    /// <summary>粘贴关键帧时, 与已有关键帧相差不超过这么多毫秒视为同一时刻 (替换它)。</summary>
+    private const double SameTimeToleranceMs = 0.5;
+
+    private readonly IClipboardService _clipboard;
+
+    public ClipboardController(DocumentSession session, TimelineViewModel timeline, NoteSelection notes, LineEditorViewModel lineEditor, IClipboardService clipboard)
+    {
+        Session = session;
+        Timeline = timeline;
+        Notes = notes;
+        LineEditor = lineEditor;
+        _clipboard = clipboard;
+        timeline.SelectionChanged += (_, _) => NotifyCanExecute();
+        notes.Changed += (_, _) => NotifyCanExecute();
+    }
+
+    public DocumentSession Session { get; }
+    public TimelineViewModel Timeline { get; }
+    public NoteSelection Notes { get; }
+    public LineEditorViewModel LineEditor { get; }
+    private Chart Chart => Session.Chart;
+    private RulerGraph Rulers => Chart.Rulers;
+
+    private void NotifyCanExecute()
+    {
+        CopyCommand.NotifyCanExecuteChanged();
+        CutCommand.NotifyCanExecuteChanged();
+        DuplicateCommand.NotifyCanExecuteChanged();
+    }
+
+    private bool HasSelection() => Notes.Count > 0 || Timeline.SelectedKeyframes.Count > 0 || Timeline.SelectedNodes.Count > 0;
+
+    private bool HasLayerSelection() => Timeline.SelectedNodes.Count > 0;
+
+    // ================= 命令 =================
+
+    [RelayCommand(CanExecute = nameof(HasSelection))]
+    private async Task Copy()
+    {
+        if (CreatePayload() is { } payload) await _clipboard.SetTextAsync(payload.Serialize());
+    }
+
+    /// <summary>剪切 = 复制 + 删除 (一步撤销)。剪贴板写入失败时不删除。</summary>
+    [RelayCommand(CanExecute = nameof(HasSelection))]
+    private async Task Cut()
+    {
+        if (CreatePayload() is not { } payload) return;
+        if (!await _clipboard.SetTextAsync(payload.Serialize())) return;
+        DeleteCopied(payload.Kind);
+    }
+
+    [RelayCommand]
+    private async Task Paste()
+    {
+        var text = await _clipboard.GetTextAsync();
+        if (ClipboardPayload.TryParse(text) is { } payload) Paste(payload);
+    }
+
+    /// <summary>重复图层: 复制选中的图层并插在它们之后 (不经过剪贴板, 父级保持不变)。</summary>
+    [RelayCommand(CanExecute = nameof(HasLayerSelection))]
+    private void Duplicate()
+    {
+        var nodes = Timeline.TopLevelSelected();
+        if (nodes.Count == 0) return;
+        PasteLayers(ClipboardPayload.FromLayers(Chart, nodes), "重复图层", keepExternalParents: true);
+    }
+
+    // ================= 复制 =================
+
+    /// <summary>按选择生成剪贴板数据: note > 关键帧 > 图层。什么都没选时返回 null。</summary>
+    public ClipboardPayload? CreatePayload()
+    {
+        if (Notes.Count > 0)
+            return ClipboardPayload.FromNotes(Chart, Notes.WithLines().Select(x => x.Note));
+        if (Timeline.SelectedKeyframes.Count > 0)
+            return ClipboardPayload.FromKeyframes(Chart, KeyframeSources(Timeline.SelectedKeyframes));
+        var nodes = Timeline.TopLevelSelected();
+        return nodes.Count > 0 ? ClipboardPayload.FromLayers(Chart, nodes) : null;
+    }
+
+    /// <summary>找出每个选中关键帧属于哪个对象的哪个属性。</summary>
+    private List<KeyframeSource> KeyframeSources(IEnumerable<KeyframeRef> keyframes)
+    {
+        var owners = new Dictionary<IAnimatedProperty, (KeyframeOwnerKind Kind, string? Line, string? Note, string Id)>(ReferenceEqualityComparer.Instance)
+        {
+            [Chart.TempoProperty] = (KeyframeOwnerKind.Chart, null, null, TimelineViewModel.BpmRowId),
+        };
+        foreach (var line in Chart.Lines)
+        {
+            foreach (var d in PropertyCatalog.Line) owners[d.Get(line)] = (KeyframeOwnerKind.Line, line.Id, null, d.Id);
+            foreach (var note in line.Notes)
+                foreach (var d in PropertyCatalog.Note) owners[d.Get(note)] = (KeyframeOwnerKind.Note, line.Id, note.Id, d.Id);
+        }
+
+        var result = new List<KeyframeSource>();
+        foreach (var k in keyframes)
+            if (owners.TryGetValue(k.Property, out var o))
+                result.Add(new KeyframeSource(o.Kind, o.Line, o.Note, o.Id, k.Property, k.Keyframe));
+        return result;
+    }
+
+    /// <summary>剪切的后半: 删除刚复制的东西。</summary>
+    private void DeleteCopied(ClipboardKind kind)
+    {
+        switch (kind)
+        {
+            case ClipboardKind.Notes:
+            {
+                var notes = Notes.WithLines();
+                Notes.Clear(); // 先改选择
+                using var tx = Session.BeginTransaction("剪切 note");
+                Session.Execute(new RemoveNotesCommand(notes));
+                tx.Commit();
+                break;
+            }
+            case ClipboardKind.Keyframes:
+            {
+                var keyframes = Timeline.SelectedKeyframes.ToList();
+                Timeline.ClearKeyframeSelection();
+                Session.Execute(new KeyframesCommand("剪切关键帧", keyframes.Select(k => new KeyframeChange(k.Property, k.Keyframe, null))));
+                break;
+            }
+            case ClipboardKind.Layers:
+            {
+                using var tx = Session.BeginTransaction("剪切图层");
+                if (Timeline.DeleteSelectionCommand.CanExecute(null)) Timeline.DeleteSelectionCommand.Execute(null);
+                tx.Commit();
+                break;
+            }
+        }
+    }
+
+    // ================= 粘贴 =================
+
+    /// <summary>粘贴 (同步部分, 便于测试)。返回是否粘贴了东西。</summary>
+    public bool Paste(ClipboardPayload payload) => payload.Kind switch
+    {
+        ClipboardKind.Layers => PasteLayers(payload, "粘贴图层", keepExternalParents: false),
+        ClipboardKind.Keyframes => PasteKeyframes(payload),
+        ClipboardKind.Notes => PasteNotes(payload),
+        _ => false,
+    };
+
+    private bool PasteLayers(ClipboardPayload payload, string description, bool keepExternalParents)
+    {
+        var nodes = payload.InstantiateLayers(Chart, keepExternalParents);
+        if (nodes.Count == 0) return false;
+        var (parent, index) = Timeline.InsertionPoint();
+        var added = new List<TrackNode>();
+
+        using (var tx = Session.BeginTransaction(description))
+        {
+            foreach (var node in nodes)
+                if (Insert(node, parent, index) is { } n)
+                {
+                    added.Add(n);
+                    index++;
+                }
+            tx.Commit();
+        }
+
+        Timeline.SelectNodes(added);
+        return added.Count > 0;
+    }
+
+    /// <summary>把一个图层节点 (连同子节点) 插到 <paramref name="parent"/> 的 <paramref name="index"/> 处, 返回布局里的节点。</summary>
+    private TrackNode? Insert(ClipLayerNode node, LineGroup parent, int index)
+    {
+        switch (node)
+        {
+            case ClipLineNode l:
+                Session.Execute(new AddLineCommand(Chart, l.Line, parent, index));
+                return Chart.Layout.FindTrack(l.Line.Id);
+            case ClipGroupNode g:
+                var group = new LineGroup { Name = g.Name, IsExpanded = g.IsExpanded };
+                Session.Execute(new AddGroupCommand(parent, group, index));
+                int i = 0;
+                foreach (var c in g.Children)
+                    if (Insert(c, group, i) is not null) i++;
+                return group;
+            default:
+                return null;
+        }
+    }
+
+    private bool PasteKeyframes(ClipboardPayload payload)
+    {
+        var tracks = payload.GetKeyframeTracks();
+        if (tracks.Count == 0) return false;
+
+        var anchor = Timeline.PlayheadTimeRef();
+        double anchorMs = Rulers.ToMs(anchor), anchorBeat = Rulers.ToBeat(anchor);
+
+        // 同一属性上: 已有关键帧的时刻, 以及本次粘贴已放下的关键帧 (后来的覆盖先来的)
+        var changes = new List<KeyframeChange>();
+        var existing = new Dictionary<IAnimatedProperty, List<(double Ms, IKeyframe Keyframe)>>(ReferenceEqualityComparer.Instance);
+        var pastedAt = new Dictionary<IAnimatedProperty, List<(double Ms, int Change)>>(ReferenceEqualityComparer.Instance);
+        var expand = new HashSet<JudgeLine>(ReferenceEqualityComparer.Instance);
+
+        var owners = tracks.Where(t => t.Owner != KeyframeOwnerKind.Chart)
+            .Select(t => (t.Owner, t.LineId, t.NoteId)).Distinct().ToList();
+
+        foreach (var track in tracks)
+        {
+            foreach (var (prop, line) in TargetProperties(track, owners))
+            {
+                if (prop.ValueType != track.ValueType) continue;
+                if (!existing.TryGetValue(prop, out var olds))
+                {
+                    var (kfs, times) = prop.ResolveSorted(Rulers);
+                    existing[prop] = olds = kfs.Select((k, i) => (times[i], k)).ToList();
+                    pastedAt[prop] = [];
+                }
+                var pasted = pastedAt[prop];
+
+                foreach (var kf in track.Keyframes)
+                {
+                    var time = prop.CoerceTime(kf.Place(anchorMs, anchorBeat));
+                    double ms = Rulers.ToMs(time);
+                    var nk = prop.CreateKeyframe(time, kf.Value, kf.Easing);
+
+                    int p = pasted.FindIndex(x => Math.Abs(x.Ms - ms) <= SameTimeToleranceMs);
+                    if (p >= 0)
+                    {
+                        int ci = pasted[p].Change;
+                        changes[ci] = changes[ci] with { New = nk };
+                        continue;
+                    }
+                    int o = olds.FindIndex(x => Math.Abs(x.Ms - ms) <= SameTimeToleranceMs);
+                    var old = o >= 0 ? olds[o].Keyframe : null;
+                    if (o >= 0) olds.RemoveAt(o);
+                    pasted.Add((ms, changes.Count));
+                    changes.Add(new KeyframeChange(prop, old, nk));
+                }
+                if (line is not null) expand.Add(line);
+            }
+        }
+        if (changes.Count == 0) return false;
+
+        Timeline.ClearKeyframeSelection(); // 被替换的关键帧可能正被选中
+        Session.Execute(new KeyframesCommand("粘贴关键帧", changes));
+        foreach (var line in expand) Timeline.ExpandLine(line);
+        Timeline.SelectKeyframes(changes.Select(c => new KeyframeRef(c.Property, c.New!)));
+        return true;
+    }
+
+    /// <summary>
+    /// 关键帧要粘到哪些属性上 (以及属性所在的判定线, 用于展开)。
+    /// <list type="bullet">
+    /// <item>BPM: BPM 图层。</item>
+    /// <item>来自 note 且选中了 note: 选中 note 的同名属性。</item>
+    /// <item>选中了判定线: 判定线的同名属性。只有一个来源或只选了一条线时全都粘到每条选中的线上;
+    /// 否则按 Id 对应 (同一工程), 对不上的按顺序对应。</item>
+    /// <item>什么都没选: 来源判定线还在本工程里就粘回去, 否则粘到判定线编辑区正在编辑的线上。</item>
+    /// </list>
+    /// </summary>
+    private IEnumerable<(IAnimatedProperty Property, JudgeLine? Line)> TargetProperties(
+        ClipKeyframeTrack track, List<(KeyframeOwnerKind Owner, string? LineId, string? NoteId)> owners)
+    {
+        if (track.Owner == KeyframeOwnerKind.Chart)
+        {
+            yield return (Chart.TempoProperty, null);
+            yield break;
+        }
+
+        int index = owners.IndexOf((track.Owner, track.LineId, track.NoteId));
+        bool single = owners.Count == 1;
+
+        if (track.Owner == KeyframeOwnerKind.Note && Notes.Count > 0)
+        {
+            var notes = Notes.WithLines()
+                .OrderBy(x => Rulers.ToMs(x.Note.HitTime)).ToList();
+            foreach (var (line, note) in Pick(notes, x => x.Note.Id, track.NoteId, index, single))
+                if (FindProperty(PropertyCatalog.Note, note, track.PropertyId) is { } p)
+                    yield return (p, null);
+            yield break;
+        }
+
+        var lines = Timeline.SelectedLines.ToList();
+        if (lines.Count == 0)
+        {
+            var fallback = (track.LineId is not null ? Chart.FindLine(track.LineId) : null) ?? LineEditor.ActiveLine;
+            if (fallback is not null) lines.Add(fallback);
+            single = true;
+        }
+        foreach (var line in Pick(lines, l => l.Id, track.LineId, index, single))
+            if (FindProperty(PropertyCatalog.Line, line, track.PropertyId) is { } p)
+                yield return (p, line);
+    }
+
+    /// <summary>从候选目标里挑: 只有一个来源或一个候选时全选; 否则按 Id 对应, 对不上按顺序。</summary>
+    private static IEnumerable<T> Pick<T>(List<T> candidates, Func<T, string> id, string? sourceId, int index, bool single)
+    {
+        if (single || candidates.Count == 1) return candidates;
+        var byId = candidates.Where(c => id(c) == sourceId).Take(1).ToList();
+        if (byId.Count > 0) return byId;
+        return index >= 0 && index < candidates.Count ? [candidates[index]] : [];
+    }
+
+    private static IAnimatedProperty? FindProperty<T>(IReadOnlyList<PropertyDescriptor<T>> catalog, T owner, string id) =>
+        catalog.FirstOrDefault(d => d.Id == id)?.Get(owner);
+
+    private bool PasteNotes(ClipboardPayload payload)
+    {
+        var line = LineEditor.ActiveLine;
+        if (line is null || Chart.FindLine(line.Id) is null)
+        {
+            var selected = Timeline.SelectedLines.Take(2).ToList();
+            line = selected.Count == 1 ? selected[0] : null;
+        }
+        if (line is null) return false;
+
+        var notes = payload.InstantiateNotes(Rulers, Timeline.PlayheadTimeRef());
+        if (notes.Count == 0) return false;
+        Session.Execute(new AddNotesCommand(notes.Select(n => (line, n)).ToList(), "粘贴 note"));
+        Notes.Set(notes);
+        return true;
+    }
+}

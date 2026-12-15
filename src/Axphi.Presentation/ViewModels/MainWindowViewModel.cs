@@ -3,6 +3,7 @@ using Axphi.Core.IO;
 using Axphi.Core.Model;
 using Axphi.Presentation.Audio;
 using Axphi.Presentation.Documents;
+using Axphi.Presentation.Easings;
 using Axphi.Presentation.Editing;
 using Axphi.Presentation.Input;
 using Axphi.Presentation.Inspector;
@@ -24,10 +25,11 @@ public sealed partial class MainWindowViewModel : ObservableObject
     public MainWindowViewModel(
         DocumentSession session, IDialogService dialogs, IInstanceLauncher launcher, CommandRegistry registry,
         ProjectInfoViewModel projectInfo, TimelineViewModel timeline, PreviewViewModel preview, LineEditorViewModel lineEditor,
-        NoteInspectorViewModel inspector, ClipboardController clipboard)
+        NoteInspectorViewModel inspector, ClipboardController clipboard, EasingPanelViewModel easing)
     {
         Inspector = inspector;
         Clipboard = clipboard;
+        Easing = easing;
         Preview = preview;
         LineEditor = lineEditor;
         Session = session;
@@ -72,6 +74,9 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
     /// <summary>复制、剪切、粘贴、重复图层。</summary>
     public ClipboardController Clipboard { get; }
+
+    /// <summary>缓动面板 (选中关键帧的缓动)。</summary>
+    public EasingPanelViewModel Easing { get; }
 
     public CommandRegistry Registry { get; }
 

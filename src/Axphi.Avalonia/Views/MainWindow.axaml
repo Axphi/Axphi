@@ -236,6 +236,9 @@
                             <TabItem Header="Note">
                                 <views:NoteInspectorView DataContext="{Binding Inspector}" />
                             </TabItem>
+                            <TabItem Header="缓动">
+                                <views:EasingPanelView DataContext="{Binding Easing}" />
+                            </TabItem>
                             <!-- 尺子工具 (待实现) -->
                             <TabItem Header="尺子">
                                 <ContentControl x:Name="RightPanelContent">

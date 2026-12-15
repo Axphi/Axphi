@@ -70,6 +70,8 @@ public partial class App : Application
         s.AddSingleton<Axphi.Presentation.LineEditor.LineEditorViewModel>();
         s.AddSingleton<Axphi.Presentation.Inspector.NoteInspectorViewModel>();
         s.AddSingleton<ClipboardController>();
+        s.AddSingleton<Axphi.Presentation.Easings.EasingFavoritesStore>(_ => new Axphi.Presentation.Easings.EasingFavoritesStore());
+        s.AddSingleton<Axphi.Presentation.Easings.EasingPanelViewModel>();
         return s.BuildServiceProvider();
     }
 }

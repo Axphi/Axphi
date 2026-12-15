@@ -99,6 +99,7 @@ public sealed partial class TimelineViewModel
         None, PendingRowDrag, RowDrag, PendingScrub, Scrub, PendingAudioScrub, AudioScrub,
         PendingKeyframeDrag, KeyframeDrag, Marquee, Playhead, PendingAudioDrag, AudioDrag,
         PendingLayerMove, LayerMove, PendingTrim, Trim, WorkArea, PickWhip,
+        PendingNoteDrag, NoteDrag, PendingHoldTail, HoldTail,
     }
 
     private sealed class DragItem(IAnimatedProperty property, IKeyframe original)
@@ -461,6 +462,12 @@ public sealed partial class TimelineViewModel
         if (button != PointerButton.Left) return;
         bool toggle = mods.HasFlag(InputModifiers.Ctrl), add = mods.HasFlag(InputModifiers.Shift);
 
+        if (HitTestNote(x, y) is { } noteHit)
+        {
+            BeginNotePress(noteHit, toggle, add);
+            return;
+        }
+
         if (HitTestKeyframe(x, y) is { } hit)
         {
             if (toggle)
@@ -508,6 +515,9 @@ public sealed partial class TimelineViewModel
         // 空白处: 开始框选
         _marqueeBase = toggle || add ? [.. _selectedKeyframes] : [];
         if (!toggle && !add) ClearKeyframeSelection();
+        BeginNoteMarquee(keep: toggle || add);
+        // 在 note 行的空白处按下: 取消选中 note
+        if (!toggle && !add && row is NoteRow) Notes.Clear();
         _drag = DragKind.Marquee;
         Marquee = (x, y, x, y);
     }
@@ -542,6 +552,18 @@ public sealed partial class TimelineViewModel
             case DragKind.KeyframeDrag:
                 DragKeyframesTo(x, snap: !mods.HasFlag(InputModifiers.Alt));
                 break;
+            case DragKind.PendingNoteDrag when Math.Abs(x - _pressX) > 2:
+                BeginNoteDrag();
+                goto case DragKind.NoteDrag;
+            case DragKind.NoteDrag:
+                DragNotesTo(x, snap: !mods.HasFlag(InputModifiers.Alt));
+                break;
+            case DragKind.PendingHoldTail when Math.Abs(x - _pressX) > 2:
+                BeginNoteDrag();
+                goto case DragKind.HoldTail;
+            case DragKind.HoldTail:
+                DragHoldTailTo(x, snap: !mods.HasFlag(InputModifiers.Alt));
+                break;
             case DragKind.Marquee:
                 Marquee = (_pressX, _pressY, x, y);
                 UpdateMarqueeSelection();
@@ -558,7 +580,8 @@ public sealed partial class TimelineViewModel
 
     public void GraphPointerReleased(double x, double y, InputModifiers mods)
     {
-        if (_drag is DragKind.KeyframeDrag or DragKind.AudioDrag or DragKind.LayerMove or DragKind.Trim) _tx?.Commit();
+        if (_drag is DragKind.KeyframeDrag or DragKind.AudioDrag or DragKind.LayerMove or DragKind.Trim or DragKind.NoteDrag or DragKind.HoldTail) _tx?.Commit();
+        else if (_drag == DragKind.PendingNoteDrag) ClickNoteWithoutDrag(mods);
         else if (_drag == DragKind.PendingKeyframeDrag && !mods.HasFlag(InputModifiers.Shift))
         {
             // 单击已选中的关键帧 (没有拖动): 只选它
@@ -650,6 +673,7 @@ public sealed partial class TimelineViewModel
                 if (times[i] >= msA && times[i] <= msB) _selectedKeyframes.Add(new KeyframeRef(row.Property, kfs[i]));
         }
         RaiseSelectionChanged();
+        UpdateMarqueeNotes(msA, msB, top, bottom);
     }
 
     // ================= 时间尺 =================
@@ -733,6 +757,8 @@ public sealed partial class TimelineViewModel
         _layerNotes = [];
         _layerAnchor = null;
         _trimLine = null;
+        _noteDrag = [];
+        _noteAnchor = null;
         PickWhip = null;
         CurrentDrop = null;
         Marquee = null;

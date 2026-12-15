@@ -50,7 +50,7 @@ public sealed class TimelineGraphCanvas : TimelineCanvasBase
             switch (row)
             {
                 case LineRow l: DrawLineBar(dc, vm, l, y, b.Width, msL, msR); break;
-                case NoteRow n: DrawNoteSpan(dc, vm, n, y, b.Width); break;
+                case NoteRow n: DrawNotes(dc, vm, n, y, b.Width, msL, msR); break;
                 case PropertyRow p: DrawKeyframes(dc, vm, p, y + row.Height / 2, msL, msR); break;
                 case AudioRow: DrawAudio(dc, vm, row, y, b.Width); break;
                 case ExpressionRow e: DrawExpression(dc, vm, e, y, b.Width); break;
@@ -98,20 +98,51 @@ public sealed class TimelineGraphCanvas : TimelineCanvasBase
         }
     }
 
-    /// <summary>选中的 note: 打击时刻画一个标记, Hold 画出持续区间。</summary>
-    private static void DrawNoteSpan(DrawingContext dc, TimelineViewModel vm, NoteRow row, double y, double width)
+    /// <summary>note 行: 判定线上的所有 note (同旧版)。打击时刻画菱形, Hold 画出持续区间和尾巴把手; 选中的高亮。</summary>
+    private static void DrawNotes(DrawingContext dc, TimelineViewModel vm, NoteRow row, double y, double width, double msL, double msR)
     {
-        var note = row.Note;
-        double hit = vm.MsToX(vm.Rulers.ToMs(note.HitTime));
-        double cy = y + row.Height / 2;
-        if (note.HoldEnd is { } he && note.JudgedKind(vm.Rulers) == Core.Model.NoteKind.Hold)
+        var spans = vm.NoteSpansOf(row.Line);
+        var selection = vm.Notes;
+        double cy = Math.Round(y + row.Height / 2) + 0.5;
+
+        // Hold 区间 (打击时刻在左边看不见的也要画)
+        foreach (var s in spans)
         {
-            double x1 = Math.Min(width + 2, vm.MsToX(vm.Rulers.ToMs(he)));
-            double x0 = Math.Max(-2, hit);
-            if (x1 > x0) dc.DrawRectangle(P.NoteSpan, null, new Rect(x0, cy - 3, x1 - x0, 6), 2, 2);
+            if (s.HitMs > msR) break;
+            if (!s.IsHold || s.EndMs < msL) continue;
+            double hx = vm.MsToX(s.HitMs), ex = vm.MsToX(s.EndMs);
+            double x0 = Math.Max(-2, hx), x1 = Math.Min(width + 2, ex);
+            bool selected = selection.Contains(s.Note);
+            if (x1 > x0) dc.DrawRectangle(selected ? P.NoteHoldSelected : P.NoteHold, null, new Rect(x0, cy - 3.5, x1 - x0, 6));
+            if (ex - hx > 8 && ex >= -4 && ex <= width + 4)
+                dc.DrawRectangle(P.NoteHoldTail, null, new Rect(Math.Round(ex) - 3, cy - 5.5, 6, 10), 1, 1);
         }
-        if (hit >= -8 && hit <= width + 8)
-            P.DrawAt(dc, P.Diamond, P.NoteTick, P.KeyframeOutline, Math.Round(hit) + 0.5, Math.Round(cy) + 0.5);
+
+        // 菱形: 选中的后画, 压在上面
+        int first = FirstAtOrAfter(spans, msL);
+        for (int pass = 0; pass < 2; pass++)
+        {
+            for (int i = first; i < spans.Length && spans[i].HitMs <= msR; i++)
+            {
+                var s = spans[i];
+                bool selected = selection.Contains(s.Note);
+                if (selected != (pass == 1)) continue;
+                var fill = selected ? P.NoteDiamondSelected : s.IsFake ? P.NoteDiamondFake : P.NoteDiamond;
+                P.DrawAt(dc, P.Diamond, fill, selected ? P.NoteSelectedOutline : P.KeyframeOutline,
+                    Math.Round(vm.MsToX(s.HitMs)) + 0.5, cy);
+            }
+        }
+    }
+
+    private static int FirstAtOrAfter(Presentation.Timeline.NoteSpan[] spans, double ms)
+    {
+        int lo = 0, hi = spans.Length;
+        while (lo < hi)
+        {
+            int mid = (lo + hi) >>> 1;
+            if (spans[mid].HitMs < ms) lo = mid + 1; else hi = mid;
+        }
+        return lo;
     }
 
     private static void DrawKeyframes(DrawingContext dc, TimelineViewModel vm, PropertyRow row, double cy, double msL, double msR)
@@ -240,6 +271,7 @@ public sealed class TimelineGraphCanvas : TimelineCanvasBase
         var row = vm.RowAtY(p.Y);
         SetTip(row is ExpressionRow er ? vm.ExpressionTooltip(er) : null);
         if (row is ExpressionRow) Cursor = TextCursor;
+        else if (vm.HitTestNote(p.X, p.Y) is { } nh) Cursor = nh.Tail ? ResizeCursor : HandCursor;
         else if (vm.HitTestKeyframe(p.X, p.Y) is not null) Cursor = HandCursor;
         else if (vm.RowAtY(p.Y) is LineRow l && vm.HitTestLayerBar(l, p.X) is LayerBarZone.StartEdge or LayerBarZone.EndEdge) Cursor = ResizeCursor;
         else Cursor = Cursor.Default;

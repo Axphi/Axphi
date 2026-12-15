@@ -170,9 +170,12 @@ public sealed class TimelineLayerTests
         Assert.IsFalse(t.Rows.OfType<PropertyRow>().Any(r => r.NoteOwner is not null));
         t.ToggleExpand(t.Rows.OfType<NoteRow>().Single());
 
-        // 选中两个 note: 不显示
+        // 选中两个 note: 仍有 note 行 (列出所有 note), 但不显示某个 note 的属性
         t.Notes.Set([a, b]);
-        Assert.IsFalse(t.Rows.OfType<NoteRow>().Any());
+        var multi = t.Rows.OfType<NoteRow>().Single();
+        Assert.IsNull(multi.Note);
+        Assert.IsFalse(multi.CanExpand);
+        Assert.IsFalse(t.Rows.OfType<PropertyRow>().Any(r => r.NoteOwner is not null));
 
         // 非法模式显示缩放
         t.Notes.Set([b]);
@@ -183,6 +186,101 @@ public sealed class TimelineLayerTests
         // note 被删掉后自动消失
         s.Execute(new RemoveNotesCommand([(line, b)]));
         Assert.IsFalse(t.Rows.OfType<NoteRow>().Any());
+    }
+
+    [TestMethod]
+    public void NoteRow_ListsAllNotes_ClickDragTailMarquee_LikeOldVersion()
+    {
+        var (s, t, line) = Create();
+        var a = new Note(NoteKind.Tap, TimeRef.Beat(2));                                // x = 100
+        var h = new Note(NoteKind.Hold, TimeRef.Beat(4)) { HoldEnd = TimeRef.Beat(6) };  // x = 200 .. 300
+        s.Execute(new AddNotesCommand([(line, a), (line, h)]));
+        Assert.IsFalse(t.Rows.OfType<NoteRow>().Any(), "判定线没展开、没选中 note 时没有 note 行");
+
+        // 展开判定线: 属性下面是 note 行, 列出所有 note
+        t.ExpandLine(line);
+        var nr = t.Rows.OfType<NoteRow>().Single();
+        Assert.IsNull(nr.Note);
+        Assert.IsGreaterThan(t.Rows.ToList().IndexOf(t.Rows.OfType<PropertyRow>().Last(r => ReferenceEquals(r.Owner, line))), t.Rows.ToList().IndexOf(nr));
+        var spans = t.NoteSpansOf(line);
+        Assert.HasCount(2, spans);
+        Assert.IsFalse(spans[0].IsHold);
+        Assert.IsTrue(spans[1].IsHold);
+        Assert.AreEqual(3000, spans[1].EndMs, 1e-9);
+        double y = CenterY(t, nr);
+        Assert.AreEqual(new NoteHit(line, a, false), t.HitTestNote(103, y));
+        Assert.AreEqual(new NoteHit(line, h, false), t.HitTestNote(198, y));
+        Assert.AreEqual(new NoteHit(line, h, true), t.HitTestNote(299, y));
+        Assert.IsNull(t.HitTestNote(150, y));
+
+        void Drag(double x0, double x1, InputModifiers mods = InputModifiers.None)
+        {
+            t.GraphPointerPressed(x0, y, mods, PointerButton.Left, 1);
+            for (double x = x0; Math.Abs(x - x1) > 3; x += Math.Sign(x1 - x0) * 3) t.GraphPointerMoved(x, y, mods);
+            t.GraphPointerMoved(x1, y, mods);
+            t.GraphPointerReleased(x1, y, mods);
+        }
+
+        // 单击选中
+        Drag(100, 100);
+        CollectionAssert.AreEquivalent(new[] { a }, t.Notes.Items.ToArray());
+        y = CenterY(t, t.Rows.OfType<NoteRow>().Single());
+
+        // 拖动: 吸附到拍 3, 一步撤销
+        Drag(100, 152);
+        Assert.AreEqual(TimeRef.Beat(3), a.HitTime);
+        Assert.AreEqual("移动 note", s.History.UndoDescription);
+        s.History.Undo();
+        Assert.AreEqual(TimeRef.Beat(2), a.HitTime);
+
+        // Alt: 不吸附
+        Drag(100, 152, InputModifiers.Alt);
+        Assert.AreEqual(1520, s.Chart.Rulers.ToMs(a.HitTime), 1e-6);
+        s.History.Undo();
+
+        // Shift 加选, 一起拖动 (Hold 结尾跟着走)
+        Drag(200, 200, InputModifiers.Shift);
+        CollectionAssert.AreEquivalent(new[] { a, h }, t.Notes.Items.ToArray());
+        y = CenterY(t, t.Rows.OfType<NoteRow>().Single());
+        Drag(200, 250);
+        Assert.AreEqual(TimeRef.Beat(3), a.HitTime);
+        Assert.AreEqual(TimeRef.Beat(5), h.HitTime);
+        Assert.AreEqual(TimeRef.Beat(7), h.HoldEnd);
+        s.History.Undo();
+        Assert.AreEqual(TimeRef.Beat(2), a.HitTime);
+        Assert.AreEqual(TimeRef.Beat(6), h.HoldEnd);
+
+        // 单击 (不拖) 已选中的: 只选它
+        Drag(200, 200);
+        CollectionAssert.AreEquivalent(new[] { h }, t.Notes.Items.ToArray());
+        y = CenterY(t, t.Rows.OfType<NoteRow>().Single());
+
+        // 拖 Hold 尾巴改长度 (吸附); 拖到打击时刻之前 => 最短一个细分
+        Drag(300, 352);
+        Assert.AreEqual(TimeRef.Beat(4), h.HitTime);
+        Assert.AreEqual(TimeRef.Beat(7), h.HoldEnd);
+        Assert.AreEqual("修改 Hold 长度", s.History.UndoDescription);
+        Drag(350, 150);
+        Assert.AreEqual(TimeRef.Beat(4.25), h.HoldEnd);
+        s.History.Undo();
+        s.History.Undo();
+        Assert.AreEqual(TimeRef.Beat(6), h.HoldEnd);
+
+        // 框选 (在 note 行空白处按下: 先取消选中)
+        Drag(50, 260);
+        CollectionAssert.AreEquivalent(new[] { a, h }, t.Notes.Items.ToArray());
+        // Ctrl+单击切换
+        Drag(100, 100, InputModifiers.Ctrl);
+        CollectionAssert.AreEquivalent(new[] { h }, t.Notes.Items.ToArray());
+        // 单击空白处: 取消选中
+        Drag(50, 50);
+        Assert.AreEqual(0, t.Notes.Count);
+
+        // 折叠判定线后没有 note 行; 选中 note 时出现
+        t.ToggleExpand(RowOf(t, line));
+        Assert.IsFalse(t.Rows.OfType<NoteRow>().Any());
+        t.Notes.Set([a]);
+        Assert.AreSame(a, t.Rows.OfType<NoteRow>().Single().Note);
     }
 
     // ================= 吸附目标 =================

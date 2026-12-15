@@ -52,6 +52,8 @@ public sealed partial class TimelineViewModel : ObservableObject
         // 只选中一个 note 时, 它的属性显示在所属判定线下
         notes.Changed += (_, _) => { _rowsDirty = true; Invalidate(); };
         session.ChartChanged += (_, _) => { _rowsDirty = true; PruneSelection(); Invalidate(); };
+        // note 时间改了 (拖动、撤销) 时版本号不变, 按谱面修改清掉缓存
+        session.ModelChanged += (_, _) => { _noteTimes.Clear(); _noteSpans.Clear(); };
         session.DocumentReplaced += (_, _) => ResetForNewDocument();
         playhead.PropertyChanged += (_, _) =>
         {
@@ -229,6 +231,7 @@ public sealed partial class TimelineViewModel : ObservableObject
         _selectedKeyframes.Clear();
         _selectedNodes.Clear();
         _noteTimes.Clear();
+        _noteSpans.Clear();
         _rowsDirty = true;
         var meta = Session.Metadata;
         PxPerMs = Math.Clamp(meta.TimelineZoom > 0 ? meta.TimelineZoom : 0.1, MinPxPerMs, MaxPxPerMs);
@@ -265,6 +268,7 @@ public sealed partial class TimelineViewModel : ObservableObject
         var props = PropertyCatalog.Visible(PropertyCatalog.Line, Chart.IsIllegalMode).ToList();
         var noteProps = PropertyCatalog.Visible(PropertyCatalog.Note, Chart.IsIllegalMode).ToList();
         var single = SingleSelectedNote();
+        var selectedLines = Notes.WithLines().Select(x => x.Line).ToHashSet<JudgeLine>(ReferenceEqualityComparer.Instance);
 
         void Walk(LineGroup group, int depth)
         {
@@ -282,12 +286,14 @@ public sealed partial class TimelineViewModel : ObservableObject
                     if (expanded)
                         foreach (var p in props) AddProperty(new PropertyRow(line, p) { Depth = depth + 1 });
 
-                    // 选中的那个 note 的属性: 不论判定线是否展开都显示 (选中 note 就是想看它的关键帧)
-                    if (single is { } sn && ReferenceEquals(sn.Line, line))
+                    // note 行 (所有 note): 判定线展开, 或线上有选中的 note 时显示 (选中 note 就是想看它)
+                    var sel = single is { } sn && ReferenceEquals(sn.Line, line) ? sn.Note : null;
+                    if (expanded || sel is not null || selectedLines.Contains(line))
                     {
-                        rows.Add(new NoteRow(line, sn.Note, _noteRowsExpanded) { Depth = depth + 1 });
-                        if (_noteRowsExpanded)
-                            foreach (var p in noteProps) AddProperty(new PropertyRow(line, sn.Note, p) { Depth = depth + 2 });
+                        rows.Add(new NoteRow(line, sel, _noteRowsExpanded) { Depth = depth + 1 });
+                        // 恰好选中一个 note 时, 下面是它的属性
+                        if (sel is not null && _noteRowsExpanded)
+                            foreach (var p in noteProps) AddProperty(new PropertyRow(line, sel, p) { Depth = depth + 2 });
                     }
                 }
             }
@@ -321,7 +327,7 @@ public sealed partial class TimelineViewModel : ObservableObject
             case LineRow l:
                 if (!_expandedLines.Remove(l.Line.Id)) _expandedLines.Add(l.Line.Id);
                 break;
-            case NoteRow:
+            case NoteRow { CanExpand: true }:
                 _noteRowsExpanded = !_noteRowsExpanded;
                 break;
             default:
@@ -713,8 +719,8 @@ public sealed partial class TimelineViewModel : ObservableObject
             case GroupRow g when g.Group.Name != name:
                 Session.Execute(new SetValueCommand<string>("重命名", g.Group, "name", v => g.Group.Name = v, g.Group.Name, name));
                 break;
-            case NoteRow n when n.Note.Name != name:
-                Session.Execute(new SetValueCommand<string>("重命名", n.Note, "name", v => n.Note.Name = v, n.Note.Name, name));
+            case NoteRow { Note: { } note } when note.Name != name:
+                Session.Execute(new SetValueCommand<string>("重命名", note, "name", v => note.Name = v, note.Name, name));
                 break;
         }
     }

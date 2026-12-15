@@ -184,7 +184,8 @@ public sealed partial class TimelineViewModel
     /// 排除: <paramref name="excludeKeyframes"/> (按引用)、<paramref name="excludeLines"/> 的全部内容、<paramref name="excludeEdge"/> 指定的那一端。
     /// </summary>
     private List<TimeRef> CollectSnapTargets(IReadOnlySet<IKeyframe>? excludeKeyframes = null,
-        IReadOnlySet<JudgeLine>? excludeLines = null, (JudgeLine Line, bool Start)? excludeEdge = null)
+        IReadOnlySet<JudgeLine>? excludeLines = null, (JudgeLine Line, bool Start)? excludeEdge = null,
+        IReadOnlySet<Note>? excludeNotes = null)
     {
         var list = new List<TimeRef>();
         foreach (var row in Rows)
@@ -203,6 +204,7 @@ public sealed partial class TimelineViewModel
                     if (line.End is { } e && !skipEnd) list.Add(e);
                     foreach (var n in line.Notes)
                     {
+                        if (excludeNotes?.Contains(n) == true) continue;
                         list.Add(n.HitTime);
                         if (n.HoldEnd is { } he && n.JudgedKind(Rulers) == NoteKind.Hold) list.Add(he);
                     }

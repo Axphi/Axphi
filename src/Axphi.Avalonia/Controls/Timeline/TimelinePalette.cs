@@ -40,6 +40,14 @@ internal static class TimelinePalette
     public static readonly IBrush ErrorText = Brush("#E07070");
     public static readonly IBrush BarEdge = Brush("#59FFFFFF");
     public static readonly IBrush NoteSpan = Brush("#80E6E6E6");
+
+    // note 行 (颜色同旧版): 青色菱形, 选中为绿色加白边; Hold 画出持续区间和尾巴把手
+    public static readonly IBrush NoteDiamond = Brush("#1CCBE9");
+    public static readonly IBrush NoteDiamondFake = Brush("#661CCBE9");
+    public static readonly IBrush NoteDiamondSelected = Brush("#28E857");
+    public static readonly IBrush NoteHold = Brush("#6651B4FF");
+    public static readonly IBrush NoteHoldSelected = Brush("#9951B4FF");
+    public static readonly IBrush NoteHoldTail = Brush("#88FFFFFF");
     public static readonly IBrush WorkAreaBarBg = Brush("#1E1E1E");
     public static readonly IBrush WorkArea = Brush("#5C6F8F");
     public static readonly IBrush WorkAreaHandle = Brush("#9FB4D6");
@@ -59,6 +67,7 @@ internal static class TimelinePalette
     public static readonly IPen RulerTickMinor = Pen("#454545", 1);
     public static readonly IPen Playhead = Pen("#4DA3FF", 1);
     public static readonly IPen KeyframeOutline = Pen("#101010", 1);
+    public static readonly IPen NoteSelectedOutline = Pen("#FFFFFF", 1.5);
     public static readonly IPen DropIndicator = Pen("#4DA3FF", 2);
     public static readonly IPen AccentPen = Pen("#4DA3FF", 1);
     public static readonly IPen DurationEnd = Pen("#80FFFFFF", 1);

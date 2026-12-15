@@ -47,14 +47,19 @@ public sealed class LineRow(JudgeLine line, LineTrack track, int labelIndex, boo
     public override string Name => string.IsNullOrEmpty(Line.Name) ? "判定线" : Line.Name;
 }
 
-/// <summary>选中的那一个 note 的属性分组 (显示在所属判定线下)。</summary>
-public sealed class NoteRow(JudgeLine line, Note note, bool expanded) : TimelineRow
+/// <summary>
+/// 判定线的 note 行 (同旧版): 关键帧区域列出这条线上的所有 note (打击时刻为菱形, Hold 画出持续区间), 可以点选、拖动改时间、拖 Hold 尾巴改长度。
+/// 判定线展开或线上有选中的 note 时显示; 恰好选中一个 note 时 (<see cref="Note"/>), 展开后下面是它的属性。
+/// </summary>
+public sealed class NoteRow(JudgeLine line, Note? note, bool expanded) : TimelineRow
 {
     public JudgeLine Line { get; } = line;
-    public Note Note { get; } = note;
-    public override bool CanExpand => true;
-    public override bool IsExpanded => expanded;
-    public override string Name => string.IsNullOrEmpty(Note.Name) ? "Note" : Note.Name;
+
+    /// <summary>恰好选中的那一个 note (在这条线上时); 否则 null。</summary>
+    public Note? Note { get; } = note;
+    public override bool CanExpand => Note is not null;
+    public override bool IsExpanded => Note is not null && expanded;
+    public override string Name => Note is null || string.IsNullOrEmpty(Note.Name) ? "Note" : Note.Name;
 }
 
 /// <summary>

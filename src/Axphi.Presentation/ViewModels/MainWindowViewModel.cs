@@ -4,6 +4,7 @@ using Axphi.Core.Model;
 using Axphi.Presentation.Documents;
 using Axphi.Presentation.Input;
 using Axphi.Presentation.Services;
+using Axphi.Presentation.Timeline;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 
@@ -17,10 +18,11 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
     public MainWindowViewModel(
         DocumentSession session, IDialogService dialogs, IInstanceLauncher launcher, CommandRegistry registry,
-        ProjectInfoViewModel projectInfo)
+        ProjectInfoViewModel projectInfo, TimelineViewModel timeline)
     {
         Session = session;
         ProjectInfo = projectInfo;
+        Timeline = timeline;
         _dialogs = dialogs;
         _launcher = launcher;
         Registry = registry;
@@ -45,6 +47,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
     public DocumentSession Session { get; }
 
     public ProjectInfoViewModel ProjectInfo { get; }
+
+    public TimelineViewModel Timeline { get; }
 
     public CommandRegistry Registry { get; }
 
@@ -76,7 +80,25 @@ public sealed partial class MainWindowViewModel : ObservableObject
         Registry.Register("file.newWindow", "新建窗口", NewWindowCommand, "Ctrl+Shift+N");
         Registry.Register("file.importAudio", "导入音频", ImportAudioCommand, "Ctrl+I");
         Registry.Register("edit.undo", "撤销", UndoCommand, "Ctrl+Z");
-        Registry.Register("edit.redo", "重做", RedoCommand, "Ctrl+Shift+Z", "Ctrl+Y");
+        Registry.Register("edit.redo", "重做", RedoCommand, "Ctrl+Shift+Z");
+
+        var t = Timeline;
+        Registry.Register("edit.delete", "删除", t.DeleteSelectionCommand, "Delete");
+        Registry.Register("edit.selectAll", "全选图层", t.SelectAllLayersCommand, "Ctrl+A");
+        Registry.Register("layer.new", "新建判定线", t.NewLineCommand, "Ctrl+Y");
+        Registry.Register("layer.newGroup", "新建线组", t.NewGroupCommand, "Ctrl+Shift+Y");
+        Registry.Register("layer.group", "编组", t.GroupSelectionCommand, "Ctrl+G");
+        Registry.Register("layer.ungroup", "解散线组", t.UngroupCommand, "Ctrl+Shift+G");
+        Registry.Register("layer.rename", "重命名", t.RenameSelectionCommand, "Enter");
+        Registry.Register("time.start", "跳到开头", t.GoToStartCommand, "Home");
+        Registry.Register("time.end", "跳到结尾", t.GoToEndCommand, "End");
+        Registry.Register("time.prevTick", "上一个刻度", t.PreviousTickCommand, "PageUp");
+        Registry.Register("time.nextTick", "下一个刻度", t.NextTickCommand, "PageDown");
+        Registry.Register("time.prevKeyframe", "上一个关键帧", t.PreviousKeyframeCommand, "J");
+        Registry.Register("time.nextKeyframe", "下一个关键帧", t.NextKeyframeCommand, "K");
+        Registry.Register("view.zoomIn", "放大时间线", t.ZoomInCommand, "OemPlus", "Add");
+        Registry.Register("view.zoomOut", "缩小时间线", t.ZoomOutCommand, "OemMinus", "Subtract");
+        Registry.Register("view.zoomFit", "时间线适合窗口", t.ZoomToFitCommand, "OemSemicolon");
     }
 
     // ---------------- 文件 ----------------

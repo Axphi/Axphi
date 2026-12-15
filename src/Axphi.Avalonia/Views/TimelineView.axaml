@@ -1,0 +1,42 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:tl="using:Axphi.Controls.Timeline"
+             xmlns:vm="using:Axphi.Presentation.Timeline"
+             x:Class="Axphi.Views.TimelineView"
+             x:DataType="vm:TimelineViewModel">
+
+    <Grid x:Name="Root" ColumnDefinitions="330,*,12" RowDefinitions="36,*,12">
+        <!-- 左上: 当前时间 + 吸附设置 -->
+        <Border Grid.Row="0" Grid.Column="0" Background="#262626" BorderBrush="#141414" BorderThickness="0,0,1,1">
+            <DockPanel Margin="8,0" LastChildFill="False">
+                <StackPanel DockPanel.Dock="Left" VerticalAlignment="Center" Spacing="0">
+                    <TextBlock Text="{Binding PlayheadClock}" FontSize="15" FontWeight="SemiBold" Foreground="#4DA3FF" />
+                    <TextBlock Text="{Binding PlayheadBeat}" FontSize="10" Foreground="#8A8A8A" />
+                </StackPanel>
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                    <ToggleButton x:Name="SnapToggle" Content="吸附" Padding="8,2" FontSize="11"
+                                  ToolTip.Tip="拖动关键帧时吸附到网格 (按住 Alt 临时关闭)" />
+                    <ComboBox x:Name="DivisionCombo" FontSize="11" MinWidth="64" Padding="6,2"
+                              ToolTip.Tip="网格细分 (每拍几份)" />
+                </StackPanel>
+            </DockPanel>
+        </Border>
+
+        <tl:TimelineRulerCanvas x:Name="Ruler" Grid.Row="0" Grid.Column="1" />
+        <Border Grid.Row="0" Grid.Column="2" Background="#262626" />
+
+        <!-- 轨道头 + 浮动输入框 -->
+        <Panel Grid.Row="1" Grid.Column="0">
+            <tl:TimelineHeaderCanvas x:Name="Header" />
+            <Canvas x:Name="Overlay">
+                <TextBox x:Name="EditBox" IsVisible="False" Height="20" MinHeight="20" Padding="4,1" FontSize="12"
+                         VerticalContentAlignment="Center" />
+            </Canvas>
+            <Border Width="1" Background="#141414" HorizontalAlignment="Right" />
+        </Panel>
+
+        <tl:TimelineGraphCanvas x:Name="Graph" Grid.Row="1" Grid.Column="1" />
+        <ScrollBar x:Name="VScroll" Grid.Row="1" Grid.Column="2" Orientation="Vertical" AllowAutoHide="False" />
+        <ScrollBar x:Name="HScroll" Grid.Row="2" Grid.Column="1" Orientation="Horizontal" AllowAutoHide="False" />
+    </Grid>
+</UserControl>

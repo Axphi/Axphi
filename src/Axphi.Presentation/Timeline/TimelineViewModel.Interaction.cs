@@ -1,0 +1,499 @@
+using Axphi.Core.Animation;
+using Axphi.Core.Editing;
+using Axphi.Core.History;
+using Axphi.Core.Model;
+using CommunityToolkit.Mvvm.Input;
+
+namespace Axphi.Presentation.Timeline;
+
+[Flags]
+public enum InputModifiers
+{
+    None = 0,
+    Shift = 1,
+    Ctrl = 2,
+    Alt = 4,
+}
+
+public enum PointerButton
+{
+    Left,
+    Right,
+    Middle,
+}
+
+public enum HeaderZone
+{
+    None,
+    Twirl,
+    Name,
+    KeyframePrev,
+    KeyframeToggle,
+    KeyframeNext,
+    Value0,
+    Value1,
+}
+
+public readonly record struct HeaderHit(TimelineRow? Row, HeaderZone Zone);
+
+/// <summary>轨道头各列的位置 (视图按同样的布局绘制)。</summary>
+public readonly record struct HeaderLayout(double Width)
+{
+    public double TwirlX(int depth) => 6 + depth * TimelineViewModel.IndentWidth;
+    public double LabelX(int depth) => TwirlX(depth) + 14;
+    public double NameX(int depth) => TwirlX(depth) + 32;
+    public double NavX => Width - 196;
+    public const double NavButtonWidth = 16;
+    public double ValueX => Width - 140;
+    public double ValueWidth => 134;
+
+    public (double X, double Width) ValueComponent(int index, int count) =>
+        count <= 1 ? (ValueX, ValueWidth) : (ValueX + index * ValueWidth / 2, ValueWidth / 2);
+}
+
+/// <summary>拖放目标: 放进 <see cref="Parent"/> 的第 <see cref="Index"/> 个位置; 指示线画在 <see cref="IndicatorY"/> (内容坐标)。</summary>
+public sealed record DropTarget(LineGroup Parent, int Index, double IndicatorY, int Depth, GroupRow? IntoGroup);
+
+/// <summary>右键菜单项。<see cref="Execute"/> 为 null 表示分隔线。</summary>
+public sealed record TimelineAction(string Header, Action? Execute, bool IsEnabled = true)
+{
+    public static TimelineAction Separator { get; } = new("-", null);
+}
+
+public sealed partial class TimelineViewModel
+{
+    private const double DragThreshold = 4;
+
+    private enum DragKind { None, PendingRowDrag, RowDrag, PendingScrub, Scrub, PendingKeyframeDrag, KeyframeDrag, Marquee, Playhead }
+
+    private sealed class DragItem(IAnimatedProperty property, IKeyframe original)
+    {
+        public IAnimatedProperty Property { get; } = property;
+        public IKeyframe Original { get; } = original;
+        public IKeyframe Current { get; set; } = original;
+    }
+
+    private DragKind _drag;
+    private double _pressX, _pressY;
+    private Transaction? _tx;
+    private TimelineRow? _pressRow;
+    private int _scrubComponent;
+    private object? _scrubStart;
+    private List<DragItem> _dragItems = [];
+    private DragItem? _dragAnchor;
+    private double _dragAnchorMs;
+    private HashSet<KeyframeRef> _marqueeBase = [];
+
+    public HeaderLayout Layout => new(HeaderWidth);
+
+    /// <summary>拖动图层时的放置位置 (null 表示无效位置)。</summary>
+    public DropTarget? CurrentDrop { get; private set; }
+
+    /// <summary>框选矩形 (视图坐标)。</summary>
+    public (double X0, double Y0, double X1, double Y1)? Marquee { get; private set; }
+
+    public bool IsInteracting => _drag != DragKind.None;
+
+    // ================= 轨道头 =================
+
+    public HeaderHit HitTestHeader(double x, double y)
+    {
+        var row = RowAtY(y);
+        if (row is null) return new(null, HeaderZone.None);
+        var l = Layout;
+        double tx = l.TwirlX(row.Depth);
+        if (row.CanExpand && x >= tx - 2 && x < tx + 14) return new(row, HeaderZone.Twirl);
+        if (row is PropertyRow p)
+        {
+            for (int i = 0; i < 3; i++)
+            {
+                double bx = l.NavX + i * HeaderLayout.NavButtonWidth;
+                if (x >= bx && x < bx + HeaderLayout.NavButtonWidth)
+                    return new(row, i switch { 0 => HeaderZone.KeyframePrev, 1 => HeaderZone.KeyframeToggle, _ => HeaderZone.KeyframeNext });
+            }
+            int comps = Math.Max(1, ValueFormat.ScrubComponents(p.Property.ValueType));
+            for (int i = 0; i < comps; i++)
+            {
+                var (vx, vw) = l.ValueComponent(i, comps);
+                if (x >= vx && x < vx + vw) return new(row, i == 0 ? HeaderZone.Value0 : HeaderZone.Value1);
+            }
+            return new(row, HeaderZone.None);
+        }
+        return new(row, HeaderZone.Name);
+    }
+
+    public void HeaderPointerPressed(double x, double y, InputModifiers mods, PointerButton button, int clickCount)
+    {
+        var hit = HitTestHeader(x, y);
+        _pressX = x;
+        _pressY = y;
+        _pressRow = hit.Row;
+        if (hit.Row is null)
+        {
+            if (button == PointerButton.Left && !mods.HasFlag(InputModifiers.Ctrl))
+            {
+                _selectedNodes.Clear();
+                RaiseSelectionChanged();
+            }
+            return;
+        }
+
+        if (button == PointerButton.Right)
+        {
+            if (NodeOf(hit.Row) is { } n && !_selectedNodes.Contains(n)) SelectRow(hit.Row, false, false);
+            return;
+        }
+        if (button != PointerButton.Left) return;
+
+        switch (hit.Zone)
+        {
+            case HeaderZone.Twirl:
+                ToggleExpand(hit.Row);
+                return;
+            case HeaderZone.KeyframePrev:
+                JumpKeyframe((PropertyRow)hit.Row, -1);
+                return;
+            case HeaderZone.KeyframeNext:
+                JumpKeyframe((PropertyRow)hit.Row, 1);
+                return;
+            case HeaderZone.KeyframeToggle:
+                ToggleKeyframeAtPlayhead((PropertyRow)hit.Row);
+                return;
+            case HeaderZone.Value0 or HeaderZone.Value1:
+                _scrubComponent = hit.Zone == HeaderZone.Value0 ? 0 : 1;
+                _drag = ValueFormat.ScrubComponents(((PropertyRow)hit.Row).Property.ValueType) > 0 ? DragKind.PendingScrub : DragKind.None;
+                if (_drag == DragKind.None) ValueEditRequested?.Invoke(this, ((PropertyRow)hit.Row, -1));
+                return;
+            case HeaderZone.Name:
+                if (clickCount >= 2)
+                {
+                    RenameRequested?.Invoke(this, hit.Row);
+                    return;
+                }
+                bool toggle = mods.HasFlag(InputModifiers.Ctrl), range = mods.HasFlag(InputModifiers.Shift);
+                if (toggle || range || !IsSelected(hit.Row)) SelectRow(hit.Row, toggle, range);
+                if (NodeOf(hit.Row) is not null && !toggle && !range) _drag = DragKind.PendingRowDrag;
+                return;
+        }
+    }
+
+    public void HeaderPointerMoved(double x, double y, InputModifiers mods)
+    {
+        switch (_drag)
+        {
+            case DragKind.PendingRowDrag when Math.Abs(y - _pressY) > DragThreshold:
+                _drag = DragKind.RowDrag;
+                goto case DragKind.RowDrag;
+            case DragKind.RowDrag:
+                CurrentDrop = ComputeDrop(y);
+                Invalidate();
+                break;
+            case DragKind.PendingScrub when Math.Abs(x - _pressX) > 2:
+                _drag = DragKind.Scrub;
+                _scrubStart = CurrentValue((PropertyRow)_pressRow!);
+                _tx = Session.BeginTransaction("修改" + _pressRow!.Name);
+                goto case DragKind.Scrub;
+            case DragKind.Scrub:
+                var row = (PropertyRow)_pressRow!;
+                double step = ScrubStep(row) * (mods.HasFlag(InputModifiers.Shift) ? 10 : mods.HasFlag(InputModifiers.Ctrl) ? 0.1 : 1);
+                SetValue(row, ValueFormat.AddToComponent(_scrubStart!, _scrubComponent, (x - _pressX) * step), "scrub");
+                break;
+        }
+    }
+
+    public void HeaderPointerReleased(double x, double y, InputModifiers mods)
+    {
+        switch (_drag)
+        {
+            case DragKind.RowDrag:
+                if (CurrentDrop is { } drop) MoveSelectedTo(drop);
+                break;
+            case DragKind.PendingScrub:
+                ValueEditRequested?.Invoke(this, ((PropertyRow)_pressRow!, _scrubComponent));
+                break;
+            case DragKind.Scrub:
+                _tx?.Commit();
+                break;
+        }
+        EndInteraction();
+    }
+
+    /// <summary>拖动数值时每像素的变化量。</summary>
+    private static double ScrubStep(PropertyRow row) => row.Descriptor.Id switch
+    {
+        "rotation" => 1,
+        "opacity" => 0.005,
+        _ => 0.02,
+    };
+
+    private DropTarget? ComputeDrop(double y)
+    {
+        var rows = Rows;
+        double cy = y + ScrollY;
+        var structural = rows.Where(r => r is LineRow or GroupRow).ToList();
+        if (structural.Count == 0) return new DropTarget(Chart.Layout, 0, rows.Count > 0 ? rows[^1].Bottom : 0, 0, null);
+
+        var dragged = TopLevelSelected();
+        if (cy >= structural[^1].Bottom || cy >= rows[^1].Bottom)
+            return Valid(new DropTarget(Chart.Layout, Chart.Layout.Children.Count, rows[^1].Bottom, 0, null));
+
+        var row = RowAtY(y);
+        // 属性行算作所属判定线行的一部分
+        if (row is PropertyRow pr) row = rows.OfType<LineRow>().First(l => ReferenceEquals(l.Line, pr.Owner));
+        if (row is null or AudioRow)
+            return Valid(new DropTarget(Chart.Layout, 0, structural[0].Top, 0, null));
+
+        var node = NodeOf(row)!;
+        var parent = node.Parent!;
+        double rel = (cy - row.Top) / row.Height;
+        if (row is GroupRow g && rel is > 0.25 and < 0.75)
+            return Valid(new DropTarget(g.Group, g.Group.Children.Count, row.Bottom, row.Depth + 1, g));
+
+        if (rel < 0.5) return Valid(new DropTarget(parent, parent.IndexOf(node), row.Top, row.Depth, null));
+        if (row is GroupRow eg && eg.Group.IsExpanded)
+            return Valid(new DropTarget(eg.Group, 0, row.Bottom, row.Depth + 1, null));
+
+        // 放在该节点之后: 指示线在它 (含展开内容) 的末尾
+        double bottom = rows.Where(r => r.Top >= row.Top && (ReferenceEquals(r, row) || IsUnder(r, node))).Max(r => r.Bottom);
+        return Valid(new DropTarget(parent, parent.IndexOf(node) + 1, bottom, row.Depth, null));
+
+        DropTarget? Valid(DropTarget t)
+        {
+            // 不能把线组放进它自己或它的子孙里
+            foreach (var d in dragged)
+                if (d is LineGroup dg && (ReferenceEquals(t.Parent, dg) || t.Parent.IsDescendantOf(dg))) return null;
+            return t;
+        }
+    }
+
+    private bool IsUnder(TimelineRow r, TrackNode node) => r switch
+    {
+        PropertyRow p => node is LineTrack t && t.LineId == p.Owner.Id || node is LineGroup g && IsInGroup(p.Owner.Id, g),
+        LineRow l => node is LineGroup g && l.Track.Parent is { } lp && (ReferenceEquals(lp, g) || lp.IsDescendantOf(g)),
+        GroupRow gr => node is LineGroup g && gr.Group.IsDescendantOf(g),
+        _ => false,
+    };
+
+    private bool IsInGroup(string lineId, LineGroup g) =>
+        Chart.Layout.FindTrack(lineId)?.Parent is { } p && (ReferenceEquals(p, g) || p.IsDescendantOf(g));
+
+    private void MoveSelectedTo(DropTarget drop)
+    {
+        var nodes = TopLevelSelected();
+        if (nodes.Count == 0) return;
+        using var tx = Session.BeginTransaction("移动图层");
+        int index = drop.Index;
+        foreach (var n in nodes)
+        {
+            Session.Execute(new MoveTrackNodeCommand(n, drop.Parent, index));
+            index = drop.Parent.IndexOf(n) + 1;
+        }
+        tx.Commit();
+        if (drop.IntoGroup is { } g && !g.Group.IsExpanded)
+        {
+            g.Group.IsExpanded = true;
+            _rowsDirty = true;
+            Session.NotifyViewStateChanged();
+        }
+    }
+
+    // ================= 关键帧区域 =================
+
+    /// <summary>命中的关键帧: 显示为菱形, 命中范围是方块 (±6px)。同位置重叠时取后画的那个。</summary>
+    public KeyframeRef? HitTestKeyframe(double x, double y)
+    {
+        if (RowAtY(y) is not PropertyRow row) return null;
+        var (kfs, times) = KeyframesOf(row);
+        for (int i = times.Count - 1; i >= 0; i--)
+            if (Math.Abs(MsToX(times[i]) - x) <= 6) return new KeyframeRef(row.Property, kfs[i]);
+        return null;
+    }
+
+    public void GraphPointerPressed(double x, double y, InputModifiers mods, PointerButton button, int clickCount)
+    {
+        _pressX = x;
+        _pressY = y;
+        if (button != PointerButton.Left) return;
+        bool toggle = mods.HasFlag(InputModifiers.Ctrl), add = mods.HasFlag(InputModifiers.Shift);
+
+        if (HitTestKeyframe(x, y) is { } hit)
+        {
+            if (toggle)
+            {
+                if (!_selectedKeyframes.Remove(hit)) _selectedKeyframes.Add(hit);
+                RaiseSelectionChanged();
+                return;
+            }
+            if (!_selectedKeyframes.Contains(hit))
+            {
+                if (!add) _selectedKeyframes.Clear();
+                _selectedKeyframes.Add(hit);
+                RaiseSelectionChanged();
+            }
+            _dragItems = _selectedKeyframes.Select(k => new DragItem(k.Property, k.Keyframe)).ToList();
+            _dragAnchor = _dragItems.First(d => ReferenceEquals(d.Original, hit.Keyframe) && ReferenceEquals(d.Property, hit.Property));
+            _dragAnchorMs = Rulers.ToMs(hit.Keyframe.Time);
+            _drag = DragKind.PendingKeyframeDrag;
+            return;
+        }
+
+        var row = RowAtY(y);
+        if (row is LineRow or GroupRow)
+        {
+            if (clickCount >= 2) ToggleExpand(row);
+            else SelectRow(row, toggle, add);
+        }
+
+        // 空白处: 开始框选
+        _marqueeBase = toggle || add ? [.. _selectedKeyframes] : [];
+        if (!toggle && !add) ClearKeyframeSelection();
+        _drag = DragKind.Marquee;
+        Marquee = (x, y, x, y);
+    }
+
+    public void GraphPointerMoved(double x, double y, InputModifiers mods)
+    {
+        switch (_drag)
+        {
+            case DragKind.PendingKeyframeDrag when Math.Abs(x - _pressX) > 2:
+                _drag = DragKind.KeyframeDrag;
+                _tx = Session.BeginTransaction("移动关键帧");
+                goto case DragKind.KeyframeDrag;
+            case DragKind.KeyframeDrag:
+                DragKeyframesTo(x, snap: !mods.HasFlag(InputModifiers.Alt));
+                break;
+            case DragKind.Marquee:
+                Marquee = (_pressX, _pressY, x, y);
+                UpdateMarqueeSelection();
+                break;
+        }
+    }
+
+    public void GraphPointerReleased(double x, double y, InputModifiers mods)
+    {
+        if (_drag == DragKind.KeyframeDrag) _tx?.Commit();
+        else if (_drag == DragKind.PendingKeyframeDrag && !mods.HasFlag(InputModifiers.Shift))
+        {
+            // 单击已选中的关键帧 (没有拖动): 只选它
+            var hit = HitTestKeyframe(x, y);
+            if (hit is { } h && _selectedKeyframes.Count > 1)
+            {
+                _selectedKeyframes.Clear();
+                _selectedKeyframes.Add(h);
+                RaiseSelectionChanged();
+            }
+        }
+        EndInteraction();
+    }
+
+    private void DragKeyframesTo(double x, bool snap)
+    {
+        if (_dragAnchor is null) return;
+        double ms = _dragAnchorMs + (x - _pressX) / PxPerMs;
+        var anchorTo = snap ? Snapper.Snap(ms, Rulers, PxPerMs, Playhead.Ms) : Snapper.Free(ms, Rulers);
+        var anchorFrom = _dragAnchor.Original.Time;
+
+        var changes = new List<KeyframeChange>();
+        foreach (var d in _dragItems)
+        {
+            var t = ReferenceEquals(d, _dragAnchor) ? anchorTo : Snapper.Shift(d.Original.Time, anchorFrom, anchorTo, Rulers);
+            if (t == d.Current.Time) continue;
+            var nk = d.Current.WithTime(t);
+            changes.Add(new KeyframeChange(d.Property, d.Current, nk));
+            ReplaceSelected(d.Property, d.Current, nk);
+            d.Current = nk;
+        }
+        if (changes.Count > 0) Session.Execute(new KeyframesCommand("移动关键帧", changes, "kf-drag"));
+    }
+
+    private void UpdateMarqueeSelection()
+    {
+        if (Marquee is not var (x0, y0, x1, y1)) return;
+        double msA = XToMs(Math.Min(x0, x1)), msB = XToMs(Math.Max(x0, x1));
+        double top = Math.Min(y0, y1) + ScrollY, bottom = Math.Max(y0, y1) + ScrollY;
+        _selectedKeyframes.Clear();
+        _selectedKeyframes.UnionWith(_marqueeBase);
+        foreach (var row in Rows.OfType<PropertyRow>())
+        {
+            if (row.Bottom < top || row.Top > bottom) continue;
+            var (kfs, times) = KeyframesOf(row);
+            for (int i = 0; i < times.Count; i++)
+                if (times[i] >= msA && times[i] <= msB) _selectedKeyframes.Add(new KeyframeRef(row.Property, kfs[i]));
+        }
+        RaiseSelectionChanged();
+    }
+
+    // ================= 时间尺 =================
+
+    public void RulerPointerPressed(double x, InputModifiers mods)
+    {
+        _drag = DragKind.Playhead;
+        RulerPointerMoved(x, mods);
+    }
+
+    /// <summary>拖动游标。按住 Shift 吸附到网格。</summary>
+    public void RulerPointerMoved(double x, InputModifiers mods)
+    {
+        if (_drag != DragKind.Playhead) return;
+        double ms = XToMs(x);
+        if (mods.HasFlag(InputModifiers.Shift)) ms = Rulers.ToMs(Snapper.Snap(ms, Rulers, PxPerMs, thresholdPx: 1e9));
+        Playhead.Ms = ms;
+    }
+
+    public void RulerPointerReleased() => EndInteraction();
+
+    // ================= 通用 =================
+
+    /// <summary>取消当前交互 (Esc、失去鼠标捕获): 拖动中的修改全部回滚。</summary>
+    public void CancelInteraction()
+    {
+        if (_tx is not null)
+        {
+            // 先把选择映射回原关键帧, 再回滚 (回滚会触发清理失效选择)
+            foreach (var d in _dragItems) ReplaceSelected(d.Property, d.Current, d.Original);
+            _tx.Rollback();
+        }
+        EndInteraction();
+    }
+
+    private void EndInteraction()
+    {
+        _tx = null;
+        _drag = DragKind.None;
+        _dragItems = [];
+        _dragAnchor = null;
+        _pressRow = null;
+        CurrentDrop = null;
+        Marquee = null;
+        Invalidate();
+    }
+
+    /// <summary>滚轮: Ctrl 或在时间尺上 → 缩放; Shift → 横向滚动; 否则纵向滚动。</summary>
+    public void Wheel(double x, double deltaX, double deltaY, InputModifiers mods, bool overRuler)
+    {
+        if (mods.HasFlag(InputModifiers.Ctrl) || overRuler)
+            ZoomAt(Math.Pow(1.2, deltaY), x);
+        else if (mods.HasFlag(InputModifiers.Shift))
+            ScrollBy(-deltaY * 60, 0);
+        else
+            ScrollBy(-deltaX * 60, -deltaY * RowHeight * 2);
+    }
+
+    public IReadOnlyList<TimelineAction> ContextActions(TimelineRow? row)
+    {
+        bool hasNodes = _selectedNodes.Count > 0;
+        bool hasGroup = _selectedNodes.OfType<LineGroup>().Any();
+        var list = new List<TimelineAction>
+        {
+            new("新建判定线", () => NewLineCommand.Execute(null)),
+            new("新建线组", () => NewGroupCommand.Execute(null)),
+            TimelineAction.Separator,
+            new("重命名", () => { if (row is LineRow or GroupRow) RenameRequested?.Invoke(this, row); }, row is LineRow or GroupRow),
+            new("删除", () => DeleteSelectionCommand.Execute(null), CanDeleteSelection()),
+            TimelineAction.Separator,
+            new("编组", () => GroupSelectionCommand.Execute(null), hasNodes),
+            new("解散线组", () => UngroupCommand.Execute(null), hasGroup),
+        };
+        return list;
+    }
+}

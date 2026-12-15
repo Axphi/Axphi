@@ -17,8 +17,11 @@ public sealed class ProjectMetadata
     public bool AudioTrackLocked { get; set; }
 
     public double PlayheadMs { get; set; }
+    /// <summary>时间线左边缘的时间 (毫秒)。</summary>
     public double TimelineScrollOffset { get; set; }
-    public double TimelineZoom { get; set; } = 1;
+
+    /// <summary>时间线缩放: 每毫秒多少像素。</summary>
+    public double TimelineZoom { get; set; } = 0.1;
 
     public TimeRef? WorkAreaStart { get; set; }
     public TimeRef? WorkAreaEnd { get; set; }

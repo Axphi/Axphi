@@ -1,0 +1,105 @@
+using System.Globalization;
+using Avalonia;
+using Avalonia.Media;
+using Avalonia.Media.Immutable;
+
+namespace Axphi.Controls.Timeline;
+
+/// <summary>时间线的画刷、画笔、几何与文字缓存 (全部不可变, 只创建一次)。</summary>
+internal static class TimelinePalette
+{
+    public static readonly IBrush HeaderBg = Brush("#262626");
+    public static readonly IBrush HeaderPropertyBg = Brush("#202020");
+    public static readonly IBrush SelectedRowBg = Brush("#3B3F46");
+    public static readonly IBrush GraphBg = Brush("#1B1B1B");
+    public static readonly IBrush GraphLineRowBg = Brush("#202020");
+    public static readonly IBrush GraphGroupRowBg = Brush("#242424");
+    public static readonly IBrush RulerBg = Brush("#262626");
+    public static readonly IBrush OutOfRange = Brush("#59000000");
+    public static readonly IBrush Text = Brush("#C8C8C8");
+    public static readonly IBrush TextDim = Brush("#8A8A8A");
+    public static readonly IBrush Value = Brush("#4DA3FF");
+    public static readonly IBrush Accent = Brush("#4DA3FF");
+    public static readonly IBrush AccentFaint = Brush("#264DA3FF");
+    public static readonly IBrush Keyframe = Brush("#BDBDBD");
+    public static readonly IBrush KeyframeSelected = Brush("#4DA3FF");
+    public static readonly IBrush Twirl = Brush("#A0A0A0");
+    public static readonly IBrush Folder = Brush("#C9A64B");
+    public static readonly IBrush NoteTick = Brush("#E6FFFFFF");
+    public static readonly IBrush AudioBar = Brush("#2E5E44");
+
+    public static readonly IPen RowSeparator = Pen("#141414", 1);
+    public static readonly IPen[] Grid = [Pen("#242424", 1), Pen("#2D2D2D", 1), Pen("#3A3A3A", 1)];
+    public static readonly IPen RulerTick = Pen("#6A6A6A", 1);
+    public static readonly IPen RulerTickMinor = Pen("#454545", 1);
+    public static readonly IPen Playhead = Pen("#4DA3FF", 1);
+    public static readonly IPen KeyframeOutline = Pen("#101010", 1);
+    public static readonly IPen DropIndicator = Pen("#4DA3FF", 2);
+    public static readonly IPen AccentPen = Pen("#4DA3FF", 1);
+    public static readonly IPen DurationEnd = Pen("#80FFFFFF", 1);
+    public static readonly IPen NoteTickPen = Pen("#E6FFFFFF", 1);
+
+    /// <summary>AE 的标签色。</summary>
+    public static readonly Color[] LabelColors =
+    [
+        Color.Parse("#B53838"), Color.Parse("#E4D84C"), Color.Parse("#A9CBC7"), Color.Parse("#E5BCC9"),
+        Color.Parse("#A9A9CA"), Color.Parse("#E7C19E"), Color.Parse("#B3C7B3"), Color.Parse("#677DE0"),
+        Color.Parse("#4AA44C"), Color.Parse("#8E2C9A"), Color.Parse("#E8920D"), Color.Parse("#7F452A"),
+        Color.Parse("#F46DD6"), Color.Parse("#3DA2A5"), Color.Parse("#A89677"), Color.Parse("#1E401E"),
+    ];
+
+    private static readonly IBrush[] LabelBrushes = LabelColors.Select(c => (IBrush)new ImmutableSolidColorBrush(c)).ToArray();
+    private static readonly IBrush[] LabelBarBrushes = LabelColors.Select(c => (IBrush)new ImmutableSolidColorBrush(c, 0.42)).ToArray();
+    private static readonly IBrush[] LabelBarSelectedBrushes = LabelColors.Select(c => (IBrush)new ImmutableSolidColorBrush(c, 0.75)).ToArray();
+
+    public static IBrush Label(int i) => LabelBrushes[i % LabelBrushes.Length];
+    public static IBrush LabelBar(int i, bool selected) => (selected ? LabelBarSelectedBrushes : LabelBarBrushes)[i % LabelBrushes.Length];
+
+    // 关键帧图形, 以 (0,0) 为中心, 绘制时平移
+    public static readonly Geometry Diamond = Geometry.Parse("M 0,-5.5 L 5.5,0 L 0,5.5 L -5.5,0 Z");
+    public static readonly Geometry HoldSquare = Geometry.Parse("M -4.5,-4.5 L 4.5,-4.5 L 4.5,4.5 L -4.5,4.5 Z");
+    public static readonly Geometry Hourglass = Geometry.Parse("M -4.5,-5.5 L 4.5,-5.5 L 0,0 Z M -4.5,5.5 L 4.5,5.5 L 0,0 Z");
+    public static readonly Geometry TwirlCollapsed = Geometry.Parse("M 0,-4 L 5,0 L 0,4 Z");
+    public static readonly Geometry TwirlExpanded = Geometry.Parse("M -4,-2 L 4,-2 L 0,3 Z");
+    public static readonly Geometry NavPrev = Geometry.Parse("M 3,-4 L -3,0 L 3,4 Z");
+    public static readonly Geometry NavNext = Geometry.Parse("M -3,-4 L 3,0 L -3,4 Z");
+    public static readonly Geometry NavDiamond = Geometry.Parse("M 0,-4.5 L 4.5,0 L 0,4.5 L -4.5,0 Z");
+    public static readonly Geometry FolderIcon = Geometry.Parse("M -6,-4 L -2,-4 L -1,-2.5 L 6,-2.5 L 6,4.5 L -6,4.5 Z");
+    public static readonly Geometry PlayheadHead = Geometry.Parse("M -6,0 L 6,0 L 6,7 L 0,12 L -6,7 Z");
+
+    private static readonly Typeface UiTypeface = new(FontFamily.Default);
+    private static readonly Dictionary<(string, double, IBrush), FormattedText> TextCache = new();
+
+    /// <summary>缓存排好版的文字 (时间线每帧都画大量相同的文字)。</summary>
+    public static FormattedText TextOf(string text, IBrush brush, double size = 12)
+    {
+        var key = (text, size, brush);
+        if (TextCache.TryGetValue(key, out var ft)) return ft;
+        if (TextCache.Count > 4000) TextCache.Clear();
+        ft = new FormattedText(text, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, UiTypeface, size, brush);
+        TextCache[key] = ft;
+        return ft;
+    }
+
+    public static void DrawTextClipped(DrawingContext dc, FormattedText ft, double x, double centerY, double maxRight)
+    {
+        if (x >= maxRight) return;
+        var origin = new Point(x, Math.Round(centerY - ft.Height / 2));
+        if (x + ft.Width <= maxRight)
+        {
+            dc.DrawText(ft, origin);
+            return;
+        }
+        using (dc.PushClip(new Rect(x, centerY - ft.Height, maxRight - x, ft.Height * 2)))
+            dc.DrawText(ft, origin);
+    }
+
+    public static void DrawAt(DrawingContext dc, Geometry g, IBrush? fill, IPen? pen, double x, double y)
+    {
+        using (dc.PushTransform(Matrix.CreateTranslation(x, y)))
+            dc.DrawGeometry(fill, pen, g);
+    }
+
+    private static ImmutableSolidColorBrush Brush(string hex) => new(Color.Parse(hex));
+    private static ImmutablePen Pen(string hex, double thickness) => new(Brush(hex), thickness);
+}

@@ -1,0 +1,277 @@
+using Axphi.Core.Animation;
+using Axphi.Core.Mathematics;
+using Axphi.Core.Model;
+using Axphi.Core.Timing;
+using Axphi.Presentation.Documents;
+using Axphi.Presentation.Timeline;
+
+namespace Axphi.Presentation.Tests;
+
+[TestClass]
+public sealed class TimelineViewModelTests
+{
+    // 120 BPM: 1 拍 = 500ms; 默认缩放 0.1 px/ms => 1 拍 = 50px
+    private static (DocumentSession S, TimelineViewModel T) Create()
+    {
+        var s = new DocumentSession();
+        var t = new TimelineViewModel(s, new Playhead());
+        t.SetViewport(1000, 400);
+        t.ScrollTo(ms: 0, y: 0);
+        return (s, t);
+    }
+
+    private static PropertyRow ExpandAndGet(TimelineViewModel t, string propId)
+    {
+        var lineRow = t.Rows.OfType<LineRow>().First();
+        if (!lineRow.IsExpanded) t.ToggleExpand(lineRow);
+        return t.Rows.OfType<PropertyRow>().First(r => r.Descriptor.Id == propId);
+    }
+
+    private static double RowCenterY(TimelineViewModel t, TimelineRow row) => row.Top + row.Height / 2 - t.ScrollY;
+
+    [TestMethod]
+    public void Rows_AudioThenLines_PropertiesWhenExpanded()
+    {
+        var (_, t) = Create();
+        Assert.IsInstanceOfType<AudioRow>(t.Rows[0]);
+        Assert.IsInstanceOfType<LineRow>(t.Rows[1]);
+        Assert.HasCount(2, t.Rows);
+
+        ExpandAndGet(t, "position");
+        // 合法模式: 判定线没有缩放
+        CollectionAssert.AreEqual(new[] { "anchor", "position", "rotation", "opacity", "speed" },
+            t.Rows.OfType<PropertyRow>().Select(r => r.Descriptor.Id).ToArray());
+    }
+
+    [TestMethod]
+    public void IllegalMode_ShowsScale()
+    {
+        var (s, t) = Create();
+        s.Chart.IsIllegalMode = true;
+        s.MarkDirty();
+        ExpandAndGet(t, "position");
+        Assert.IsTrue(t.Rows.OfType<PropertyRow>().Any(r => r.Descriptor.Id == "scale"));
+    }
+
+    [TestMethod]
+    public void ToggleKeyframe_AddsAtPlayheadOnGrid()
+    {
+        var (s, t) = Create();
+        var row = ExpandAndGet(t, "rotation");
+        t.Playhead.Ms = 1000; // 拍 2
+        t.ToggleKeyframeAtPlayhead(row);
+        var k = row.Property.KeyframeList.Single();
+        Assert.AreEqual(TimeRef.Beat(2), k.Time);
+
+        t.ToggleKeyframeAtPlayhead(row);
+        Assert.HasCount(0, row.Property.KeyframeList);
+        s.History.Undo();
+        Assert.HasCount(1, row.Property.KeyframeList);
+    }
+
+    [TestMethod]
+    public void DragKeyframe_SnapsToGridAndIsOneUndo()
+    {
+        var (s, t) = Create();
+        var row = ExpandAndGet(t, "rotation");
+        t.Playhead.Ms = 500;
+        t.ToggleKeyframeAtPlayhead(row);   // 拍 1, x = 50
+        double y = RowCenterY(t, row);
+
+        t.GraphPointerPressed(50, y, InputModifiers.None, PointerButton.Left, 1);
+        for (double x = 52; x <= 112; x += 3) t.GraphPointerMoved(x, y, InputModifiers.None);
+        t.GraphPointerReleased(112, y, InputModifiers.None);
+
+        // 112px = 1120ms = 2.24 拍, 吸附到 1/4 拍网格 => 2.25 拍
+        var k = row.Property.KeyframeList.Single();
+        Assert.AreEqual(TimeRef.Beat(2.25), k.Time);
+        Assert.AreEqual("移动关键帧", s.History.UndoDescription);
+        s.History.Undo();
+        Assert.AreEqual(TimeRef.Beat(1), row.Property.KeyframeList.Single().Time);
+        Assert.AreEqual("添加关键帧", s.History.UndoDescription);
+    }
+
+    [TestMethod]
+    public void DragKeyframe_AltDisablesSnap_EscRollsBack()
+    {
+        var (s, t) = Create();
+        var row = ExpandAndGet(t, "rotation");
+        t.Playhead.Ms = 500;
+        t.ToggleKeyframeAtPlayhead(row);
+        double y = RowCenterY(t, row);
+
+        t.GraphPointerPressed(50, y, InputModifiers.None, PointerButton.Left, 1);
+        t.GraphPointerMoved(73, y, InputModifiers.Alt);
+        Assert.AreEqual(1.46, row.Property.KeyframeList.Single().Time.Local, 1e-9); // 730ms
+        t.CancelInteraction();
+        Assert.AreEqual(TimeRef.Beat(1), row.Property.KeyframeList.Single().Time);
+        Assert.AreEqual("添加关键帧", s.History.UndoDescription);
+        Assert.HasCount(1, t.SelectedKeyframes);
+        Assert.AreSame(row.Property.KeyframeList[0], t.SelectedKeyframes.Single().Keyframe);
+    }
+
+    [TestMethod]
+    public void MultiDrag_KeepsRelativeBeats()
+    {
+        var (_, t) = Create();
+        var row = ExpandAndGet(t, "rotation");
+        foreach (double ms in new[] { 500.0, 750 })
+        {
+            t.Playhead.Ms = ms;
+            t.ToggleKeyframeAtPlayhead(row);
+        }
+        double y = RowCenterY(t, row);
+        // 框选两个
+        t.GraphPointerPressed(10, y - 8, InputModifiers.None, PointerButton.Left, 1);
+        t.GraphPointerMoved(200, y + 8, InputModifiers.None);
+        t.GraphPointerReleased(200, y + 8, InputModifiers.None);
+        Assert.HasCount(2, t.SelectedKeyframes);
+
+        t.GraphPointerPressed(50, y, InputModifiers.None, PointerButton.Left, 1);
+        t.GraphPointerMoved(100, y, InputModifiers.None);
+        t.GraphPointerReleased(100, y, InputModifiers.None);
+        CollectionAssert.AreEquivalent(new[] { 2.0, 2.5 }, row.Property.KeyframeList.Select(k => k.Time.Local).ToArray());
+    }
+
+    [TestMethod]
+    public void Scrub_ChangesInitialValue_OneUndo()
+    {
+        var (s, t) = Create();
+        var row = ExpandAndGet(t, "rotation");
+        double y = RowCenterY(t, row);
+        double vx = t.Layout.ValueX + 5;
+        t.HeaderPointerPressed(vx, y, InputModifiers.None, PointerButton.Left, 1);
+        for (int i = 1; i <= 30; i++) t.HeaderPointerMoved(vx + i, y, InputModifiers.None);
+        t.HeaderPointerReleased(vx + 30, y, InputModifiers.None);
+        Assert.AreEqual(30.0, row.Property.BoxedInitialValue);
+        s.History.Undo();
+        Assert.AreEqual(0.0, row.Property.BoxedInitialValue);
+        Assert.IsFalse(s.History.CanUndo);
+    }
+
+    [TestMethod]
+    public void SetValue_OnAnimatedProperty_WritesKeyframeAtPlayhead()
+    {
+        var (_, t) = Create();
+        var row = ExpandAndGet(t, "position");
+        t.Playhead.Ms = 0;
+        t.ToggleKeyframeAtPlayhead(row);
+        t.Playhead.Ms = 1000;
+        Assert.IsTrue(t.TrySetValueFromText(row, "3, -2"));
+        Assert.HasCount(2, row.Property.KeyframeList);
+        Assert.IsTrue(t.TrySetValueFromText(row, "5", component: 1)); // 只改 Y
+        Assert.AreEqual(new Vec2(3, 5), t.CurrentValue(row));
+        Assert.HasCount(2, row.Property.KeyframeList);
+        Assert.IsFalse(t.TrySetValueFromText(row, "abc"));
+    }
+
+    [TestMethod]
+    public void GroupUngroupAndDeleteGroup()
+    {
+        var (s, t) = Create();
+        t.NewLineCommand.Execute(null);
+        t.NewLineCommand.Execute(null);
+        Assert.HasCount(3, s.Chart.Lines);
+
+        t.SelectAllLayersCommand.Execute(null);
+        t.GroupSelectionCommand.Execute(null);
+        var group = (LineGroup)s.Chart.Layout.Children.Single();
+        Assert.HasCount(3, group.Children);
+
+        t.UngroupCommand.Execute(null);
+        Assert.HasCount(3, s.Chart.Layout.Children);
+        s.History.Undo();
+        Assert.HasCount(1, s.Chart.Layout.Children);
+
+        t.SelectRow(t.Rows.OfType<GroupRow>().Single(), false, false);
+        t.DeleteSelectionCommand.Execute(null);
+        Assert.HasCount(0, s.Chart.Lines);
+        s.History.Undo();
+        Assert.HasCount(3, s.Chart.Lines);
+        Assert.HasCount(3, ((LineGroup)s.Chart.Layout.Children.Single()).Children);
+    }
+
+    [TestMethod]
+    public void DragRowIntoGroupAndReorder()
+    {
+        var (s, t) = Create();
+        t.NewLineCommand.Execute(null); // 判定线 2, 选中
+        t.NewGroupCommand.Execute(null); // 线组, 在判定线 2 之后
+        var rows = t.Rows;
+        var line1 = rows.OfType<LineRow>().First(r => r.Line.Name == "判定线 1");
+        var groupRow = rows.OfType<GroupRow>().Single();
+
+        // 把判定线 1 拖进线组 (线组行的中间)
+        t.HeaderPointerPressed(t.Layout.NameX(0) + 5, RowCenterY(t, line1), InputModifiers.None, PointerButton.Left, 1);
+        t.HeaderPointerMoved(100, RowCenterY(t, groupRow), InputModifiers.None);
+        Assert.IsNotNull(t.CurrentDrop?.IntoGroup);
+        t.HeaderPointerReleased(100, RowCenterY(t, groupRow), InputModifiers.None);
+
+        Assert.AreSame(groupRow.Group, s.Chart.Layout.FindTrack(line1.Line.Id)!.Parent);
+        Assert.AreEqual("移动图层", s.History.UndoDescription);
+    }
+
+    [TestMethod]
+    public void CannotDropGroupIntoItself()
+    {
+        var (_, t) = Create();
+        t.NewGroupCommand.Execute(null);
+        var g = t.Rows.OfType<GroupRow>().Single();
+        t.HeaderPointerPressed(t.Layout.NameX(0) + 5, RowCenterY(t, g), InputModifiers.None, PointerButton.Left, 1);
+        t.HeaderPointerMoved(100, RowCenterY(t, g), InputModifiers.None);
+        Assert.IsNull(t.CurrentDrop);
+        t.HeaderPointerReleased(100, RowCenterY(t, g), InputModifiers.None);
+    }
+
+    [TestMethod]
+    public void Zoom_KeepsAnchorTime()
+    {
+        var (_, t) = Create();
+        double before = t.XToMs(300);
+        t.ZoomAt(2, 300);
+        Assert.AreEqual(before, t.XToMs(300), 1e-6);
+        Assert.AreEqual(0.2, t.PxPerMs, 1e-12);
+    }
+
+    [TestMethod]
+    public void BeatGrid_LabelsMeasures()
+    {
+        var (_, t) = Create();
+        var grid = t.BeatGrid();
+        Assert.IsTrue(grid.Any(g => g.Level == 2 && g.Label == "4"));
+        Assert.IsTrue(grid.Any(g => g.Level == 0)); // 50px/拍, 1/4 细分 12.5px, 应该画
+    }
+
+    [TestMethod]
+    public void Snapper_FreePlacementInsideFreezeUsesMs()
+    {
+        var s = new DocumentSession();
+        s.Chart.Tempo.AddKeyframe(new TempoKeyframe(TimeRef.Ms(5000), 0));
+        s.Chart.Tempo.AddKeyframe(new TempoKeyframe(TimeRef.Ms(10000), 120));
+        var r = Snapper.Free(7000, s.Chart.Rulers);
+        Assert.AreEqual(TimeRef.Ms(7000), r);
+        Assert.AreEqual(RulerId.Beat, Snapper.Free(3000, s.Chart.Rulers).Ruler);
+    }
+
+    [TestMethod]
+    public void TimeFormat_Beats()
+    {
+        Assert.AreEqual("12+1/4", TimeFormat.Beat(12.25));
+        Assert.AreEqual("3+2/3", TimeFormat.Beat(3 + 2.0 / 3));
+        Assert.AreEqual("7", TimeFormat.Beat(7.0000000001));
+        Assert.AreEqual("01:05.250", TimeFormat.Clock(65250));
+    }
+
+    [TestMethod]
+    public void ValueFormat_Vec2Variants()
+    {
+        var cur = new Vec2(1, 2);
+        Assert.IsTrue(ValueFormat.TryParse(typeof(Vec2), "3 4", cur, out var a));
+        Assert.AreEqual(new Vec2(3, 4), a);
+        Assert.IsTrue(ValueFormat.TryParse(typeof(Vec2), ", 9", cur, out var b));
+        Assert.AreEqual(new Vec2(1, 9), b);
+        Assert.IsTrue(ValueFormat.TryParse(typeof(double), "+=5", 10.0, out var c));
+        Assert.AreEqual(15.0, c);
+        Assert.IsFalse(ValueFormat.TryParse(typeof(Vec2), "1,2,3", cur, out _));
+    }
+}

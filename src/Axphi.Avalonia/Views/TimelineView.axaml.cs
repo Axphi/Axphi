@@ -1,0 +1,184 @@
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
+using Avalonia.Input;
+using Avalonia.Interactivity;
+using Axphi.Presentation.Timeline;
+
+namespace Axphi.Views;
+
+/// <summary>
+/// 时间线面板: 组合时间尺、轨道头、关键帧区域三个自绘控件, 同步滚动条, 管理浮动输入框 (改名、输入数值) 和右键菜单。
+/// </summary>
+public partial class TimelineView : UserControl
+{
+    private static readonly int[] Divisions = [1, 2, 3, 4, 6, 8, 12, 16, 24, 32];
+
+    private TimelineViewModel? _vm;
+    private bool _syncingScroll;
+    private Action<string>? _commitEdit;
+
+    public TimelineView()
+    {
+        InitializeComponent();
+
+        Graph.SizeChanged += (_, e) => _vm?.SetViewport(e.NewSize.Width, e.NewSize.Height);
+        HScroll.Scroll += (_, _) => { if (!_syncingScroll) _vm?.ScrollTo(ms: HScroll.Value); };
+        VScroll.Scroll += (_, _) => { if (!_syncingScroll) _vm?.ScrollTo(y: VScroll.Value); };
+
+        DivisionCombo.ItemsSource = Divisions.Select(d => $"1/{d}").ToList();
+        DivisionCombo.SelectionChanged += (_, _) =>
+        {
+            if (_vm is null || DivisionCombo.SelectedIndex < 0) return;
+            _vm.Snapper.BeatDivision = Divisions[DivisionCombo.SelectedIndex];
+            _vm.Invalidate();
+        };
+        SnapToggle.IsCheckedChanged += (_, _) => { if (_vm is not null) _vm.Snapper.Enabled = SnapToggle.IsChecked == true; };
+
+        EditBox.KeyDown += OnEditBoxKeyDown;
+        EditBox.LostFocus += (_, _) => CommitEdit();
+        Header.ContextMenuRequested += (_, a) => ShowContextMenu(a.Row);
+
+        AddHandler(KeyDownEvent, OnKeyDownTunnel, RoutingStrategies.Tunnel);
+    }
+
+    protected override void OnDataContextChanged(EventArgs e)
+    {
+        base.OnDataContextChanged(e);
+        if (_vm is not null)
+        {
+            _vm.Invalidated -= OnInvalidated;
+            _vm.RenameRequested -= OnRenameRequested;
+            _vm.ValueEditRequested -= OnValueEditRequested;
+        }
+        _vm = DataContext as TimelineViewModel;
+        Ruler.ViewModel = Header.ViewModel = Graph.ViewModel = _vm;
+        if (_vm is null) return;
+
+        _vm.HeaderWidth = Root.ColumnDefinitions[0].Width.Value;
+        _vm.Invalidated += OnInvalidated;
+        _vm.RenameRequested += OnRenameRequested;
+        _vm.ValueEditRequested += OnValueEditRequested;
+        SnapToggle.IsChecked = _vm.Snapper.Enabled;
+        DivisionCombo.SelectedIndex = Array.IndexOf(Divisions, _vm.Snapper.BeatDivision);
+        if (Graph.Bounds.Width > 0) _vm.SetViewport(Graph.Bounds.Width, Graph.Bounds.Height);
+        SyncScrollBars();
+    }
+
+    private void OnInvalidated(object? sender, EventArgs e) => SyncScrollBars();
+
+    private void SyncScrollBars()
+    {
+        if (_vm is null) return;
+        _syncingScroll = true;
+        try
+        {
+            double viewMs = _vm.ViewportWidth / _vm.PxPerMs;
+            HScroll.Minimum = _vm.MinScrollMs;
+            HScroll.Maximum = Math.Max(_vm.MinScrollMs, _vm.MaxScrollMs);
+            HScroll.ViewportSize = viewMs;
+            HScroll.SmallChange = viewMs / 20;
+            HScroll.LargeChange = viewMs * 0.9;
+            HScroll.Value = _vm.ScrollMs;
+
+            VScroll.Minimum = 0;
+            VScroll.Maximum = _vm.MaxScrollY;
+            VScroll.ViewportSize = _vm.ViewportHeight;
+            VScroll.SmallChange = TimelineViewModel.RowHeight;
+            VScroll.LargeChange = _vm.ViewportHeight * 0.9;
+            VScroll.Value = _vm.ScrollY;
+            VScroll.IsVisible = _vm.MaxScrollY > 0;
+        }
+        finally
+        {
+            _syncingScroll = false;
+        }
+    }
+
+    // ---------------- 浮动输入框 ----------------
+
+    private void OnRenameRequested(object? sender, TimelineRow row)
+    {
+        if (_vm is null) return;
+        var l = _vm.Layout;
+        double x = l.NameX(row.Depth) - 4;
+        ShowEditBox(x, row, _vm.HeaderWidth - x - 6, row.Name, text => _vm.Rename(row, text));
+    }
+
+    private void OnValueEditRequested(object? sender, (PropertyRow Row, int Component) e)
+    {
+        if (_vm is null) return;
+        var (row, comp) = e;
+        int comps = ValueFormat.ScrubComponents(row.Property.ValueType);
+        var (x, w) = _vm.Layout.ValueComponent(Math.Max(0, comp), comps == 2 ? 2 : 1);
+        var value = _vm.CurrentValue(row);
+        string text = comps == 2 && comp >= 0 && value is Core.Mathematics.Vec2 v
+            ? TimeFormat.Number(comp == 0 ? v.X : v.Y)
+            : ValueFormat.Format(value);
+        ShowEditBox(x - 4, row, comps == 2 && comp >= 0 ? w : _vm.HeaderWidth - x, text,
+            t => _vm.TrySetValueFromText(row, t, comps == 2 ? comp : -1));
+    }
+
+    private void ShowEditBox(double x, TimelineRow row, double width, string text, Action<string> commit)
+    {
+        if (_vm is null) return;
+        double y = row.Top - _vm.ScrollY + (TimelineViewModel.RowHeight - 20) / 2;
+        Canvas.SetLeft(EditBox, x);
+        Canvas.SetTop(EditBox, y);
+        EditBox.Width = Math.Max(40, width);
+        EditBox.Text = text;
+        _commitEdit = commit;
+        EditBox.IsVisible = true;
+        EditBox.Focus();
+        EditBox.SelectAll();
+    }
+
+    private void CommitEdit()
+    {
+        if (_commitEdit is not { } commit) return;
+        _commitEdit = null;
+        EditBox.IsVisible = false;
+        commit(EditBox.Text ?? string.Empty);
+        Header.Focus();
+    }
+
+    private void CancelEdit()
+    {
+        _commitEdit = null;
+        EditBox.IsVisible = false;
+        Header.Focus();
+    }
+
+    private void OnEditBoxKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter) { CommitEdit(); e.Handled = true; }
+        else if (e.Key == Key.Escape) { CancelEdit(); e.Handled = true; }
+    }
+
+    // ---------------- 菜单与按键 ----------------
+
+    private void ShowContextMenu(TimelineRow? row)
+    {
+        if (_vm is null) return;
+        var items = new List<Control>();
+        foreach (var a in _vm.ContextActions(row))
+        {
+            if (a.Execute is null) { items.Add(new Separator()); continue; }
+            var mi = new MenuItem { Header = a.Header, IsEnabled = a.IsEnabled };
+            var exec = a.Execute;
+            mi.Click += (_, _) => exec();
+            items.Add(mi);
+        }
+        new ContextMenu { ItemsSource = items }.Open(Header);
+    }
+
+    /// <summary>Esc 取消正在进行的拖动 (回滚)。</summary>
+    private void OnKeyDownTunnel(object? sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Escape && _vm?.IsInteracting == true)
+        {
+            _vm.CancelInteraction();
+            e.Handled = true;
+        }
+    }
+}

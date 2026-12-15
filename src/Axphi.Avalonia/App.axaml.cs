@@ -4,6 +4,7 @@ using Avalonia.Markup.Xaml;
 using Axphi.Presentation.Documents;
 using Axphi.Presentation.Input;
 using Axphi.Presentation.Services;
+using Axphi.Presentation.Timeline;
 using Axphi.Presentation.ViewModels;
 using Axphi.Services;
 using Axphi.Views;
@@ -50,6 +51,8 @@ public partial class App : Application
         s.AddSingleton<IInstanceLauncher, ProcessInstanceLauncher>();
         s.AddSingleton<MainWindowViewModel>();
         s.AddSingleton<ProjectInfoViewModel>();
+        s.AddSingleton<Playhead>();
+        s.AddSingleton<TimelineViewModel>();
         return s.BuildServiceProvider();
     }
 }

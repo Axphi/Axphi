@@ -98,6 +98,7 @@ public sealed partial class LineEditorViewModel : ObservableObject
 
     partial void OnActiveLineChanged(JudgeLine? value)
     {
+        CancelPendingHold();
         _notes = null;
         SyncTimelineEditingLine();
         Invalidate();
@@ -118,6 +119,7 @@ public sealed partial class LineEditorViewModel : ObservableObject
     {
         OnPropertyChanged(nameof(IsVisible));
         SyncTimelineEditingLine();
+        CancelPendingHold();
         Ghost = null;
         GhostLabel = null;
         Invalidate();
@@ -161,6 +163,8 @@ public sealed partial class LineEditorViewModel : ObservableObject
     {
         if (PlacementKind == kind) OnPropertyChanged(nameof(PlacementKind)); // 让工具条按钮的选中状态复位
         else PlacementKind = kind;
+        CancelPendingHold();
+        OnPropertyChanged(nameof(PlacementHint));
         Invalidate();
     }
 
@@ -242,6 +246,7 @@ public sealed partial class LineEditorViewModel : ObservableObject
             _splitZoom = Math.Clamp(_splitZoom * factor, MinViewZoom, MaxViewZoom);
             _splitPanX = wx - (anchorX - ViewportWidth / 2) / PxPerUnit;
         }
+        RefreshGhost();
         Invalidate();
     }
 
@@ -326,6 +331,7 @@ public sealed partial class LineEditorViewModel : ObservableObject
     {
         if (Timeline.Playback.IsPlaying) Timeline.Playback.Pause();
         Playhead.Ms = Timeline.ClampTime(Playhead.Ms + px / PxPerMs);
+        RefreshGhost();
     }
 
     // ================= 绘制数据 =================

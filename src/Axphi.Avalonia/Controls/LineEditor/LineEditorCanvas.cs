@@ -144,8 +144,17 @@ public class LineEditorCanvas : Control, ICustomHitTest
         if (vm.Ghost is var (gx, gms))
         {
             ghost = (vm.XToScreen(gx), vm.MsToY(gms));
-            var kind = vm.PlacementKind;
-            items.Add(new NoteItem((float)ghost.Value.X, (float)ghost.Value.Y, kind, kind == NoteKind.Hold, false, 0, 0.45f));
+            if (vm.GhostHold is var (hx, hs, he))
+            {
+                // 待定的 Hold: 从起点画到指针处
+                double hy = vm.MsToY(hs);
+                items.Add(new NoteItem((float)vm.XToScreen(hx), (float)hy, NoteKind.Hold, true, false, (float)((hy - vm.MsToY(he)) / scale), 0.6f));
+            }
+            else
+            {
+                var kind = vm.PlacementKind;
+                items.Add(new NoteItem((float)ghost.Value.X, (float)ghost.Value.Y, kind, kind == NoteKind.Hold, false, 0, 0.45f));
+            }
         }
         if (items.Count > 0) dc.Custom(new NotesDrawOperation(new Rect(0, 0, w, h), items, scale));
 

@@ -202,7 +202,7 @@
                     </Border>
                     <Border DockPanel.Dock="Top" Background="#1C1C1C" Padding="8,2" IsVisible="{Binding LineEditor.IsVisible}">
                         <TextBlock Classes="label" FontSize="11" TextTrimming="CharacterEllipsis"
-                                   Text="单击空白处放置当前种类 · Hold 按住向上拖出长度 · 拖动空白处框选 · 拖动 note 移动 · Delete 删除 · Alt 不吸附 · Esc 关闭" />
+                                   Text="{Binding LineEditor.PlacementHint}" />
                     </Border>
                     <Grid x:Name="CenterGrid" ColumnDefinitions="*,0,0">
                         <preview:PreviewCanvas x:Name="Preview" Grid.ColumnSpan="3" />

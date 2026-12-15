@@ -33,7 +33,7 @@
                 <MenuItem Header="{Binding UndoHeader}" Command="{Binding UndoCommand}" Tag="edit.undo" />
                 <MenuItem Header="{Binding RedoHeader}" Command="{Binding RedoCommand}" Tag="edit.redo" />
                 <Separator />
-                <MenuItem Header="删除" Command="{Binding Timeline.DeleteSelectionCommand}" Tag="edit.delete" />
+                <MenuItem Header="删除" Command="{Binding DeleteCommand}" Tag="edit.delete" />
                 <MenuItem Header="全选图层" Command="{Binding Timeline.SelectAllLayersCommand}" Tag="edit.selectAll" />
                 <Separator />
                 <MenuItem Header="非法模式" ToggleType="CheckBox" IsChecked="{Binding IsIllegalMode}" />

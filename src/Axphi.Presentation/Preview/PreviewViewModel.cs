@@ -2,6 +2,7 @@ using System.Numerics;
 using Axphi.Core.Mathematics;
 using Axphi.Core.Scene;
 using Axphi.Presentation.Documents;
+using Axphi.Presentation.Editing;
 using Axphi.Presentation.Timeline;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
@@ -9,7 +10,7 @@ using CommunityToolkit.Mvvm.Input;
 namespace Axphi.Presentation.Preview;
 
 /// <summary>
-/// 预览区 (与 UI 框架无关): 当前帧 (经帧缓存)、视图 (缩放、平移)、背景设置、缓存命令。
+/// 预览区 (与 UI 框架无关): 当前帧 (经帧缓存)、视图 (缩放、平移)、背景设置、缓存命令, 以及选中与拖动 (见 Interaction 部分)。
 /// 视图只负责把 <see cref="Frame"/> 按 <see cref="WorldToScreen"/> 画出来, 并把指针事件转交过来。
 /// </summary>
 public sealed partial class PreviewViewModel : ObservableObject
@@ -17,11 +18,16 @@ public sealed partial class PreviewViewModel : ObservableObject
     public const double MinZoom = 0.1;
     public const double MaxZoom = 8;
 
-    public PreviewViewModel(DocumentSession session, Playhead playhead, FrameCache cache)
+    public PreviewViewModel(DocumentSession session, Playhead playhead, FrameCache cache, TimelineViewModel timeline, NoteSelection notes)
     {
         Session = session;
         Playhead = playhead;
         Cache = cache;
+        Timeline = timeline;
+        Notes = notes;
+        timeline.SelectionChanged += (_, _) => OnSelectionChanged();
+        notes.Changed += (_, _) => OnSelectionChanged();
+        session.ModelChanged += (_, _) => _selectionVersion++;
         playhead.PropertyChanged += (_, _) => Invalidate();
         session.ChartChanged += (_, _) => Invalidate();
         session.DocumentReplaced += (_, _) => OnPropertyChanged(nameof(BackgroundDim));
@@ -31,6 +37,11 @@ public sealed partial class PreviewViewModel : ObservableObject
     public DocumentSession Session { get; }
     public Playhead Playhead { get; }
     public FrameCache Cache { get; }
+
+    /// <summary>图层选择与属性修改都经由时间线 (与时间线上的操作完全一致)。</summary>
+    public TimelineViewModel Timeline { get; }
+
+    public NoteSelection Notes { get; }
 
     /// <summary>需要重绘。</summary>
     public event EventHandler? Invalidated;

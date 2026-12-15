@@ -27,6 +27,17 @@ public static class SceneMetrics
     /// <summary>求值时保留的范围 (画面的 3 倍), 以外的 note 不计算 (预览可以缩小视图看画面外)。</summary>
     public const double CullHalfWidth = Width * 1.5;
     public const double CullHalfHeight = Height * 1.5;
+
+    /// <summary>各种 note 贴图本体的半高 (不含多押光晕), 用于命中测试。</summary>
+    public static double NoteHalfHeight(NoteKind kind) => kind switch
+    {
+        NoteKind.Drag => NoteWidth * 60 / 989 / 2,
+        NoteKind.Flick => NoteWidth * 200 / 989 / 2,
+        _ => NoteWidth * 100 / 989 / 2,
+    };
+
+    /// <summary>Hold 头 / 尾贴图的高度。</summary>
+    public const double HoldCapHeight = NoteWidth * 50 / 989;
 }
 
 [Flags]

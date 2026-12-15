@@ -7,13 +7,14 @@ using Avalonia.Rendering.SceneGraph;
 using Avalonia.Skia;
 using Axphi.Core.Scene;
 using Axphi.Presentation.Preview;
+using Axphi.Presentation.Timeline;
 using Axphi.Rendering;
 
 namespace Axphi.Controls.Preview;
 
 /// <summary>
 /// 预览画面: 用共享的 <see cref="SceneRenderer"/> (SkiaSharp) 直接画到 Avalonia 的 Skia 画布上。
-/// 绘制在渲染线程进行, 交过去的 <see cref="SceneFrame"/> 是不可变的。滚轮缩放, 中键拖动平移。
+/// 绘制在渲染线程进行, 交过去的 <see cref="SceneFrame"/> 是不可变的。滚轮缩放, 中键拖动平移, 左键交给 ViewModel (选中、拖动、框选)。
 /// </summary>
 public class PreviewCanvas : Control
 {
@@ -23,6 +24,14 @@ public class PreviewCanvas : Control
     private PreviewViewModel? _vm;
     private Point? _panLast;
     private SceneFrame? _frame;
+
+    private static readonly IBrush MarqueeFill = new SolidColorBrush(Color.Parse("#264DA3FF"));
+    private static readonly IPen MarqueePen = new Pen(new SolidColorBrush(Color.Parse("#4DA3FF")), 1);
+
+    private static InputModifiers Mods(KeyModifiers m) =>
+        (m.HasFlag(KeyModifiers.Shift) ? InputModifiers.Shift : 0)
+        | (m.HasFlag(KeyModifiers.Control) ? InputModifiers.Ctrl : 0)
+        | (m.HasFlag(KeyModifiers.Alt) ? InputModifiers.Alt : 0);
 
     public PreviewCanvas()
     {
@@ -62,21 +71,24 @@ public class PreviewCanvas : Control
         _vm?.SetViewport(e.NewSize.Width, e.NewSize.Height);
     }
 
-    /// <summary>编辑器叠加信息 (选中等), 子类或宿主可以覆盖。</summary>
-    protected virtual SceneRenderOptions DecorateOptions(SceneRenderOptions options) => options;
-
     public override void Render(DrawingContext context)
     {
         if (_vm is not { } vm || _frame is not { } frame) return;
-        var options = DecorateOptions(new SceneRenderOptions
+        var (lines, notes) = vm.SelectionKeys();
+        var options = new SceneRenderOptions
         {
             Width = (float)Bounds.Width,
             Height = (float)Bounds.Height,
             WorldToScreen = vm.WorldToScreen,
             Illustration = vm.Illustration,
             BackgroundDim = (float)vm.BackgroundDim,
-        });
+            SelectedLines = lines,
+            SelectedNotes = notes,
+        };
         context.Custom(new SceneDrawOperation(new Rect(Bounds.Size), frame, options));
+
+        if (vm.Marquee is var (x0, y0, x1, y1))
+            context.DrawRectangle(MarqueeFill, MarqueePen, new Rect(new Point(x0, y0), new Point(x1, y1)).Normalize());
     }
 
     protected override void OnPointerWheelChanged(PointerWheelEventArgs e)
@@ -92,29 +104,63 @@ public class PreviewCanvas : Control
     {
         base.OnPointerPressed(e);
         Focus();
-        if (!e.GetCurrentPoint(this).Properties.IsMiddleButtonPressed) return;
-        _panLast = e.GetPosition(this);
+        var props = e.GetCurrentPoint(this).Properties;
         e.Pointer.Capture(this);
         e.Handled = true;
+        if (props.IsMiddleButtonPressed)
+        {
+            _panLast = e.GetPosition(this);
+            return;
+        }
+        if (props.IsLeftButtonPressed && _vm is not null)
+        {
+            var p = e.GetPosition(this);
+            _vm.PointerPressed(p.X, p.Y, Mods(e.KeyModifiers), PointerButton.Left);
+        }
     }
 
     protected override void OnPointerMoved(PointerEventArgs e)
     {
         base.OnPointerMoved(e);
-        if (_panLast is not { } last || _vm is null) return;
+        if (_vm is null) return;
         var p = e.GetPosition(this);
-        _vm.PanByPixels(p.X - last.X, p.Y - last.Y);
-        _panLast = p;
+        if (_panLast is { } last)
+        {
+            _vm.PanByPixels(p.X - last.X, p.Y - last.Y);
+            _panLast = p;
+        }
+        else
+        {
+            _vm.PointerMoved(p.X, p.Y, Mods(e.KeyModifiers));
+        }
         e.Handled = true;
     }
 
     protected override void OnPointerReleased(PointerReleasedEventArgs e)
     {
         base.OnPointerReleased(e);
-        if (_panLast is null) return;
-        _panLast = null;
-        e.Pointer.Capture(null);
         e.Handled = true;
+        // 先结束交互再释放捕获: 释放捕获会触发 CaptureLost, 那里会把进行中的拖动当作取消
+        if (_panLast is not null) _panLast = null;
+        else _vm?.PointerReleased();
+        e.Pointer.Capture(null);
+    }
+
+    protected override void OnPointerCaptureLost(PointerCaptureLostEventArgs e)
+    {
+        base.OnPointerCaptureLost(e);
+        _panLast = null;
+        if (_vm?.IsInteracting == true) _vm.CancelInteraction();
+    }
+
+    protected override void OnKeyDown(KeyEventArgs e)
+    {
+        base.OnKeyDown(e);
+        if (e.Key == Key.Escape && _vm?.IsInteracting == true)
+        {
+            _vm.CancelInteraction();
+            e.Handled = true;
+        }
     }
 
     private sealed class SceneDrawOperation(Rect bounds, SceneFrame frame, SceneRenderOptions options) : ICustomDrawOperation

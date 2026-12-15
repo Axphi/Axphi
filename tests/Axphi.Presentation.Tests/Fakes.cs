@@ -71,4 +71,13 @@ internal static class Fakes
         var playback = new PlaybackController(s, playhead, audio, engine, time);
         return new TimelineViewModel(s, playhead, audio, playback, new FrameCache(s));
     }
+
+    /// <summary>预览 (视口 1600×900: 每单位 96 像素, 世界原点在 (800, 450))。</summary>
+    public static PreviewViewModel CreatePreview(DocumentSession s)
+    {
+        var t = CreateTimeline(s);
+        var p = new PreviewViewModel(s, t.Playhead, t.Cache, t, new Editing.NoteSelection(s));
+        p.SetViewport(1600, 900);
+        return p;
+    }
 }

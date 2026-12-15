@@ -91,7 +91,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         Registry.Register("edit.redo", "重做", RedoCommand, "Ctrl+Shift+Z");
 
         var t = Timeline;
-        Registry.Register("edit.delete", "删除", t.DeleteSelectionCommand, "Delete");
+        Registry.Register("edit.delete", "删除", DeleteCommand, "Delete");
         Registry.Register("edit.selectAll", "全选图层", t.SelectAllLayersCommand, "Ctrl+A");
         Registry.Register("layer.new", "新建判定线", t.NewLineCommand, "Ctrl+Y");
         Registry.Register("layer.newGroup", "新建线组", t.NewGroupCommand, "Ctrl+Shift+Y");
@@ -229,6 +229,19 @@ public sealed partial class MainWindowViewModel : ObservableObject
     }
 
     // ---------------- 编辑 ----------------
+
+    /// <summary>删除: 选中了 note 就删 note, 否则删时间线上选中的图层或关键帧。</summary>
+    [RelayCommand]
+    private void Delete()
+    {
+        var notes = Preview.Notes.WithLines();
+        if (notes.Count > 0)
+        {
+            Session.Execute(new Core.Editing.RemoveNotesCommand(notes));
+            return;
+        }
+        if (Timeline.DeleteSelectionCommand.CanExecute(null)) Timeline.DeleteSelectionCommand.Execute(null);
+    }
 
     [RelayCommand(CanExecute = nameof(CanUndo))]
     private void Undo() => Session.History.Undo();

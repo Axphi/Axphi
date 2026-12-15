@@ -4,6 +4,7 @@ using Avalonia.Markup.Xaml;
 using Axphi.Audio;
 using Axphi.Presentation.Audio;
 using Axphi.Presentation.Documents;
+using Axphi.Presentation.Editing;
 using Axphi.Presentation.Input;
 using Axphi.Presentation.Preview;
 using Axphi.Presentation.Services;
@@ -64,6 +65,7 @@ public partial class App : Application
         s.AddSingleton<TimelineViewModel>();
         s.AddSingleton<FrameCache>(sp => new FrameCache(sp.GetRequiredService<DocumentSession>()));
         s.AddSingleton<PreviewViewModel>();
+        s.AddSingleton<NoteSelection>();
         return s.BuildServiceProvider();
     }
 }

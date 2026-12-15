@@ -318,12 +318,15 @@ public sealed partial class TimelineViewModel : ObservableObject
 
     public object CurrentValue(PropertyRow row) => row.Property.EvaluateBoxed(Playhead.Ms, Rulers);
 
-    public IKeyframe? KeyframeAtPlayhead(PropertyRow row)
+    public IKeyframe? KeyframeAtPlayhead(PropertyRow row) => KeyframeAt(row.Property, Playhead.Ms);
+
+    /// <summary>某属性在 <paramref name="ms"/> 处 (容差为时间线上 1 像素) 的关键帧。</summary>
+    public IKeyframe? KeyframeAt(IAnimatedProperty prop, double ms)
     {
-        var (kfs, times) = KeyframesOf(row);
+        var (kfs, times) = prop.ResolveSorted(Rulers);
         double tol = Math.Max(0.5, 1 / PxPerMs);
         for (int i = 0; i < times.Count; i++)
-            if (Math.Abs(times[i] - Playhead.Ms) <= tol) return kfs[i];
+            if (Math.Abs(times[i] - ms) <= tol) return kfs[i];
         return null;
     }
 
@@ -395,12 +398,40 @@ public sealed partial class TimelineViewModel : ObservableObject
         _ => false,
     };
 
-    /// <summary>选中的判定线 (按显示顺序)。</summary>
-    public IEnumerable<JudgeLine> SelectedLines =>
-        Rows.OfType<LineRow>().Where(r => _selectedNodes.Contains(r.Track)).Select(r => r.Line);
-
     /// <summary>选择变化 (属性面板等据此刷新)。</summary>
     public event EventHandler? SelectionChanged;
+
+    /// <summary>选中的判定线 (时间线、预览共用的图层选择), 按判定线列表顺序; 包括折叠在线组里的。</summary>
+    public IEnumerable<JudgeLine> SelectedLines =>
+        Chart.Lines.Where(l => Chart.Layout.FindTrack(l.Id) is { } t && _selectedNodes.Contains(t));
+
+    public bool IsLineSelected(JudgeLine line) =>
+        Chart.Layout.FindTrack(line.Id) is { } t && _selectedNodes.Contains(t);
+
+    /// <summary>选中判定线 (预览里点击)。<paramref name="toggle"/> 为 true 时切换它的选中状态, 否则只选它。</summary>
+    public void SelectLine(JudgeLine line, bool toggle)
+    {
+        if (Chart.Layout.FindTrack(line.Id) is not { } track) return;
+        if (toggle)
+        {
+            if (!_selectedNodes.Remove(track)) _selectedNodes.Add(track);
+        }
+        else
+        {
+            if (_selectedNodes.Count == 1 && _selectedNodes.Contains(track)) return;
+            _selectedNodes.Clear();
+            _selectedNodes.Add(track);
+        }
+        _rangeAnchor = track;
+        RaiseSelectionChanged();
+    }
+
+    public void ClearLayerSelection()
+    {
+        if (_selectedNodes.Count == 0) return;
+        _selectedNodes.Clear();
+        RaiseSelectionChanged();
+    }
 
     public void ClearKeyframeSelection()
     {
@@ -614,17 +645,23 @@ public sealed partial class TimelineViewModel : ObservableObject
     /// 设置属性在游标处的值: 没有关键帧时改初始值; 有关键帧时改 (或新建) 游标处的关键帧 (同 AE)。
     /// <paramref name="mergeKey"/> 非空时可在事务中链式合并 (拖动数值)。
     /// </summary>
-    public void SetValue(PropertyRow row, object value, string? mergeKey = null)
+    public void SetValue(PropertyRow row, object value, string? mergeKey = null) =>
+        SetValueAtPlayhead(row.Property, row.Name, value, mergeKey);
+
+    /// <summary>
+    /// 在游标处把属性设为 <paramref name="value"/>: 没有关键帧时改初始值; 有关键帧时改游标处的关键帧, 没有就新建一个。
+    /// 时间线、预览、判定线编辑区都走这里。
+    /// </summary>
+    public void SetValueAtPlayhead(IAnimatedProperty prop, string name, object value, string? mergeKey = null)
     {
-        var prop = row.Property;
-        string desc = "修改" + row.Name;
+        string desc = "修改" + name;
         if (!prop.IsAnimated)
         {
             if (Equals(prop.BoxedInitialValue, value)) return;
             Session.Execute(new SetValueCommand<object>(desc, prop, "init", v => prop.BoxedInitialValue = v, prop.BoxedInitialValue, value));
             return;
         }
-        if (KeyframeAtPlayhead(row) is { } existing)
+        if (KeyframeAt(prop, Playhead.Ms) is { } existing)
         {
             if (Equals(existing.BoxedValue, value)) return;
             var replaced = prop.CreateKeyframe(existing.Time, value, existing.Easing);
@@ -670,7 +707,7 @@ public sealed partial class TimelineViewModel : ObservableObject
     }
 
     /// <summary>游标落在网格上时用网格时间, 否则自由时间。</summary>
-    private TimeRef PlayheadTimeRef() => Snapper.Snap(Playhead.Ms, Rulers, PxPerMs, thresholdPx: 0.5);
+    public TimeRef PlayheadTimeRef() => Snapper.Snap(Playhead.Ms, Rulers, PxPerMs, thresholdPx: 0.5);
 
     private void ReplaceSelected(IAnimatedProperty prop, IKeyframe oldK, IKeyframe newK)
     {

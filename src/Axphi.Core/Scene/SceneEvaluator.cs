@@ -76,7 +76,11 @@ public sealed class SceneEvaluator(Chart chart)
     }
 
     /// <summary>判定线在任意时刻的世界变换 (不使用本帧缓存, 给打击特效、命中测试等用)。</summary>
-    public Affine2 LineWorldAt(int lineIndex, double ms) => LineWorldAt(lineIndex, ms, Chart.IsIllegalMode, 0);
+    public Affine2 LineWorldAt(int lineIndex, double ms)
+    {
+        Prepare();
+        return LineWorldAt(lineIndex, ms, Chart.IsIllegalMode, 0);
+    }
 
     private static int DrawOrder(in NoteVisual n) => (n.Flags & NoteVisualFlags.Hold) != 0 ? 0 : n.Kind switch
     {

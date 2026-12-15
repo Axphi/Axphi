@@ -1,0 +1,503 @@
+using System.Globalization;
+using System.IO.Compression;
+using System.Text;
+using System.Text.Json;
+using Axphi.Core.Animation;
+using Axphi.Core.IO.Official;
+using Axphi.Core.Mathematics;
+using Axphi.Core.Model;
+using Axphi.Core.Scene;
+using Axphi.Core.Timing;
+
+namespace Axphi.Core.Tests.IO;
+
+[TestClass]
+public sealed class OfficialChartImporterTests
+{
+    public TestContext TestContext { get; set; } = null!;
+
+    // ================= 构造官谱 =================
+
+    private static string Num(double v) => v.ToString("R", CultureInfo.InvariantCulture);
+
+    private static string Ev(double t0, double t1, double a, double b) =>
+        $"{{\"startTime\":{Num(t0)},\"endTime\":{Num(t1)},\"start\":{Num(a)},\"end\":{Num(b)}}}";
+
+    private static string MoveEv(double t0, double t1, double x0, double x1, double y0, double y1) =>
+        $"{{\"startTime\":{Num(t0)},\"endTime\":{Num(t1)},\"start\":{Num(x0)},\"end\":{Num(x1)},\"start2\":{Num(y0)},\"end2\":{Num(y1)}}}";
+
+    private static string Line(double bpm, string move = "", string rotate = "", string alpha = "", string speed = "", string above = "", string below = "") =>
+        $"{{\"bpm\":{Num(bpm)},\"notesAbove\":[{above}],\"notesBelow\":[{below}],\"speedEvents\":[{speed}]," +
+        $"\"judgeLineMoveEvents\":[{move}],\"judgeLineRotateEvents\":[{rotate}],\"judgeLineDisappearEvents\":[{alpha}]}}";
+
+    private static string Chart(double offset, params string[] lines) =>
+        $"{{\"formatVersion\":3,\"offset\":{Num(offset)},\"judgeLineList\":[{string.Join(",", lines)}]}}";
+
+    private static string NoteJson(int type, double time, double x, double hold = 0, double speed = 1, double? fp = null) =>
+        $"{{\"type\":{type},\"time\":{Num(time)},\"positionX\":{Num(x)},\"holdTime\":{Num(hold)},\"speed\":{Num(speed)}" +
+        (fp is { } f ? $",\"floorPosition\":{Num(f)}" : "") + "}";
+
+    /// <summary>把 f(u), u∈[0,1] 按 1 T 烘焙成事件 (同官方谱面)。</summary>
+    private static IEnumerable<(double T0, double T1, double V0, double V1)> Bake(double t0, double t1, double v0, double v1, Func<double, double> ease)
+    {
+        for (double t = t0; t < t1; t++)
+        {
+            double a = v0 + (v1 - v0) * ease((t - t0) / (t1 - t0));
+            double b = v0 + (v1 - v0) * ease((t + 1 - t0) / (t1 - t0));
+            yield return (t, t + 1, a, b);
+        }
+    }
+
+    private static string Scalar(IEnumerable<(double T0, double T1, double V0, double V1)> evs) =>
+        string.Join(",", evs.Select(e => Ev(e.T0, e.T1, e.V0, e.V1)));
+
+    private static double CubicOut(double u) => 1 - Math.Pow(1 - u, 3);
+
+    // ================= 换算 =================
+
+    [TestMethod]
+    public void UnitConversion_PositionRotationOpacityNotesOffset()
+    {
+        var json = Chart(0.25, Line(120,
+            move: MoveEv(-999999, 1e9, 0.25, 0.25, 0.75, 0.75),
+            rotate: Ev(-999999, 1e9, 30, 30),
+            alpha: Ev(-999999, 1e9, 0.5, 0.5),
+            speed: "{\"startTime\":0,\"endTime\":1e9,\"value\":2}",
+            above: NoteJson(1, 64, 2, fp: 2 * 1.0)));
+        var (project, report) = OfficialChartImporter.Import(json);
+        var chart = project.Chart;
+        var line = chart.Lines.Single();
+        var p = line.Properties;
+
+        Assert.AreEqual(-250, project.Metadata.AudioOffsetMs, 1e-9);
+        Assert.AreEqual(120, chart.Tempo.InitialBpm);
+        Assert.AreEqual(SpeedMode.Integral, line.SpeedMode);
+        Assert.IsFalse(p.Position.IsAnimated);
+        Assert.AreEqual(new Vec2(-4, 2.25), p.Position.InitialValue);
+        Assert.AreEqual(30, p.Rotation.InitialValue);
+        Assert.AreEqual(0.5, p.Opacity.InitialValue);
+        Assert.AreEqual(2, p.Speed.InitialValue);
+
+        var note = line.Notes.Single();
+        Assert.AreEqual(TimeRef.Beat(2), note.HitTime); // 64 T = 2 拍, 落在节拍网格上
+        Assert.AreEqual(1000, chart.Time.ToMs(note.HitTime), 1e-9);
+        Assert.AreEqual(1.8, note.Properties.Position.InitialValue.X, 1e-12);
+        Assert.AreEqual(1, note.Properties.Speed.InitialValue);
+        Assert.AreEqual(1, report.FloorPositionChecked);
+        Assert.AreEqual(0, report.FloorPositionMismatches);
+
+        // 场景: 线在 (-4, 2.25), 逆时针 30°
+        var eval = new SceneEvaluator(chart);
+        var w = eval.LineWorldAt(0, 500);
+        Assert.AreEqual(-4, w.M31, 1e-9);
+        Assert.AreEqual(2.25, w.M32, 1e-9);
+        Assert.AreEqual(30, Math.Atan2(w.M12, w.M11) * 180 / Math.PI, 1e-9);
+    }
+
+    [TestMethod]
+    public void NotesBelow_NegativeSpeed_HoldSpeedIsUnit()
+    {
+        var json = Chart(0, Line(120,
+            speed: "{\"startTime\":0,\"endTime\":1e9,\"value\":1.5}",
+            below: NoteJson(1, 32, 0, speed: 2) + "," + NoteJson(3, 64, -1, hold: 32, speed: 1.5),
+            above: NoteJson(3, 128, 0, hold: 16, speed: 3)));
+        var (project, report) = OfficialChartImporter.Import(json);
+        var notes = project.Chart.Lines[0].Notes;
+        Assert.HasCount(3, notes);
+        Assert.AreEqual(-2, notes[0].Properties.Speed.InitialValue);
+        Assert.AreEqual(-1, notes[1].Properties.Speed.InitialValue);
+        Assert.AreEqual(NoteKind.Hold, notes[1].Properties.Kind.InitialValue);
+        Assert.AreEqual(TimeRef.Beat(3), notes[1].HoldEnd);
+        Assert.AreEqual(1, notes[2].Properties.Speed.InitialValue);
+        // 第三个 Hold 的 speed 3 ≠ 线速 1.5
+        Assert.AreEqual(1, report.HoldSpeedMismatches);
+
+        // 下方 note 在线的下方
+        var frame = new SceneEvaluator(project.Chart).Evaluate(0);
+        var tap = frame.Notes.Single(n => n.NoteIndex == 0);
+        Assert.IsTrue(frame.NoteWorld(tap).M32 < 0);
+    }
+
+    [TestMethod]
+    public void MultiBpmLines_ConvertedExactlyToChartBpm()
+    {
+        var json = Chart(0,
+            Line(120, above: NoteJson(1, 64, 0)),
+            Line(120),
+            Line(240, rotate: Ev(-999999, 64, 0, 0) + "," + Ev(64, 128, 0, 90) + "," + Ev(128, 1e9, 90, 90), above: NoteJson(1, 64, 0)));
+        var (project, report) = OfficialChartImporter.Import(json);
+        var chart = project.Chart;
+        Assert.AreEqual(120, report.Bpm);
+        Assert.AreEqual(120, chart.Tempo.InitialBpm);
+        Assert.AreEqual(1000, chart.Time.ToMs(chart.Lines[0].Notes[0].HitTime), 1e-9);
+        // 240 BPM 的 64 T = 0.5 秒
+        Assert.AreEqual(500, chart.Time.ToMs(chart.Lines[2].Notes[0].HitTime), 1e-9);
+        var rot = chart.Lines[2].Properties.Rotation;
+        Assert.AreEqual(0, rot.Evaluate(500, chart.Time), 1e-9);
+        Assert.AreEqual(45, rot.Evaluate(750, chart.Time), 1e-9);
+        Assert.AreEqual(90, rot.Evaluate(1000, chart.Time), 1e-9);
+        Assert.IsTrue(report.Warnings.Count > 0);
+    }
+
+    [TestMethod]
+    public void FormatVersion1_UnpacksMovePositions()
+    {
+        Assert.AreEqual((0.5, 0.5), OfficialChartImporter.UnpackV1(440_260));
+        var json = "{\"formatVersion\":1,\"offset\":0,\"judgeLineList\":[" +
+                   Line(120, move: Ev(-999999, 1e9, 440_260, 440_260)) + "]}";
+        var (project, _) = OfficialChartImporter.Import(json);
+        Assert.AreEqual(Vec2.Zero, project.Chart.Lines[0].Properties.Position.InitialValue);
+    }
+
+    // ================= 拟合 =================
+
+    [TestMethod]
+    public void Fitting_BakedCubicOut_TwoKeyframesWithCubicOut()
+    {
+        var evs = new List<(double, double, double, double)> { (-999999, 64, 0, 0) };
+        evs.AddRange(Bake(64, 96, 0, 90, CubicOut));
+        evs.Add((96, 1e9, 90, 90));
+        var (project, report) = OfficialChartImporter.Import(Chart(0, Line(120, rotate: Scalar(evs))));
+        var kfs = project.Chart.Lines[0].Properties.Rotation.Keyframes;
+        Assert.HasCount(2, kfs);
+        Assert.AreEqual(TimeRef.Beat(2), kfs[0].Time);
+        Assert.AreEqual(new PresetEasing(EasingPreset.CubicOut), kfs[0].Easing);
+        Assert.AreEqual(0, kfs[0].Value);
+        Assert.AreEqual(TimeRef.Beat(3), kfs[1].Time);
+        Assert.AreEqual(90, kfs[1].Value);
+        Assert.AreEqual(1, report.Rotate.Preset);
+        Assert.AreEqual(34, report.Rotate.EventsIn);
+    }
+
+    [TestMethod]
+    public void Fitting_BakedVec2Move_SharedEasing()
+    {
+        var x = Bake(0, 32, 0.5, 0.8, CubicOut).ToList();
+        var y = Bake(0, 32, 0.5, 0.2, CubicOut).ToList();
+        var move = string.Join(",", x.Zip(y, (a, b) => MoveEv(a.T0, a.T1, a.V0, a.V1, b.V0, b.V1)))
+                   + "," + MoveEv(32, 1e9, 0.8, 0.8, 0.2, 0.2);
+        var (project, _) = OfficialChartImporter.Import(Chart(0, Line(120, move: move)));
+        var kfs = project.Chart.Lines[0].Properties.Position.Keyframes;
+        Assert.HasCount(2, kfs);
+        Assert.AreEqual(new PresetEasing(EasingPreset.CubicOut), kfs[0].Easing);
+        AssertVec(new Vec2(0, 0), kfs[0].Value);
+        AssertVec(new Vec2(0.3 * 16, -0.3 * 9), kfs[1].Value);
+    }
+
+    [TestMethod]
+    public void Fitting_ConstantThenJump_UsesHold_LinearDetected()
+    {
+        // 0 不变到 32, 跳到 0.5, 线性到 1 (按 1 T 烘焙), 之后不变
+        var evs = new List<(double, double, double, double)> { (-999999, 32, 0, 0) };
+        evs.AddRange(Bake(32, 64, 0.5, 1, u => u));
+        evs.Add((64, 1e9, 1, 1));
+        var (project, report) = OfficialChartImporter.Import(Chart(0, Line(120, alpha: Scalar(evs))));
+        var op = project.Chart.Lines[0].Properties.Opacity;
+        var kfs = op.Keyframes;
+        Assert.HasCount(3, kfs);
+        Assert.AreEqual(Easing.Hold, kfs[0].Easing);
+        Assert.AreEqual(TimeRef.Beat(0), kfs[0].Time); // -999999 哨兵挪到 0
+        Assert.AreEqual(0, kfs[0].Value);
+        Assert.AreEqual(TimeRef.Beat(1), kfs[1].Time);
+        Assert.AreEqual(Easing.Linear, kfs[1].Easing);
+        Assert.AreEqual(0.5, kfs[1].Value);
+        Assert.AreEqual(1, kfs[2].Value);
+        Assert.AreEqual(1, report.Disappear.Hold);
+        Assert.AreEqual(1, report.Disappear.Linear);
+
+        var time = project.Chart.Time;
+        Assert.AreEqual(0, op.Evaluate(499, time), 1e-12);
+        Assert.AreEqual(0.5, op.Evaluate(500, time), 1e-12);
+        Assert.AreEqual(0.75, op.Evaluate(750, time), 1e-12);
+    }
+
+    [TestMethod]
+    public void Fitting_JumpAfterMotion_KeepsBothKeyframesAtSameTime()
+    {
+        var evs = Bake(0, 32, 0, 1, u => u).Concat(Bake(32, 64, 0, 1, u => u)).ToList();
+        var (project, _) = OfficialChartImporter.Import(Chart(0, Line(120, alpha: Scalar(evs))));
+        var op = project.Chart.Lines[0].Properties.Opacity;
+        Assert.HasCount(4, op.Keyframes);
+        var time = project.Chart.Time;
+        Assert.AreEqual(0.999, op.Evaluate(499.5, time), 1e-3);
+        Assert.AreEqual(0, op.Evaluate(500, time), 1e-12);
+        Assert.AreEqual(0.5, op.Evaluate(750, time), 1e-12);
+    }
+
+    [TestMethod]
+    public void Fitting_UnknownCurve_FallsBackToBezier_WithinTolerance()
+    {
+        // 不是任何预设的平滑曲线
+        static double F(double u) => 0.3 * u + 0.7 * u * u * (3 - 2 * u) * (1 - 0.2 * Math.Sin(u * Math.PI));
+        var evs = Bake(0, 48, 0, 0.6, F).ToList();
+        evs.Add((48, 1e9, 0.6, 0.6));
+        var (project, report) = OfficialChartImporter.Import(Chart(0, Line(120, alpha: Scalar(evs))));
+        var op = project.Chart.Lines[0].Properties.Opacity;
+        Assert.IsTrue(op.Keyframes.Count <= 4, $"keyframes: {op.Keyframes.Count}");
+        var time = project.Chart.Time;
+        for (double t = 0; t <= 48; t += 0.25)
+            Assert.AreEqual(0.6 * F(t / 48), op.Evaluate(t * 1.875 / 120 * 1000, time), 1 / 255.0 + 1e-9, $"t={t}");
+        TestContext.WriteLine(report.Disappear.ToString());
+    }
+
+    [TestMethod]
+    public void RawMode_OneKeyframePerEventBoundary()
+    {
+        var evs = new List<(double, double, double, double)> { (-999999, 64, 0, 0) };
+        evs.AddRange(Bake(64, 96, 0, 90, CubicOut));
+        evs.Add((96, 1e9, 90, 90));
+        var (project, _) = OfficialChartImporter.Import(Chart(0, Line(120, rotate: Scalar(evs))),
+            new OfficialImportOptions { FitCurves = false });
+        var kfs = project.Chart.Lines[0].Properties.Rotation.Keyframes;
+        Assert.HasCount(33, kfs);
+        Assert.IsTrue(kfs.All(k => k.Easing == Easing.Linear));
+    }
+
+    [TestMethod]
+    public void SpeedEvents_BecomeHoldKeyframes()
+    {
+        var speed = "{\"startTime\":0,\"endTime\":32,\"value\":1}," +
+                    "{\"startTime\":32,\"endTime\":33,\"value\":999}," +
+                    "{\"startTime\":33,\"endTime\":64,\"value\":1}," +
+                    "{\"startTime\":64,\"endTime\":1e9,\"value\":1}";
+        // floorPosition: 32 T 之后 = 0.5 秒 × 1, 加上 1 T × 999 = 999 × 1.875/120 秒
+        double fp = 0.5 + 999 * 1.875 / 120 + 31 * 1.875 / 120;
+        var json = Chart(0, Line(120, speed: speed, above: NoteJson(1, 64, 0, fp: fp)));
+        var (project, report) = OfficialChartImporter.Import(json);
+        var kfs = project.Chart.Lines[0].Properties.Speed.Keyframes;
+        Assert.HasCount(3, kfs);
+        Assert.IsTrue(kfs.All(k => k.Easing == Easing.Hold));
+        Assert.AreEqual(4, report.SpeedEventsIn);
+        Assert.AreEqual(3, report.SpeedKeyframesOut);
+        Assert.AreEqual(1, report.FloorPositionChecked);
+        Assert.AreEqual(0, report.FloorPositionMismatches, $"max err {report.MaxFloorPositionError}");
+    }
+
+    // ================= 格式识别 / 谱面包 =================
+
+    [TestMethod]
+    public void DetectFormat_RpeIsRejected()
+    {
+        var rpe = "{\"BPMList\":[{\"bpm\":128.0,\"startTime\":[0,0,1]}],\"META\":{\"RPEVersion\":160},\"judgeLineList\":[]}";
+        Assert.AreEqual(ChartFileFormat.Rpe, OfficialChartImporter.DetectFormat(Encoding.UTF8.GetBytes(rpe)));
+        Assert.AreEqual(ChartFileFormat.Official, OfficialChartImporter.DetectFormat(Encoding.UTF8.GetBytes(Chart(0, Line(120)))));
+        Assert.AreEqual(ChartFileFormat.Unknown, OfficialChartImporter.DetectFormat("not json"u8));
+        var ex = Assert.ThrowsExactly<NotOfficialChartException>(() => OfficialChartImporter.Import(rpe));
+        Assert.AreEqual(ChartFileFormat.Rpe, ex.Format);
+    }
+
+    [TestMethod]
+    public void Package_ReadsInfoAudioAndIllustration()
+    {
+        using var ms = new MemoryStream();
+        using (var zip = new ZipArchive(ms, ZipArchiveMode.Create, leaveOpen: true))
+        {
+            Write(zip, "info.txt", "#\nName: Test Song\nSong: song.ogg\nPicture: bg.png\nChart: chart.json\nLevel: AT Lv.15.8\nComposer: C\nIllustrator: I\nCharter: Ch\n");
+            Write(zip, "chart.json", Chart(0, Line(120, above: NoteJson(1, 32, 0))));
+            Write(zip, "song.ogg", "OggS");
+            Write(zip, "bg.png", "PNG");
+        }
+        ms.Position = 0;
+        var (project, _) = OfficialChartImporter.ImportPackage(ms);
+        var info = project.Chart.Info;
+        Assert.AreEqual("Test Song", info.SongName);
+        Assert.AreEqual(Difficulty.AT, info.Difficulty);
+        Assert.AreEqual(15.8, info.Level);
+        Assert.AreEqual("C", info.Composer);
+        Assert.AreEqual("Ch", info.Charter);
+        Assert.AreEqual("I", info.Illustrator);
+        Assert.AreEqual("song.ogg", project.Audio?.FileName);
+        Assert.AreEqual("bg.png", project.Illustration?.FileName);
+        Assert.HasCount(1, project.Chart.Lines[0].Notes);
+    }
+
+    [TestMethod]
+    public void Package_WithRpeChart_ReportsNotOfficial()
+    {
+        using var ms = new MemoryStream();
+        using (var zip = new ZipArchive(ms, ZipArchiveMode.Create, leaveOpen: true))
+        {
+            Write(zip, "info.txt", "#\nName: x\nChart: 1.json\n");
+            Write(zip, "1.json", "{\"BPMList\":[],\"META\":{},\"judgeLineList\":[]}");
+        }
+        ms.Position = 0;
+        var ex = Assert.ThrowsExactly<NotOfficialChartException>(() => OfficialChartImporter.ImportPackage(ms));
+        Assert.AreEqual(ChartFileFormat.Rpe, ex.Format);
+    }
+
+    private static void Write(ZipArchive zip, string name, string text)
+    {
+        using var s = zip.CreateEntry(name).Open();
+        s.Write(Encoding.UTF8.GetBytes(text));
+    }
+
+    // ================= 真实谱面 =================
+
+    private static string ResourcePath(string name) => Path.Combine(AppContext.BaseDirectory, "IO", "Resources", name);
+
+    [TestMethod]
+    public void SampleExcerpt_ReducesKeyframes_AndMatchesOfficialEvaluation()
+    {
+        var path = ResourcePath("official_dbdoll_excerpt.json");
+        var accuracy = CheckChart(File.ReadAllBytes(path), out var report);
+        TestContext.WriteLine(report.ToString());
+        TestContext.WriteLine(accuracy.ToString());
+        var total = report.TotalEvents;
+        Assert.IsTrue(total.KeyframesOut * 5 < total.EventsIn, $"{total}");
+        accuracy.AssertWithin();
+        Assert.AreEqual(0, report.FloorPositionMismatches, $"max {report.MaxFloorPositionError}");
+    }
+
+    public static IEnumerable<object[]> FullSamples =>
+    [
+        [@"E:\project\phi\SATELLITE.かめりあ-AT\SATELLITE.かめりあ.json"],
+        [@"E:\project\phi\dB doll\Chart_AT #1571 (dB doll).json"],
+    ];
+
+    [TestMethod]
+    [DynamicData(nameof(FullSamples))]
+    public void FullSample_IfAvailable(string path)
+    {
+        if (!File.Exists(path)) Assert.Inconclusive($"样例谱面不存在: {path}");
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        var accuracy = CheckChart(File.ReadAllBytes(path), out var report);
+        TestContext.WriteLine($"{Path.GetFileName(path)} ({sw.ElapsedMilliseconds} ms)");
+        TestContext.WriteLine(report.ToString());
+        TestContext.WriteLine(Presets(report));
+        TestContext.WriteLine(accuracy.ToString());
+        var total = report.TotalEvents;
+        Assert.IsTrue(total.KeyframesOut * 5 < total.EventsIn, $"{total}");
+        accuracy.AssertWithin();
+    }
+
+    private static string Presets(OfficialImportReport report)
+    {
+        var all = report.TotalEvents;
+        return "预设: " + string.Join(", ", all.Presets.OrderByDescending(p => p.Value).Select(p => $"{p.Key} {p.Value}"));
+    }
+
+    /// <summary>
+    /// 最大误差。Raw: 原始误差 (官谱单位); Normalized: 误差 / 允许值, 必须 ≤ 1。
+    /// 允许值 = 容差; 事件内部再加上弦偏差的允许量 (同拟合器 <c>EventCurveFitter.ChordAllowance</c>: 官谱的折线是原曲线的弦)。
+    /// </summary>
+    private sealed record Accuracy(double[] Raw, double[] Normalized, string[] Where, int Samples)
+    {
+        public void AssertWithin()
+        {
+            for (int i = 0; i < 3; i++)
+                Assert.IsLessThanOrEqualTo(1.01, Normalized[i], ToString());
+        }
+
+        public override string ToString() =>
+            $"最大误差 ({Samples} 个采样, 每半 T): 位置 {Raw[0]:G4} 屏, 角度 {Raw[1]:G4}°, 透明度 {Raw[2]:G4}; " +
+            $"相对允许值: {Normalized[0]:F3}, {Normalized[1]:F3}, {Normalized[2]:F3}\n" + string.Join("\n", Where.Where(w => w is not null));
+    }
+
+    /// <summary>导入后用 <see cref="SceneEvaluator"/> 求值, 与官谱事件自己的插值逐半 T 比较。</summary>
+    private static Accuracy CheckChart(byte[] json, out OfficialImportReport report)
+    {
+        var o = OfficialImportOptions.Default;
+        var (project, rep) = OfficialChartImporter.Import(json);
+        report = rep;
+        var chart = project.Chart;
+        var eval = new SceneEvaluator(chart);
+        using var doc = JsonDocument.Parse(json);
+        var raw = new double[3];
+        var norm = new double[3];
+        var where = new string[3];
+        int samples = 0;
+        int li = 0;
+
+        void Track(int kind, List<E> evs, int comp, double t, double got, double tol, int line)
+        {
+            var (expected, allowance) = Expected(evs, comp, t, tol);
+            double err = kind == 1 ? Math.Abs(Math.IEEERemainder(got - expected, 360)) : Math.Abs(got - expected);
+            raw[kind] = Math.Max(raw[kind], err);
+            double n = err / (tol + allowance);
+            if (n > norm[kind])
+            {
+                norm[kind] = n;
+                where[kind] = $"[{kind}] line {line} t {t}: 官谱 {expected} 导入 {got} (允许 {tol + allowance:G3})";
+            }
+        }
+
+        foreach (var l in doc.RootElement.GetProperty("judgeLineList").EnumerateArray())
+        {
+            double bpm = l.GetProperty("bpm").GetDouble();
+            var move = Events(l.GetProperty("judgeLineMoveEvents"), true);
+            var rot = Events(l.GetProperty("judgeLineRotateEvents"), false);
+            var alpha = Events(l.GetProperty("judgeLineDisappearEvents"), false);
+            double end = new[] { move, rot, alpha }.SelectMany(e => e).Select(e => e.T1).Where(t => t < 1e7).DefaultIfEmpty(0).Max();
+            var opacity = chart.Lines[li].Properties.Opacity;
+            for (double t = 0; t <= end + 1; t += 0.5)
+            {
+                double ms = chart.Time.ToMs(TimeRef.Beat(t * report.Bpm / (32 * bpm))); // 与导入相同的换算, 跳变时刻精确
+                var w = eval.LineWorldAt(li, ms);
+                if (move.Count > 0)
+                {
+                    Track(0, move, 0, t, w.M31 / 16 + 0.5, o.PositionTolerance, li);
+                    Track(0, move, 1, t, w.M32 / 9 + 0.5, o.PositionTolerance, li);
+                }
+                if (rot.Count > 0) Track(1, rot, 0, t, Math.Atan2(w.M12, w.M11) * 180 / Math.PI, o.RotationTolerance, li);
+                if (alpha.Count > 0) Track(2, alpha, 0, t, opacity.Evaluate(ms, chart.Time), o.OpacityTolerance, li);
+                samples++;
+            }
+            li++;
+        }
+        return new Accuracy(raw, norm, where, samples);
+    }
+
+    /// <summary>官谱在 t 处的值, 以及该处额外允许的误差 (短事件内部的弦偏差)。</summary>
+    private static (double Value, double Allowance) Expected(List<E> evs, int comp, double t, double tol)
+    {
+        int k = Find(evs, t);
+        if (k < 0) return (V0(evs[0], comp), 0);
+        var e = evs[k];
+        if (t >= e.T1) return (V1(e, comp), 0);
+        double dur = e.T1 - e.T0;
+        double value = V0(e, comp) + (V1(e, comp) - V0(e, comp)) * (t - e.T0) / dur;
+        if (t == e.T0) return (value, 0);
+        double Curv(int a, int b)
+        {
+            if (a < 0 || b >= evs.Count) return 0;
+            var p = evs[a];
+            var q = evs[b];
+            if (p.T1 != q.T0 || Math.Abs(V0(q, comp) - V1(p, comp)) > tol * 0.01) return 0;
+            double h1 = p.T1 - p.T0, h2 = q.T1 - q.T0;
+            return 2 * ((V1(q, comp) - V0(q, comp)) / h2 - (V1(p, comp) - V0(p, comp)) / h1) / (h1 + h2);
+        }
+        // 上界: 数据估计的弦偏差, 或拟合曲线自身的弦偏差 (不超过 SelfChordAllowance 倍容差)
+        double data = V0(e, comp) == V1(e, comp) ? 0 : EventCurveFitter.ChordAllowance(dur, Curv(k - 1, k), Curv(k, k + 1), tol);
+        return (value, Math.Max(data,
+            EventCurveFitter.SelfChordAllowance * tol));
+    }
+
+    private static double V0(E e, int comp) => comp == 0 ? e.X0 : e.Y0;
+    private static double V1(E e, int comp) => comp == 0 ? e.X1 : e.Y1;
+
+    private readonly record struct E(double T0, double T1, double X0, double X1, double Y0, double Y1);
+
+    private static List<E> Events(JsonElement arr, bool two) =>
+        arr.EnumerateArray().Select(e => new E(
+            e.GetProperty("startTime").GetDouble(), e.GetProperty("endTime").GetDouble(),
+            e.GetProperty("start").GetDouble(), e.GetProperty("end").GetDouble(),
+            two ? e.GetProperty("start2").GetDouble() : 0, two ? e.GetProperty("end2").GetDouble() : 0)).ToList();
+
+    /// <summary>最后一个 start ≤ t 的事件 (官谱求值取它), 没有时 -1。</summary>
+    private static int Find(List<E> evs, double t)
+    {
+        int lo = 0, hi = evs.Count - 1, found = -1;
+        while (lo <= hi)
+        {
+            int mid = (lo + hi) / 2;
+            if (evs[mid].T0 <= t) { found = mid; lo = mid + 1; } else hi = mid - 1;
+        }
+        return found;
+    }
+
+    private static void AssertVec(Vec2 expected, Vec2 actual, double tol = 1e-9)
+    {
+        Assert.AreEqual(expected.X, actual.X, tol, $"{actual}");
+        Assert.AreEqual(expected.Y, actual.Y, tol, $"{actual}");
+    }
+}

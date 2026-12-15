@@ -21,6 +21,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <None Include="IO\Resources\**" CopyToOutputDirectory="PreserveNewest" />
     <None Include="IO\Rpe\*.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 

@@ -118,6 +118,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         Registry.Register("file.saveAs", "另存为", SaveAsCommand, "Ctrl+Shift+S");
         Registry.Register("file.newWindow", "新建窗口", NewWindowCommand, "Ctrl+Shift+N");
         Registry.Register("file.importAudio", "导入音频", ImportAudioCommand, "Ctrl+I");
+        Registry.Register("file.importOfficial", "导入官谱", ImportOfficialCommand);
         Registry.Register("file.importRpe", "导入 RPE 谱面", ImportRpeCommand);
         Registry.Register("file.exportRpe", "导出 RPE 谱面", ExportRpeCommand);
         Registry.Register("edit.undo", "撤销", UndoCommand, "Ctrl+Z");
@@ -230,6 +231,35 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
     [RelayCommand]
     private void NewWindow() => _launcher.LaunchNewInstance();
+
+    /// <summary>导入官谱 (.json, 或含官谱的 .pez / .zip 谱面包), 作为新工程打开。烘焙的事件还原成带缓动的关键帧。</summary>
+    [RelayCommand]
+    private async Task ImportOfficial()
+    {
+        if (!await ConfirmDiscardChangesAsync()) return;
+        var path = await _dialogs.PickImportFileAsync("导入官谱", "官谱", ["*.json", "*.pez", "*.zip"]);
+        if (path is null) return;
+        await ImportOfficialPathAsync(path);
+    }
+
+    /// <summary>导入指定的官谱。失败时提示并保留当前工程。</summary>
+    public async Task ImportOfficialPathAsync(string path)
+    {
+        OfficialImportResult result;
+        try
+        {
+            result = await Task.Run(() => OfficialChartImporter.ImportFile(path));
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException
+                                       or System.Text.Json.JsonException or InvalidOperationException or ArgumentException)
+        {
+            await _dialogs.ShowErrorAsync("无法导入官谱", $"{path}\n\n{ex.Message}");
+            return;
+        }
+        Session.OpenImported(result.Project, Path.GetFileNameWithoutExtension(path));
+        if (result.Report.Warnings.Count > 0)
+            await _dialogs.ShowErrorAsync("官谱导入提示", string.Join("\n", result.Report.Warnings));
+    }
 
     /// <summary>
     /// 导出官谱。在谱面的副本上 (重新挂接表达式) 后台烘焙, 不阻塞界面, 也不和预览抢同一份谱面的缓存。

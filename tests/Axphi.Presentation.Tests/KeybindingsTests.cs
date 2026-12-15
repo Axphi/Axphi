@@ -584,4 +584,39 @@ public sealed class KeybindingsTests
         Assert.IsTrue(dialogs.Errors.Any(e => e.Title.StartsWith("无法导入 RPE 谱面")));
         Assert.HasCount(2, main.Session.Chart.Lines);
     }
+
+    [TestMethod]
+    public async Task MainWindow_ImportOfficial_OpensAsUnsavedProject_RejectsRpe()
+    {
+        string src = Path.Combine(_dir, "official.json");
+        File.WriteAllText(src, """
+            {"formatVersion":3,"offset":0.1,"judgeLineList":[{"bpm":150,"notesAbove":[{"type":1,"time":32,"positionX":1,"holdTime":0,"speed":1,"floorPosition":0.75}],
+             "notesBelow":[],"speedEvents":[{"startTime":0,"endTime":1e9,"value":1}],
+             "judgeLineMoveEvents":[{"startTime":-999999,"endTime":1e9,"start":0.5,"end":0.5,"start2":0.5,"end2":0.5}],
+             "judgeLineRotateEvents":[{"startTime":-999999,"endTime":1e9,"start":0,"end":0}],
+             "judgeLineDisappearEvents":[{"startTime":-999999,"endTime":1e9,"start":1,"end":1}]}]}
+            """);
+        var dialogs = new NullDialogs { ImportPath = src };
+        var main = CreateMainWindow(dialogs);
+        await main.ImportOfficialCommand.ExecuteAsync(null);
+
+        var chart = main.Session.Chart;
+        Assert.HasCount(1, chart.Lines);
+        Assert.AreEqual(150, chart.Tempo.InitialBpm);
+        Assert.HasCount(1, chart.Lines[0].Notes);
+        Assert.AreEqual(-100, main.Session.Metadata.AudioOffsetMs, 1e-9);
+        Assert.IsTrue(main.Session.IsDirty, "导入的谱面还没保存");
+        Assert.IsNull(main.Session.FilePath);
+        Assert.AreEqual("official", main.Session.DisplayName);
+        Assert.IsNotNull(main.Registry.Find("file.importOfficial"));
+
+        // RPE 谱面: 提示不是官谱, 保留当前工程
+        string rpe = Path.Combine(_dir, "rpe.json");
+        File.WriteAllText(rpe, """{"BPMList":[],"META":{"RPEVersion":160},"judgeLineList":[]}""");
+        dialogs.ImportPath = rpe;
+        main.Session.Save(Path.Combine(_dir, "saved2.axp"));
+        await main.ImportOfficialCommand.ExecuteAsync(null);
+        Assert.IsTrue(dialogs.Errors.Any(e => e.Title == "无法导入官谱" && e.Message.Contains("RPE")));
+        Assert.HasCount(1, main.Session.Chart.Lines);
+    }
 }

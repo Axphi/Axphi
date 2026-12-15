@@ -12,7 +12,7 @@ namespace Axphi.Core.Animation;
 /// 关键帧的时间是 <see cref="TimeRef"/>, 排序依赖尺子解析结果, 因此按 <see cref="ITimeResolver.Version"/> 懒缓存排序后的毫秒数组。
 /// 表达式 (第 4 阶段接入) 目前只保存, 不参与求值。
 /// </summary>
-public sealed class AnimatedProperty<T> : IAnimatedProperty where T : struct
+public sealed class AnimatedProperty<T> : IAnimatedProperty, IExpressionTarget where T : struct
 {
     private readonly List<Keyframe<T>> _keyframes = [];
     private Keyframe<T>[] _sorted = [];
@@ -34,6 +34,12 @@ public sealed class AnimatedProperty<T> : IAnimatedProperty where T : struct
     public bool ExpressionEnabled { get; set; }
 
     public string ExpressionText { get; set; } = string.Empty;
+
+    /// <summary>引擎挂上的已编译表达式 (运行时对象)。<see cref="ExpressionEnabled"/> 为 true 且已挂接时, 求值结果由表达式决定。</summary>
+    public IExpressionBinding? ExpressionBinding { get; set; }
+
+    /// <summary>表达式当前是否生效。</summary>
+    public bool HasActiveExpression => ExpressionEnabled && ExpressionBinding is not null;
 
     /// <summary>关键帧, 按添加顺序 (不保证按时间排序, 排序结果见 <see cref="Resolve"/>)。</summary>
     public IReadOnlyList<Keyframe<T>> Keyframes => _keyframes;
@@ -87,7 +93,16 @@ public sealed class AnimatedProperty<T> : IAnimatedProperty where T : struct
         return (_sorted, _times);
     }
 
+    /// <summary>属性在 <paramref name="ms"/> 处的值 (有生效的表达式时取表达式的结果)。</summary>
     public T Evaluate(double ms, ITimeResolver time)
+    {
+        var value = EvaluateKeyframes(ms, time);
+        if (ExpressionEnabled && ExpressionBinding is { } binding && binding.Apply(ms, time, value) is T result) return result;
+        return value;
+    }
+
+    /// <summary>只按初始值和关键帧求值 (不经过表达式; 表达式里的 value 就是它)。</summary>
+    public T EvaluateKeyframes(double ms, ITimeResolver time)
     {
         if (_keyframes.Count == 0) return InitialValue;
         EnsureSorted(time);

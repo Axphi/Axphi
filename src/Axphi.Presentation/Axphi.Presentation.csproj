@@ -15,6 +15,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\Axphi.Core\Axphi.Core.csproj" />
+    <ProjectReference Include="..\Axphi.Expressions\Axphi.Expressions.csproj" />
   </ItemGroup>
 
   <ItemGroup>

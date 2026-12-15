@@ -25,6 +25,7 @@ public sealed class SpeedIntegrator(AnimatedProperty<double> speed)
 
     public double Integral(double ms, ITimeResolver time)
     {
+        if (Speed.HasActiveExpression) return NumericIntegral(ms, time);
         if (!Speed.IsAnimated) return Speed.InitialValue * ms / 1000.0;
         EnsureBuilt(time);
 
@@ -53,6 +54,56 @@ public sealed class SpeedIntegrator(AnimatedProperty<double> speed)
         // ∫ (v0 + (v1 - v0) e(s)) dt = v0·Δt + (v1 - v0)·span·E(u)
         return (v0 * (ms - t0) + (v1 - v0) * span * _easings[i].Integral(u)) / 1000.0;
     }
+
+    // ---- 有表达式时: 数值积分 (按固定步长采样的前缀和表, 按需向两侧扩展) ----
+
+    private const double SampleMs = 4;
+    private double[] _posPrefix = [0];   // _posPrefix[k] = ∫_0^{k·h}
+    private double[] _negPrefix = [0];   // _negPrefix[k] = ∫_{-k·h}^0
+    private object? _numericKey;
+    private long _numericVersion = -1, _numericRevision = -1, _numericGeneration = -1;
+
+    private double NumericIntegral(double ms, ITimeResolver time)
+    {
+        var binding = Speed.ExpressionBinding!;
+        if (!ReferenceEquals(_numericKey, binding) || _numericGeneration != binding.Generation
+            || _numericVersion != time.Version || _numericRevision != Speed.Revision)
+        {
+            _numericGeneration = binding.Generation;
+            _posPrefix = [0];
+            _negPrefix = [0];
+            _numericKey = Speed.ExpressionBinding;
+            _numericVersion = time.Version;
+            _numericRevision = Speed.Revision;
+        }
+        if (!double.IsFinite(ms)) return 0;
+        bool neg = ms < 0;
+        double a = Math.Abs(ms);
+        int k = (int)Math.Floor(a / SampleMs);
+        ref double[] table = ref neg ? ref _negPrefix : ref _posPrefix;
+        if (k + 1 >= table.Length) Extend(ref table, k + 2, neg ? -1 : 1, time);
+        double frac = a - k * SampleMs;
+        double v0 = Sample(k * SampleMs * (neg ? -1 : 1), time), v1 = Sample((k * SampleMs + frac) * (neg ? -1 : 1), time);
+        double partial = (v0 + v1) / 2 * frac / 1000.0;
+        double total = table[k] + partial;
+        return neg ? -total : total;
+    }
+
+    private void Extend(ref double[] table, int count, int dir, ITimeResolver time)
+    {
+        int old = table.Length;
+        int size = Math.Max(count, old * 2);
+        Array.Resize(ref table, size);
+        double prev = Sample((old - 1) * SampleMs * dir, time);
+        for (int i = old; i < size; i++)
+        {
+            double cur = Sample(i * SampleMs * dir, time);
+            table[i] = table[i - 1] + (prev + cur) / 2 * SampleMs / 1000.0;
+            prev = cur;
+        }
+    }
+
+    private double Sample(double ms, ITimeResolver time) => Speed.Evaluate(ms, time);
 
     private void EnsureBuilt(ITimeResolver time)
     {

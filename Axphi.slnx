@@ -11,11 +11,13 @@
     <Project Path="src/Axphi.Core/Axphi.Core.csproj" />
     <Project Path="src/Axphi.Audio/Axphi.Audio.csproj" />
     <Project Path="src/Axphi.Avalonia/Axphi.Avalonia.csproj" />
+    <Project Path="src/Axphi.Expressions/Axphi.Expressions.csproj" />
     <Project Path="src/Axphi.Presentation/Axphi.Presentation.csproj" />
     <Project Path="src/Axphi.Rendering/Axphi.Rendering.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/Axphi.Core.Tests/Axphi.Core.Tests.csproj" />
+    <Project Path="tests/Axphi.Expressions.Tests/Axphi.Expressions.Tests.csproj" />
     <Project Path="tests/Axphi.Presentation.Tests/Axphi.Presentation.Tests.csproj" />
   </Folder>
 </Solution>

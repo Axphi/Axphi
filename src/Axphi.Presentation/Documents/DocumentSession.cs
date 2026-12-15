@@ -2,6 +2,7 @@ using Axphi.Core.History;
 using Axphi.Core.IO;
 using Axphi.Core.Model;
 using Axphi.Core.Timing;
+using Axphi.Expressions;
 using CommunityToolkit.Mvvm.ComponentModel;
 
 namespace Axphi.Presentation.Documents;
@@ -19,7 +20,11 @@ public sealed partial class DocumentSession : ObservableObject
     {
         _project = CreateDefaultProject();
         History = NewHistory();
+        Expressions.Bind(_project.Chart);
     }
+
+    /// <summary>属性表达式引擎。谱面每次变化后 (在 <see cref="ModelChanged"/> 之前) 重新挂接表达式。</summary>
+    public ExpressionRuntime Expressions { get; } = new();
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(Chart))]
@@ -66,7 +71,7 @@ public sealed partial class DocumentSession : ObservableObject
     public void MarkDirty()
     {
         IsDirty = true;
-        ModelChanged?.Invoke(this, EventArgs.Empty);
+        RaiseModelChanged();
         ChartChanged?.Invoke(this, EventArgs.Empty);
     }
 
@@ -93,6 +98,8 @@ public sealed partial class DocumentSession : ObservableObject
     {
         History.Changed -= OnHistoryChanged;
         History.Applied -= OnHistoryApplied;
+        Expressions.Unbind(Project.Chart);
+        Expressions.Bind(project.Chart);
         Project = project;
         FilePath = path;
         History = NewHistory();
@@ -100,8 +107,15 @@ public sealed partial class DocumentSession : ObservableObject
         IsDirty = false;
         DocumentReplaced?.Invoke(this, EventArgs.Empty);
         HistoryChanged?.Invoke(this, EventArgs.Empty);
-        ModelChanged?.Invoke(this, EventArgs.Empty);
+        RaiseModelChanged();
         ChartChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    /// <summary>先重新挂接表达式 (它们可能引用刚改过的任何属性), 再通知依赖谱面计算结果的各方。</summary>
+    private void RaiseModelChanged()
+    {
+        Expressions.Bind(Chart);
+        ModelChanged?.Invoke(this, EventArgs.Empty);
     }
 
     private UndoStack NewHistory()
@@ -120,7 +134,7 @@ public sealed partial class DocumentSession : ObservableObject
 
     private void OnHistoryApplied(object? sender, EventArgs e)
     {
-        ModelChanged?.Invoke(this, EventArgs.Empty);
+        RaiseModelChanged();
         ChartChanged?.Invoke(this, EventArgs.Empty);
     }
 

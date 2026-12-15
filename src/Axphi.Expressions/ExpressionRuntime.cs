@@ -1,0 +1,406 @@
+using Axphi.Core.Animation;
+using Axphi.Core.Mathematics;
+using Axphi.Core.Model;
+using Axphi.Core.Timing;
+using Jint;
+using Jint.Native;
+
+namespace Axphi.Expressions;
+
+/// <summary>表达式出错的位置与信息 (给界面显示)。</summary>
+public sealed record ExpressionError(IAnimatedProperty Property, string Owner, string PropertyId, string Message);
+
+/// <summary>
+/// 属性表达式引擎 (JavaScript, 基于 Jint)。
+/// <para><see cref="Bind"/> 遍历谱面里所有判定线和 note 的属性, 给启用了表达式的属性挂上编译好的 <see cref="IExpressionBinding"/>;
+/// 谱面每次修改后都要重新调用 (表达式可能引用别的属性, 所以同时递增 <see cref="Generation"/> 让缓存失效)。</para>
+/// <para>表达式写法: 一个表达式 (例如 <c>value + Math.sin(sec * 2) * 30</c>), 或者带 return 的语句块。可用的量:
+/// <list type="bullet">
+/// <item><c>value</c> 关键帧插值得到的原值; <c>time</c> 毫秒; <c>sec</c> 秒; <c>beat</c> 拍 (B0); <c>bpm</c>。</item>
+/// <item><c>self</c> 属性所属的判定线 / note; <c>thisLine</c> 所属判定线; <c>parent</c> 父线 (没有为 null);
+/// <c>line("名字或 Id")</c> 找判定线。它们都有 anchor position scale rotation opacity speed (note 还有 kind fake) 和 name,
+/// 取的是当前时刻的值; <c>at("position", 毫秒)</c> 取任意时刻的值。</item>
+/// <item>二维值是 <c>{x, y}</c>, 用 <c>vec(x, y)</c> 构造; 返回 <c>[x, y]</c> 数组也可以。
+/// 辅助函数: add sub mul div lerp clamp len rotate。种类用 "tap" "drag" "hold" "flick"。</item>
+/// </list></para>
+/// 线程: 所有求值串行 (一把锁); 同一线程里的嵌套求值 (表达式引用别的表达式) 允许, 深度超过限制视为循环引用。
+/// </summary>
+public sealed class ExpressionRuntime
+{
+    private const int MaxDepth = 24;
+    private const int MaxCompiledCache = 512;
+    private const string CycleError = "表达式循环引用或嵌套过深。";
+
+    private const string Prelude = """
+        function vec(x, y) { return { x: x, y: y }; }
+        function __v(a) { return a !== null && typeof a === 'object'; }
+        function __op(a, b, f) {
+          if (__v(a) || __v(b)) {
+            var ax = __v(a) ? a.x : a, ay = __v(a) ? a.y : a, bx = __v(b) ? b.x : b, by = __v(b) ? b.y : b;
+            return vec(f(ax, bx), f(ay, by));
+          }
+          return f(a, b);
+        }
+        function add(a, b) { return __op(a, b, function (p, q) { return p + q; }); }
+        function sub(a, b) { return __op(a, b, function (p, q) { return p - q; }); }
+        function mul(a, b) { return __op(a, b, function (p, q) { return p * q; }); }
+        function div(a, b) { return __op(a, b, function (p, q) { return p / q; }); }
+        function lerp(a, b, t) { return add(a, mul(sub(b, a), t)); }
+        function clamp(v, lo, hi) { return __op(__op(v, lo, Math.max), hi, Math.min); }
+        function len(v) { return __v(v) ? Math.sqrt(v.x * v.x + v.y * v.y) : Math.abs(v); }
+        function rotate(v, deg) {
+          var r = deg * Math.PI / 180, c = Math.cos(r), s = Math.sin(r);
+          return vec(v.x * c - v.y * s, v.x * s + v.y * c);
+        }
+        var __props = ['anchor', 'position', 'scale', 'rotation', 'opacity', 'speed', 'kind', 'fake'];
+        function __ent(k, i, j) {
+          var o = { at: function (p, ms) { return __prop(k, i, j, String(p), ms); } };
+          __props.forEach(function (p) {
+            Object.defineProperty(o, p, { get: function () { return __prop(k, i, j, p, __now()); }, enumerable: true });
+          });
+          Object.defineProperty(o, 'name', { get: function () { return __name(k, i, j); }, enumerable: true });
+          return o;
+        }
+        function line(q) { var i = __find(String(q)); return i < 0 ? null : __ent(0, i, -1); }
+        """;
+
+    private const string Params = "value, time, sec, beat, bpm, self, thisLine, parent";
+
+    private readonly object _gate = new();
+    private readonly Engine _engine;
+    private readonly JsValue _vec, _ent;
+    private readonly Dictionary<string, (JsValue? Function, string? Error)> _compiled = [];
+    private readonly Stack<double> _now = new();
+    private readonly List<ExpressionError> _compileErrors = [];
+    private int _depth;
+    private int _cycleHits;
+    private Chart? _chart;
+
+    public ExpressionRuntime()
+    {
+        _engine = new Engine(o => o.LimitRecursion(256).MaxStatements(200_000).Strict(false));
+        _engine.SetValue("__prop", new Func<double, double, double, string, double, JsValue>(HostProperty));
+        _engine.SetValue("__now", new Func<double>(() => _now.Count > 0 ? _now.Peek() : 0));
+        _engine.SetValue("__find", new Func<string, double>(FindLine));
+        _engine.SetValue("__name", new Func<double, double, double, string>(HostName));
+        _engine.Execute(Prelude);
+        _vec = _engine.GetValue("vec");
+        _ent = _engine.GetValue("__ent");
+    }
+
+    /// <summary>每次 <see cref="Bind"/> 递增 (表达式结果可能变化)。</summary>
+    public long Generation { get; private set; }
+
+    /// <summary>当前谱面里有多少个属性挂上了表达式。</summary>
+    public int BoundCount { get; private set; }
+
+    /// <summary>编译错误 (最近一次 <see cref="Bind"/>) 与运行错误。</summary>
+    public IReadOnlyList<ExpressionError> Errors
+    {
+        get
+        {
+            lock (_gate)
+            {
+                var list = new List<ExpressionError>(_compileErrors);
+                if (_chart is not null)
+                    foreach (var (owner, id, prop) in Properties(_chart))
+                        if (prop is IExpressionTarget { ExpressionBinding: Binding { Error: { } e } }) list.Add(new(prop, owner, id, e));
+                return list;
+            }
+        }
+    }
+
+    /// <summary>某个属性的表达式错误 (编译或运行), 没有错误返回 null。</summary>
+    public string? ErrorOf(IAnimatedProperty property)
+    {
+        lock (_gate)
+        {
+            if (property is IExpressionTarget { ExpressionBinding: Binding b }) return b.Error;
+            return _compileErrors.FirstOrDefault(e => ReferenceEquals(e.Property, property))?.Message;
+        }
+    }
+
+    /// <summary>只检查语法 (界面输入时提示用)。</summary>
+    public bool TryCompile(string source, out string? error)
+    {
+        lock (_gate)
+        {
+            var (fn, err) = Compile(source);
+            error = err;
+            return fn is not null;
+        }
+    }
+
+    /// <summary>给谱面里所有启用了表达式的属性挂上 (或摘掉) 已编译的表达式。谱面任何修改后调用。</summary>
+    public void Bind(Chart chart)
+    {
+        lock (_gate)
+        {
+            _chart = chart;
+            Generation++;
+            _compileErrors.Clear();
+            int count = 0;
+            var lines = chart.Lines;
+            var lineIndex = new Dictionary<string, int>(lines.Count);
+            for (int i = 0; i < lines.Count; i++) lineIndex[lines[i].Id] = i;
+
+            for (int i = 0; i < lines.Count; i++)
+            {
+                var line = lines[i];
+                int parent = line.ParentId is { } pid && lineIndex.TryGetValue(pid, out var pi) ? pi : -1;
+                foreach (var d in PropertyCatalog.Line)
+                    count += BindOne(d.Get(line), d.Id, line.Name, new Owner(0, i, -1, i, parent));
+                for (int j = 0; j < line.Notes.Count; j++)
+                    foreach (var d in PropertyCatalog.Note)
+                        count += BindOne(d.Get(line.Notes[j]), d.Id, $"{line.Name} 的 note #{j + 1}", new Owner(1, i, j, i, parent));
+            }
+            BoundCount = count;
+        }
+    }
+
+    /// <summary>摘掉谱面上所有表达式 (换文档时)。</summary>
+    public void Unbind(Chart chart)
+    {
+        lock (_gate)
+        {
+            foreach (var (_, _, prop) in Properties(chart))
+                if (prop is IExpressionTarget t) t.ExpressionBinding = null;
+            if (ReferenceEquals(_chart, chart)) _chart = null;
+        }
+    }
+
+    private int BindOne(IAnimatedProperty prop, string id, string ownerName, Owner owner)
+    {
+        if (prop is not IExpressionTarget target) return 0;
+        if (!target.ExpressionEnabled || string.IsNullOrWhiteSpace(target.ExpressionText))
+        {
+            target.ExpressionBinding = null;
+            return 0;
+        }
+        var (fn, error) = Compile(target.ExpressionText);
+        if (fn is null)
+        {
+            target.ExpressionBinding = null;
+            _compileErrors.Add(new(prop, ownerName, id, error!));
+            return 0;
+        }
+        target.ExpressionBinding = new Binding(this, fn, owner, prop.ValueType);
+        return 1;
+    }
+
+    private static IEnumerable<(string Owner, string Id, IAnimatedProperty Property)> Properties(Chart chart)
+    {
+        foreach (var line in chart.Lines)
+        {
+            foreach (var d in PropertyCatalog.Line) yield return (line.Name, d.Id, d.Get(line));
+            for (int j = 0; j < line.Notes.Count; j++)
+                foreach (var d in PropertyCatalog.Note) yield return ($"{line.Name} 的 note #{j + 1}", d.Id, d.Get(line.Notes[j]));
+        }
+    }
+
+    // ================= 编译 =================
+
+    private (JsValue? Function, string? Error) Compile(string source)
+    {
+        if (_compiled.TryGetValue(source, out var hit)) return hit;
+        if (_compiled.Count > MaxCompiledCache) _compiled.Clear();
+
+        (JsValue?, string?) result;
+        // 先当作一个表达式; 不行再当作带 return 的语句块
+        if (TryEval($"(function ({Params}) {{ return (\n{source}\n); }})", out var fn, out var exprError))
+            result = (fn, null);
+        else if (TryEval($"(function ({Params}) {{\n{source}\n}})", out fn, out var blockError))
+            result = (fn, null);
+        else
+            result = (null, source.Contains("return", StringComparison.Ordinal) ? blockError : exprError);
+        _compiled[source] = result;
+        return result;
+    }
+
+    private bool TryEval(string code, out JsValue? fn, out string? error)
+    {
+        try
+        {
+            fn = _engine.Evaluate(code);
+            error = null;
+            return true;
+        }
+        catch (Exception ex)
+        {
+            fn = null;
+            error = "语法错误: " + ex.Message;
+            return false;
+        }
+    }
+
+    // ================= 求值 =================
+
+    private readonly record struct Owner(int Kind, int Line, int Note, int ThisLine, int Parent);
+
+    private sealed class Binding(ExpressionRuntime runtime, JsValue function, Owner owner, Type valueType) : IExpressionBinding
+    {
+        private JsValue? _self, _thisLine, _parent;
+
+        public long Generation => runtime.Generation;
+
+        /// <summary>最近一次运行错误 (成功求值后清除)。</summary>
+        public string? Error { get; private set; }
+
+        public object Apply(double ms, ITimeResolver time, object value)
+        {
+            var rt = runtime;
+            lock (rt._gate)
+            {
+                if (rt._chart is not { } chart) return value;
+                if (rt._depth >= MaxDepth)
+                {
+                    rt._cycleHits++;
+                    Error = CycleError;
+                    return value;
+                }
+                int cyclesBefore = rt._cycleHits;
+                rt._depth++;
+                rt._now.Push(ms);
+                try
+                {
+                    var e = rt._engine;
+                    _self ??= e.Invoke(rt._ent, owner.Kind, owner.Line, owner.Note);
+                    _thisLine ??= owner.Kind == 0 ? _self : e.Invoke(rt._ent, 0, owner.ThisLine, -1);
+                    _parent ??= owner.Parent >= 0 ? e.Invoke(rt._ent, 0, owner.Parent, -1) : JsValue.Null;
+                    double beat = chart.Rulers.ToLocal(RulerId.Beat, ms);
+                    var result = e.Invoke(function, rt.ToJs(value), ms, ms / 1000.0, beat, chart.Tempo.BpmAtMs(ms), _self, _thisLine, _parent);
+                    var converted = FromJs(result, valueType);
+                    // 求值过程中 (经由别的表达式) 撞到了深度限制: 结果不可信, 报循环引用
+                    Error = rt._cycleHits != cyclesBefore ? CycleError : null;
+                    return converted;
+                }
+                catch (Exception ex)
+                {
+                    Error = ex is ExpressionValueException ? ex.Message : "运行错误: " + ex.Message;
+                    return value;
+                }
+                finally
+                {
+                    rt._now.Pop();
+                    rt._depth--;
+                }
+            }
+        }
+    }
+
+    private JsValue HostProperty(double kind, double lineIndex, double noteIndex, string id, double ms)
+    {
+        if (_chart is not { } chart) return JsValue.Undefined;
+        int li = (int)lineIndex;
+        if (li < 0 || li >= chart.Lines.Count) return JsValue.Undefined;
+        var line = chart.Lines[li];
+        IAnimatedProperty? prop;
+        if (kind == 0)
+        {
+            prop = PropertyCatalog.Line.FirstOrDefault(d => d.Id == id)?.Get(line);
+        }
+        else
+        {
+            int ni = (int)noteIndex;
+            if (ni < 0 || ni >= line.Notes.Count) return JsValue.Undefined;
+            prop = PropertyCatalog.Note.FirstOrDefault(d => d.Id == id)?.Get(line.Notes[ni]);
+        }
+        if (prop is null) return JsValue.Undefined;
+        return ToJs(prop.EvaluateBoxed(ms, chart.Rulers));
+    }
+
+    private double FindLine(string query)
+    {
+        if (_chart is not { } chart) return -1;
+        var lines = chart.Lines;
+        for (int i = 0; i < lines.Count; i++)
+            if (lines[i].Id == query) return i;
+        for (int i = 0; i < lines.Count; i++)
+            if (lines[i].Name == query) return i;
+        return -1;
+    }
+
+    private string HostName(double kind, double lineIndex, double noteIndex)
+    {
+        if (_chart is not { } chart || lineIndex < 0 || lineIndex >= chart.Lines.Count) return "";
+        var line = chart.Lines[(int)lineIndex];
+        return kind == 0 ? line.Name : $"{line.Name} 的 note #{(int)noteIndex + 1}";
+    }
+
+    // ================= 值转换 =================
+
+    private JsValue ToJs(object value) => value switch
+    {
+        double d => d,
+        Vec2 v => _engine.Invoke(_vec, v.X, v.Y),
+        bool b => b,
+        NoteKind k => KindName(k),
+        _ => JsValue.FromObject(_engine, value),
+    };
+
+    private static string KindName(NoteKind k) => k switch
+    {
+        NoteKind.Tap => "tap",
+        NoteKind.Drag => "drag",
+        NoteKind.Hold => "hold",
+        NoteKind.Flick => "flick",
+        _ => k.ToString().ToLowerInvariant(),
+    };
+
+    private sealed class ExpressionValueException(string message) : Exception(message);
+
+    internal static object FromJs(JsValue v, Type type)
+    {
+        if (type == typeof(double))
+        {
+            double d = v.IsNumber() ? v.AsNumber() : v.IsBoolean() ? (v.AsBoolean() ? 1 : 0)
+                : throw new ExpressionValueException($"表达式应返回数字, 实际是 {Describe(v)}。");
+            return double.IsFinite(d) ? d : throw new ExpressionValueException("表达式返回了 NaN 或无穷大。");
+        }
+        if (type == typeof(Vec2))
+        {
+            if (v.IsArray())
+            {
+                var a = v.AsArray();
+                if (a.Length >= 2 && a[0].IsNumber() && a[1].IsNumber()) return Finite(new Vec2(a[0].AsNumber(), a[1].AsNumber()));
+            }
+            else if (v.IsObject())
+            {
+                var o = v.AsObject();
+                JsValue x = o.Get("x"), y = o.Get("y");
+                if (x.IsNumber() && y.IsNumber()) return Finite(new Vec2(x.AsNumber(), y.AsNumber()));
+            }
+            else if (v.IsNumber())
+            {
+                return Finite(new Vec2(v.AsNumber(), v.AsNumber()));
+            }
+            throw new ExpressionValueException($"表达式应返回二维值 vec(x, y), 实际是 {Describe(v)}。");
+        }
+        if (type == typeof(bool))
+        {
+            if (v.IsBoolean()) return v.AsBoolean();
+            if (v.IsNumber()) return v.AsNumber() != 0;
+            throw new ExpressionValueException($"表达式应返回 true / false, 实际是 {Describe(v)}。");
+        }
+        if (type == typeof(NoteKind))
+        {
+            if (v.IsString())
+            {
+                string s = v.AsString().Trim();
+                foreach (var k in Enum.GetValues<NoteKind>())
+                    if (string.Equals(KindName(k), s, StringComparison.OrdinalIgnoreCase)) return k;
+            }
+            else if (v.IsNumber() && Enum.IsDefined(typeof(NoteKind), (int)v.AsNumber()))
+            {
+                return (NoteKind)(int)v.AsNumber();
+            }
+            throw new ExpressionValueException($"表达式应返回 \"tap\" \"drag\" \"hold\" \"flick\" 之一, 实际是 {Describe(v)}。");
+        }
+        throw new ExpressionValueException($"不支持的属性类型 {type.Name}。");
+    }
+
+    private static Vec2 Finite(Vec2 v) =>
+        double.IsFinite(v.X) && double.IsFinite(v.Y) ? v : throw new ExpressionValueException("表达式返回了 NaN 或无穷大。");
+
+    private static string Describe(JsValue v) => v.IsUndefined() ? "undefined" : v.IsNull() ? "null" : v.ToString();
+}

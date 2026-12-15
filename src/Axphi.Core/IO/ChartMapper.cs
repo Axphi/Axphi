@@ -21,6 +21,7 @@ internal static class ChartMapper
             Illustrator = chart.Info.Illustrator,
         },
         IllegalMode = chart.IsIllegalMode,
+        EasingDirection = chart.EasingDirection,
         Duration = chart.Duration,
         Tempo = ToDto(chart.Tempo),
         Rulers = ToDto(chart.Rulers),
@@ -52,6 +53,7 @@ internal static class ChartMapper
         chart.Info.Charter = i.Charter;
         chart.Info.Illustrator = i.Illustrator;
         chart.IsIllegalMode = dto.IllegalMode;
+        chart.EasingDirection = dto.EasingDirection;
         chart.Duration = dto.Duration;
 
         chart.Tempo.SetKeyframes(dto.Tempo.Keyframes.Select(k => new TempoKeyframe(k.T, k.Bpm)));

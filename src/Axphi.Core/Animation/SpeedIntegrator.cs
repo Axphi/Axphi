@@ -112,7 +112,9 @@ public sealed class SpeedIntegrator(AnimatedProperty<double> speed)
         int n = kfs.Count;
         _times = times.ToArray();
         _values = kfs.Select(k => k.Value).ToArray();
-        _easings = kfs.Select(k => k.Easing).ToArray();
+        // 第 i 段 (关键帧 i → i+1) 用的缓动
+        bool fromPrevious = time.EasingDirection == EasingDirection.FromPrevious;
+        _easings = kfs.Select((k, i) => fromPrevious && i + 1 < n ? kfs[i + 1].Easing : k.Easing).ToArray();
         _prefix = new double[n];
         for (int i = 1; i < n; i++)
             _prefix[i] = _prefix[i - 1] + Partial(i - 1, _times[i]);

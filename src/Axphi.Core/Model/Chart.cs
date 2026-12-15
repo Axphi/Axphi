@@ -47,6 +47,13 @@ public sealed class Chart
     /// <summary>时间解析入口。</summary>
     public ITimeResolver Time => Rulers;
 
+    /// <summary>关键帧缓动作用的方向 (默认向后, 即作用于到下一个关键帧的那一段)。</summary>
+    public Axphi.Core.Animation.EasingDirection EasingDirection
+    {
+        get => Rulers.EasingDirection;
+        set => Rulers.EasingDirection = value;
+    }
+
     /// <summary>合成总长度。</summary>
     public TimeRef Duration { get; set; } = TimeRef.Ms(120_000);
 

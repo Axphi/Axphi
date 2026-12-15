@@ -4,6 +4,7 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Avalonia.Media.Immutable;
 using Axphi.Presentation.Inspector;
 
 namespace Axphi.Controls;
@@ -18,8 +19,8 @@ public class ValueBox : Border
     public static readonly StyledProperty<IScrubValue?> SourceProperty =
         AvaloniaProperty.Register<ValueBox, IScrubValue?>(nameof(Source));
 
-    private static readonly IBrush ValueBrush = new SolidColorBrush(Color.Parse("#4DA3FF"));
-    private static readonly IBrush HoverBrush = new SolidColorBrush(Color.Parse("#14FFFFFF"));
+    private static readonly IBrush ValueBrush = new ImmutableSolidColorBrush(Color.Parse("#4DA3FF"));
+    private static readonly IBrush HoverBrush = new ImmutableSolidColorBrush(Color.Parse("#14FFFFFF"));
     private const double DragThreshold = 2;
 
     private readonly TextBlock _text;

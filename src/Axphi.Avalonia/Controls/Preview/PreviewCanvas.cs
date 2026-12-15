@@ -3,6 +3,7 @@ using Avalonia.Controls;
 using Avalonia.Rendering;
 using Avalonia.Input;
 using Avalonia.Media;
+using Avalonia.Media.Immutable;
 using Avalonia.Platform;
 using Avalonia.Rendering.SceneGraph;
 using Avalonia.Skia;
@@ -31,8 +32,8 @@ public class PreviewCanvas : Control, ICustomHitTest
     private Point? _panLast;
     private SceneFrame? _frame;
 
-    private static readonly IBrush MarqueeFill = new SolidColorBrush(Color.Parse("#264DA3FF"));
-    private static readonly IPen MarqueePen = new Pen(new SolidColorBrush(Color.Parse("#4DA3FF")), 1);
+    private static readonly IBrush MarqueeFill = new ImmutableSolidColorBrush(Color.Parse("#264DA3FF"));
+    private static readonly IPen MarqueePen = new ImmutablePen(new ImmutableSolidColorBrush(Color.Parse("#4DA3FF")), 1);
 
     private static InputModifiers Mods(KeyModifiers m) =>
         (m.HasFlag(KeyModifiers.Shift) ? InputModifiers.Shift : 0)

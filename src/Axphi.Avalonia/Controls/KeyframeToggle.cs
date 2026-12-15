@@ -3,6 +3,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Media;
+using Avalonia.Media.Immutable;
 using Axphi.Presentation.Inspector;
 
 namespace Axphi.Controls;
@@ -21,9 +22,9 @@ public class KeyframeToggle : Control
     public static readonly StyledProperty<ICommand?> CommandProperty =
         AvaloniaProperty.Register<KeyframeToggle, ICommand?>(nameof(Command));
 
-    private static readonly IBrush Accent = new SolidColorBrush(Color.Parse("#4DA3FF"));
-    private static readonly IPen ActiveOutline = new Pen(new SolidColorBrush(Color.Parse("#BDBDBD")), 1);
-    private static readonly IPen IdleOutline = new Pen(new SolidColorBrush(Color.Parse("#5A5A5A")), 1);
+    private static readonly IBrush Accent = new ImmutableSolidColorBrush(Color.Parse("#4DA3FF"));
+    private static readonly IPen ActiveOutline = new ImmutablePen(new ImmutableSolidColorBrush(Color.Parse("#BDBDBD")), 1);
+    private static readonly IPen IdleOutline = new ImmutablePen(new ImmutableSolidColorBrush(Color.Parse("#5A5A5A")), 1);
     private static readonly Geometry Diamond = Geometry.Parse("M 0,-4.5 L 4.5,0 L 0,4.5 L -4.5,0 Z");
     private static readonly Geometry LeftHalf = Geometry.Parse("M 0,-4.5 L 0,4.5 L -4.5,0 Z");
 

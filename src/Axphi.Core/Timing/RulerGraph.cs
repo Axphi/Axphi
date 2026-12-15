@@ -4,6 +4,9 @@ namespace Axphi.Core.Timing;
 public interface ITimeResolver
 {
     long Version { get; }
+
+    /// <summary>关键帧缓动作用的方向 (谱面级的求值约定, 改变时 <see cref="Version"/> 也会变)。</summary>
+    Axphi.Core.Animation.EasingDirection EasingDirection => Axphi.Core.Animation.EasingDirection.ToNext;
     double ToMs(TimeRef time);
     double ToBeat(TimeRef time);
 }
@@ -35,6 +38,20 @@ public sealed class RulerGraph : ITimeResolver
     public TempoMap Tempo => _tempo;
 
     public long Version => _ownVersion + _tempo.Version;
+
+    private Axphi.Core.Animation.EasingDirection _easingDirection;
+
+    /// <summary>关键帧缓动作用的方向。改变后所有求值缓存失效 (Version 递增)。</summary>
+    public Axphi.Core.Animation.EasingDirection EasingDirection
+    {
+        get => _easingDirection;
+        set
+        {
+            if (_easingDirection == value) return;
+            _easingDirection = value;
+            _ownVersion++;
+        }
+    }
 
     /// <summary>所有尺子 (含两把根尺子), 按添加顺序。</summary>
     public IEnumerable<Ruler> Rulers => _order.Select(id => _rulers[id]);

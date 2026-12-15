@@ -14,6 +14,7 @@ internal sealed class ChartDto
     public int FormatVersion { get; set; }
     public ChartInfoDto Info { get; set; } = new();
     public bool IllegalMode { get; set; }
+    public Axphi.Core.Animation.EasingDirection EasingDirection { get; set; }
     public TimeRef Duration { get; set; }
     public TempoDto Tempo { get; set; } = new();
     public List<RulerDto> Rulers { get; set; } = [];

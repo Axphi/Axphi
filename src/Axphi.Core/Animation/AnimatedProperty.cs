@@ -116,7 +116,8 @@ public sealed class AnimatedProperty<T> : IAnimatedProperty, IExpressionTarget w
         var k = _sorted[i];
         double t0 = times[i], t1 = times[i + 1];
         if (Interpolation.IsDiscrete<T>() || t1 <= t0) return k.Value;
-        double p = k.Easing.Evaluate((ms - t0) / (t1 - t0));
+        var easing = time.EasingDirection == EasingDirection.FromPrevious ? _sorted[i + 1].Easing : k.Easing;
+        double p = easing.Evaluate((ms - t0) / (t1 - t0));
         return Interpolation.Lerp(k.Value, _sorted[i + 1].Value, p);
     }
 

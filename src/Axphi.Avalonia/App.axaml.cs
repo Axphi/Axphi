@@ -67,6 +67,7 @@ public partial class App : Application
         s.AddSingleton<PreviewViewModel>();
         s.AddSingleton<NoteSelection>();
         s.AddSingleton<Axphi.Presentation.LineEditor.LineEditorViewModel>();
+        s.AddSingleton<Axphi.Presentation.Inspector.NoteInspectorViewModel>();
         return s.BuildServiceProvider();
     }
 }

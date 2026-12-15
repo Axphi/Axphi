@@ -1,0 +1,117 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             xmlns:insp="using:Axphi.Presentation.Inspector"
+             xmlns:c="using:Axphi.Controls"
+             mc:Ignorable="d" d:DesignWidth="260" d:DesignHeight="500"
+             x:Class="Axphi.Views.NoteInspectorView"
+             x:DataType="insp:NoteInspectorViewModel">
+
+    <!-- 属性面板: 选中 note 的属性 (游标处的值)。每行: 关键帧开关 | 名称 | 值 -->
+    <UserControl.Styles>
+        <Style Selector="Grid.row">
+            <Setter Property="MinHeight" Value="22" />
+        </Style>
+        <Style Selector="ComboBox.compact">
+            <Setter Property="MinHeight" Value="22" />
+            <Setter Property="Height" Value="22" />
+            <Setter Property="Padding" Value="6,0" />
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="HorizontalAlignment" Value="Stretch" />
+        </Style>
+        <Style Selector="TextBlock.clock">
+            <Setter Property="Foreground" Value="{StaticResource AxTextDimBrush}" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+            <Setter Property="FontSize" Value="11" />
+            <Setter Property="Margin" Value="4,0,0,0" />
+        </Style>
+    </UserControl.Styles>
+
+    <ScrollViewer>
+        <StackPanel Margin="8" Spacing="4">
+            <TextBlock Text="{Binding Title}" FontWeight="SemiBold" />
+            <TextBlock Classes="label" Text="{Binding Hint}" IsVisible="{Binding IsDeltaMode}" TextWrapping="Wrap" FontSize="11" />
+            <TextBlock Classes="label" Text="在预览或判定线编辑区里点选 note" IsVisible="{Binding !HasSelection}" TextWrapping="Wrap" />
+
+            <StackPanel Spacing="2" IsVisible="{Binding HasSelection}" Margin="0,4,0,0">
+                <!-- 种类 -->
+                <Grid Classes="row" ColumnDefinitions="18,64,*,*">
+                    <c:KeyframeToggle State="{Binding Kind.KeyframeState}" IsAnimated="{Binding Kind.IsAnimated}"
+                                      Command="{Binding Kind.ToggleKeyframeCommand}" ToolTip.Tip="在游标处添加/删除关键帧" />
+                    <TextBlock Grid.Column="1" Classes="label" Text="{Binding Kind.Name}" />
+                    <ComboBox Grid.Column="2" Grid.ColumnSpan="2" Classes="compact" Focusable="False"
+                              ItemsSource="{x:Static insp:KindProperty.Options}"
+                              SelectedItem="{Binding Kind.Selected}" PlaceholderText="混合" />
+                </Grid>
+
+                <!-- 时间 -->
+                <Grid Classes="row" ColumnDefinitions="18,64,*,*">
+                    <TextBlock Grid.Column="1" Classes="label" Text="打击时间" />
+                    <c:ValueBox Grid.Column="2" Source="{Binding HitTime}" ToolTip.Tip="拍 (如 12+1/4); 多选时为增加的拍数" />
+                    <TextBlock Grid.Column="3" Classes="clock" Text="{Binding HitTime.ClockText}" />
+                </Grid>
+                <Grid Classes="row" ColumnDefinitions="18,64,*,*" IsVisible="{Binding ShowHoldEnd}">
+                    <TextBlock Grid.Column="1" Classes="label" Text="结束时间" />
+                    <c:ValueBox Grid.Column="2" Source="{Binding HoldEnd}" ToolTip.Tip="Hold 结束的拍; 多选时为增加的拍数" />
+                    <TextBlock Grid.Column="3" Classes="clock" Text="{Binding HoldEnd.ClockText}" />
+                </Grid>
+
+                <!-- 锚点模式 (不可动画) -->
+                <Grid Classes="row" ColumnDefinitions="18,64,*,*">
+                    <TextBlock Grid.Column="1" Classes="label" Text="锚点模式" />
+                    <ComboBox Grid.Column="2" Grid.ColumnSpan="2" Classes="compact" Focusable="False"
+                              ItemsSource="{x:Static insp:NoteInspectorViewModel.AnchorModes}"
+                              SelectedItem="{Binding AnchorMode}" PlaceholderText="混合" />
+                </Grid>
+
+                <Grid Classes="row" ColumnDefinitions="18,64,*,*">
+                    <c:KeyframeToggle State="{Binding Anchor.KeyframeState}" IsAnimated="{Binding Anchor.IsAnimated}"
+                                      Command="{Binding Anchor.ToggleKeyframeCommand}" ToolTip.Tip="在游标处添加/删除关键帧" />
+                    <TextBlock Grid.Column="1" Classes="label" Text="{Binding Anchor.Name}" />
+                    <c:ValueBox Grid.Column="2" Source="{Binding Anchor.X}" />
+                    <c:ValueBox Grid.Column="3" Source="{Binding Anchor.Y}" />
+                </Grid>
+                <Grid Classes="row" ColumnDefinitions="18,64,*,*">
+                    <c:KeyframeToggle State="{Binding Position.KeyframeState}" IsAnimated="{Binding Position.IsAnimated}"
+                                      Command="{Binding Position.ToggleKeyframeCommand}" ToolTip.Tip="在游标处添加/删除关键帧" />
+                    <TextBlock Grid.Column="1" Classes="label" Text="{Binding Position.Name}" />
+                    <c:ValueBox Grid.Column="2" Source="{Binding Position.X}" />
+                    <c:ValueBox Grid.Column="3" Source="{Binding Position.Y}" />
+                </Grid>
+                <Grid Classes="row" ColumnDefinitions="18,64,*,*" IsVisible="{Binding Scale.IsVisible}">
+                    <c:KeyframeToggle State="{Binding Scale.KeyframeState}" IsAnimated="{Binding Scale.IsAnimated}"
+                                      Command="{Binding Scale.ToggleKeyframeCommand}" ToolTip.Tip="在游标处添加/删除关键帧" />
+                    <TextBlock Grid.Column="1" Classes="label" Text="{Binding Scale.Name}" />
+                    <c:ValueBox Grid.Column="2" Source="{Binding Scale.X}" />
+                    <c:ValueBox Grid.Column="3" Source="{Binding Scale.Y}" />
+                </Grid>
+                <Grid Classes="row" ColumnDefinitions="18,64,*,*">
+                    <c:KeyframeToggle State="{Binding Rotation.KeyframeState}" IsAnimated="{Binding Rotation.IsAnimated}"
+                                      Command="{Binding Rotation.ToggleKeyframeCommand}" ToolTip.Tip="在游标处添加/删除关键帧" />
+                    <TextBlock Grid.Column="1" Classes="label" Text="{Binding Rotation.Name}" />
+                    <c:ValueBox Grid.Column="2" Source="{Binding Rotation.X}" />
+                </Grid>
+                <Grid Classes="row" ColumnDefinitions="18,64,*,*" IsVisible="{Binding Opacity.IsVisible}">
+                    <c:KeyframeToggle State="{Binding Opacity.KeyframeState}" IsAnimated="{Binding Opacity.IsAnimated}"
+                                      Command="{Binding Opacity.ToggleKeyframeCommand}" ToolTip.Tip="在游标处添加/删除关键帧" />
+                    <TextBlock Grid.Column="1" Classes="label" Text="{Binding Opacity.Name}" />
+                    <c:ValueBox Grid.Column="2" Source="{Binding Opacity.X}" />
+                </Grid>
+                <Grid Classes="row" ColumnDefinitions="18,64,*,*">
+                    <c:KeyframeToggle State="{Binding Speed.KeyframeState}" IsAnimated="{Binding Speed.IsAnimated}"
+                                      Command="{Binding Speed.ToggleKeyframeCommand}" ToolTip.Tip="在游标处添加/删除关键帧" />
+                    <TextBlock Grid.Column="1" Classes="label" Text="{Binding Speed.Name}" />
+                    <c:ValueBox Grid.Column="2" Source="{Binding Speed.X}" />
+                </Grid>
+                <Grid Classes="row" ColumnDefinitions="18,64,*,*">
+                    <c:KeyframeToggle State="{Binding IsFake.KeyframeState}" IsAnimated="{Binding IsFake.IsAnimated}"
+                                      Command="{Binding IsFake.ToggleKeyframeCommand}" ToolTip.Tip="在游标处添加/删除关键帧" />
+                    <TextBlock Grid.Column="1" Classes="label" Text="{Binding IsFake.Name}" />
+                    <CheckBox Grid.Column="2" Grid.ColumnSpan="2" Focusable="False" MinHeight="22" Padding="4,0"
+                              IsChecked="{Binding IsFake.Value}" />
+                </Grid>
+            </StackPanel>
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>

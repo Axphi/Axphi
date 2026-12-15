@@ -98,8 +98,9 @@
                             <TextBlock Text="工程" />
                         </Border>
                         <ScrollViewer>
+                          <StackPanel>
                             <Grid DataContext="{Binding ProjectInfo}" x:DataType="vm:ProjectInfoViewModel"
-                                  ColumnDefinitions="56,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto"
+                                  ColumnDefinitions="56,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto"
                                   Margin="8" RowSpacing="6">
                                 <TextBlock Grid.Row="0" Classes="label" Text="曲名" />
                                 <TextBox Grid.Row="0" Grid.Column="1" Text="{Binding SongName, UpdateSourceTrigger=LostFocus}" />
@@ -123,7 +124,17 @@
                                 <TextBlock Grid.Row="7" Grid.Column="1" Text="{Binding AudioFileName}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
                                 <TextBlock Grid.Row="8" Classes="label" Text="曲绘" />
                                 <TextBlock Grid.Row="8" Grid.Column="1" Text="{Binding IllustrationFileName}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                                <TextBlock Grid.Row="9" Classes="label" Text="时长" />
+                                <TextBox Grid.Row="9" Grid.Column="1" Text="{Binding DurationText, UpdateSourceTrigger=LostFocus}"
+                                         ToolTip.Tip="秒数, 或 分:秒 (如 2:15.5)" />
                             </Grid>
+                            <StackPanel Margin="8,0,8,8" Spacing="6">
+                                <Button Content="导入音频…" Command="{Binding ImportAudioCommand}" HorizontalAlignment="Stretch" />
+                                <Button Content="导入曲绘…" Command="{Binding ImportIllustrationCommand}" HorizontalAlignment="Stretch" />
+                                <CheckBox Content="非法模式" IsChecked="{Binding IsIllegalMode}"
+                                          ToolTip.Tip="显示缩放、不透明度等官谱不支持的属性 (关闭只是隐藏, 不删数据)" />
+                            </StackPanel>
+                          </StackPanel>
                         </ScrollViewer>
                     </DockPanel>
                 </Border>
@@ -182,9 +193,26 @@
                 <Border Grid.Column="4" Classes="panel" x:Name="RightPanel">
                     <DockPanel>
                         <Border Classes="panelHeader" DockPanel.Dock="Top">
-                            <TextBlock Text="尺子" />
+                            <TextBlock Text="属性" />
                         </Border>
-                        <ContentControl x:Name="RightPanelContent" />
+                        <TabControl x:Name="RightPanelTabs" Padding="0" Margin="0">
+                            <TabControl.Styles>
+                                <Style Selector="TabItem">
+                                    <Setter Property="FontSize" Value="12" />
+                                    <Setter Property="MinHeight" Value="26" />
+                                    <Setter Property="Padding" Value="10,0" />
+                                </Style>
+                            </TabControl.Styles>
+                            <TabItem Header="Note">
+                                <views:NoteInspectorView DataContext="{Binding Inspector}" />
+                            </TabItem>
+                            <!-- 尺子工具 (待实现) -->
+                            <TabItem Header="尺子">
+                                <ContentControl x:Name="RightPanelContent">
+                                    <TextBlock Classes="label" Text="尺子工具 (待实现)" Margin="8" VerticalAlignment="Top" />
+                                </ContentControl>
+                            </TabItem>
+                        </TabControl>
                     </DockPanel>
                 </Border>
             </Grid>

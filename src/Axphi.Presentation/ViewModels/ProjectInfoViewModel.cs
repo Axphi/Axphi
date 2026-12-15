@@ -1,6 +1,8 @@
 using Axphi.Core.History;
 using Axphi.Core.Model;
+using Axphi.Core.Timing;
 using Axphi.Presentation.Documents;
+using Axphi.Presentation.Timeline;
 using CommunityToolkit.Mvvm.ComponentModel;
 
 namespace Axphi.Presentation.ViewModels;
@@ -35,6 +37,24 @@ public sealed class ProjectInfoViewModel : ObservableObject
             if (!double.IsFinite(value) || value < 0) return;
             var tempo = _session.Chart.Tempo;
             Set("修改 BPM", tempo.InitialBpm, value, v => tempo.InitialBpm = v);
+        }
+    }
+
+    /// <summary>合成总长度, 显示为 "mm:ss.fff"; 输入秒数或 "分:秒" 均可。</summary>
+    public string DurationText
+    {
+        get => TimeFormat.Clock(_session.Chart.Rulers.ToMs(_session.Chart.Duration));
+        set
+        {
+            var chart = _session.Chart;
+            if (!TimeFormat.TryParseClock(value, out double ms) || ms <= 0)
+            {
+                OnPropertyChanged(nameof(DurationText)); // 还原显示
+                return;
+            }
+            var duration = TimeRef.Ms(Math.Round(ms, 3));
+            if (Math.Abs(chart.Rulers.ToMs(chart.Duration) - duration.Local) < 0.0005) return;
+            _session.Execute(new SetValueCommand<TimeRef>("修改时长", chart, nameof(Chart.Duration), v => chart.Duration = v, chart.Duration, duration));
         }
     }
 

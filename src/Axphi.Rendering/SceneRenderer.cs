@@ -61,7 +61,8 @@ public sealed class SceneRenderer : IDisposable
     private const float HitFxWorldSize = 256f * 6 / 8080 * 16;
     private const float ParticleUnit = 6f / 8080 * 16;
 
-    private readonly NoteSprites _sprites = new();
+    private readonly NoteSprites _sprites = NoteSprites.Shared;
+    private readonly NotePainter _notes = new();
     private readonly SKSamplingOptions _sampling = new(SKFilterMode.Linear, SKMipmapMode.Linear);
     private readonly SKPaint _fill = new() { IsAntialias = true };
     private readonly SKPaint _image = new() { IsAntialias = true };
@@ -196,23 +197,8 @@ public sealed class SceneRenderer : IDisposable
             canvas.Save();
             canvas.Concat(ToSK(frame.Lines[n.LineIndex].World));
             canvas.Concat(ToSK(n.Local));
-            _image.Color = SKColors.White.WithAlpha((byte)(n.Opacity * 255));
-
-            SKRect bounds;
-            if ((n.Flags & NoteVisualFlags.Hold) != 0)
-                bounds = DrawHold(canvas, n, multi);
-            else
-            {
-                var img = _sprites.For(n.Kind, multi);
-                float w = (float)SceneMetrics.NoteWidth * img.Width / NoteSprites.ReferenceWidth;
-                float h = w * img.Height / img.Width;
-                canvas.Scale(1, -1);
-                bounds = new SKRect(-w / 2, -h / 2, w / 2, h / 2);
-                canvas.DrawImage(img, bounds, _sampling, _image);
-                // 选中轮廓只框住本体 (不含多押光晕)
-                float bw = (float)SceneMetrics.NoteWidth / 2, bh = h / 2 * (multi ? 0.45f : 1);
-                bounds = new SKRect(-bw, -bh, bw, bh);
-            }
+            var bounds = _notes.Draw(canvas, n.Kind, (n.Flags & NoteVisualFlags.Hold) != 0, multi, n.HoldLength,
+                (n.Flags & NoteVisualFlags.Holding) != 0, n.Opacity);
 
             if (o.SelectedNotes?.Contains((n.LineIndex, n.NoteIndex)) == true)
             {
@@ -225,42 +211,6 @@ public sealed class SceneRenderer : IDisposable
             }
             canvas.Restore();
         }
-    }
-
-    /// <summary>
-    /// 画 Hold (note 局部坐标 +Y 向上, 打击点在 0)。与旧版一致: 整条正好占 [0, 长度] —— 头在打击点之上,
-    /// 尾的末端对齐结束时刻, 身体填中间; 太短时至少是"头 + 尾"的长度。双押贴图的上方光晕画在尾之外, 下方光晕画在打击点之下。
-    /// 按住时 (求值器把它放在判定线上, 长度为剩余部分) 按同样的布局从末端往回排, 再沿判定线裁掉:
-    /// 头先被吃掉, 然后是身体, 最后是尾。返回轮廓 (Y 向下的坐标)。
-    /// </summary>
-    private SKRect DrawHold(SKCanvas canvas, in NoteVisual n, bool multi)
-    {
-        var img = multi ? _sprites.HoldHL : _sprites.Hold;
-        var (tailImg, bodyImg, headImg) = multi ? _sprites.HoldHLParts : _sprites.HoldParts;
-        var (topPad, tailPx, headPx, botPad) = NoteSprites.HoldSlices(multi);
-        float w = (float)SceneMetrics.NoteWidth * img.Width / NoteSprites.ReferenceWidth;
-        float k = w / img.Width;
-        float headH = headPx * k, tailH = tailPx * k;
-        bool holding = (n.Flags & NoteVisualFlags.Holding) != 0;
-        float len = holding ? n.HoldLength : Math.Max(n.HoldLength, headH + tailH);
-        float tailStart = len - tailH;                       // 尾从这里到 len
-        float bodyStart = holding ? Math.Min(0, tailStart) : headH;
-
-        canvas.Scale(1, -1); // 之后 Y 向下: 局部 +Y 对应 -Y (调用方之后画选中轮廓也用这个坐标)
-        canvas.Save();
-        if (holding) canvas.ClipRect(new SKRect(-w, -len - (topPad + tailPx) * k - 1, w, 0)); // 判定线以下的部分已经被吃掉
-        float x0 = -w / 2, x1 = w / 2;
-        // 尾 (双押时含上方光晕)
-        canvas.DrawImage(tailImg, new SKRect(x0, -len - topPad * k, x1, -tailStart), _sampling, _image);
-        // 身体
-        if (tailStart > bodyStart)
-            canvas.DrawImage(bodyImg, new SKRect(x0, -tailStart, x1, -bodyStart), _sampling, _image);
-        // 头 (双押时含下方光晕)
-        if (!holding)
-            canvas.DrawImage(headImg, new SKRect(x0, -headH, x1, botPad * k), _sampling, _image);
-        canvas.Restore();
-        float bw = (float)SceneMetrics.NoteWidth / 2;
-        return new SKRect(-bw, -len, bw, 0);
     }
 
     // ================= 辅助 UI (屏幕坐标, 大小与缩放无关) =================
@@ -405,7 +355,7 @@ public sealed class SceneRenderer : IDisposable
 
     public void Dispose()
     {
-        _sprites.Dispose();
+        _notes.Dispose();
         _bgBlurred?.Dispose();
         _fill.Dispose();
         _image.Dispose();

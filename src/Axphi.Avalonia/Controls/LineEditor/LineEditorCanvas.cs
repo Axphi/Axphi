@@ -4,6 +4,12 @@ using Avalonia.Rendering;
 using Avalonia.Input;
 using Avalonia.Media;
 using Avalonia.Media.Immutable;
+using Avalonia.Platform;
+using Avalonia.Rendering.SceneGraph;
+using Avalonia.Skia;
+using Axphi.Core.Scene;
+using Axphi.Rendering;
+using SkiaSharp;
 using Axphi.Controls.Timeline;
 using Axphi.Core.Model;
 using Axphi.Presentation.LineEditor;
@@ -34,11 +40,6 @@ public class LineEditorCanvas : Control, ICustomHitTest
     private static readonly IPen XMajor = new ImmutablePen(Brush("#3CFFFFFF"), 1);
     private static readonly IPen XCenter = new ImmutablePen(Brush("#66FFFFFF"), 1);
     private static readonly IPen JudgePen = new ImmutablePen(Brush("#FEFFA9"), 2);
-    private static readonly IBrush TapBrush = Brush("#0AC3FF");
-    private static readonly IBrush DragBrush = Brush("#F0ED69");
-    private static readonly IBrush FlickBrush = Brush("#FE4365");
-    private static readonly IBrush HoldBody = Brush("#990AC3FF");
-    private static readonly IPen MultiPen = new ImmutablePen(Brush("#FFE680"), 2);
     private static readonly IPen SelectPen = new ImmutablePen(Brush("#4DA3FF"), 2);
     private static readonly IBrush TailHandle = Brush("#4DA3FF");
     private static readonly IBrush MarqueeFill = Brush("#264DA3FF");
@@ -48,7 +49,6 @@ public class LineEditorCanvas : Control, ICustomHitTest
     private static readonly IBrush GhostLabelBack = Brush("#C0101C2C");
     private static readonly IBrush GhostLabelText = Brush("#F0F5FF");
 
-    private const double NoteHeight = 10;
 
     private LineEditorViewModel? _vm;
     private Point? _panLast;
@@ -123,31 +123,53 @@ public class LineEditorCanvas : Control, ICustomHitTest
         // 判定线
         dc.DrawLine(JudgePen, new Point(0, vm.JudgeY), new Point(w, vm.JudgeY));
 
-        // note (只画可见范围)
-        double msTop = vm.YToMs(-NoteHeight), msBottom = vm.YToMs(h + NoteHeight);
+        // note (只画可见范围): 贴图与预览共用 NotePainter, 在渲染线程上用 Skia 画; 选中框等叠加在上面
         double nw = vm.NoteScreenWidth;
+        float scale = (float)(nw / SceneMetrics.NoteWidth); // 每世界单位多少像素
+        double margin = nw; // 双押光晕、Hold 头尾都在这个范围内
+        double msTop = vm.YToMs(-margin), msBottom = vm.YToMs(h + margin);
+        var items = new List<NoteItem>();
+        var overlays = new List<(EditorNote Note, double Cx, double HeadY)>();
         foreach (var n in vm.Notes)
         {
             if (n.EndMs < msBottom) continue;
             if (n.HitMs > msTop) break;
-            DrawNote(dc, vm, n, nw);
+            double cx = vm.XToScreen(n.X), headY = vm.MsToY(n.HitMs);
+            float len = n.IsHold ? (float)((headY - vm.MsToY(n.EndMs)) / scale) : 0;
+            items.Add(new NoteItem((float)cx, (float)headY, n.Kind, n.IsHold, n.IsMultiHit, len, n.IsFake ? 0.4f : 1f));
+            if (vm.Selection.Contains(n.Note)) overlays.Add((n, cx, headY));
         }
 
+        (double X, double Y)? ghost = null;
         if (vm.Ghost is var (gx, gms))
         {
-            double sx = vm.XToScreen(gx), sy = vm.MsToY(gms);
-            using (dc.PushOpacity(0.4))
-                DrawShape(dc, sx, sy, nw, vm.PlacementKind, multi: false, selected: false);
-            if (vm.GhostLabel is { } label)
+            ghost = (vm.XToScreen(gx), vm.MsToY(gms));
+            var kind = vm.PlacementKind;
+            items.Add(new NoteItem((float)ghost.Value.X, (float)ghost.Value.Y, kind, kind == NoteKind.Hold, false, 0, 0.45f));
+        }
+        if (items.Count > 0) dc.Custom(new NotesDrawOperation(new Rect(0, 0, w, h), items, scale));
+
+        foreach (var (n, cx, headY) in overlays)
+        {
+            var o = NotePainter.Outline(n.Kind, n.IsHold, n.IsMultiHit, n.IsHold ? (float)((headY - vm.MsToY(n.EndMs)) / scale) : 0);
+            var r = new Rect(cx + o.Left * scale, headY + o.Top * scale, o.Width * scale, o.Height * scale).Inflate(3);
+            dc.DrawRectangle(null, SelectPen, r);
+            if (n.IsHold)
             {
-                var t = TimelinePalette.TextOf(label, GhostLabelText, 11);
-                // 放在预览 note 的右上方, 靠边时翻到左边
-                double lx = sx + nw / 2 + 6, ly = sy - t.Height - 6;
-                if (lx + t.Width + 4 > w) lx = sx - nw / 2 - 6 - t.Width;
-                if (ly < 2) ly = sy + 8;
-                dc.FillRectangle(GhostLabelBack, new Rect(lx - 3, ly - 1, t.Width + 6, t.Height + 2), 3);
-                dc.DrawText(t, new Point(lx, ly));
+                double tailY = vm.MsToY(n.EndMs);
+                dc.FillRectangle(TailHandle, new Rect(cx - nw / 4, tailY - 3, nw / 2, 6));
             }
+        }
+
+        if (ghost is var (gsx, gsy) && vm.GhostLabel is { } ghostLabel)
+        {
+            var gt = TimelinePalette.TextOf(ghostLabel, GhostLabelText, 11);
+            // 放在预览 note 的右上方, 靠边时翻到左边
+            double lx = gsx + nw / 2 + 6, ly = gsy - gt.Height - 6;
+            if (lx + gt.Width + 4 > w) lx = gsx - nw / 2 - 6 - gt.Width;
+            if (ly < 2) ly = gsy + 8;
+            dc.FillRectangle(GhostLabelBack, new Rect(lx - 3, ly - 1, gt.Width + 6, gt.Height + 2), 3);
+            dc.DrawText(gt, new Point(lx, ly));
         }
 
         if (vm.Marquee is var (x0, y0, x1, y1))
@@ -155,42 +177,38 @@ public class LineEditorCanvas : Control, ICustomHitTest
 
     }
 
-    private static void DrawNote(DrawingContext dc, LineEditorViewModel vm, EditorNote n, double nw)
-    {
-        double cx = vm.XToScreen(n.X), headY = vm.MsToY(n.HitMs);
-        bool selected = vm.Selection.Contains(n.Note);
-        using (dc.PushOpacity(n.IsFake ? 0.4 : 1))
-        {
-            if (n.IsHold)
-            {
-                double tailY = vm.MsToY(n.EndMs);
-                var body = new Rect(cx - nw / 2 + nw * 0.08, tailY, nw * 0.84, Math.Max(0, headY - tailY));
-                dc.FillRectangle(HoldBody, body);
-                if (selected)
-                {
-                    dc.DrawRectangle(null, SelectPen, body);
-                    dc.FillRectangle(TailHandle, new Rect(cx - nw / 4, tailY - 3, nw / 2, 6));
-                }
-            }
-            DrawShape(dc, cx, headY, nw, n.Kind, n.IsMultiHit, selected);
-        }
-    }
+    /// <summary>编辑区里要画的一个 note (屏幕坐标的打击点, Hold 长度为世界单位)。</summary>
+    private readonly record struct NoteItem(float X, float Y, NoteKind Kind, bool Hold, bool Multi, float HoldLength, float Opacity);
 
-    private static void DrawShape(DrawingContext dc, double cx, double y, double nw, NoteKind kind, bool multi, bool selected)
+    /// <summary>所有编辑区共用一个画笔 (只在渲染线程上使用)。</summary>
+    private static readonly NotePainter Painter = new();
+
+    private sealed class NotesDrawOperation(Rect bounds, List<NoteItem> items, float scale) : ICustomDrawOperation
     {
-        var fill = kind switch
+        public Rect Bounds => bounds;
+
+        public bool HitTest(Point p) => false;
+
+        public bool Equals(ICustomDrawOperation? other) => false;
+
+        public void Render(ImmediateDrawingContext context)
         {
-            NoteKind.Drag => DragBrush,
-            NoteKind.Flick => FlickBrush,
-            _ => TapBrush,
-        };
-        double hh = kind == NoteKind.Drag ? NoteHeight * 0.35 : NoteHeight / 2;
-        var r = new Rect(cx - nw / 2, y - hh, nw, hh * 2);
-        dc.FillRectangle(fill, r);
-        if (kind == NoteKind.Flick)
-            dc.FillRectangle(Brushes.White, new Rect(cx - 3, y - hh, 6, hh * 2));
-        if (multi) dc.DrawRectangle(null, MultiPen, r.Inflate(1));
-        if (selected) dc.DrawRectangle(null, SelectPen, r.Inflate(3));
+            if (context.TryGetFeature<ISkiaSharpApiLeaseFeature>() is not { } feature) return;
+            using var lease = feature.Lease();
+            var canvas = lease.SkCanvas;
+            foreach (var n in items)
+            {
+                canvas.Save();
+                canvas.Translate(n.X, n.Y);
+                canvas.Scale(scale, -scale); // note 局部 +Y 向上 (时间往上走)
+                Painter.Draw(canvas, n.Kind, n.Hold, n.Multi, n.HoldLength, holding: false, n.Opacity);
+                canvas.Restore();
+            }
+        }
+
+        public void Dispose()
+        {
+        }
     }
 
     // ================= 输入 =================

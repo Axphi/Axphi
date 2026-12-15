@@ -8,6 +8,11 @@ internal sealed class NoteSprites : IDisposable
 {
     public const float ReferenceWidth = 989;
 
+    private static readonly Lazy<NoteSprites> SharedInstance = new(() => new NoteSprites());
+
+    /// <summary>全局共用的一份 (贴图只读, 可在任意线程上绘制; 随进程存在, 不释放)。</summary>
+    public static NoteSprites Shared => SharedInstance.Value;
+
     public NoteSprites()
     {
         Tap = Load("tap");

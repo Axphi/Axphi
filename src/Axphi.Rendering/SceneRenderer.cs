@@ -231,6 +231,7 @@ public sealed class SceneRenderer : IDisposable
     private SKRect DrawHold(SKCanvas canvas, in NoteVisual n, bool multi)
     {
         var img = multi ? _sprites.HoldHL : _sprites.Hold;
+        var (tailImg, bodyImg, headImg) = multi ? _sprites.HoldHLParts : _sprites.HoldParts;
         var (topPad, tailPx, headPx, botPad) = NoteSprites.HoldSlices(multi);
         float w = (float)SceneMetrics.NoteWidth * img.Width / NoteSprites.ReferenceWidth;
         float k = w / img.Width;
@@ -242,16 +243,13 @@ public sealed class SceneRenderer : IDisposable
         canvas.Scale(1, -1); // 之后 Y 向下: 局部 +Y 对应 -Y
         float H = img.Height, x0 = -w / 2, x1 = w / 2;
         // 尾 (含上方空白)
-        canvas.DrawImage(img, new SKRect(0, 0, img.Width, topPad + tailPx),
-            new SKRect(x0, -bodyEnd - (topPad + tailPx) * k, x1, -bodyEnd), _sampling, _image);
+        canvas.DrawImage(tailImg, new SKRect(x0, -bodyEnd - (topPad + tailPx) * k, x1, -bodyEnd), _sampling, _image);
         // 身体
         if (bodyEnd > bodyStart)
-            canvas.DrawImage(img, new SKRect(0, topPad + tailPx + 0.5f, img.Width, H - botPad - headPx - 0.5f),
-                new SKRect(x0, -bodyEnd, x1, -bodyStart), _sampling, _image);
+            canvas.DrawImage(bodyImg, new SKRect(x0, -bodyEnd, x1, -bodyStart), _sampling, _image);
         // 头 (含下方光晕)
         if (!holding)
-            canvas.DrawImage(img, new SKRect(0, H - botPad - headPx, img.Width, H),
-                new SKRect(x0, -headH, x1, botPad * k), _sampling, _image);
+            canvas.DrawImage(headImg, new SKRect(x0, -headH, x1, botPad * k), _sampling, _image);
         float bw = (float)SceneMetrics.NoteWidth / 2;
         return new SKRect(-bw, -bodyEnd - tailPx * k, bw, 0);
     }
@@ -348,18 +346,17 @@ public sealed class SceneRenderer : IDisposable
 
     private void DrawHitEffects(SKCanvas canvas, SceneFrame frame)
     {
-        var fx = _sprites.HitFx;
+        var frames = _sprites.HitFxFrames;
         float half = HitFxWorldSize / 2;
         foreach (ref readonly var e in frame.Effects.AsSpan())
         {
             float t = e.Progress;
             int index = Math.Min(29, (int)(t * 30));
-            var src = SKRect.Create(index % 5 * 256, index / 5 * 256, 256, 256);
             canvas.Save();
             canvas.Translate(e.X, e.Y);
             canvas.Scale(1, -1);
             _hitFx.Color = SKColors.White;
-            canvas.DrawImage(fx, src, new SKRect(-half, -half, half, half), _sampling, _hitFx);
+            canvas.DrawImage(frames[index], new SKRect(-half, -half, half, half), _sampling, _hitFx);
 
             // 4 个方形粒子: 方向和距离由种子决定 (拖动游标时结果稳定)
             uint rng = (uint)e.Seed | 1;

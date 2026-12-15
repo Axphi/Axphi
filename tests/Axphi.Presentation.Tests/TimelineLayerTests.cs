@@ -241,12 +241,22 @@ public sealed class TimelineLayerTests
         Assert.AreEqual((0.0, t.DurationMs), t.WorkAreaMs);
         Assert.AreEqual(WorkAreaZone.Start, t.HitTestWorkArea(3));
 
+        int modelChanges = 0;
+        s.ModelChanged += (_, _) => modelChanges++;
         t.RulerPointerPressed(0, InputModifiers.None, onWorkAreaBar: true);
         t.RulerPointerMoved(148, InputModifiers.None);
         t.RulerPointerReleased();
         Assert.AreEqual(TimeRef.Beat(3), s.Metadata.WorkAreaStart);
         Assert.AreEqual(0, t.Playhead.Ms, 1e-9); // 拖手柄不动游标
-        Assert.IsFalse(s.History.CanUndo);       // 工作区是界面状态, 不进撤销栈
+
+        // 工作区修改可撤销 (一次拖动一条记录), 但不算谱面修改 (不让帧缓存失效)
+        Assert.AreEqual(1, s.History.UndoCount);
+        Assert.IsTrue(s.History.Undo());
+        Assert.IsNull(s.Metadata.WorkAreaStart);
+        Assert.IsTrue(s.History.Redo());
+        Assert.AreEqual(TimeRef.Beat(3), s.Metadata.WorkAreaStart);
+        Assert.AreEqual(0, modelChanges);
+        Assert.IsTrue(s.IsDirty);
 
         // 整体移动 (按住中间)
         Assert.AreEqual(WorkAreaZone.Body, t.HitTestWorkArea(300));
@@ -274,6 +284,20 @@ public sealed class TimelineLayerTests
         t.RulerPointerReleased();
         Assert.IsNull(s.Metadata.WorkAreaStart);
         Assert.IsNull(s.Metadata.WorkAreaEnd);
+        s.History.Undo();
+        Assert.IsNotNull(s.Metadata.WorkAreaEnd);
+    }
+
+    [TestMethod]
+    public void Playhead_RulerDrag_ClampedToComposition()
+    {
+        var (_, t, _) = Create();
+        t.RulerPointerPressed(10, InputModifiers.None);
+        t.RulerPointerMoved(-500, InputModifiers.None);
+        Assert.AreEqual(0, t.Playhead.Ms, 1e-9);
+        t.RulerPointerMoved(1e7, InputModifiers.None);
+        Assert.AreEqual(t.DurationMs, t.Playhead.Ms, 1e-9);
+        t.RulerPointerReleased();
     }
 
     [TestMethod]

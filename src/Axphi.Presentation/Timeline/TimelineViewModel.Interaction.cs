@@ -650,10 +650,14 @@ public sealed partial class TimelineViewModel
         if (_drag != DragKind.Playhead) return;
         double ms = XToMs(x);
         if (mods.HasFlag(InputModifiers.Shift)) ms = Rulers.ToMs(Snapper.Snap(ms, Rulers, PxPerMs, thresholdPx: 1e9));
-        Playhead.Ms = ms;
+        Playhead.Ms = ClampTime(ms);
     }
 
-    public void RulerPointerReleased() => EndInteraction();
+    public void RulerPointerReleased()
+    {
+        if (_drag == DragKind.WorkArea) CommitWorkAreaDrag();
+        EndInteraction();
+    }
 
     // ================= 通用 =================
 

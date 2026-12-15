@@ -241,7 +241,7 @@ public sealed partial class LineEditorViewModel : ObservableObject
     private void ScrollTime(double px)
     {
         if (Timeline.Playback.IsPlaying) Timeline.Playback.Pause();
-        Playhead.Ms = Math.Max(Timeline.MinScrollMs, Playhead.Ms + px / PxPerMs);
+        Playhead.Ms = Timeline.ClampTime(Playhead.Ms + px / PxPerMs);
     }
 
     // ================= 绘制数据 =================

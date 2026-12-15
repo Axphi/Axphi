@@ -16,6 +16,13 @@ internal static class TimelinePalette
     public static readonly IBrush GraphGroupRowBg = Brush("#242424");
     public static readonly IBrush RulerBg = Brush("#262626");
     public static readonly IBrush OutOfRange = Brush("#59000000");
+
+    /// <summary>把 [x0, x1] 以外的部分变暗 (工作区以外)。</summary>
+    public static void DimOutside(DrawingContext dc, double x0, double x1, double width, double height)
+    {
+        if (x0 > 0) dc.DrawRectangle(OutOfRange, null, new Rect(0, 0, Math.Min(width, x0), height));
+        if (x1 < width) dc.DrawRectangle(OutOfRange, null, new Rect(Math.Max(0, x1), 0, width - Math.Max(0, x1), height));
+    }
     public static readonly IBrush Text = Brush("#C8C8C8");
     public static readonly IBrush TextDim = Brush("#8A8A8A");
     public static readonly IBrush Value = Brush("#4DA3FF");

@@ -1,5 +1,6 @@
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Rendering;
 using Avalonia.Input;
 using Avalonia.Media;
 using Avalonia.Media.Immutable;
@@ -15,8 +16,13 @@ namespace Axphi.Controls.LineEditor;
 /// 左键交给 ViewModel; 滚轮拖动时间 (Ctrl 缩放, Shift 横向平移), 中键拖动平移 (纵向即拖动时间);
 /// Esc 取消拖动, 没在拖动时关闭编辑区; Delete / X 删除选中的 note。
 /// </summary>
-public class LineEditorCanvas : Control
+public class LineEditorCanvas : Control, ICustomHitTest
 {
+    /// <summary>
+    /// 自绘控件整块都接收指针: 不让 Avalonia 去逐个测试绘制内容 (预览里有大量 note 时每次移动鼠标要几十毫秒, 拖动会卡死)。
+    /// </summary>
+    public bool HitTest(Point point) => new Rect(Bounds.Size).Contains(point);
+
     private static ImmutableSolidColorBrush Brush(string hex) => new(Color.Parse(hex));
 
     private static readonly IBrush OverlayBack = Brush("#D8000000");

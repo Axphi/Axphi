@@ -1,5 +1,6 @@
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Rendering;
 using Avalonia.Input;
 using Avalonia.Threading;
 using Axphi.Presentation.Timeline;
@@ -7,8 +8,13 @@ using Axphi.Presentation.Timeline;
 namespace Axphi.Controls.Timeline;
 
 /// <summary>时间线自绘控件的公共部分: 绑定 ViewModel、随其重绘、把 Avalonia 输入转换成与框架无关的参数。</summary>
-public abstract class TimelineCanvasBase : Control
+public abstract class TimelineCanvasBase : Control, ICustomHitTest
 {
+    /// <summary>
+    /// 自绘控件整块都接收指针: 不让 Avalonia 去逐个测试绘制内容 (预览里有大量 note 时每次移动鼠标要几十毫秒, 拖动会卡死)。
+    /// </summary>
+    public bool HitTest(Point point) => new Rect(Bounds.Size).Contains(point);
+
     private TimelineViewModel? _vm;
 
     protected TimelineCanvasBase()

@@ -32,9 +32,8 @@ public sealed class TimelineRulerCanvas : TimelineCanvasBase
         // 上半: 拍
         foreach (var g in vm.BeatGrid())
         {
-            if (g.Level == 0) continue;
             double x = Math.Round(g.X) + 0.5;
-            double h = g.Level == 2 ? 8 : 4;
+            double h = g.Level switch { 2 => 9, 1 => 6, _ => 3 };
             dc.DrawLine(g.Level == 2 ? P.RulerTick : P.RulerTickMinor, new Point(x, mid - h), new Point(x, mid));
             if (g.Label is { } label) dc.DrawText(P.TextOf(label, P.TextDim, 10), new Point(x + 3, 1));
         }
@@ -49,13 +48,12 @@ public sealed class TimelineRulerCanvas : TimelineCanvasBase
         }
         dc.DrawLine(P.RowSeparator, new Point(0, mid + 0.5), new Point(b.Width, mid + 0.5));
 
-        // 合成结尾之后变暗
-        double endX = vm.MsToX(vm.DurationMs);
-        if (endX < b.Width) dc.DrawRectangle(P.OutOfRange, null, new Rect(Math.Max(0, endX), 0, b.Width - Math.Max(0, endX), b.Height));
+        // 工作区以外变暗
+        var (ws, we) = vm.WorkAreaMs;
+        P.DimOutside(dc, vm.MsToX(ws), vm.MsToX(we), b.Width, b.Height);
 
         // 工作区条
         dc.DrawRectangle(P.WorkAreaBarBg, null, new Rect(0, barTop, b.Width, WorkBarHeight));
-        var (ws, we) = vm.WorkAreaMs;
         double wx0 = vm.MsToX(ws), wx1 = vm.MsToX(we);
         if (wx1 >= -4 && wx0 <= b.Width + 4)
         {

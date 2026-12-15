@@ -56,12 +56,12 @@ public sealed class TimelineGraphCanvas : TimelineCanvasBase
             }
         }
 
+        // 工作区以外变暗, 合成结尾画一条线
+        var (ws, we) = vm.WorkAreaMs;
+        P.DimOutside(dc, vm.MsToX(ws), vm.MsToX(we), b.Width, b.Height);
         double endX = vm.MsToX(vm.DurationMs);
-        if (endX < b.Width)
-        {
-            dc.DrawRectangle(P.OutOfRange, null, new Rect(Math.Max(0, endX), 0, b.Width - Math.Max(0, endX), b.Height));
+        if (endX >= 0 && endX < b.Width)
             dc.DrawLine(P.DurationEnd, new Point(Math.Round(endX) + 0.5, 0), new Point(Math.Round(endX) + 0.5, b.Height));
-        }
 
         double px = Math.Round(vm.MsToX(vm.Playhead.Ms)) + 0.5;
         if (px >= 0 && px <= b.Width) dc.DrawLine(P.Playhead, new Point(px, 0), new Point(px, b.Height));

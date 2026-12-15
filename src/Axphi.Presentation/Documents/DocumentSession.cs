@@ -134,7 +134,7 @@ public sealed partial class DocumentSession : ObservableObject
 
     private void OnHistoryApplied(object? sender, EventArgs e)
     {
-        RaiseModelChanged();
+        if (History.LastAppliedAffectsModel) RaiseModelChanged();
         ChartChanged?.Invoke(this, EventArgs.Empty);
     }
 

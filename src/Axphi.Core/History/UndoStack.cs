@@ -15,6 +15,12 @@ public interface IUndoableCommand
     /// 合并成功时 <paramref name="next"/> 已经执行过, 合并后撤销自己要撤销两者。
     /// </summary>
     bool TryMerge(IUndoableCommand next) => false;
+
+    /// <summary>
+    /// 是否改动谱面内容。为 false 的命令 (例如工作区) 仍然算作未保存的修改,
+    /// 但不会让依赖谱面计算结果的缓存失效。
+    /// </summary>
+    bool AffectsModel => true;
 }
 
 /// <summary>
@@ -46,6 +52,9 @@ public sealed class UndoStack(int capacity = 500)
     /// <summary>模型被修改了 (执行、撤销、重做、事务回滚, 包括事务进行中的每一步)。界面据此刷新。</summary>
     public event EventHandler? Applied;
 
+    /// <summary>最近一次 <see cref="Applied"/> 对应的修改是否涉及谱面内容 (见 <see cref="IUndoableCommand.AffectsModel"/>)。</summary>
+    public bool LastAppliedAffectsModel { get; private set; } = true;
+
     /// <summary>撤销栈顶的命令。保存时记下它, 之后比较即可判断工程是否有未保存的修改。</summary>
     public IUndoableCommand? Top => _undo.Last?.Value;
 
@@ -57,7 +66,7 @@ public sealed class UndoStack(int capacity = 500)
             tx.Append(command);
         else
             Push(command);
-        Applied?.Invoke(this, EventArgs.Empty);
+        RaiseApplied(command.AffectsModel);
     }
 
     public bool Undo()
@@ -68,7 +77,7 @@ public sealed class UndoStack(int capacity = 500)
         cmd.Undo();
         _redo.Push(cmd);
         Changed?.Invoke(this, EventArgs.Empty);
-        Applied?.Invoke(this, EventArgs.Empty);
+        RaiseApplied(cmd.AffectsModel);
         return true;
     }
 
@@ -79,8 +88,14 @@ public sealed class UndoStack(int capacity = 500)
         cmd.Execute();
         _undo.AddLast(cmd);
         Changed?.Invoke(this, EventArgs.Empty);
-        Applied?.Invoke(this, EventArgs.Empty);
+        RaiseApplied(cmd.AffectsModel);
         return true;
+    }
+
+    private void RaiseApplied(bool affectsModel)
+    {
+        LastAppliedAffectsModel = affectsModel;
+        Applied?.Invoke(this, EventArgs.Empty);
     }
 
     public void Clear()
@@ -111,9 +126,9 @@ public sealed class UndoStack(int capacity = 500)
 
         if (!commit)
         {
-            bool any = !tx.IsEmpty;
+            bool any = !tx.IsEmpty, affects = tx.AffectsModel;
             tx.UndoAll();
-            if (any) Applied?.Invoke(this, EventArgs.Empty);
+            if (any) RaiseApplied(affects);
             return;
         }
         if (tx.IsEmpty) return;
@@ -147,6 +162,8 @@ public sealed class Transaction : IDisposable
     public string Description { get; }
 
     internal bool IsEmpty => _commands.Count == 0;
+
+    internal bool AffectsModel => _commands.Any(c => c.AffectsModel);
 
     internal void Append(IUndoableCommand command)
     {
@@ -187,6 +204,8 @@ public sealed class CompositeCommand(string description, IReadOnlyList<IUndoable
 {
     public string Description { get; } = description;
     public IReadOnlyList<IUndoableCommand> Commands { get; } = commands;
+
+    public bool AffectsModel => Commands.Any(c => c.AffectsModel);
 
     public void Execute()
     {

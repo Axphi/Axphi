@@ -1,3 +1,4 @@
+using Axphi.Core.Editing;
 using Axphi.Core.Timing;
 using CommunityToolkit.Mvvm.Input;
 
@@ -108,13 +109,24 @@ public sealed partial class TimelineViewModel
         Invalidate();
     }
 
-    /// <summary>工作区恢复为整个合成。</summary>
-    public void ResetWorkArea()
+    /// <summary>拖动结束: 拖动中已经直接改了元数据, 这里补记一条撤销记录。</summary>
+    private void CommitWorkAreaDrag()
     {
-        Session.Metadata.WorkAreaStart = null;
-        Session.Metadata.WorkAreaEnd = null;
-        Invalidate();
+        var meta = Session.Metadata;
+        if (meta.WorkAreaStart == _workOrigStart && meta.WorkAreaEnd == _workOrigEnd) return;
+        Session.Execute(new SetWorkAreaCommand(meta, _workOrigStart, _workOrigEnd, meta.WorkAreaStart, meta.WorkAreaEnd));
     }
+
+    /// <summary>把工作区设为给定的起止 (可撤销)。</summary>
+    private void SetWorkArea(TimeRef? start, TimeRef? end, string description)
+    {
+        var meta = Session.Metadata;
+        if (meta.WorkAreaStart == start && meta.WorkAreaEnd == end) return;
+        Session.Execute(new SetWorkAreaCommand(meta, meta.WorkAreaStart, meta.WorkAreaEnd, start, end, description));
+    }
+
+    /// <summary>工作区恢复为整个合成。</summary>
+    public void ResetWorkArea() => SetWorkArea(null, null, "重置工作区");
 
     /// <summary>把工作区起点设到游标处 (越过终点时终点恢复为合成结尾)。</summary>
     [RelayCommand]
@@ -122,10 +134,8 @@ public sealed partial class TimelineViewModel
     {
         double ms = Playhead.Ms;
         if (ms >= DurationMs) return;
-        var meta = Session.Metadata;
-        if (ms >= WorkAreaMs.End) meta.WorkAreaEnd = null;
-        meta.WorkAreaStart = PlayheadTimeRef();
-        Invalidate();
+        var end = ms >= WorkAreaMs.End ? null : Session.Metadata.WorkAreaEnd;
+        SetWorkArea(PlayheadTimeRef(), end, "设置工作区起点");
     }
 
     /// <summary>把工作区终点设到游标处 (在起点之前时起点恢复为开头)。</summary>
@@ -134,10 +144,8 @@ public sealed partial class TimelineViewModel
     {
         double ms = Playhead.Ms;
         if (ms <= 0) return;
-        var meta = Session.Metadata;
-        if (ms <= WorkAreaMs.Start) meta.WorkAreaStart = null;
-        meta.WorkAreaEnd = PlayheadTimeRef();
-        Invalidate();
+        var start = ms <= WorkAreaMs.Start ? null : Session.Metadata.WorkAreaStart;
+        SetWorkArea(start, PlayheadTimeRef(), "设置工作区终点");
     }
 
     // ================= 边缘自动滚动 =================

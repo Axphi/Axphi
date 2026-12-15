@@ -1,5 +1,6 @@
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Rendering;
 using Avalonia.Input;
 using Avalonia.Media;
 using Avalonia.Platform;
@@ -16,8 +17,13 @@ namespace Axphi.Controls.Preview;
 /// 预览画面: 用共享的 <see cref="SceneRenderer"/> (SkiaSharp) 直接画到 Avalonia 的 Skia 画布上。
 /// 绘制在渲染线程进行, 交过去的 <see cref="SceneFrame"/> 是不可变的。滚轮缩放, 中键拖动平移, 左键交给 ViewModel (选中、拖动、框选)。
 /// </summary>
-public class PreviewCanvas : Control
+public class PreviewCanvas : Control, ICustomHitTest
 {
+    /// <summary>
+    /// 自绘控件整块都接收指针: 不让 Avalonia 去逐个测试绘制内容 (预览里有大量 note 时每次移动鼠标要几十毫秒, 拖动会卡死)。
+    /// </summary>
+    public bool HitTest(Point point) => new Rect(Bounds.Size).Contains(point);
+
     /// <summary>所有预览共用一个渲染器 (只在渲染线程上使用)。</summary>
     private static readonly SceneRenderer Renderer = new();
 

@@ -59,6 +59,7 @@ public sealed partial class TimelineViewModel : ObservableObject
             OnPropertyChanged(nameof(PlayheadClock));
             OnPropertyChanged(nameof(PlayheadBeat));
             if (Playback.IsPlaying) FollowPlayhead();
+            else _lastFollowMs = playhead.Ms;
             Invalidate();
         };
         audio.PropertyChanged += (_, _) => Invalidate();
@@ -194,13 +195,26 @@ public sealed partial class TimelineViewModel : ObservableObject
         if (x < 0 || x > ViewportWidth) ScrollTo(ms: Playhead.Ms - ViewportWidth * 0.1 / PxPerMs);
     }
 
-    /// <summary>播放时游标走出可见范围就翻页 (正在拖动时不翻, 免得画面跳走)。</summary>
+    private double _lastFollowMs;
+
+    /// <summary>游标限制在合成范围内。</summary>
+    public double ClampTime(double ms) => Math.Clamp(ms, 0, Math.Max(0, DurationMs));
+
+    /// <summary>
+    /// 播放时游标从可见范围里走出去就翻页 (正在拖动时不翻, 免得画面跳走)。
+    /// 只有上一刻游标在 (当前视图的) 可见范围里才翻: 用户缩放 / 滚动把游标移出视图后就不再跟随,
+    /// 直到游标自己走回视图里。
+    /// </summary>
     private void FollowPlayhead()
     {
+        double prev = _lastFollowMs, now = Playhead.Ms;
+        _lastFollowMs = now;
         if (IsInteracting) return;
-        double x = MsToX(Playhead.Ms);
-        if (x < 0 || x > ViewportWidth - 4) ScrollTo(ms: Playhead.Ms - ViewportWidth * 0.02 / PxPerMs);
+        if (IsVisibleX(MsToX(now)) || !IsVisibleX(MsToX(prev))) return;
+        ScrollTo(ms: now - ViewportWidth * 0.02 / PxPerMs);
     }
+
+    private bool IsVisibleX(double x) => x >= 0 && x <= ViewportWidth - 4;
 
     private void ClampScroll()
     {
@@ -401,8 +415,9 @@ public sealed partial class TimelineViewModel : ObservableObject
     {
         var result = new List<GridLine>();
         double[] steps = [10, 50, 100, 250, 500, 1000, 2000, 5000, 10000, 15000, 30000, 60000, 120000, 300000];
-        double step = steps.FirstOrDefault(s => s * PxPerMs >= 80, steps[^1]);
-        double minor = step / 5;
+        // 毫秒尺比拍尺稀: 主刻度至少相隔 120 像素, 只分两份
+        double step = steps.FirstOrDefault(s => s * PxPerMs >= 120, steps[^1]);
+        double minor = step / 2;
         double left = XToMs(0), right = XToMs(ViewportWidth);
         for (double t = Math.Floor(left / minor) * minor; t <= right; t += minor)
         {

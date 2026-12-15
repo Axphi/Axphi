@@ -227,7 +227,12 @@ public sealed class SceneRenderer : IDisposable
         }
     }
 
-    /// <summary>画 Hold (note 局部坐标 +Y 向上: 头在 0, 身体到 HoldLength, 尾在其后)。返回轮廓 (Y 向下的坐标)。</summary>
+    /// <summary>
+    /// 画 Hold (note 局部坐标 +Y 向上, 打击点在 0)。与旧版一致: 整条正好占 [0, 长度] —— 头在打击点之上,
+    /// 尾的末端对齐结束时刻, 身体填中间; 太短时至少是"头 + 尾"的长度。双押贴图的上方光晕画在尾之外, 下方光晕画在打击点之下。
+    /// 按住时 (求值器把它放在判定线上, 长度为剩余部分) 按同样的布局从末端往回排, 再沿判定线裁掉:
+    /// 头先被吃掉, 然后是身体, 最后是尾。返回轮廓 (Y 向下的坐标)。
+    /// </summary>
     private SKRect DrawHold(SKCanvas canvas, in NoteVisual n, bool multi)
     {
         var img = multi ? _sprites.HoldHL : _sprites.Hold;
@@ -235,23 +240,27 @@ public sealed class SceneRenderer : IDisposable
         var (topPad, tailPx, headPx, botPad) = NoteSprites.HoldSlices(multi);
         float w = (float)SceneMetrics.NoteWidth * img.Width / NoteSprites.ReferenceWidth;
         float k = w / img.Width;
-        float headH = headPx * k;
+        float headH = headPx * k, tailH = tailPx * k;
         bool holding = (n.Flags & NoteVisualFlags.Holding) != 0;
-        float bodyStart = holding ? 0 : headH;
-        float bodyEnd = Math.Max(n.HoldLength, bodyStart);
+        float len = holding ? n.HoldLength : Math.Max(n.HoldLength, headH + tailH);
+        float tailStart = len - tailH;                       // 尾从这里到 len
+        float bodyStart = holding ? Math.Min(0, tailStart) : headH;
 
-        canvas.Scale(1, -1); // 之后 Y 向下: 局部 +Y 对应 -Y
-        float H = img.Height, x0 = -w / 2, x1 = w / 2;
-        // 尾 (含上方空白)
-        canvas.DrawImage(tailImg, new SKRect(x0, -bodyEnd - (topPad + tailPx) * k, x1, -bodyEnd), _sampling, _image);
+        canvas.Scale(1, -1); // 之后 Y 向下: 局部 +Y 对应 -Y (调用方之后画选中轮廓也用这个坐标)
+        canvas.Save();
+        if (holding) canvas.ClipRect(new SKRect(-w, -len - (topPad + tailPx) * k - 1, w, 0)); // 判定线以下的部分已经被吃掉
+        float x0 = -w / 2, x1 = w / 2;
+        // 尾 (双押时含上方光晕)
+        canvas.DrawImage(tailImg, new SKRect(x0, -len - topPad * k, x1, -tailStart), _sampling, _image);
         // 身体
-        if (bodyEnd > bodyStart)
-            canvas.DrawImage(bodyImg, new SKRect(x0, -bodyEnd, x1, -bodyStart), _sampling, _image);
-        // 头 (含下方光晕)
+        if (tailStart > bodyStart)
+            canvas.DrawImage(bodyImg, new SKRect(x0, -tailStart, x1, -bodyStart), _sampling, _image);
+        // 头 (双押时含下方光晕)
         if (!holding)
             canvas.DrawImage(headImg, new SKRect(x0, -headH, x1, botPad * k), _sampling, _image);
+        canvas.Restore();
         float bw = (float)SceneMetrics.NoteWidth / 2;
-        return new SKRect(-bw, -bodyEnd - tailPx * k, bw, 0);
+        return new SKRect(-bw, -len, bw, 0);
     }
 
     // ================= 辅助 UI (屏幕坐标, 大小与缩放无关) =================

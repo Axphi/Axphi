@@ -4,6 +4,7 @@ using Axphi.Core.Model;
 using Axphi.Presentation.Audio;
 using Axphi.Presentation.Documents;
 using Axphi.Presentation.Input;
+using Axphi.Presentation.Preview;
 using Axphi.Presentation.Services;
 using Axphi.Presentation.Timeline;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -19,8 +20,9 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
     public MainWindowViewModel(
         DocumentSession session, IDialogService dialogs, IInstanceLauncher launcher, CommandRegistry registry,
-        ProjectInfoViewModel projectInfo, TimelineViewModel timeline)
+        ProjectInfoViewModel projectInfo, TimelineViewModel timeline, PreviewViewModel preview)
     {
+        Preview = preview;
         Session = session;
         ProjectInfo = projectInfo;
         Timeline = timeline;
@@ -53,6 +55,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
     public TimelineViewModel Timeline { get; }
 
     public PlaybackController Playback { get; }
+
+    public PreviewViewModel Preview { get; }
 
     public CommandRegistry Registry { get; }
 
@@ -104,6 +108,9 @@ public sealed partial class MainWindowViewModel : ObservableObject
         Registry.Register("view.zoomIn", "放大时间线", t.ZoomInCommand, "OemPlus", "Add");
         Registry.Register("view.zoomOut", "缩小时间线", t.ZoomOutCommand, "OemMinus", "Subtract");
         Registry.Register("view.zoomFit", "时间线适合窗口", t.ZoomToFitCommand, "OemSemicolon");
+        Registry.Register("view.resetPreview", "重置预览视图", Preview.ResetViewCommand, "Ctrl+D0");
+        Registry.Register("view.clearCache", "清除帧缓存", Preview.ClearCacheCommand);
+        Registry.Register("playback.hitsounds", "打击音", Playback.ToggleHitsoundsCommand);
     }
 
     // ---------------- 文件 ----------------

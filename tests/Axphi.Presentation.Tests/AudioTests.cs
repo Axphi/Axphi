@@ -102,9 +102,10 @@ public sealed class AudioTests
     // ================= 播放 (无音频: 系统时钟) =================
 
     [TestMethod]
-    public void Playback_WithoutAudio_UsesClockAndSpeed()
+    public void Playback_WithoutDevice_UsesClockAndSpeed()
     {
         var (_, t, e, time) = Create(withAudio: false);
+        e.IsAvailable = false;
         var p = t.Playback;
         t.Playhead.Ms = 1000;
         p.Play();
@@ -128,7 +129,8 @@ public sealed class AudioTests
     [TestMethod]
     public void Playback_StopsAtEnd_AndRestartsFromZero()
     {
-        var (s, t, _, time) = Create(withAudio: false);
+        var (s, t, e, time) = Create(withAudio: false);
+        e.IsAvailable = false;
         double end = s.Chart.Rulers.ToMs(s.Chart.Duration);
         t.Playhead.Ms = end - 100;
         t.Playback.Play();
@@ -169,6 +171,28 @@ public sealed class AudioTests
         t.Playback.TogglePlayCommand.Execute(null);
         Assert.IsFalse(e.IsPlaying);
         Assert.AreEqual(3100, t.Playhead.Ms, 1e-9);
+    }
+
+    [TestMethod]
+    public void Playback_SendsHitsounds_InAudioTime_SkipsFakes()
+    {
+        var (s, t, e, _) = Create(withAudio: true);
+        var line = s.Chart.Lines[0];
+        line.AddNote(new Note(NoteKind.Flick, Core.Timing.TimeRef.Ms(2000)));
+        line.AddNote(new Note(NoteKind.Hold, Core.Timing.TimeRef.Ms(1000)) { HoldEnd = Core.Timing.TimeRef.Ms(1500) });
+        var fake = new Note(NoteKind.Tap, Core.Timing.TimeRef.Ms(1200));
+        fake.Properties.IsFake.InitialValue = true;
+        line.AddNote(fake);
+        s.MarkDirty();
+        t.Audio.SetOffset(100);
+
+        t.Playback.Play();
+        CollectionAssert.AreEqual(
+            new[] { new HitsoundEvent(900, HitsoundKind.Tap), new HitsoundEvent(1900, HitsoundKind.Flick) },
+            e.Hitsounds.ToArray());
+
+        t.Playback.HitsoundsEnabled = false;
+        Assert.IsEmpty(e.Hitsounds);
     }
 
     [TestMethod]

@@ -25,6 +25,7 @@ public partial class MainWindow : Window
     {
         base.OnDataContextChanged(e);
         if (ViewModel is not { } vm) return;
+        Preview.ViewModel = vm.Preview;
         _shortcuts = new ShortcutDispatcher(vm.Registry);
         vm.Registry.Changed += (_, _) => ApplyMenuGestures();
         ApplyMenuGestures();

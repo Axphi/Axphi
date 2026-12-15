@@ -1,5 +1,6 @@
 using Axphi.Presentation.Audio;
 using Axphi.Presentation.Documents;
+using Axphi.Presentation.Preview;
 using Axphi.Presentation.Timeline;
 
 namespace Axphi.Presentation.Tests;
@@ -18,6 +19,10 @@ internal sealed class FakeAudioEngine : IAudioEngine
     public double Speed { get; set; } = 1;
     public bool PreservePitch { get; set; } = true;
     public bool FailDecode { get; set; }
+    public float HitsoundVolume { get; set; } = 1;
+    public IReadOnlyList<HitsoundEvent> Hitsounds { get; private set; } = [];
+
+    public void SetHitsounds(IReadOnlyList<HitsoundEvent> events) => Hitsounds = events;
 
     public AudioClip Decode(string fileName, byte[] data, CancellationToken ct)
     {
@@ -64,6 +69,6 @@ internal static class Fakes
         var playhead = new Playhead();
         var audio = new AudioTrack(s, engine);
         var playback = new PlaybackController(s, playhead, audio, engine, time);
-        return new TimelineViewModel(s, playhead, audio, playback);
+        return new TimelineViewModel(s, playhead, audio, playback, new FrameCache(s));
     }
 }

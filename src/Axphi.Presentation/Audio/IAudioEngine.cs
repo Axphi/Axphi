@@ -1,5 +1,15 @@
 namespace Axphi.Presentation.Audio;
 
+public enum HitsoundKind
+{
+    Tap,
+    Drag,
+    Flick,
+}
+
+/// <summary>在音频时间 <see cref="ClipMs"/> 处播放的打击音。</summary>
+public readonly record struct HitsoundEvent(double ClipMs, HitsoundKind Kind);
+
 /// <summary>
 /// 音频解码与输出 (平台相关, 由各前端实现)。
 /// 播放位置是“音频时间”(毫秒, 相对于音频开头); 谱面时间 = 音频时间 + 偏移, 由 <see cref="PlaybackController"/> 换算。
@@ -36,4 +46,13 @@ public interface IAudioEngine : IDisposable
 
     /// <summary>变速时是否保持音高, 下次 <see cref="Play"/> 时生效。</summary>
     bool PreservePitch { get; set; }
+
+    /// <summary>
+    /// 设置打击音 (按 <see cref="HitsoundEvent.ClipMs"/> 升序)。播放经过这些时刻时混入对应的音效, 精确到采样。
+    /// 没有音频 (<see cref="SetClip"/> 为 null) 时照样按时间推进并发声。
+    /// </summary>
+    void SetHitsounds(IReadOnlyList<HitsoundEvent> events);
+
+    /// <summary>打击音音量 0~1, 立即生效。</summary>
+    float HitsoundVolume { get; set; }
 }

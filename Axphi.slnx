@@ -12,6 +12,7 @@
     <Project Path="src/Axphi.Audio/Axphi.Audio.csproj" />
     <Project Path="src/Axphi.Avalonia/Axphi.Avalonia.csproj" />
     <Project Path="src/Axphi.Presentation/Axphi.Presentation.csproj" />
+    <Project Path="src/Axphi.Rendering/Axphi.Rendering.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/Axphi.Core.Tests/Axphi.Core.Tests.csproj" />

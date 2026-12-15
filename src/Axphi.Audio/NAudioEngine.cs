@@ -38,7 +38,7 @@ public sealed class NAudioEngine : IAudioEngine
         {
         }
         SampleRate = rate;
-        _source = new PlaybackSource(rate);
+        _source = new PlaybackSource(rate, LoadHitsounds(rate));
         StartDevice();
     }
 
@@ -77,7 +77,31 @@ public sealed class NAudioEngine : IAudioEngine
         }
     }
 
+    public float HitsoundVolume
+    {
+        get => _source.HitsoundVolume;
+        set => _source.HitsoundVolume = value;
+    }
+
     public AudioClip Decode(string fileName, byte[] data, CancellationToken ct) => AudioDecoder.Decode(data, SampleRate, ct);
+
+    public void SetHitsounds(IReadOnlyList<HitsoundEvent> events) => _source.SetHitsounds(events);
+
+    /// <summary>内置打击音 (按 <see cref="HitsoundKind"/> 排列), 解码成输出采样率。</summary>
+    private static float[]?[] LoadHitsounds(int rate)
+    {
+        var result = new float[]?[Enum.GetValues<HitsoundKind>().Length];
+        foreach (var kind in Enum.GetValues<HitsoundKind>())
+        {
+            string name = $"Axphi.Audio.Assets.{kind.ToString().ToLowerInvariant()}.wav";
+            using var stream = typeof(NAudioEngine).Assembly.GetManifestResourceStream(name);
+            if (stream is null) continue;
+            using var ms = new MemoryStream();
+            stream.CopyTo(ms);
+            result[(int)kind] = AudioDecoder.Decode(ms.ToArray(), rate, CancellationToken.None).Samples;
+        }
+        return result;
+    }
 
     public void SetClip(AudioClip? clip)
     {

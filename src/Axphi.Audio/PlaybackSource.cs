@@ -6,16 +6,19 @@ namespace Axphi.Audio;
 
 /// <summary>
 /// 一直在给输出设备供数据的采样源 (暂停时输出静音), 这样跳转只是换一下读取位置, 不用重启设备。
-/// <para>跳转请求由 UI 线程提交, 音频线程在下一次 <see cref="Read"/> 开头生效, 并记下生效时已写出的帧数
-/// (<see cref="SeekMarkFrames"/>); 设备播到这一帧时, 新位置的声音才真正发出来, 据此算出准确的播放位置。</para>
+/// <para>跳转请求由 UI 线程提交, 音频线程在下一次 <see cref="Read"/> 开头生效, 并记下生效时已写出的帧数;
+/// 设备播到这一帧时, 新位置的声音才真正发出来, 据此算出准确的播放位置 (<see cref="PositionAt"/>)。</para>
+/// <para>打击音按音频时间排好, 输出经过它们时在对应的采样处混入。</para>
 /// </summary>
 internal sealed class PlaybackSource : ISampleProvider
 {
     private const int Channels = 2;
     private const int StretchChunkFrames = 2048;
+    private const int MaxVoices = 64;
 
     private readonly object _sync = new();
     private readonly int _rate;
+    private readonly float[]?[] _hitsoundSamples;
 
     // UI 线程提交、音频线程取走 (受 _sync 保护)
     private AudioClip? _pendingClip;
@@ -25,14 +28,19 @@ internal sealed class PlaybackSource : ISampleProvider
     private double _pendingMs;
     private double _pendingSpeed = 1;
     private bool _pendingPreservePitch = true;
+    private HitsoundEvent[]? _pendingHitsounds;
 
     // 只在音频线程使用
     private AudioClip? _clip;
     private bool _playing;
-    private long _readFrame;
+    private long _readFrame;           // 不变速时: 下一个要读的音频帧; 变速时: 下一个要送进 SoundTouch 的帧
+    private double _outClipFrame;      // 下一个输出帧对应的音频帧 (变速时按速度推算, 与报告的播放位置一致)
     private double _speed = 1;
     private SoundTouchProcessor? _stretch;
-    private float[] _stretchInput = new float[StretchChunkFrames * Channels];
+    private readonly float[] _stretchInput = new float[StretchChunkFrames * Channels];
+    private HitsoundEvent[] _hitsounds = [];
+    private int _nextHitsound;
+    private readonly List<Voice> _voices = [];
 
     // 播放位置记录 (受 _sync 保护)
     private long _framesWritten;
@@ -42,10 +50,12 @@ internal sealed class PlaybackSource : ISampleProvider
     private double _activeSpeed = 1;
 
     private volatile float _volume = 1;
+    private volatile float _hitsoundVolume = 0.8f;
 
-    public PlaybackSource(int sampleRate)
+    public PlaybackSource(int sampleRate, float[]?[] hitsoundSamples)
     {
         _rate = sampleRate;
+        _hitsoundSamples = hitsoundSamples;
         WaveFormat = WaveFormat.CreateIeeeFloatWaveFormat(sampleRate, Channels);
     }
 
@@ -55,6 +65,12 @@ internal sealed class PlaybackSource : ISampleProvider
     {
         get => _volume;
         set => _volume = Math.Clamp(value, 0, 1);
+    }
+
+    public float HitsoundVolume
+    {
+        get => _hitsoundVolume;
+        set => _hitsoundVolume = Math.Clamp(value, 0, 1);
     }
 
     public void SetClip(AudioClip? clip)
@@ -68,6 +84,17 @@ internal sealed class PlaybackSource : ISampleProvider
             _pending = true;
             _pendingPlay = false;
             _seekApplied = true;
+        }
+    }
+
+    public void SetHitsounds(IReadOnlyList<HitsoundEvent> events)
+    {
+        var copy = events.ToArray();
+        lock (_sync)
+        {
+            _pendingHitsounds = copy;
+            _pending = true;
+            _pendingPlay = _pendingPlay || _playing;
         }
     }
 
@@ -130,13 +157,23 @@ internal sealed class PlaybackSource : ISampleProvider
         }
 
         var output = buffer.AsSpan(offset, count);
-        if (!_playing || _clip is null) output.Clear();
-        else if (_stretch is null) CopyFrom(_clip, _readFrame, output, frames, ref _readFrame);
-        else ReadStretched(_clip, output, frames);
+        if (!_playing)
+        {
+            output.Clear();
+        }
+        else
+        {
+            if (_stretch is null) CopyFrom(_clip, _readFrame, output, frames, ref _readFrame);
+            else ReadStretched(output, frames);
 
-        float v = _volume;
-        if (v != 1)
-            for (int i = 0; i < output.Length; i++) output[i] *= v;
+            float v = _volume;
+            if (v != 1)
+                for (int i = 0; i < output.Length; i++) output[i] *= v;
+
+            StartHitsounds(frames);
+            _outClipFrame += frames * _speed;
+        }
+        MixVoices(output, frames);
 
         lock (_sync)
         {
@@ -154,11 +191,32 @@ internal sealed class PlaybackSource : ISampleProvider
             _pendingClip = null;
             _clipChanged = false;
         }
+        bool reposition = _pendingHitsounds is not null;
+        if (_pendingHitsounds is { } h)
+        {
+            _hitsounds = h;
+            _pendingHitsounds = null;
+        }
+
+        bool wasPlaying = _playing;
         _playing = _pendingPlay;
-        if (!_playing) return;
+        if (!_playing)
+        {
+            _voices.Clear();
+            return;
+        }
+        if (_seekApplied && wasPlaying)
+        {
+            // 只换了打击音表, 位置不变
+            if (reposition) _nextHitsound = FirstHitsoundAtOrAfter(_outClipFrame);
+            return;
+        }
 
         _readFrame = (long)Math.Round(_pendingMs * _rate / 1000);
+        _outClipFrame = _readFrame;
         _speed = _pendingSpeed;
+        _nextHitsound = FirstHitsoundAtOrAfter(_outClipFrame);
+        _voices.Clear();
         if (Math.Abs(_speed - 1) < 1e-9)
         {
             _stretch = null;
@@ -182,18 +240,65 @@ internal sealed class PlaybackSource : ISampleProvider
         _seekApplied = true;
     }
 
-    /// <summary>从音频第 <paramref name="start"/> 帧起复制 <paramref name="frames"/> 帧, 音频范围以外补静音。</summary>
-    private static void CopyFrom(AudioClip clip, long start, Span<float> output, int frames, ref long readFrame)
+    private int FirstHitsoundAtOrAfter(double clipFrame)
+    {
+        double ms = clipFrame * 1000 / _rate;
+        int lo = 0, hi = _hitsounds.Length;
+        while (lo < hi)
+        {
+            int mid = (lo + hi) >>> 1;
+            if (_hitsounds[mid].ClipMs < ms) lo = mid + 1; else hi = mid;
+        }
+        return lo;
+    }
+
+    /// <summary>把这一块输出 (<paramref name="frames"/> 帧) 期间到点的打击音加入发声列表。</summary>
+    private void StartHitsounds(int frames)
+    {
+        double endMs = (_outClipFrame + frames * _speed) * 1000 / _rate;
+        while (_nextHitsound < _hitsounds.Length && _hitsounds[_nextHitsound].ClipMs < endMs)
+        {
+            var e = _hitsounds[_nextHitsound++];
+            if (_hitsoundSamples[(int)e.Kind] is not { } samples || _voices.Count >= MaxVoices) continue;
+            double atFrame = e.ClipMs * _rate / 1000;
+            int delay = (int)Math.Clamp((atFrame - _outClipFrame) / _speed, 0, frames - 1);
+            _voices.Add(new Voice(samples, -delay * Channels));
+        }
+    }
+
+    private void MixVoices(Span<float> output, int frames)
+    {
+        if (_voices.Count == 0) return;
+        float v = _hitsoundVolume;
+        for (int k = _voices.Count - 1; k >= 0; k--)
+        {
+            var voice = _voices[k];
+            var s = voice.Samples;
+            int pos = voice.Position;
+            for (int i = 0; i < frames * Channels; i++, pos++)
+            {
+                if (pos < 0) continue;
+                if (pos >= s.Length) break;
+                output[i] += s[pos] * v;
+            }
+            if (pos >= s.Length) _voices.RemoveAt(k);
+            else voice.Position = pos;
+        }
+    }
+
+    /// <summary>从音频第 <paramref name="start"/> 帧起复制 <paramref name="frames"/> 帧, 音频范围以外 (或没有音频) 补静音。</summary>
+    private static void CopyFrom(AudioClip? clip, long start, Span<float> output, int frames, ref long readFrame)
     {
         output.Clear();
+        readFrame = start + frames;
+        if (clip is null) return;
         long total = clip.FrameCount;
         long a = Math.Max(start, 0), b = Math.Min(start + frames, total);
         if (b > a)
             clip.Samples.AsSpan((int)(a * Channels), (int)((b - a) * Channels)).CopyTo(output[(int)((a - start) * Channels)..]);
-        readFrame = start + frames;
     }
 
-    private void ReadStretched(AudioClip clip, Span<float> output, int frames)
+    private void ReadStretched(Span<float> output, int frames)
     {
         int written = 0;
         while (written < frames)
@@ -201,8 +306,14 @@ internal sealed class PlaybackSource : ISampleProvider
             int got = _stretch!.ReceiveSamples(output[(written * Channels)..], frames - written);
             written += got;
             if (got > 0) continue;
-            CopyFrom(clip, _readFrame, _stretchInput, StretchChunkFrames, ref _readFrame);
+            CopyFrom(_clip, _readFrame, _stretchInput, StretchChunkFrames, ref _readFrame);
             _stretch.PutSamples(_stretchInput, StretchChunkFrames);
         }
+    }
+
+    private sealed class Voice(float[] samples, int position)
+    {
+        public float[] Samples { get; } = samples;
+        public int Position { get; set; } = position;
     }
 }

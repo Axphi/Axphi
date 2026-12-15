@@ -1,0 +1,185 @@
+using System.Numerics;
+using Axphi.Core.Animation;
+using Axphi.Core.Mathematics;
+using Axphi.Core.Model;
+using Axphi.Core.Scene;
+using Axphi.Core.Timing;
+
+namespace Axphi.Core.Tests;
+
+[TestClass]
+public sealed class SceneEvaluatorTests
+{
+    private const double Flow = SceneMetrics.FlowPerSecond;
+
+    private static (Chart Chart, JudgeLine Line, SceneEvaluator Eval) Create()
+    {
+        var chart = new Chart(120);
+        var line = new JudgeLine { Name = "L" };
+        chart.AddLine(line);
+        return (chart, line, new SceneEvaluator(chart));
+    }
+
+    private static Vector2 NoteWorldPos(SceneFrame f, int i) => Vector2.Transform(Vector2.Zero, f.NoteWorld(f.Notes[i]));
+
+    private static void AssertNear(double x, double y, Vector2 p, double tol = 1e-3)
+    {
+        Assert.AreEqual(x, p.X, tol, $"x of {p}");
+        Assert.AreEqual(y, p.Y, tol, $"y of {p}");
+    }
+
+    [TestMethod]
+    public void RealtimeNote_FallsTowardLine_DisappearsAfterHit()
+    {
+        var (_, line, eval) = Create();
+        line.AddNote(new Note(NoteKind.Tap, TimeRef.Ms(1000)));
+
+        var f = eval.Evaluate(0);
+        Assert.HasCount(1, f.Notes);
+        AssertNear(0, Flow, NoteWorldPos(f, 0));
+
+        f = eval.Evaluate(500);
+        AssertNear(0, Flow / 2, NoteWorldPos(f, 0));
+
+        Assert.IsEmpty(eval.Evaluate(1000).Notes);
+    }
+
+    [TestMethod]
+    public void LineTransform_RotatesAroundAnchor_AndInheritsParent()
+    {
+        var (chart, line, eval) = Create();
+        line.Properties.Position.InitialValue = new Vec2(2, 1);
+        line.Properties.Rotation.InitialValue = 90; // 逆时针
+        line.AddNote(new Note(NoteKind.Tap, TimeRef.Ms(500)));
+
+        var child = new JudgeLine { Name = "child" };
+        child.Properties.Position.InitialValue = new Vec2(1, 0);
+        chart.AddLine(child);
+        chart.SetParent(child, line.Id);
+        eval.Invalidate();
+
+        var f = eval.Evaluate(0);
+        // note 在线的局部 (0, 2.7), 逆时针转 90° 得 (-2.7, 0), 再平移
+        AssertNear(2 - Flow / 2, 1, NoteWorldPos(f, 0));
+        // 子线原点: 局部 (1,0) 在父线里转 90° 得 (0,1), 加父线位置
+        AssertNear(2, 2, Vector2.Transform(Vector2.Zero, f.Lines[1].World));
+    }
+
+    [TestMethod]
+    public void IntegralMode_UsesSpeedIntegral()
+    {
+        var (_, line, eval) = Create();
+        line.SpeedMode = SpeedMode.Integral;
+        line.Properties.Speed.Add(new Keyframe<double>(TimeRef.Ms(0), 1, Easing.Hold));
+        line.Properties.Speed.Add(new Keyframe<double>(TimeRef.Ms(1000), 2, Easing.Hold));
+        line.AddNote(new Note(NoteKind.Tap, TimeRef.Ms(1500)));
+
+        // 0→1000 速度 1, 1000→1500 速度 2: 共 2 秒·速度
+        AssertNear(0, Flow * 2, NoteWorldPos(eval.Evaluate(0), 0));
+    }
+
+    [TestMethod]
+    public void Hold_HeadStaysOnLineWhileHolding()
+    {
+        var (_, line, eval) = Create();
+        line.AddNote(new Note(NoteKind.Hold, TimeRef.Ms(1000)) { HoldEnd = TimeRef.Ms(3000) });
+
+        var f = eval.Evaluate(0);
+        Assert.AreEqual(Flow * 2, f.Notes[0].HoldLength, 1e-3); // 头在 5.4, 尾在 16.2
+        Assert.IsTrue(f.Notes[0].Flags.HasFlag(NoteVisualFlags.Hold));
+
+        f = eval.Evaluate(2000);
+        Assert.HasCount(1, f.Notes);
+        Assert.IsTrue(f.Notes[0].Flags.HasFlag(NoteVisualFlags.Holding));
+        AssertNear(0, 0, NoteWorldPos(f, 0));
+        Assert.AreEqual(Flow, f.Notes[0].HoldLength, 1e-3);
+
+        Assert.IsEmpty(eval.Evaluate(3000).Notes);
+    }
+
+    [TestMethod]
+    public void NegativeSpeed_ComesFromBelow()
+    {
+        var (_, line, eval) = Create();
+        var note = new Note(NoteKind.Tap, TimeRef.Ms(1000));
+        note.Properties.Speed.InitialValue = -1;
+        line.AddNote(note);
+
+        var f = eval.Evaluate(0);
+        Assert.IsTrue(f.Notes[0].Flags.HasFlag(NoteVisualFlags.Below));
+        AssertNear(0, -Flow, NoteWorldPos(f, 0));
+    }
+
+    [TestMethod]
+    public void AnchorModes_PivotForNoteRotation()
+    {
+        var (_, line, eval) = Create();
+        var self = new Note(NoteKind.Tap, TimeRef.Ms(1000)) { AnchorMode = NoteAnchorMode.Self };
+        var landing = new Note(NoteKind.Tap, TimeRef.Ms(1000)) { AnchorMode = NoteAnchorMode.LandingPoint };
+        foreach (var n in new[] { self, landing })
+        {
+            n.Properties.Position.InitialValue = new Vec2(1, 0);
+            n.Properties.Rotation.InitialValue = 90;
+            line.AddNote(n);
+        }
+
+        var f = eval.Evaluate(0);
+        var bySelf = f.Notes.Single(n => n.NoteIndex == 0);
+        var byLanding = f.Notes.Single(n => n.NoteIndex == 1);
+        // 绕自身转: 位置不变
+        AssertNear(1, Flow, Vector2.Transform(Vector2.Zero, f.NoteWorld(bySelf)));
+        // 绕落点 (1,0) 转 90°: (1, 5.4) → (1 - 5.4, 0)
+        AssertNear(1 - Flow, 0, Vector2.Transform(Vector2.Zero, f.NoteWorld(byLanding)));
+    }
+
+    [TestMethod]
+    public void MultiHit_FakeNotes_AndHitEffects()
+    {
+        var (chart, line, eval) = Create();
+        var other = new JudgeLine { Name = "L2" };
+        other.Properties.Position.InitialValue = new Vec2(3, 0);
+        chart.AddLine(other);
+        line.AddNote(new Note(NoteKind.Tap, TimeRef.Ms(1000)));
+        other.AddNote(new Note(NoteKind.Drag, TimeRef.Ms(1000)));
+        var fake = new Note(NoteKind.Tap, TimeRef.Ms(1000));
+        fake.Properties.IsFake.InitialValue = true;
+        line.AddNote(fake);
+        eval.Invalidate();
+
+        var f = eval.Evaluate(0);
+        Assert.HasCount(3, f.Notes);
+        Assert.AreEqual(2, f.Notes.Count(n => n.Flags.HasFlag(NoteVisualFlags.MultiHit)));
+        Assert.AreEqual(1, f.Notes.Count(n => n.Flags.HasFlag(NoteVisualFlags.Fake)));
+
+        // 打击后 100ms: 两个真 note 的特效, 假 note 没有
+        f = eval.Evaluate(1100);
+        Assert.HasCount(2, f.Effects);
+        Assert.AreEqual(0.2f, f.Effects[0].Progress, 1e-4f);
+        Assert.IsTrue(f.Effects.Any(e => Math.Abs(e.X - 3) < 1e-4));
+        Assert.IsEmpty(eval.Evaluate(1600).Effects);
+    }
+
+    [TestMethod]
+    public void IllegalProperties_IgnoredUnlessIllegalMode()
+    {
+        var (chart, line, eval) = Create();
+        line.Properties.Scale.InitialValue = new Vec2(2, 2);
+        line.AddNote(new Note(NoteKind.Tap, TimeRef.Ms(1000)));
+
+        AssertNear(0, Flow, NoteWorldPos(eval.Evaluate(0), 0));
+        chart.IsIllegalMode = true;
+        AssertNear(0, Flow * 2, NoteWorldPos(eval.Evaluate(0), 0));
+    }
+
+    [TestMethod]
+    public void InactiveLine_HidesItsNotes()
+    {
+        var (_, line, eval) = Create();
+        line.Start = TimeRef.Ms(500);
+        line.AddNote(new Note(NoteKind.Tap, TimeRef.Ms(1000)));
+        var f = eval.Evaluate(0);
+        Assert.IsFalse(f.Lines[0].IsActive);
+        Assert.IsEmpty(f.Notes);
+        Assert.HasCount(1, eval.Evaluate(600).Notes);
+    }
+}

@@ -27,6 +27,7 @@ internal static class TimelinePalette
     public static readonly IBrush Folder = Brush("#C9A64B");
     public static readonly IBrush NoteTick = Brush("#E6FFFFFF");
     public static readonly IBrush AudioBar = Brush("#2E5E44");
+    public static readonly IBrush CacheBar = Brush("#3FBF5A");
     public static readonly IBrush AudioBarLocked = Brush("#2A4236");
     public static readonly IBrush Waveform = Brush("#6FD39A");
     public static readonly IBrush ErrorText = Brush("#E07070");

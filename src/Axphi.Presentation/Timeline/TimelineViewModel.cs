@@ -5,6 +5,7 @@ using Axphi.Core.Model;
 using Axphi.Core.Timing;
 using Axphi.Presentation.Audio;
 using Axphi.Presentation.Documents;
+using Axphi.Presentation.Preview;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 
@@ -33,8 +34,10 @@ public sealed partial class TimelineViewModel : ObservableObject
     private bool _rowsDirty = true;
     private TrackNode? _rangeAnchor;
 
-    public TimelineViewModel(DocumentSession session, Playhead playhead, AudioTrack audio, PlaybackController playback)
+    public TimelineViewModel(DocumentSession session, Playhead playhead, AudioTrack audio, PlaybackController playback, FrameCache cache)
     {
+        Cache = cache;
+        cache.Changed += (_, _) => Invalidate();
         Session = session;
         Playhead = playhead;
         Audio = audio;
@@ -57,6 +60,9 @@ public sealed partial class TimelineViewModel : ObservableObject
     public Playhead Playhead { get; }
     public AudioTrack Audio { get; }
     public PlaybackController Playback { get; }
+
+    /// <summary>帧缓存: 时间尺底部的绿条显示已缓存的区间。</summary>
+    public FrameCache Cache { get; }
     public Snapper Snapper { get; } = new();
     public Chart Chart => Session.Chart;
     public RulerGraph Rulers => Chart.Rulers;

@@ -4,6 +4,7 @@
         xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
         xmlns:vm="using:Axphi.Presentation.ViewModels"
         xmlns:views="using:Axphi.Views"
+        xmlns:preview="using:Axphi.Controls.Preview"
         mc:Ignorable="d" d:DesignWidth="1600" d:DesignHeight="900"
         x:Class="Axphi.Views.MainWindow"
         x:DataType="vm:MainWindowViewModel"
@@ -64,6 +65,7 @@
                     <Separator />
                     <MenuItem Header="变速时保持音高" ToggleType="CheckBox" IsChecked="{Binding Playback.PreservePitch}" />
                 </MenuItem>
+                <MenuItem Header="打击音" ToggleType="CheckBox" IsChecked="{Binding Playback.HitsoundsEnabled}" Tag="playback.hitsounds" />
                 <Separator />
                 <MenuItem Header="跳到开头" Command="{Binding Timeline.GoToStartCommand}" Tag="time.start" />
                 <MenuItem Header="跳到结尾" Command="{Binding Timeline.GoToEndCommand}" Tag="time.end" />
@@ -77,6 +79,9 @@
                 <MenuItem Header="放大时间线" Command="{Binding Timeline.ZoomInCommand}" Tag="view.zoomIn" />
                 <MenuItem Header="缩小时间线" Command="{Binding Timeline.ZoomOutCommand}" Tag="view.zoomOut" />
                 <MenuItem Header="时间线适合窗口" Command="{Binding Timeline.ZoomToFitCommand}" Tag="view.zoomFit" />
+                <Separator />
+                <MenuItem Header="重置预览视图" Command="{Binding Preview.ResetViewCommand}" Tag="view.resetPreview" />
+                <MenuItem Header="清除帧缓存" Command="{Binding Preview.ClearCacheCommand}" Tag="view.clearCache" />
             </MenuItem>
         </Menu>
 
@@ -121,18 +126,25 @@
 
                 <GridSplitter Grid.Column="1" ResizeDirection="Columns" />
 
-                <!-- 中: 预览 (第 3 阶段) -->
+                <!-- 中: 预览 -->
                 <Border Grid.Column="2" Classes="panel">
                     <DockPanel>
                         <Border Classes="panelHeader" DockPanel.Dock="Top">
-                            <TextBlock Text="预览" />
+                            <DockPanel>
+                                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                    <TextBlock Classes="label" Text="{Binding Preview.CacheInfo}" VerticalAlignment="Center" />
+                                    <Button Content="清除缓存" Command="{Binding Preview.ClearCacheCommand}" Focusable="False"
+                                            Padding="6,0" FontSize="11" Height="20" />
+                                    <TextBlock Classes="label" Text="背景暗度" VerticalAlignment="Center" />
+                                    <Slider Width="80" Minimum="0" Maximum="1" Value="{Binding Preview.BackgroundDim}"
+                                            Focusable="False" VerticalAlignment="Center" Margin="0,-10" />
+                                    <Button Content="{Binding Preview.ZoomText}" Command="{Binding Preview.ResetViewCommand}"
+                                            ToolTip.Tip="重置视图" Focusable="False" Padding="6,0" FontSize="11" Height="20" MinWidth="48" />
+                                </StackPanel>
+                                <TextBlock Text="预览" />
+                            </DockPanel>
                         </Border>
-                        <Viewbox Margin="12">
-                            <Border Width="1600" Height="900" Background="Black">
-                                <TextBlock Text="渲染区 (第 3 阶段)" FontSize="48" Foreground="#444"
-                                           HorizontalAlignment="Center" VerticalAlignment="Center" />
-                            </Border>
-                        </Viewbox>
+                        <preview:PreviewCanvas x:Name="Preview" />
                     </DockPanel>
                 </Border>
 

@@ -5,7 +5,7 @@ using P = Axphi.Controls.Timeline.TimelinePalette;
 
 namespace Axphi.Controls.Timeline;
 
-/// <summary>时间尺: 上半拍号, 下半时间, 底部一条缓存指示条 (第 3 阶段填充), 以及游标头。点击/拖动设置游标。</summary>
+/// <summary>时间尺: 上半拍号, 下半时间, 底部一条缓存指示条 (绿色为已缓存), 以及游标头。点击/拖动设置游标。</summary>
 public sealed class TimelineRulerCanvas : TimelineCanvasBase
 {
     public const double CacheBarHeight = 3;
@@ -46,8 +46,13 @@ public sealed class TimelineRulerCanvas : TimelineCanvasBase
         double endX = vm.MsToX(vm.DurationMs);
         if (endX < b.Width) dc.DrawRectangle(P.OutOfRange, null, new Rect(Math.Max(0, endX), 0, b.Width - Math.Max(0, endX), b.Height));
 
-        // 缓存条底色 (第 3 阶段: 已缓存区间画绿色)
+        // 缓存条: 已缓存的区间画绿色
         dc.DrawRectangle(P.GraphBg, null, new Rect(0, bottom, b.Width, CacheBarHeight));
+        foreach (var (s, e) in vm.Cache.CachedRanges())
+        {
+            double x0 = Math.Max(0, vm.MsToX(s)), x1 = Math.Min(b.Width, vm.MsToX(e));
+            if (x1 > x0) dc.DrawRectangle(P.CacheBar, null, new Rect(x0, bottom, Math.Max(1, x1 - x0), CacheBarHeight));
+        }
 
         // 游标
         double px = Math.Round(vm.MsToX(vm.Playhead.Ms)) + 0.5;

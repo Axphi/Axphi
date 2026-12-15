@@ -1,0 +1,331 @@
+using System.Numerics;
+using Axphi.Core.Animation;
+using Axphi.Core.Mathematics;
+using Axphi.Core.Model;
+using Axphi.Core.Timing;
+
+namespace Axphi.Core.Scene;
+
+/// <summary>
+/// 求某一时刻的场景: 判定线的世界变换 (含父子继承)、可见 note 的位置与形态、打击特效。
+/// <para>与时间无关的准备工作 (note 打击时间排序、多押判定、速度积分表) 在谱面修改后第一次求值时重建,
+/// 修改谱面后必须调用 <see cref="Invalidate"/>。</para>
+/// <para>判定线变换: 绕锚点缩放、旋转, 再平移到位置, 再乘父线的世界变换。不透明度不继承。
+/// note 在所属判定线的局部坐标里: 自然位置 = 位置偏移 + (0, 距离), 距离由流速决定:
+/// 实时模式 = 当前线速 × 当前 note 速 × 剩余时间; 积分模式 = 线速对时间的积分 × 当前 note 速。</para>
+/// <para>非法模式关闭时忽略非法属性 (缩放、note 不透明度), 预览即导出效果。</para>
+/// </summary>
+public sealed class SceneEvaluator(Chart chart)
+{
+    private const double HoldEffectBeats = 0.5;
+
+    private bool _prepared;
+    private LinePrep[] _lines = [];
+    private HitRef[] _hits = [];       // 非 Hold 的真 note, 按打击时间排序
+    private HitRef[] _holds = [];      // Hold 真 note
+
+    // 每次求值复用的缓冲
+    private Affine2[] _world = [];
+    private byte[] _worldState = [];
+    private readonly List<NoteVisual> _noteBuffer = [];
+    private readonly List<HitEffectVisual> _effectBuffer = [];
+
+    public Chart Chart { get; } = chart;
+
+    private ITimeResolver Time => Chart.Rulers;
+
+    /// <summary>谱面 (判定线、note、关键帧、BPM) 改了。</summary>
+    public void Invalidate() => _prepared = false;
+
+    public SceneFrame Evaluate(double ms)
+    {
+        Prepare();
+        bool illegal = Chart.IsIllegalMode;
+        int lineCount = Chart.Lines.Count;
+        if (_world.Length != lineCount)
+        {
+            _world = new Affine2[lineCount];
+            _worldState = new byte[lineCount];
+        }
+        Array.Clear(_worldState);
+
+        var lines = new LineVisual[lineCount];
+        for (int i = 0; i < lineCount; i++)
+        {
+            var line = Chart.Lines[i];
+            lines[i] = new LineVisual
+            {
+                LineIndex = i,
+                World = ToMatrix(WorldOf(i, ms, illegal)),
+                Opacity = (float)Math.Clamp(line.Properties.Opacity.Evaluate(ms, Time), 0, 1),
+                IsActive = line.IsActiveAt(ms, Time),
+            };
+        }
+
+        _noteBuffer.Clear();
+        for (int i = 0; i < lineCount; i++)
+            if (lines[i].IsActive) EvaluateNotes(i, ms, illegal);
+        // 绘制顺序: Hold 在最下, 然后 Tap、Flick、Drag
+        _noteBuffer.Sort(static (a, b) => DrawOrder(a).CompareTo(DrawOrder(b)));
+
+        _effectBuffer.Clear();
+        CollectHitEffects(ms, illegal);
+
+        return new SceneFrame(ms, lines, [.. _noteBuffer], [.. _effectBuffer]);
+    }
+
+    /// <summary>判定线在任意时刻的世界变换 (不使用本帧缓存, 给打击特效、命中测试等用)。</summary>
+    public Affine2 LineWorldAt(int lineIndex, double ms) => LineWorldAt(lineIndex, ms, Chart.IsIllegalMode, 0);
+
+    private static int DrawOrder(in NoteVisual n) => (n.Flags & NoteVisualFlags.Hold) != 0 ? 0 : n.Kind switch
+    {
+        NoteKind.Tap => 1,
+        NoteKind.Flick => 2,
+        NoteKind.Drag => 3,
+        _ => 1,
+    };
+
+    // ================= 判定线 =================
+
+    private Affine2 WorldOf(int i, double ms, bool illegal)
+    {
+        if (_worldState[i] == 2) return _world[i];
+        if (_worldState[i] == 1) return Affine2.Identity; // 环 (不应出现, Chart 已禁止)
+        _worldState[i] = 1;
+        var m = LocalOf(Chart.Lines[i], ms, illegal);
+        if (_lines[i].ParentIndex is int p and >= 0) m *= WorldOf(p, ms, illegal);
+        _world[i] = m;
+        _worldState[i] = 2;
+        return m;
+    }
+
+    private Affine2 LineWorldAt(int i, double ms, bool illegal, int depth)
+    {
+        var m = LocalOf(Chart.Lines[i], ms, illegal);
+        if (depth < 64 && _lines[i].ParentIndex is int p and >= 0) m *= LineWorldAt(p, ms, illegal, depth + 1);
+        return m;
+    }
+
+    private Affine2 LocalOf(JudgeLine line, double ms, bool illegal)
+    {
+        var p = line.Properties;
+        var scale = illegal ? p.Scale.Evaluate(ms, Time) : Vec2.One;
+        return Affine2.ScaleRotateAround(p.Anchor.Evaluate(ms, Time), scale, p.Rotation.Evaluate(ms, Time))
+             * Affine2.Translation(p.Position.Evaluate(ms, Time));
+    }
+
+    // ================= note =================
+
+    private void EvaluateNotes(int lineIndex, double ms, bool illegal)
+    {
+        var prep = _lines[lineIndex];
+        var line = Chart.Lines[lineIndex];
+        var world = _world[lineIndex];
+        double lineSpeed = line.Properties.Speed.Evaluate(ms, Time);
+        bool integral = line.SpeedMode == SpeedMode.Integral;
+        double fNow = integral ? prep.Integrator.Integral(ms, Time) : 0;
+
+        // 已经结束的 note (非 Hold 过了打击时间、Hold 过了结束时间) 不再显示; 按结束时间二分跳过
+        int start = LowerBound(prep.EndMs, ms);
+        for (int k = start; k < prep.Order.Length; k++)
+        {
+            int ni = prep.Order[k];
+            var note = line.Notes[ni];
+            double hit = prep.HitMs[ni];
+            bool hold = prep.IsHold[ni];
+            double end = hold ? prep.HoldEndMs[ni] : hit;
+            if (ms >= end) continue;
+
+            var np = note.Properties;
+            double noteSpeed = np.Speed.Evaluate(ms, Time);
+            double Dist(double target) => integral
+                ? SceneMetrics.FlowPerSecond * noteSpeed * (prep.Integrator.Integral(target, Time) - fNow)
+                : SceneMetrics.FlowPerSecond * lineSpeed * noteSpeed * (target - ms) / 1000.0;
+
+            bool holding = hold && ms >= hit;
+            double head = holding ? 0 : Dist(hit);
+            double tail = hold ? Dist(end) : head;
+            bool below = lineSpeed * noteSpeed < 0 || (lineSpeed * noteSpeed == 0 && head < 0);
+
+            var pos = np.Position.Evaluate(ms, Time);
+            var natural = new Vec2(pos.X, pos.Y + head);
+
+            // 粗略剔除: 头和尾都远在画面外
+            if (OutOfView(world.Transform(natural)) && OutOfView(world.Transform(new Vec2(pos.X, pos.Y + tail)))) continue;
+
+            var anchor = np.Anchor.Evaluate(ms, Time);
+            var pivot = note.AnchorMode switch
+            {
+                NoteAnchorMode.LandingPoint => new Vec2(pos.X, 0) + anchor,
+                NoteAnchorMode.LineCenter => anchor,
+                _ => natural + anchor,
+            };
+            var scale = illegal ? np.Scale.Evaluate(ms, Time) : Vec2.One;
+            var local = Affine2.Translation(natural) * Affine2.ScaleRotateAround(pivot, scale, np.Rotation.Evaluate(ms, Time));
+            if (below) local = Affine2.Scale(1, -1) * local;
+
+            var flags = NoteVisualFlags.None;
+            if (prep.IsFake[ni]) flags |= NoteVisualFlags.Fake;
+            if (prep.IsMultiHit[ni]) flags |= NoteVisualFlags.MultiHit;
+            if (hold) flags |= NoteVisualFlags.Hold;
+            if (holding) flags |= NoteVisualFlags.Holding;
+            if (below) flags |= NoteVisualFlags.Below;
+
+            _noteBuffer.Add(new NoteVisual
+            {
+                LineIndex = lineIndex,
+                NoteIndex = ni,
+                Local = ToMatrix(local),
+                Opacity = illegal ? (float)Math.Clamp(np.Opacity.Evaluate(ms, Time), 0, 1) : 1f,
+                HoldLength = hold ? (float)Math.Max(0, below ? head - tail : tail - head) : 0,
+                Kind = np.Kind.Evaluate(ms, Time),
+                Flags = flags,
+            });
+        }
+    }
+
+    private static bool OutOfView(Vec2 p) =>
+        Math.Abs(p.X) > SceneMetrics.CullHalfWidth || Math.Abs(p.Y) > SceneMetrics.CullHalfHeight || !double.IsFinite(p.X + p.Y);
+
+    // ================= 打击特效 =================
+
+    private void CollectHitEffects(double ms, bool illegal)
+    {
+        double from = ms - SceneMetrics.HitEffectMs;
+        // 非 Hold: 打击时间在 (from, ms] 内
+        int i = UpperBound(_hits, from);
+        for (; i < _hits.Length && _hits[i].HitMs <= ms; i++)
+            AddEffect(_hits[i], _hits[i].HitMs, 0, ms, illegal);
+
+        // Hold: 从头到尾每半拍一次
+        foreach (var h in _holds)
+        {
+            if (h.HitMs > ms || h.EndMs <= from) continue;
+            double b0 = Chart.Rulers.ToLocal(RulerId.Beat, h.HitMs);
+            double bFrom = Chart.Rulers.ToLocal(RulerId.Beat, Math.Max(from, h.HitMs));
+            int k0 = Math.Max(0, (int)Math.Floor((bFrom - b0) / HoldEffectBeats));
+            for (int k = k0; k < k0 + 64; k++)
+            {
+                double t = k == 0 ? h.HitMs : Time.ToMs(TimeRef.Beat(b0 + k * HoldEffectBeats));
+                if (t > ms || t >= h.EndMs && k > 0) break;
+                if (t > from) AddEffect(h, t, k, ms, illegal);
+            }
+        }
+    }
+
+    private void AddEffect(in HitRef h, double at, int k, double now, bool illegal)
+    {
+        var line = Chart.Lines[h.Line];
+        if (!line.IsActiveAt(at, Time)) return;
+        var note = line.Notes[h.Note];
+        var pos = note.Properties.Position.Evaluate(at, Time);
+        var p = LineWorldAt(h.Line, at, illegal, 0).Transform(new Vec2(pos.X, pos.Y));
+        _effectBuffer.Add(new HitEffectVisual
+        {
+            X = (float)p.X,
+            Y = (float)p.Y,
+            Progress = (float)Math.Clamp((now - at) / SceneMetrics.HitEffectMs, 0, 1),
+            Seed = HashCode.Combine(note.Id, k),
+        });
+    }
+
+    // ================= 准备 =================
+
+    private void Prepare()
+    {
+        if (_prepared) return;
+        var lines = Chart.Lines;
+        var indexOf = new Dictionary<string, int>(lines.Count);
+        for (int i = 0; i < lines.Count; i++) indexOf[lines[i].Id] = i;
+
+        var prep = new LinePrep[lines.Count];
+        var hits = new List<HitRef>();
+        var holds = new List<HitRef>();
+        var hitCount = new Dictionary<long, int>();
+        for (int i = 0; i < lines.Count; i++)
+        {
+            var line = lines[i];
+            int n = line.Notes.Count;
+            var p = new LinePrep
+            {
+                ParentIndex = line.ParentId is { } pid && indexOf.TryGetValue(pid, out int pi) ? pi : -1,
+                Integrator = new SpeedIntegrator(line.Properties.Speed),
+                HitMs = new double[n],
+                HoldEndMs = new double[n],
+                IsHold = new bool[n],
+                IsFake = new bool[n],
+                IsMultiHit = new bool[n],
+            };
+            for (int j = 0; j < n; j++)
+            {
+                var note = line.Notes[j];
+                double hit = Time.ToMs(note.HitTime);
+                p.HitMs[j] = hit;
+                p.IsHold[j] = note.HoldEnd is not null && note.JudgedKind(Time) == NoteKind.Hold;
+                p.HoldEndMs[j] = p.IsHold[j] ? Math.Max(hit, Time.ToMs(note.HoldEnd!.Value)) : hit;
+                p.IsFake[j] = note.Properties.IsFake.Evaluate(hit, Time);
+                if (p.IsFake[j]) continue;
+                var r = new HitRef(i, j, hit, p.HoldEndMs[j]);
+                (p.IsHold[j] ? holds : hits).Add(r);
+                long key = (long)Math.Round(hit * 2); // 0.5ms 内算同时
+                hitCount[key] = hitCount.GetValueOrDefault(key) + 1;
+            }
+            // 按"消失时间"排序, 求值时二分跳过已结束的
+            p.Order = Enumerable.Range(0, n).OrderBy(j => p.HoldEndMs[j]).ToArray();
+            p.EndMs = p.Order.Select(j => p.HoldEndMs[j]).ToArray();
+            prep[i] = p;
+        }
+        for (int i = 0; i < prep.Length; i++)
+            for (int j = 0; j < prep[i].HitMs.Length; j++)
+                prep[i].IsMultiHit[j] = !prep[i].IsFake[j] && hitCount.GetValueOrDefault((long)Math.Round(prep[i].HitMs[j] * 2)) > 1;
+
+        hits.Sort((a, b) => a.HitMs.CompareTo(b.HitMs));
+        _lines = prep;
+        _hits = [.. hits];
+        _holds = [.. holds];
+        _prepared = true;
+    }
+
+    /// <summary>第一个 ≥ v 的下标。</summary>
+    private static int LowerBound(double[] a, double v)
+    {
+        int lo = 0, hi = a.Length;
+        while (lo < hi)
+        {
+            int mid = (lo + hi) >>> 1;
+            if (a[mid] < v) lo = mid + 1; else hi = mid;
+        }
+        return lo;
+    }
+
+    /// <summary>第一个打击时间 > v 的下标。</summary>
+    private static int UpperBound(HitRef[] a, double v)
+    {
+        int lo = 0, hi = a.Length;
+        while (lo < hi)
+        {
+            int mid = (lo + hi) >>> 1;
+            if (a[mid].HitMs <= v) lo = mid + 1; else hi = mid;
+        }
+        return lo;
+    }
+
+    private static Matrix3x2 ToMatrix(Affine2 m) =>
+        new((float)m.M11, (float)m.M12, (float)m.M21, (float)m.M22, (float)m.M31, (float)m.M32);
+
+    private readonly record struct HitRef(int Line, int Note, double HitMs, double EndMs);
+
+    private sealed class LinePrep
+    {
+        public int ParentIndex;
+        public SpeedIntegrator Integrator = null!;
+        public double[] HitMs = [];
+        public double[] HoldEndMs = [];
+        public bool[] IsHold = [];
+        public bool[] IsFake = [];
+        public bool[] IsMultiHit = [];
+        /// <summary>note 下标, 按消失时间 (HoldEndMs) 升序。</summary>
+        public int[] Order = [];
+        public double[] EndMs = [];
+    }
+}

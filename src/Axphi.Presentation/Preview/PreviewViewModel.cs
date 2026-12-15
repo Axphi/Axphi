@@ -1,0 +1,127 @@
+using System.Numerics;
+using Axphi.Core.Mathematics;
+using Axphi.Core.Scene;
+using Axphi.Presentation.Documents;
+using Axphi.Presentation.Timeline;
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+
+namespace Axphi.Presentation.Preview;
+
+/// <summary>
+/// 预览区 (与 UI 框架无关): 当前帧 (经帧缓存)、视图 (缩放、平移)、背景设置、缓存命令。
+/// 视图只负责把 <see cref="Frame"/> 按 <see cref="WorldToScreen"/> 画出来, 并把指针事件转交过来。
+/// </summary>
+public sealed partial class PreviewViewModel : ObservableObject
+{
+    public const double MinZoom = 0.1;
+    public const double MaxZoom = 8;
+
+    public PreviewViewModel(DocumentSession session, Playhead playhead, FrameCache cache)
+    {
+        Session = session;
+        Playhead = playhead;
+        Cache = cache;
+        playhead.PropertyChanged += (_, _) => Invalidate();
+        session.ChartChanged += (_, _) => Invalidate();
+        session.DocumentReplaced += (_, _) => OnPropertyChanged(nameof(BackgroundDim));
+        cache.Changed += (_, _) => OnPropertyChanged(nameof(CacheInfo));
+    }
+
+    public DocumentSession Session { get; }
+    public Playhead Playhead { get; }
+    public FrameCache Cache { get; }
+
+    /// <summary>需要重绘。</summary>
+    public event EventHandler? Invalidated;
+
+    public void Invalidate() => Invalidated?.Invoke(this, EventArgs.Empty);
+
+    /// <summary>游标所在帧的场景。</summary>
+    public SceneFrame Frame => Cache.Get(Playhead.Ms);
+
+    public byte[]? Illustration => Session.Project.Illustration?.Data;
+
+    /// <summary>背景变暗程度 (工程设置, 不进撤销栈)。</summary>
+    public double BackgroundDim
+    {
+        get => Session.Metadata.BackgroundDim;
+        set
+        {
+            value = Math.Clamp(value, 0, 1);
+            if (value == Session.Metadata.BackgroundDim) return;
+            Session.Metadata.BackgroundDim = value;
+            Session.NotifyViewStateChanged();
+            OnPropertyChanged();
+        }
+    }
+
+    public string CacheInfo => $"已缓存 {Cache.Count} 帧 · {Cache.UsedBytes / (1024.0 * 1024):0.#} MB";
+
+    [RelayCommand]
+    private void ClearCache() => Cache.Clear();
+
+    // ================= 视图 =================
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ZoomText))]
+    private double _zoom = 1;
+
+    /// <summary>视图中心对应的世界坐标。</summary>
+    [ObservableProperty] private Vec2 _pan;
+
+    public string ZoomText => $"{Zoom * 100:0}%";
+
+    public double ViewportWidth { get; private set; } = 800;
+    public double ViewportHeight { get; private set; } = 450;
+
+    public void SetViewport(double width, double height)
+    {
+        ViewportWidth = Math.Max(1, width);
+        ViewportHeight = Math.Max(1, height);
+        Invalidate();
+    }
+
+    /// <summary>每个世界单位多少像素: 缩放 100% 时 16:9 的画面正好放进视口 (留一点边)。</summary>
+    public double PixelsPerUnit =>
+        Math.Min(ViewportWidth / SceneMetrics.Width, ViewportHeight / SceneMetrics.Height) * 0.96 * Zoom;
+
+    public Affine2 WorldToScreenAffine =>
+        Affine2.Translation(-Pan) * Affine2.Scale(PixelsPerUnit, -PixelsPerUnit) * Affine2.Translation(ViewportWidth / 2, ViewportHeight / 2);
+
+    public Matrix3x2 WorldToScreen
+    {
+        get
+        {
+            var m = WorldToScreenAffine;
+            return new((float)m.M11, (float)m.M12, (float)m.M21, (float)m.M22, (float)m.M31, (float)m.M32);
+        }
+    }
+
+    public Vec2 ScreenToWorld(double x, double y) =>
+        new(Pan.X + (x - ViewportWidth / 2) / PixelsPerUnit, Pan.Y - (y - ViewportHeight / 2) / PixelsPerUnit);
+
+    /// <summary>以屏幕点为中心缩放。</summary>
+    public void ZoomAt(double factor, double x, double y)
+    {
+        var anchor = ScreenToWorld(x, y);
+        Zoom = Math.Clamp(Zoom * factor, MinZoom, MaxZoom);
+        var after = ScreenToWorld(x, y);
+        Pan += anchor - after;
+        Invalidate();
+    }
+
+    public void PanByPixels(double dx, double dy)
+    {
+        Pan += new Vec2(-dx / PixelsPerUnit, dy / PixelsPerUnit);
+        Invalidate();
+    }
+
+    [RelayCommand]
+    private void ResetView()
+    {
+        Zoom = 1;
+        Pan = Vec2.Zero;
+        Invalidate();
+    }
+}

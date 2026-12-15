@@ -28,5 +28,6 @@
     <ProjectReference Include="..\Axphi.Audio\Axphi.Audio.csproj" />
     <ProjectReference Include="..\Axphi.Core\Axphi.Core.csproj" />
     <ProjectReference Include="..\Axphi.Presentation\Axphi.Presentation.csproj" />
+    <ProjectReference Include="..\Axphi.Rendering\Axphi.Rendering.csproj" />
   </ItemGroup>
 </Project>

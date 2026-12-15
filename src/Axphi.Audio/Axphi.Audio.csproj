@@ -17,6 +17,10 @@
   </ItemGroup>
 
   <ItemGroup>
+    <EmbeddedResource Include="Assets\*.wav" LogicalName="Axphi.Audio.Assets.%(Filename)%(Extension)" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\Axphi.Presentation\Axphi.Presentation.csproj" />
   </ItemGroup>
 

@@ -5,6 +5,7 @@ using Axphi.Audio;
 using Axphi.Presentation.Audio;
 using Axphi.Presentation.Documents;
 using Axphi.Presentation.Input;
+using Axphi.Presentation.Preview;
 using Axphi.Presentation.Services;
 using Axphi.Presentation.Timeline;
 using Axphi.Presentation.ViewModels;
@@ -61,6 +62,8 @@ public partial class App : Application
             sp.GetRequiredService<DocumentSession>(), sp.GetRequiredService<Playhead>(),
             sp.GetRequiredService<AudioTrack>(), sp.GetRequiredService<IAudioEngine>()));
         s.AddSingleton<TimelineViewModel>();
+        s.AddSingleton<FrameCache>(sp => new FrameCache(sp.GetRequiredService<DocumentSession>()));
+        s.AddSingleton<PreviewViewModel>();
         return s.BuildServiceProvider();
     }
 }

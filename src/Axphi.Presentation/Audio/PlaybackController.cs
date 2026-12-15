@@ -1,3 +1,4 @@
+using Axphi.Core.Model;
 using Axphi.Presentation.Documents;
 using Axphi.Presentation.Timeline;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -6,7 +7,8 @@ using CommunityToolkit.Mvvm.Input;
 namespace Axphi.Presentation.Audio;
 
 /// <summary>
-/// 播放: 有音频时以音频输出的位置为时钟 (画面跟着声音走), 没有音频或没有输出设备时用系统时钟。
+/// 播放: 有输出设备时以设备的播放位置为时钟 (画面跟着声音走, 没有导入音频也一样, 这样打击音才对得上),
+/// 没有输出设备时用系统时钟。
 /// 视图在播放期间每帧调用 <see cref="Tick"/>, 由它推进游标。
 /// 播放中游标被别处移动 (拖动时间尺、跳转) 或偏移、速度改变时, 从新位置继续播放。
 /// </summary>
@@ -25,6 +27,8 @@ public sealed partial class PlaybackController : ObservableObject
     private double _offset;
     private double _speed = 1;
     private bool _movingPlayhead;
+    private bool _hitsoundsDirty = true;
+    private double _hitsoundOffset = double.NaN;
 
     public PlaybackController(DocumentSession session, Playhead playhead, AudioTrack audio, IAudioEngine engine, TimeProvider? time = null)
     {
@@ -38,6 +42,11 @@ public sealed partial class PlaybackController : ObservableObject
         {
             if (IsPlaying && !_movingPlayhead) StartAt(Playhead.Ms);
         };
+        session.ModelChanged += (_, _) =>
+        {
+            _hitsoundsDirty = true;
+            if (IsPlaying) PushHitsounds();
+        };
         session.ChartChanged += (_, _) =>
         {
             if (IsPlaying && _session.Metadata.AudioOffsetMs != _offset) Restart();
@@ -48,7 +57,10 @@ public sealed partial class PlaybackController : ObservableObject
             OnPropertyChanged(nameof(Speed));
             OnPropertyChanged(nameof(SpeedHeader));
             OnPropertyChanged(nameof(PreservePitch));
+            OnPropertyChanged(nameof(HitsoundsEnabled));
+            _engine.HitsoundVolume = (float)_session.Metadata.HitsoundVolume;
         };
+        _engine.HitsoundVolume = (float)_session.Metadata.HitsoundVolume;
         audio.PropertyChanged += (_, e) =>
         {
             // 音频在播放途中加载完成或被移除: 换时钟
@@ -81,6 +93,23 @@ public sealed partial class PlaybackController : ObservableObject
             if (IsPlaying) Restart();
         }
     }
+
+    /// <summary>播放时是否有打击音 (工程设置)。</summary>
+    public bool HitsoundsEnabled
+    {
+        get => _session.Metadata.HitsoundsEnabled;
+        set
+        {
+            if (value == HitsoundsEnabled) return;
+            _session.Metadata.HitsoundsEnabled = value;
+            _hitsoundsDirty = true;
+            OnPropertyChanged();
+            if (IsPlaying) PushHitsounds();
+        }
+    }
+
+    [RelayCommand]
+    private void ToggleHitsounds() => HitsoundsEnabled = !HitsoundsEnabled;
 
     private double DurationMs => _session.Chart.Rulers.ToMs(_session.Chart.Duration);
 
@@ -157,9 +186,10 @@ public sealed partial class PlaybackController : ObservableObject
         _startTimestamp = _time.GetTimestamp();
         _offset = _session.Metadata.AudioOffsetMs;
         _speed = Speed;
-        _usingAudio = _engine.IsAvailable && _audio.Clip is not null;
+        _usingAudio = _engine.IsAvailable;
         if (_usingAudio)
         {
+            PushHitsounds();
             _engine.Speed = _speed;
             _engine.PreservePitch = PreservePitch;
             _engine.Play(chartMs - _offset);
@@ -168,6 +198,40 @@ public sealed partial class PlaybackController : ObservableObject
         {
             _engine.Pause();
         }
+    }
+
+    /// <summary>把打击音表 (音频时间) 交给引擎。谱面或偏移变了才重建。</summary>
+    private void PushHitsounds()
+    {
+        if (!_engine.IsAvailable) return;
+        if (!_hitsoundsDirty && _hitsoundOffset == _offset) return;
+        _hitsoundsDirty = false;
+        _hitsoundOffset = _offset;
+        _engine.SetHitsounds(HitsoundsEnabled ? BuildHitsounds(_session.Chart, _offset) : []);
+    }
+
+    /// <summary>所有真 note 的打击音 (按打击时刻的种类; Hold 用 Tap 的音效), 按音频时间排序。</summary>
+    public static List<HitsoundEvent> BuildHitsounds(Chart chart, double offsetMs)
+    {
+        var time = chart.Rulers;
+        var list = new List<HitsoundEvent>();
+        foreach (var line in chart.Lines)
+        {
+            foreach (var note in line.Notes)
+            {
+                double hit = time.ToMs(note.HitTime);
+                if (note.Properties.IsFake.Evaluate(hit, time)) continue;
+                var kind = note.Properties.Kind.Evaluate(hit, time) switch
+                {
+                    NoteKind.Drag => HitsoundKind.Drag,
+                    NoteKind.Flick => HitsoundKind.Flick,
+                    _ => HitsoundKind.Tap,
+                };
+                list.Add(new HitsoundEvent(hit - offsetMs, kind));
+            }
+        }
+        list.Sort((a, b) => a.ClipMs.CompareTo(b.ClipMs));
+        return list;
     }
 
     private void Stop()

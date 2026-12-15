@@ -29,6 +29,10 @@ public sealed class ProjectMetadata
     public double PlaybackSpeed { get; set; } = 1;
     public bool PreservePitch { get; set; } = true;
 
+    /// <summary>播放时是否有打击音。</summary>
+    public bool HitsoundsEnabled { get; set; } = true;
+    public double HitsoundVolume { get; set; } = 0.8;
+
     /// <summary>背景 (曲绘) 变暗程度, 0~1。</summary>
     public double BackgroundDim { get; set; } = 0.6;
 }

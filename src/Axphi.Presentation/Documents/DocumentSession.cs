@@ -46,6 +46,12 @@ public sealed partial class DocumentSession : ObservableObject
     /// <summary>谱面内容被修改 (包括撤销、重做、拖拽中的每一步)。</summary>
     public event EventHandler? ChartChanged;
 
+    /// <summary>
+    /// 谱面数据真的变了 (执行/撤销/重做、<see cref="MarkDirty"/>、换工程), 不含纯界面状态的变化。
+    /// 依赖谱面计算结果的缓存 (例如预览的帧缓存) 据此失效。先于 <see cref="ChartChanged"/> 触发。
+    /// </summary>
+    public event EventHandler? ModelChanged;
+
     /// <summary>撤销/重做可用性变化。</summary>
     public event EventHandler? HistoryChanged;
 
@@ -60,6 +66,7 @@ public sealed partial class DocumentSession : ObservableObject
     public void MarkDirty()
     {
         IsDirty = true;
+        ModelChanged?.Invoke(this, EventArgs.Empty);
         ChartChanged?.Invoke(this, EventArgs.Empty);
     }
 
@@ -93,6 +100,7 @@ public sealed partial class DocumentSession : ObservableObject
         IsDirty = false;
         DocumentReplaced?.Invoke(this, EventArgs.Empty);
         HistoryChanged?.Invoke(this, EventArgs.Empty);
+        ModelChanged?.Invoke(this, EventArgs.Empty);
         ChartChanged?.Invoke(this, EventArgs.Empty);
     }
 
@@ -110,7 +118,11 @@ public sealed partial class DocumentSession : ObservableObject
         HistoryChanged?.Invoke(this, EventArgs.Empty);
     }
 
-    private void OnHistoryApplied(object? sender, EventArgs e) => ChartChanged?.Invoke(this, EventArgs.Empty);
+    private void OnHistoryApplied(object? sender, EventArgs e)
+    {
+        ModelChanged?.Invoke(this, EventArgs.Empty);
+        ChartChanged?.Invoke(this, EventArgs.Empty);
+    }
 
     /// <summary>新工程: 一条居中的判定线, 120 BPM, 2 分钟。</summary>
     public static Project CreateDefaultProject()

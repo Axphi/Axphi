@@ -9,7 +9,7 @@ using P = Axphi.Controls.Timeline.TimelinePalette;
 namespace Axphi.Controls.Timeline;
 
 /// <summary>
-/// 关键帧区域: 网格、图层条 (含 note 打击刻度)、关键帧 (菱形, 命中为方块)、游标、框选。
+/// 关键帧区域: 网格、图层条 (含 note 打击刻度)、关键帧 (菱形, 命中为方块)、表达式文本、游标、框选。
 /// 只画可见的行; 每行的关键帧和 note 用二分查找只取可见时间范围内的。
 /// </summary>
 public sealed class TimelineGraphCanvas : TimelineCanvasBase
@@ -53,6 +53,7 @@ public sealed class TimelineGraphCanvas : TimelineCanvasBase
                 case NoteRow n: DrawNoteSpan(dc, vm, n, y, b.Width); break;
                 case PropertyRow p: DrawKeyframes(dc, vm, p, y + row.Height / 2, msL, msR); break;
                 case AudioRow: DrawAudio(dc, vm, row, y, b.Width); break;
+                case ExpressionRow e: DrawExpression(dc, vm, e, y, b.Width); break;
             }
         }
 
@@ -129,6 +130,27 @@ public sealed class TimelineGraphCanvas : TimelineCanvasBase
             };
             P.DrawAt(dc, shape, selected ? P.KeyframeSelected : P.Keyframe, P.KeyframeOutline, Math.Round(vm.MsToX(times[i])) + 0.5, Math.Round(cy) + 0.5);
         }
+    }
+
+    /// <summary>表达式文本框 (不随时间滚动, 同 AE); 出错时右侧显示错误信息。</summary>
+    private static void DrawExpression(DrawingContext dc, TimelineViewModel vm, ExpressionRow row, double y, double width)
+    {
+        var field = new Rect(4, y + 2, Math.Max(0, width - 8), row.Height - 4);
+        dc.DrawRectangle(P.ExpressionFieldBg, P.ExpressionFieldBorder, field, 2, 2);
+        bool enabled = row.Target.ExpressionEnabled;
+        double cy = y + TimelineViewModel.RowHeight / 2;
+        double textRight = field.Right - 6;
+        if (enabled && vm.ExpressionErrorOf(row.PropertyRow) is { } error)
+        {
+            int nl = error.IndexOfAny(['\r', '\n']);
+            var et = P.TextOf("⚠ " + (nl >= 0 ? error[..nl] : error), P.ErrorText, 11);
+            double ex = Math.Max(field.X + field.Width * 0.45, field.Right - 6 - et.Width);
+            P.DrawTextClipped(dc, et, ex, cy, field.Right - 6);
+            textRight = ex - 12;
+        }
+        var brush = enabled ? P.ExpressionText : P.TextDim;
+        for (int i = 0; i < row.Lines.Count; i++)
+            P.DrawTextClipped(dc, P.CodeTextOf(row.Lines[i], brush), field.X + 6, cy + i * TimelineViewModel.ExpressionLineHeight, textRight);
     }
 
     private float[] _waveMin = [], _waveMax = [];
@@ -215,7 +237,10 @@ public sealed class TimelineGraphCanvas : TimelineCanvasBase
         var p = e.GetPosition(this);
         vm.GraphPointerMoved(p.X, p.Y, Mods(e.KeyModifiers));
         if (vm.IsInteracting) return;
-        if (vm.HitTestKeyframe(p.X, p.Y) is not null) Cursor = HandCursor;
+        var row = vm.RowAtY(p.Y);
+        SetTip(row is ExpressionRow er ? vm.ExpressionTooltip(er) : null);
+        if (row is ExpressionRow) Cursor = TextCursor;
+        else if (vm.HitTestKeyframe(p.X, p.Y) is not null) Cursor = HandCursor;
         else if (vm.RowAtY(p.Y) is LineRow l && vm.HitTestLayerBar(l, p.X) is LayerBarZone.StartEdge or LayerBarZone.EndEdge) Cursor = ResizeCursor;
         else Cursor = Cursor.Default;
     }

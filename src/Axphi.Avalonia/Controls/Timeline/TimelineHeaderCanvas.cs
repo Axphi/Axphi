@@ -8,7 +8,8 @@ namespace Axphi.Controls.Timeline;
 
 /// <summary>
 /// 轨道头: 小三角、标签色、名称; 判定线行有父级关联器 (拖到另一条线上) 和父级下拉;
-/// 属性行有关键帧导航 (◀ ◆ ▶) 和数值 (可拖动、可点击输入), 速度行还有流速模式开关。
+/// 属性行有表达式按钮 (=)、关键帧导航 (◀ ◆ ▶) 和数值 (可拖动、可点击输入), 速度行还有流速模式开关;
+/// 表达式行有启用开关和错误标记。
 /// </summary>
 public sealed class TimelineHeaderCanvas : TimelineCanvasBase
 {
@@ -57,8 +58,8 @@ public sealed class TimelineHeaderCanvas : TimelineCanvasBase
     private static void DrawRow(DrawingContext dc, TimelineViewModel vm, HeaderLayout layout, TimelineRow row, double y, double width)
     {
         double cy = y + row.Height / 2;
-        if (row is AudioRow && row.IsExpanded) cy = y + TimelineViewModel.RowHeight / 2;
-        var bg = vm.IsSelected(row) ? P.SelectedRowBg : row is PropertyRow ? P.HeaderPropertyBg : P.HeaderBg;
+        if (row is AudioRow && row.IsExpanded || row is ExpressionRow) cy = y + TimelineViewModel.RowHeight / 2;
+        var bg = vm.IsSelected(row) ? P.SelectedRowBg : row is PropertyRow or ExpressionRow ? P.HeaderPropertyBg : P.HeaderBg;
         dc.DrawRectangle(bg, null, new Rect(0, y, width, row.Height));
         dc.DrawLine(P.RowSeparator, new Point(0, y + row.Height - 0.5), new Point(width, y + row.Height - 0.5));
 
@@ -115,19 +116,44 @@ public sealed class TimelineHeaderCanvas : TimelineCanvasBase
             if (animated) P.DrawAt(dc, P.NavNext, P.TextDim, null, nx + HeaderLayout.NavButtonWidth * 2, cy);
 
             var value = vm.CurrentValue(p);
+            // 表达式按钮: 没有表达式时很淡; 启用时橙红色 (值也是), 出错时换成警告标记
+            var state = p.ExpressionTarget is null ? ExpressionState.None : vm.ExpressionStateOf(p);
+            if (p.ExpressionTarget is not null)
+            {
+                var (glyph, brush) = state switch
+                {
+                    ExpressionState.Active => ("=", P.ExpressionValue),
+                    ExpressionState.Error => ("⚠", P.ExpressionWarning),
+                    ExpressionState.Disabled => ("=", P.TextDim),
+                    _ => ("=", P.ExpressionMarkIdle),
+                };
+                DrawGlyph(dc, glyph, brush, tx + 5, cy);
+            }
+            var valueBrush = state == ExpressionState.Active ? P.ExpressionValue : P.Value;
             int comps = ValueFormat.ScrubComponents(p.Property.ValueType);
             if (comps == 2 && value is Core.Mathematics.Vec2 v)
             {
                 var (x0, w0) = layout.ValueComponent(0, 2);
                 var (x1, w1) = layout.ValueComponent(1, 2);
-                P.DrawTextClipped(dc, P.TextOf(TimeFormat.Number(v.X), P.Value), x0, cy, x0 + w0 - 4);
-                P.DrawTextClipped(dc, P.TextOf(TimeFormat.Number(v.Y), P.Value), x1, cy, x1 + w1 - 4);
+                P.DrawTextClipped(dc, P.TextOf(TimeFormat.Number(v.X), valueBrush), x0, cy, x0 + w0 - 4);
+                P.DrawTextClipped(dc, P.TextOf(TimeFormat.Number(v.Y), valueBrush), x1, cy, x1 + w1 - 4);
             }
             else
             {
                 string text = ValueFormat.Format(value) + (p.Id == "rotation" ? "°" : "");
-                P.DrawTextClipped(dc, P.TextOf(text, P.Value), layout.ValueX, cy, width - 4);
+                P.DrawTextClipped(dc, P.TextOf(text, valueBrush), layout.ValueX, cy, width - 4);
             }
+        }
+        else if (row is ExpressionRow e)
+        {
+            // 启用开关 (= / ≠)、"表达式: 属性名"、状态
+            bool enabled = e.Target.ExpressionEnabled;
+            DrawGlyph(dc, enabled ? "=" : "≠", enabled ? P.ExpressionValue : P.TextDim, tx + 5, cy);
+            P.DrawTextClipped(dc, P.TextOf(e.Name, P.TextDim), lx, cy, layout.ValueX - 6);
+            if (!enabled)
+                P.DrawTextClipped(dc, P.TextOf("已停用", P.TextDim), layout.ValueX, cy, width - 4);
+            else if (vm.ExpressionErrorOf(e.PropertyRow) is not null)
+                P.DrawTextClipped(dc, P.TextOf("⚠ 表达式出错", P.ExpressionWarning), layout.ValueX, cy, width - 4);
         }
         else if (row is AudioRow)
         {
@@ -148,6 +174,12 @@ public sealed class TimelineHeaderCanvas : TimelineCanvasBase
         {
             P.DrawTextClipped(dc, P.TextOf(row.Name, P.Text), nameX, cy, width - 6);
         }
+    }
+
+    private static void DrawGlyph(DrawingContext dc, string glyph, IBrush brush, double cx, double cy)
+    {
+        var ft = P.TextOf(glyph, brush, 13);
+        dc.DrawText(ft, new Point(Math.Round(cx - ft.Width / 2), Math.Round(cy - ft.Height / 2)));
     }
 
     private static void DrawAudioRow(DrawingContext dc, TimelineViewModel vm, HeaderLayout layout, TimelineRow row, double y, double cy, double nameX, double width)
@@ -187,13 +219,23 @@ public sealed class TimelineHeaderCanvas : TimelineCanvasBase
         var p = e.GetPosition(this);
         vm.HeaderPointerMoved(p.X, p.Y, Mods(e.KeyModifiers));
         if (vm.IsInteracting) return;
-        var zone = vm.HitTestHeader(p.X, p.Y).Zone;
+        var (row, zone) = vm.HitTestHeader(p.X, p.Y);
         Cursor = zone switch
         {
             HeaderZone.Value0 or HeaderZone.Value1 or HeaderZone.AudioOffset or HeaderZone.AudioVolume => ResizeCursor,
             HeaderZone.ParentWhip or HeaderZone.ParentMenu or HeaderZone.SpeedMode => HandCursor,
+            HeaderZone.ExpressionToggle or HeaderZone.ExpressionEnable => HandCursor,
             _ => Cursor.Default,
         };
+        SetTip(zone switch
+        {
+            HeaderZone.ExpressionToggle => "表达式: 单击添加 / 启用 / 停用, Alt+单击删除",
+            HeaderZone.ExpressionEnable => "启用 / 停用表达式",
+            HeaderZone.KeyframeToggle => "在当前时间添加 / 删除关键帧 (Alt+单击: 添加 / 删除表达式)",
+            _ when row is ExpressionRow er => vm.ExpressionTooltip(er),
+            _ when row is PropertyRow pr && vm.ExpressionErrorOf(pr) is { } err => err,
+            _ => null,
+        });
     }
 
     protected override void OnPointerReleased(PointerReleasedEventArgs e)

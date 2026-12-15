@@ -92,7 +92,26 @@ public sealed class PropertyRow : TimelineRow
 
     public IAnimatedProperty Property { get; }
 
+    /// <summary>可以挂表达式时为属性本身 (判定线和 note 的属性); 谱面级属性 (BPM) 为 null。</summary>
+    public IExpressionTarget? ExpressionTarget => Owner is null ? null : Property as IExpressionTarget;
+
     public override string Name { get; }
+}
+
+/// <summary>
+/// 属性的表达式 (属性有表达式时显示在属性行下面, 同 AE): 轨道头是启用开关, 关键帧区域显示表达式文本, 点击编辑。
+/// </summary>
+public sealed class ExpressionRow(PropertyRow property, IExpressionTarget target, IReadOnlyList<string> lines) : TimelineRow
+{
+    /// <summary>表达式所属的属性行。</summary>
+    public PropertyRow PropertyRow { get; } = property;
+    public IAnimatedProperty Property => PropertyRow.Property;
+    public IExpressionTarget Target { get; } = target;
+
+    /// <summary>要显示的文本行 (建行时拆好; 太长时最后一行是省略提示)。</summary>
+    public IReadOnlyList<string> Lines { get; } = lines;
+
+    public override string Name => "表达式: " + PropertyRow.Name;
 }
 
 /// <summary>选中的关键帧 (按引用区分)。</summary>

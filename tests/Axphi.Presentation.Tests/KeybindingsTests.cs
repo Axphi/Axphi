@@ -372,8 +372,17 @@ public sealed class KeybindingsTests
         public Task<string?> PickProjectSavePathAsync(string suggestedName) => Task.FromResult<string?>(null);
         public Task<string?> PickAudioAsync() => Task.FromResult<string?>(null);
         public Task<string?> PickImageAsync() => Task.FromResult<string?>(null);
+        public Task<string?> PickImportFileAsync(string title, string typeName, IReadOnlyList<string> patterns) => Task.FromResult(ImportPath);
+        public Task<string?> PickExportPathAsync(string title, string suggestedName, string typeName, IReadOnlyList<string> patterns) => Task.FromResult(ExportPath);
+        public string? ImportPath { get; set; }
+        public string? ExportPath { get; set; }
+        public List<string> Errors { get; } = [];
         public Task<UnsavedChangesChoice> AskSaveChangesAsync(string documentName) => Task.FromResult(UnsavedChangesChoice.Cancel);
-        public Task ShowErrorAsync(string title, string message) => Task.CompletedTask;
+        public Task ShowErrorAsync(string title, string message)
+        {
+            Errors.Add(title + ": " + message);
+            return Task.CompletedTask;
+        }
 
         public bool KeybindingsResult { get; set; }
         public Func<KeybindingsViewModel, Task>? OnKeybindings { get; set; }
@@ -438,5 +447,47 @@ public sealed class KeybindingsTests
         dialogs.KeybindingsResult = true;
         await main.EditKeybindingsCommand.ExecuteAsync(null);
         CollectionAssert.AreEqual(new[] { "Ctrl+U" }, main.Registry.Find("edit.undo")!.Gestures.ToArray());
+    }
+
+    [TestMethod]
+    public async Task MainWindow_ImportRpe_OpensAsUnsavedProject_AndExportWritesPackage()
+    {
+        string src = Path.Combine(_dir, "my song.json");
+        File.WriteAllText(src, """
+            {"BPMList":[{"bpm":150,"startTime":[0,0,1]}],"META":{"RPEVersion":160,"name":"Song","offset":0},
+             "judgeLineList":[{"Name":"A","father":-1,"eventLayers":[{"moveXEvents":[{"startTime":[0,0,1],"endTime":[2,0,1],"start":0,"end":675,"easingType":4}],
+               "alphaEvents":[{"startTime":[0,0,1],"endTime":[1,0,1],"start":255,"end":255}],"speedEvents":[{"startTime":[0,0,1],"endTime":[1,0,1],"start":10,"end":10}]}],
+               "notes":[{"type":1,"startTime":[1,0,1],"endTime":[1,0,1],"positionX":0,"above":1,"isFake":0,"speed":1,"size":1,"alpha":255,"yOffset":0,"visibleTime":999999}]},
+              {"Name":"B","father":0,"eventLayers":[]}]}
+            """);
+        var dialogs = new NullDialogs { ImportPath = src };
+        var main = CreateMainWindow(dialogs);
+        await main.ImportRpeCommand.ExecuteAsync(null);
+
+        var chart = main.Session.Chart;
+        Assert.HasCount(2, chart.Lines);
+        Assert.AreEqual(150, chart.Tempo.InitialBpm);
+        Assert.AreEqual(chart.Lines[0].Id, chart.Lines[1].ParentId);
+        Assert.HasCount(1, chart.Lines[0].Notes);
+        Assert.IsTrue(main.Session.IsDirty, "导入的谱面还没保存");
+        Assert.IsNull(main.Session.FilePath);
+        Assert.AreEqual("my song", main.Session.DisplayName);
+        Assert.IsNotNull(main.Registry.Find("file.importRpe"));
+
+        string pez = Path.Combine(_dir, "out.pez");
+        dialogs.ExportPath = pez;
+        await main.ExportRpeCommand.ExecuteAsync(null);
+        Assert.IsTrue(File.Exists(pez));
+        var back = Axphi.Core.IO.Rpe.RpeChartImporter.ImportFile(pez).Project.Chart;
+        Assert.HasCount(2, back.Lines);
+
+        // 坏文件: 提示错误, 保留当前工程
+        string bad = Path.Combine(_dir, "bad.json");
+        File.WriteAllText(bad, "{not json");
+        dialogs.ImportPath = bad;
+        main.Session.Save(Path.Combine(_dir, "saved.axp"));
+        await main.ImportRpeCommand.ExecuteAsync(null);
+        Assert.IsTrue(dialogs.Errors.Any(e => e.StartsWith("无法导入 RPE 谱面")));
+        Assert.HasCount(2, main.Session.Chart.Lines);
     }
 }

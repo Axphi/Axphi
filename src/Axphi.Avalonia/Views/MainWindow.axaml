@@ -26,6 +26,9 @@
                 <MenuItem Header="导入音频..." Command="{Binding ImportAudioCommand}" Tag="file.importAudio" />
                 <MenuItem Header="导入曲绘..." Command="{Binding ImportIllustrationCommand}" />
                 <Separator />
+                <MenuItem Header="导入 RPE..." Command="{Binding ImportRpeCommand}" Tag="file.importRpe" />
+                <MenuItem Header="导出 RPE..." Command="{Binding ExportRpeCommand}" Tag="file.exportRpe" />
+                <Separator />
                 <MenuItem Header="新建窗口" Command="{Binding NewWindowCommand}" Tag="file.newWindow" />
                 <Separator />
                 <MenuItem Header="退出" Click="OnExitClick" />

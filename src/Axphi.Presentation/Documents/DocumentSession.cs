@@ -16,6 +16,12 @@ public sealed partial class DocumentSession : ObservableObject
 {
     private IUndoableCommand? _savedTop;
 
+    /// <summary>导入的工程: 从未保存过, 撤销回到起点也算有修改。</summary>
+    private bool _neverSaved;
+
+    /// <summary>没有文件路径时显示的名称 (导入的谱面用源文件名)。</summary>
+    private string? _untitledName;
+
     public DocumentSession()
     {
         _project = CreateDefaultProject();
@@ -43,7 +49,7 @@ public sealed partial class DocumentSession : ObservableObject
 
     public ProjectMetadata Metadata => Project.Metadata;
 
-    public string DisplayName => FilePath is null ? "未命名" : Path.GetFileNameWithoutExtension(FilePath);
+    public string DisplayName => FilePath is null ? _untitledName ?? "未命名" : Path.GetFileNameWithoutExtension(FilePath);
 
     /// <summary>换了一个工程 (新建、打开)。依赖旧工程的界面状态需要整体重建。</summary>
     public event EventHandler? DocumentReplaced;
@@ -80,6 +86,14 @@ public sealed partial class DocumentSession : ObservableObject
         Replace(CreateDefaultProject(), null);
     }
 
+    /// <summary>把导入的谱面 (例如 RPE) 作为新工程打开: 没有文件路径, 标记为未保存。</summary>
+    public void OpenImported(Project project, string? name)
+    {
+        Replace(project, null, name);
+        _neverSaved = true;
+        IsDirty = true;
+    }
+
     public void Open(string path)
     {
         var project = AxpFile.Load(path);
@@ -91,11 +105,15 @@ public sealed partial class DocumentSession : ObservableObject
         AxpFile.Save(Project, path);
         FilePath = path;
         _savedTop = History.Top;
+        _neverSaved = false;
         IsDirty = false;
     }
 
-    private void Replace(Project project, string? path)
+    private void Replace(Project project, string? path, string? untitledName = null)
     {
+        _untitledName = untitledName;
+        _neverSaved = false;
+        OnPropertyChanged(nameof(DisplayName));
         History.Changed -= OnHistoryChanged;
         History.Applied -= OnHistoryApplied;
         Expressions.Unbind(Project.Chart);
@@ -128,7 +146,7 @@ public sealed partial class DocumentSession : ObservableObject
 
     private void OnHistoryChanged(object? sender, EventArgs e)
     {
-        IsDirty = !ReferenceEquals(History.Top, _savedTop);
+        IsDirty = _neverSaved || !ReferenceEquals(History.Top, _savedTop);
         HistoryChanged?.Invoke(this, EventArgs.Empty);
     }
 

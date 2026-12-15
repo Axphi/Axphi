@@ -14,6 +14,9 @@ public interface IDialogService
 {
     Task<string?> PickProjectToOpenAsync();
     Task<string?> PickProjectSavePathAsync(string suggestedName);
+
+    /// <summary>导出官谱 (JSON) 的保存位置。</summary>
+    Task<string?> PickOfficialChartSavePathAsync(string suggestedName);
     Task<string?> PickAudioAsync();
     Task<string?> PickImageAsync();
 

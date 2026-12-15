@@ -1,0 +1,587 @@
+using System.Numerics;
+using System.Text.Json;
+using Axphi.Core.Animation;
+using Axphi.Core.IO.Official;
+using Axphi.Core.Mathematics;
+using Axphi.Core.Model;
+using Axphi.Core.Scene;
+using Axphi.Core.Timing;
+
+namespace Axphi.Core.Tests.IO;
+
+[TestClass]
+public sealed class OfficialChartExporterTests
+{
+    public TestContext TestContext { get; set; } = null!;
+
+    private const double MsPerT120 = 1875.0 / 120; // 120 BPM 下 1T 的毫秒数
+
+    private static (Chart Chart, JudgeLine Line) Create(double bpm = 120, SpeedMode mode = SpeedMode.Integral)
+    {
+        var chart = new Chart(bpm) { Duration = TimeRef.Ms(8000) };
+        var line = new JudgeLine { Name = "L", SpeedMode = mode };
+        chart.AddLine(line);
+        return (chart, line);
+    }
+
+    private static Keyframe<T> Kf<T>(double ms, T value, Easing? easing = null) where T : struct =>
+        new(TimeRef.Ms(ms), value, easing ?? Easing.Linear);
+
+    private static OfficialExportResult Export(Chart chart, OfficialExportOptions? options = null) =>
+        OfficialChartExporter.Export(chart, options ?? new OfficialExportOptions { BpmMultiplier = 1 });
+
+    // ================= 单位换算 =================
+
+    [TestMethod]
+    public void StaticLine_UnitsAndInlineNotes()
+    {
+        var (chart, line) = Create();
+        line.Properties.Position.InitialValue = new Vec2(4, -2.25);   // 屏幕 (0.75, 0.25)
+        line.Properties.Rotation.InitialValue = 30;
+        line.Properties.Speed.InitialValue = 2;
+        var tap = new Note(NoteKind.Tap, TimeRef.Beat(4));            // 2000ms = 128T
+        tap.Properties.Position.InitialValue = new Vec2(0.9, 0);      // positionX 1
+        line.AddNote(tap);
+        var below = new Note(NoteKind.Drag, TimeRef.Beat(5));
+        below.Properties.Speed.InitialValue = -1.5;
+        line.AddNote(below);
+        var hold = new Note(NoteKind.Hold, TimeRef.Beat(6)) { HoldEnd = TimeRef.Beat(7) };
+        line.AddNote(hold);
+
+        var result = OfficialChartExporter.Export(chart, new OfficialExportOptions { AudioOffsetMs = 120 });
+        var c = result.Chart;
+        Assert.AreEqual(3, c.FormatVersion);
+        Assert.AreEqual(-0.12, c.Offset, 1e-9);
+        Assert.HasCount(1, c.JudgeLineList);
+        var l = c.JudgeLineList[0];
+        Assert.AreEqual(120, l.Bpm);
+        Assert.AreEqual(1, result.Stats.BpmMultiplier);
+
+        // 静止的线: 每种事件只有一个常值事件
+        Assert.HasCount(1, l.JudgeLineMoveEvents);
+        Assert.AreEqual(0.75, l.JudgeLineMoveEvents[0].Start, 1e-9);
+        Assert.AreEqual(0.25, l.JudgeLineMoveEvents[0].Start2, 1e-9);
+        Assert.AreEqual(OfficialChartExporter.EventStart, l.JudgeLineMoveEvents[0].StartTime);
+        Assert.AreEqual(OfficialChartExporter.EventEnd, l.JudgeLineMoveEvents[0].EndTime);
+        Assert.HasCount(1, l.JudgeLineRotateEvents);
+        Assert.AreEqual(30, l.JudgeLineRotateEvents[0].Start, 1e-9);
+        Assert.HasCount(1, l.JudgeLineDisappearEvents);
+        Assert.AreEqual(1, l.JudgeLineDisappearEvents[0].Start, 1e-9);
+        Assert.HasCount(1, l.SpeedEvents);
+        Assert.AreEqual(2, l.SpeedEvents[0].Value, 1e-9);
+        Assert.AreEqual(0, l.SpeedEvents[0].StartTime);
+
+        Assert.HasCount(2, l.NotesAbove);
+        Assert.HasCount(1, l.NotesBelow);
+        var t = l.NotesAbove[0];
+        Assert.AreEqual(1, t.Type);
+        Assert.AreEqual(128, t.Time);
+        Assert.AreEqual(1, t.PositionX, 1e-9);
+        Assert.AreEqual(1, t.Speed, 1e-9);
+        Assert.AreEqual(2 * 2.0, t.FloorPosition, 1e-9); // 速度 2 × 2 秒
+
+        var b = l.NotesBelow[0];
+        Assert.AreEqual(2, b.Type);
+        Assert.AreEqual(160, b.Time);
+        Assert.AreEqual(1.5, b.Speed, 1e-9);
+
+        var h = l.NotesAbove[1];
+        Assert.AreEqual(3, h.Type);
+        Assert.AreEqual(192, h.Time);
+        Assert.AreEqual(32, h.HoldTime);
+        Assert.AreEqual(2, h.Speed, 1e-9); // Hold 的 speed = 身体流速 = 线速
+        Assert.AreEqual(0, result.Stats.CarrierLines);
+        Assert.IsEmpty(result.Warnings);
+    }
+
+    [TestMethod]
+    public void Json_UsesOfficialFieldNames_AndRoundTrips()
+    {
+        var (chart, line) = Create();
+        line.AddNote(new Note(NoteKind.Flick, TimeRef.Beat(1)));
+        var json = OfficialChartExporter.ToJson(Export(chart).Chart);
+        StringAssert.Contains(json, "\"formatVersion\":3");
+        StringAssert.Contains(json, "\"judgeLineList\"");
+        StringAssert.Contains(json, "\"judgeLineMoveEvents\"");
+        StringAssert.Contains(json, "\"start2\"");
+        StringAssert.Contains(json, "\"time\":32,"); // note 时间是整数
+        var back = JsonSerializer.Deserialize(json, OfficialJsonContext.Default.OfficialChart)!;
+        Assert.AreEqual(4, back.JudgeLineList[0].NotesAbove[0].Type);
+    }
+
+    [TestMethod]
+    public void EmptyChart_ExportsNoLines()
+    {
+        var r = OfficialChartExporter.Export(new Chart(140));
+        Assert.IsEmpty(r.Chart.JudgeLineList);
+        Assert.AreEqual(0, r.Stats.EventCount);
+    }
+
+    [TestMethod]
+    public void BpmChange_ConvertsThroughTempoMap()
+    {
+        var (chart, line) = Create();
+        chart.Tempo.AddKeyframe(new TempoKeyframe(TimeRef.Beat(4), 240)); // 拍 4 (2000ms) 起 240 BPM
+        line.AddNote(new Note(NoteKind.Tap, TimeRef.Beat(8)));           // 2000 + 4 × 250 = 3000ms
+        var l = Export(chart).Chart.JudgeLineList[0];
+        Assert.AreEqual(120, l.Bpm);
+        Assert.AreEqual(3000 / MsPerT120, l.NotesAbove[0].Time);
+        Assert.AreEqual(3.0, l.NotesAbove[0].FloorPosition, 1e-9);
+    }
+
+    [TestMethod]
+    public void Triplets_PickBpmMultiplier()
+    {
+        var (chart, line) = Create();
+        line.AddNote(new Note(NoteKind.Tap, TimeRef.Beat(1.0 / 3)));
+        line.AddNote(new Note(NoteKind.Tap, TimeRef.Beat(2.0 / 3)));
+        var r = OfficialChartExporter.Export(chart);
+        Assert.AreEqual(3, r.Stats.BpmMultiplier);
+        Assert.AreEqual(360, r.Stats.Bpm);
+        var l = r.Chart.JudgeLineList[0];
+        CollectionAssert.AreEqual(new double[] { 32, 64 }, l.NotesAbove.Select(n => n.Time).ToArray());
+    }
+
+    // ================= 判定线运动 =================
+
+    [TestMethod]
+    public void MovingRotatingLine_EventsMatchEvaluator()
+    {
+        var (chart, line) = Create();
+        line.Properties.Position.SetAll([Kf(0, new Vec2(-4, 0), new PresetEasing(EasingPreset.CubicOut)), Kf(2000, new Vec2(4, 2)), Kf(3000, new Vec2(4, 2), Easing.Hold), Kf(3500, new Vec2(0, -3))]);
+        line.Properties.Rotation.SetAll([Kf(500, 0.0, new BezierEasing(0.3, 0, 0.2, 1)), Kf(2500, 400.0)]);
+        line.Properties.Opacity.SetAll([Kf(0, 0.0, new PresetEasing(EasingPreset.SineInOut)), Kf(1000, 1.0)]);
+        line.Start = TimeRef.Ms(100);
+        line.End = TimeRef.Ms(5000);
+
+        var r = Export(chart);
+        var l = r.Chart.JudgeLineList[0];
+        var off = new OfficialLineEvaluator(l);
+        var ev = new SceneEvaluator(chart);
+        int samples = 0;
+        for (double ms = 0; ms < 6000; ms += 7.3)
+        {
+            double t = ms / MsPerT120;
+            var frame = ev.Evaluate(ms);
+            var w = frame.Lines[0].World;
+            var expected = new Vec2(w.M31, w.M32);
+            var actual = off.Position(t);
+            Assert.AreEqual(0, (expected - actual).Length, 0.02, $"位置 @ {ms}ms");
+            double expectedRot = line.Properties.Rotation.Evaluate(ms, chart.Time);
+            Assert.AreEqual(expectedRot, off.Rotation(t), 0.1, $"旋转 @ {ms}ms");
+            double expectedAlpha = frame.Lines[0].IsActive ? frame.Lines[0].Opacity : 0;
+            Assert.AreEqual(expectedAlpha, off.Alpha(t), 0.01, $"不透明度 @ {ms}ms");
+            samples++;
+        }
+        // Hold 缓动的跳变保留为瞬间跳变 (3500ms 处)
+        Assert.AreEqual(4, off.Position((3500 - 0.01) / MsPerT120).X, 1e-3);
+        Assert.AreEqual(0, off.Position((3500 + 0.01) / MsPerT120).X, 1e-3);
+        // 压缩: 事件数远少于逐刻采样数 (6000ms ≈ 384 刻)
+        Assert.IsLessThan(200, l.JudgeLineMoveEvents.Count);
+        Assert.IsLessThan(150, l.JudgeLineRotateEvents.Count);
+        Assert.IsLessThan(60, l.JudgeLineDisappearEvents.Count);
+        TestContext.WriteLine($"move {l.JudgeLineMoveEvents.Count}, rotate {l.JudgeLineRotateEvents.Count}, alpha {l.JudgeLineDisappearEvents.Count} events; {samples} checks");
+    }
+
+    [TestMethod]
+    public void LinearMotion_CollapsesToOneEvent()
+    {
+        var (chart, line) = Create();
+        line.Properties.Position.SetAll([Kf(1000, new Vec2(-8, 0)), Kf(3000, new Vec2(8, 0))]);
+        var l = Export(chart).Chart.JudgeLineList[0];
+        // 常值 [-999999, 64) + 线性 [64, 192) + 常值 [192, 1e9)
+        Assert.HasCount(3, l.JudgeLineMoveEvents);
+        Assert.AreEqual(64, l.JudgeLineMoveEvents[1].StartTime, 1e-6);
+        Assert.AreEqual(192, l.JudgeLineMoveEvents[1].EndTime, 1e-6);
+        Assert.AreEqual(0, l.JudgeLineMoveEvents[1].Start, 1e-9);
+        Assert.AreEqual(1, l.JudgeLineMoveEvents[1].End, 1e-9);
+    }
+
+    [TestMethod]
+    public void ParentComposition_IsBakedIntoWorldTransform()
+    {
+        var (chart, parent) = Create();
+        parent.Properties.Position.SetAll([Kf(0, new Vec2(-2, 0)), Kf(2000, new Vec2(2, 1))]);
+        parent.Properties.Rotation.SetAll([Kf(0, 0.0), Kf(2000, 180.0, new PresetEasing(EasingPreset.QuadIn))]);
+        var child = new JudgeLine { Name = "child", SpeedMode = SpeedMode.Integral };
+        child.Properties.Position.InitialValue = new Vec2(3, 0);
+        child.Properties.Rotation.InitialValue = 10;
+        chart.AddLine(child);
+        chart.SetParent(child, parent.Id);
+        child.AddNote(new Note(NoteKind.Tap, TimeRef.Ms(1500)));
+
+        var r = Export(chart);
+        Assert.HasCount(2, r.Chart.JudgeLineList);
+        Assert.HasCount(1, r.Chart.JudgeLineList[1].NotesAbove); // 父子关系不需要载体
+        var off = new OfficialLineEvaluator(r.Chart.JudgeLineList[1]);
+        var ev = new SceneEvaluator(chart);
+        for (double ms = 0; ms < 2500; ms += 11)
+        {
+            var w = ev.LineWorldAt(1, ms);
+            double t = ms / MsPerT120;
+            Assert.AreEqual(0, (new Vec2(w.M31, w.M32) - off.Position(t)).Length, 0.02, $"@ {ms}");
+            double rot = Math.Atan2(w.M12, w.M11) * 180 / Math.PI;
+            Assert.AreEqual(0, Math.IEEERemainder(rot - off.Rotation(t), 360), 0.1, $"@ {ms}");
+        }
+        AssertReplayMatches(chart, r.Chart);
+    }
+
+    [TestMethod]
+    public void Expressions_AreHonouredWhenBaking()
+    {
+        var (chart, line) = Create();
+        line.Properties.Position.ExpressionEnabled = true;
+        line.Properties.Position.ExpressionBinding = new FakeBinding((ms, v) => (Vec2)v + new Vec2(Math.Sin(ms / 400) * 3, 0));
+        var n = new Note(NoteKind.Tap, TimeRef.Ms(2000));
+        n.Properties.Speed.ExpressionEnabled = true;
+        n.Properties.Speed.ExpressionBinding = new FakeBinding((ms, _) => 1 + ms / 2000);
+        line.AddNote(n);
+        line.AddNote(new Note(NoteKind.Tap, TimeRef.Ms(2500)));
+
+        var r = Export(chart);
+        Assert.AreEqual(1, r.Stats.InlineNotes);
+        Assert.AreEqual(1, r.Stats.CarriedNotes, "速度有表达式的 note 需要载体");
+        var off = new OfficialLineEvaluator(r.Chart.JudgeLineList[0]);
+        var ev = new SceneEvaluator(chart);
+        for (double ms = 0; ms < 4000; ms += 9.1)
+            Assert.AreEqual(0, (ev.LineWorldAt(0, ms).Transform(Vec2.Zero) - off.Position(ms / MsPerT120)).Length, 0.02, $"@ {ms}");
+        AssertReplayMatches(chart, r.Chart);
+    }
+
+    private sealed class FakeBinding(Func<double, object, object> apply) : IExpressionBinding
+    {
+        public object Apply(double ms, ITimeResolver time, object value) => apply(ms, value);
+        public long Generation => 0;
+    }
+
+    // ================= 载体 =================
+
+    [TestMethod]
+    public void NoteWithOwnMotion_GoesToCarrier()
+    {
+        var (chart, line) = Create();
+        line.Properties.Rotation.InitialValue = 15;
+        var plain = new Note(NoteKind.Tap, TimeRef.Ms(1000));
+        line.AddNote(plain);
+        var moving = new Note(NoteKind.Tap, TimeRef.Ms(2000));
+        moving.Properties.Position.SetAll([Kf(500, new Vec2(-3, 1)), Kf(2000, new Vec2(2, 0), new PresetEasing(EasingPreset.QuadOut))]);
+        moving.Properties.Rotation.SetAll([Kf(500, 0.0), Kf(2000, 90.0)]);
+        line.AddNote(moving);
+        var hold = new Note(NoteKind.Hold, TimeRef.Ms(2500)) { HoldEnd = TimeRef.Ms(3200) };
+        hold.Properties.Speed.InitialValue = 2; // Hold 速度倍率不为 1: 官谱表达不了 → 载体
+        line.AddNote(hold);
+
+        var r = Export(chart);
+        Assert.AreEqual(1, r.Stats.InlineNotes);
+        Assert.AreEqual(2, r.Stats.CarriedNotes);
+        var main = r.Chart.JudgeLineList[0];
+        Assert.HasCount(1, main.NotesAbove);
+        var carriers = r.Chart.JudgeLineList.Skip(1).ToList();
+        Assert.IsNotEmpty(carriers);
+        foreach (var c in carriers)
+        {
+            Assert.IsTrue(c.JudgeLineDisappearEvents.All(e => e.Start == 0 && e.End == 0), "载体线透明");
+            Assert.IsTrue(c.NotesAbove.Concat(c.NotesBelow).All(n => n.Type == 3 || n.Speed == 1));
+        }
+        AssertReplayMatches(chart, r.Chart);
+    }
+
+    [TestMethod]
+    public void RealtimeMode_WithSpeedChange_SharesCarrierPerChord()
+    {
+        var (chart, line) = Create(mode: SpeedMode.Realtime);
+        line.Properties.Speed.SetAll([Kf(0, 1.0), Kf(1500, 3.0, new PresetEasing(EasingPreset.SineInOut)), Kf(3000, 0.5)]);
+        // 两组三押 + 一个单键
+        foreach (double x in new[] { -3.0, 0, 3 })
+        {
+            var a = new Note(NoteKind.Tap, TimeRef.Ms(2000));
+            a.Properties.Position.InitialValue = new Vec2(x, 0);
+            line.AddNote(a);
+            var b = new Note(NoteKind.Drag, TimeRef.Ms(3000));
+            b.Properties.Position.InitialValue = new Vec2(x, 0);
+            line.AddNote(b);
+        }
+        line.AddNote(new Note(NoteKind.Flick, TimeRef.Ms(3600)));
+
+        var r = Export(chart);
+        Assert.AreEqual(7, r.Stats.CarriersBeforeOptimization);
+        Assert.AreEqual(3, r.Stats.CarriersAfterGrouping); // 同一时刻的多押共用一条载体
+        Assert.IsLessThanOrEqualTo(3, r.Stats.CarrierLines);
+        TestContext.WriteLine($"realtime: carriers {r.Stats.CarriersBeforeOptimization} → groups {r.Stats.CarriersAfterGrouping} → lines {r.Stats.CarrierLines}");
+        AssertReplayMatches(chart, r.Chart);
+    }
+
+    [TestMethod]
+    public void RealtimeMode_ConstantSpeed_StaysInline()
+    {
+        var (chart, line) = Create(mode: SpeedMode.Realtime);
+        line.Properties.Speed.InitialValue = 1.5;
+        line.AddNote(new Note(NoteKind.Tap, TimeRef.Ms(1000)));
+        line.AddNote(new Note(NoteKind.Hold, TimeRef.Ms(1500)) { HoldEnd = TimeRef.Ms(2000) });
+        var r = Export(chart);
+        Assert.AreEqual(2, r.Stats.InlineNotes);
+        Assert.AreEqual(0, r.Stats.CarrierLines);
+        AssertReplayMatches(chart, r.Chart);
+    }
+
+    [TestMethod]
+    public void LineLifetime_CutsNotes_UsesCarrierOnlyWhenVisible()
+    {
+        var (chart, line) = Create();
+        line.Start = TimeRef.Ms(1000);
+        line.Properties.Speed.InitialValue = 0.5;      // 慢: 1000ms 之前 note 已经在画面里
+        line.AddNote(new Note(NoteKind.Tap, TimeRef.Ms(1500)));
+        line.AddNote(new Note(NoteKind.Tap, TimeRef.Ms(5000))); // 线出现时还在画面外 → 可以直接放在线上
+        line.Notes[1].Properties.Position.InitialValue = new Vec2(1, 0);
+        var r = Export(chart);
+        Assert.AreEqual(1, r.Stats.InlineNotes);
+        Assert.AreEqual(1, r.Stats.CarriedNotes);
+        var a = r.Chart.JudgeLineList[0].JudgeLineDisappearEvents;
+        var off = new OfficialLineEvaluator(r.Chart.JudgeLineList[0]);
+        Assert.AreEqual(0, off.Alpha(900 / MsPerT120), 1e-9);
+        Assert.AreEqual(1, off.Alpha(1100 / MsPerT120), 1e-9);
+        Assert.IsNotEmpty(a);
+        AssertReplayMatches(chart, r.Chart);
+    }
+
+    [TestMethod]
+    public void FakeNotes_OmitOrExportAsReal()
+    {
+        var (chart, line) = Create();
+        line.AddNote(new Note(NoteKind.Tap, TimeRef.Ms(1000)));
+        var fake = new Note(NoteKind.Tap, TimeRef.Ms(1200));
+        fake.Properties.IsFake.InitialValue = true;
+        line.AddNote(fake);
+
+        var asReal = Export(chart);
+        Assert.HasCount(2, asReal.Chart.JudgeLineList[0].NotesAbove);
+        Assert.IsTrue(asReal.Warnings.Any(w => w.Contains("假 note")));
+
+        var omit = Export(chart, new OfficialExportOptions { BpmMultiplier = 1, FakeNotes = FakeNoteMode.Omit });
+        Assert.HasCount(1, omit.Chart.JudgeLineList[0].NotesAbove);
+        Assert.AreEqual(1, omit.Stats.OmittedNotes);
+    }
+
+    // ================= 载体线优化 =================
+
+    [TestMethod]
+    public void CarrierOptimization_ReducesLineCount()
+    {
+        var chart = BuildDenseMotionChart(out int noteCount);
+
+        var naive = Export(chart, new OfficialExportOptions { BpmMultiplier = 1, OptimizeCarriers = false });
+        var optimized = Export(chart);
+        TestContext.WriteLine($"{noteCount} 个自带运动的 note: 优化前载体线 {naive.Stats.CarrierLines} 条 (事件 {naive.Stats.EventCount}), " +
+            $"合并相同运动后 {optimized.Stats.CarriersAfterGrouping} 组, 轮流复用后 {optimized.Stats.CarrierLines} 条 (事件 {optimized.Stats.EventCount})");
+
+        Assert.AreEqual(noteCount, naive.Stats.CarrierLines);
+        Assert.AreEqual(noteCount, optimized.Stats.CarriersBeforeOptimization);
+        Assert.AreEqual(noteCount / 2, optimized.Stats.CarriersAfterGrouping, "同一拍的双押运动相同, 应合并");
+        Assert.IsLessThanOrEqualTo(6, optimized.Stats.CarrierLines, "不重叠的载体应轮流复用");
+        Assert.IsLessThan(naive.Stats.EventCount, optimized.Stats.EventCount);
+
+        AssertReplayMatches(chart, naive.Chart);
+        AssertReplayMatches(chart, optimized.Chart);
+    }
+
+    /// <summary>40 个从左侧飞入的 note (每拍一组双押), 同组的运动相同。</summary>
+    private static Chart BuildDenseMotionChart(out int noteCount)
+    {
+        var (chart, line) = Create();
+        chart.Duration = TimeRef.Ms(12000);
+        line.Properties.Position.SetAll([Kf(0, new Vec2(0, -2)), Kf(12000, new Vec2(0, 0))]);
+        noteCount = 0;
+        for (int k = 0; k < 20; k++)
+        {
+            double hit = 1000 + k * 500;
+            foreach (double side in new[] { -1.0, 1.0 })
+            {
+                var n = new Note(NoteKind.Tap, TimeRef.Ms(hit)) { AnchorMode = NoteAnchorMode.LandingPoint };
+                // 从高处加速落到落点: 偏移只有 Y, 同一拍两侧的 note 运动相同, 用"偏移型"载体共用一条
+                n.Properties.Position.SetAll([Kf(hit - 900, new Vec2(side * 2, 6), new PresetEasing(EasingPreset.CubicOut)), Kf(hit, new Vec2(side * 2, 0))]);
+                line.AddNote(n);
+                noteCount++;
+            }
+        }
+        return chart;
+    }
+
+    [TestMethod]
+    public void CarrierOptimization_FullCarriers_TakeTurns()
+    {
+        var (chart, line) = Create();
+        chart.Duration = TimeRef.Ms(12000);
+        int count = 0;
+        for (int k = 0; k < 16; k++)
+        {
+            double hit = 1000 + k * 600;
+            var n = new Note(k % 3 == 0 ? NoteKind.Hold : NoteKind.Tap, TimeRef.Ms(hit));
+            if (k % 3 == 0) n.HoldEnd = TimeRef.Ms(hit + 300);
+            n.Properties.Rotation.SetAll([Kf(hit - 800, -90.0), Kf(hit, 0.0, new PresetEasing(EasingPreset.QuadOut))]);
+            n.Properties.Position.SetAll([Kf(hit - 800, new Vec2(5, 3)), Kf(hit, new Vec2(k - 8, 0))]);
+            line.AddNote(n);
+            count++;
+        }
+        var r = Export(chart);
+        TestContext.WriteLine($"full carriers: {r.Stats.CarriersBeforeOptimization} → lines {r.Stats.CarrierLines}");
+        Assert.AreEqual(count, r.Stats.CarriersAfterGrouping);
+        Assert.IsLessThanOrEqualTo(4, r.Stats.CarrierLines);
+        AssertReplayMatches(chart, r.Chart);
+
+        // 同一条载体线上后面的 note 在轮到它们之前 floorPosition 远高于当前值
+        foreach (var l in r.Chart.JudgeLineList.Skip(1))
+        {
+            var fps = l.NotesAbove.Concat(l.NotesBelow).OrderBy(n => n.Time).Select(n => n.FloorPosition).ToList();
+            for (int i = 1; i < fps.Count; i++)
+                Assert.IsGreaterThanOrEqualTo(fps[i - 1] + OfficialChartExporter.LevelGap - 1e-6, fps[i]);
+        }
+    }
+
+    // ================= floorPosition =================
+
+    [TestMethod]
+    public void FloorPosition_MonotonicAndMatchesSpeedIntegral()
+    {
+        var (chart, line) = Create();
+        line.Properties.Speed.SetAll([Kf(0, 1.0, new PresetEasing(EasingPreset.QuadInOut)), Kf(2000, 4.0, Easing.Hold), Kf(3000, 0.5), Kf(5000, 2.0)]);
+        for (int k = 0; k < 40; k++) line.AddNote(new Note(NoteKind.Tap, TimeRef.Beat(0.5 + k * 0.25)));
+        var r = Export(chart);
+        var l = r.Chart.JudgeLineList[0];
+        var ev = new SceneEvaluator(chart);
+        double f0 = ev.SpeedIntegral(0, 0);
+        var notes = l.NotesAbove.OrderBy(n => n.Time).ToList();
+        Assert.HasCount(40, notes);
+        for (int k = 0; k < notes.Count; k++)
+        {
+            double ms = notes[k].Time * MsPerT120;
+            Assert.AreEqual(ev.SpeedIntegral(0, ms) - f0, notes[k].FloorPosition, 1e-3, $"note {k}");
+            if (k > 0) Assert.IsGreaterThanOrEqualTo(notes[k - 1].FloorPosition, notes[k].FloorPosition);
+        }
+        // 速度事件首尾相接, 记录的 floorPosition 与积分一致
+        for (int k = 1; k < l.SpeedEvents.Count; k++)
+        {
+            var prev = l.SpeedEvents[k - 1];
+            Assert.AreEqual(prev.EndTime, l.SpeedEvents[k].StartTime);
+            Assert.AreEqual(prev.FloorPosition!.Value + prev.Value * (prev.EndTime - prev.StartTime) * 1.875 / l.Bpm, l.SpeedEvents[k].FloorPosition!.Value, 1e-9);
+        }
+        TestContext.WriteLine($"speed events: {l.SpeedEvents.Count}");
+        AssertReplayMatches(chart, r.Chart);
+    }
+
+    // ================= 进度与取消 =================
+
+    [TestMethod]
+    public void Progress_ReachesOne_AndCancellationThrows()
+    {
+        var chart = BuildDenseMotionChart(out _);
+        var reports = new List<OfficialExportProgress>();
+        OfficialChartExporter.Export(chart, null, new SyncProgress(reports.Add));
+        Assert.IsNotEmpty(reports);
+        Assert.AreEqual(1, reports[^1].Fraction);
+        for (int i = 1; i < reports.Count; i++) Assert.IsGreaterThanOrEqualTo(reports[i - 1].Fraction, reports[i].Fraction);
+
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+        Assert.ThrowsExactly<OperationCanceledException>(() => OfficialChartExporter.Export(chart, null, null, cts.Token));
+    }
+
+    private sealed class SyncProgress(Action<OfficialExportProgress> report) : IProgress<OfficialExportProgress>
+    {
+        public void Report(OfficialExportProgress value) => report(value);
+    }
+
+    // ================= 综合自检 =================
+
+    [TestMethod]
+    public void SelfCheck_MixedChart_ReplayMatchesPreview()
+    {
+        var chart = new Chart(150) { Duration = TimeRef.Ms(10000) };
+        chart.Tempo.AddKeyframe(new TempoKeyframe(TimeRef.Beat(8), 100));
+        var a = new JudgeLine { Name = "a", SpeedMode = SpeedMode.Integral };
+        a.Properties.Position.SetAll([Kf(0, new Vec2(0, -3)), Kf(4000, new Vec2(2, 1), new PresetEasing(EasingPreset.CubicInOut)), Kf(8000, new Vec2(-2, -1))]);
+        a.Properties.Rotation.SetAll([Kf(1000, 0.0, new PresetEasing(EasingPreset.SineInOut)), Kf(6000, -30.0)]);
+        a.Properties.Speed.SetAll([Kf(0, 1.0), Kf(3000, 2.0, Easing.Hold), Kf(6000, 1.2)]);
+        chart.AddLine(a);
+        var b = new JudgeLine { Name = "b", SpeedMode = SpeedMode.Realtime };
+        b.Properties.Position.InitialValue = new Vec2(0, 2);
+        b.Properties.Rotation.InitialValue = 180;
+        b.Properties.Speed.SetAll([Kf(2000, 1.0), Kf(5000, 2.5)]);
+        chart.AddLine(b);
+        chart.SetParent(b, a.Id);
+
+        var rnd = new Random(7);
+        for (int k = 0; k < 30; k++)
+        {
+            double beat = 2 + k * 0.5;
+            var n = new Note((NoteKind)(1 + k % 4), TimeRef.Beat(beat));
+            if (n.JudgedKind(chart.Time) == NoteKind.Hold) n.HoldEnd = TimeRef.Beat(beat + 0.75);
+            n.Properties.Position.InitialValue = new Vec2(rnd.NextDouble() * 8 - 4, 0);
+            if (k % 5 == 0) n.Properties.Speed.InitialValue = -1;
+            if (k % 7 == 3) n.Properties.Position.SetAll([Kf(chart.Time.ToMs(TimeRef.Beat(beat - 2)), new Vec2(-4, 2)), Kf(chart.Time.ToMs(TimeRef.Beat(beat)), new Vec2(1, 0))]);
+            (k % 2 == 0 ? a : b).AddNote(n);
+        }
+
+        // 实时模式线上的 Hold (线速变化 → 载体), 含从下方来的
+        foreach (var (beat, ns) in new[] { (4.0, 1.0), (6.0, -1.0), (9.0, 2.0) })
+        {
+            var h = new Note(NoteKind.Hold, TimeRef.Beat(beat)) { HoldEnd = TimeRef.Beat(beat + 1.5) };
+            h.Properties.Speed.InitialValue = ns;
+            h.Properties.Position.InitialValue = new Vec2(-1, 0);
+            b.AddNote(h);
+        }
+
+        var r = Export(chart, new OfficialExportOptions());
+        Assert.IsTrue(r.Chart.JudgeLineList.Skip(2).Any(l => l.NotesBelow.Any(n => n.Type == 3)), "从下方来的 Hold 放在载体线的 notesBelow");
+        TestContext.WriteLine($"lines {r.Stats.TotalLines}, inline {r.Stats.InlineNotes}, carried {r.Stats.CarriedNotes}, carrier lines {r.Stats.CarrierLines}, events {r.Stats.EventCount}");
+        AssertReplayMatches(chart, r.Chart);
+    }
+
+    /// <summary>
+    /// 自检: 在许多时刻, 预览里画面内的每个 note 都能在官谱回放里找到位置相同的 note, 反之亦然。
+    /// 打击时刻附近 (官谱时间取整) 不比较。
+    /// </summary>
+    private void AssertReplayMatches(Chart chart, OfficialChart official, double tolerance = 0.08)
+    {
+        var ev = new SceneEvaluator(chart);
+        var evals = official.JudgeLineList.Select(l => new OfficialLineEvaluator(l)).ToList();
+        double secPerT = 1.875 / official.JudgeLineList[0].Bpm;
+        var hitTimes = new List<double>();
+        for (int i = 0; i < chart.Lines.Count; i++)
+            for (int j = 0; j < chart.Lines[i].Notes.Count; j++)
+            {
+                var (hit, end, hold, _) = ev.NoteTiming(i, j);
+                hitTimes.Add(hit);
+                if (hold) hitTimes.Add(end);
+            }
+        double endMs = Math.Max(chart.Time.ToMs(chart.Duration), hitTimes.DefaultIfEmpty(0).Max());
+        int compared = 0;
+        for (double ms = 3; ms < endMs; ms += 13.7)
+        {
+            if (hitTimes.Any(h => Math.Abs(h - ms) < secPerT * 1000 * 1.5)) continue;
+            double t = ms / 1000 / secPerT;
+            var frame = ev.Evaluate(ms);
+            var expected = frame.Notes.Select(n => ToVec(Vector2.Transform(Vector2.Zero, frame.NoteWorld(n)))).ToList();
+            var actual = new List<Vec2>();
+            for (int li = 0; li < evals.Count; li++)
+            {
+                var l = official.JudgeLineList[li];
+                foreach (var n in l.NotesAbove)
+                    if (evals[li].TryEvaluateNote(n, true, t, out var h, out _)) actual.Add(h);
+                foreach (var n in l.NotesBelow)
+                    if (evals[li].TryEvaluateNote(n, false, t, out var h, out _)) actual.Add(h);
+            }
+            foreach (var p in expected.Where(p => OnScreen(p)))
+                Assert.IsTrue(actual.Any(q => (q - p).Length < tolerance), $"{ms:0.#}ms: 预览中 {p} 处的 note 在官谱里没有对应 (最近 {Nearest(actual, p):0.###})");
+            foreach (var p in actual.Where(p => OnScreen(p)))
+                Assert.IsTrue(expected.Any(q => (q - p).Length < tolerance), $"{ms:0.#}ms: 官谱 {p} 处多出一个 note (最近 {Nearest(expected, p):0.###})");
+            compared += expected.Count(p => OnScreen(p));
+        }
+        Assert.IsGreaterThan(0, compared, "自检没有比较到任何 note");
+    }
+
+    private static double Nearest(List<Vec2> list, Vec2 p) => list.Count == 0 ? double.NaN : list.Min(q => (q - p).Length);
+
+    private static bool OnScreen(Vec2 p) => Math.Abs(p.X) < 7.9 && Math.Abs(p.Y) < 4.4;
+
+    private static Vec2 ToVec(Vector2 v) => new(v.X, v.Y);
+}

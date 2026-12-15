@@ -13,6 +13,7 @@ public sealed class AvaloniaDialogService : IDialogService
 {
     private static readonly FilePickerFileType ProjectType = new("Axphi 工程") { Patterns = ["*" + AxpFile.Extension] };
     private static readonly FilePickerFileType AudioType = new("音频") { Patterns = ["*.ogg", "*.mp3", "*.wav", "*.flac"] };
+    private static readonly FilePickerFileType OfficialChartType = new("官谱 JSON") { Patterns = ["*.json"] };
     private static readonly FilePickerFileType ImageType = new("图片") { Patterns = ["*.png", "*.jpg", "*.jpeg", "*.webp"] };
 
     private static Window Owner =>
@@ -31,6 +32,19 @@ public sealed class AvaloniaDialogService : IDialogService
             SuggestedFileName = suggestedName,
             DefaultExtension = AxpFile.Extension.TrimStart('.'),
             FileTypeChoices = [ProjectType],
+            ShowOverwritePrompt = true,
+        });
+        return file?.TryGetLocalPath();
+    }
+
+    public async Task<string?> PickOfficialChartSavePathAsync(string suggestedName)
+    {
+        var file = await Owner.StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+        {
+            Title = "导出官谱",
+            SuggestedFileName = suggestedName,
+            DefaultExtension = "json",
+            FileTypeChoices = [OfficialChartType],
             ShowOverwritePrompt = true,
         });
         return file?.TryGetLocalPath();

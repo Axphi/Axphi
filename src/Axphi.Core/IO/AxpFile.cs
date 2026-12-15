@@ -40,6 +40,12 @@ public static class AxpFile
         if (project.Illustration is { } ill) WriteBytes(zip, IllustrationEntry, ill.Data);
     }
 
+    /// <summary>
+    /// 深拷贝谱面 (经过存档格式), 给后台任务用, 避免与界面共用同一份谱面的求值缓存。
+    /// 副本上没有挂接表达式, 需要的话由调用方重新挂接。
+    /// </summary>
+    public static Chart CloneChart(Chart chart) => ChartMapper.FromDto(ChartMapper.ToDto(chart));
+
     public static Project Load(Stream stream)
     {
         using var zip = new ZipArchive(stream, ZipArchiveMode.Read, leaveOpen: true);

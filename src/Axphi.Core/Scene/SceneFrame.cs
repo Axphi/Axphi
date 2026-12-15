@@ -60,6 +60,8 @@ public struct LineVisual
     public int LineIndex;
     /// <summary>判定线局部坐标 → 世界坐标。</summary>
     public Matrix3x2 World;
+    /// <summary>锚点 (判定线局部坐标; 缩放、旋转绕它进行)。世界坐标为 <c>Vector2.Transform(Anchor, World)</c>。</summary>
+    public Vector2 Anchor;
     public float Opacity;
     /// <summary>在存在区间内 (区间外不画, 它的 note 也不画)。</summary>
     public bool IsActive;

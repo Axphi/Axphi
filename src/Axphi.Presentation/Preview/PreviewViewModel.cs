@@ -27,10 +27,21 @@ public sealed partial class PreviewViewModel : ObservableObject
         Notes = notes;
         timeline.SelectionChanged += (_, _) => OnSelectionChanged();
         notes.Changed += (_, _) => OnSelectionChanged();
-        session.ModelChanged += (_, _) => _selectionVersion++;
+        session.ModelChanged += (_, _) =>
+        {
+            _selectionVersion++;
+            _lineNames = null;
+        };
         playhead.PropertyChanged += (_, _) => Invalidate();
         session.ChartChanged += (_, _) => Invalidate();
-        session.DocumentReplaced += (_, _) => OnPropertyChanged(nameof(BackgroundDim));
+        session.DocumentReplaced += (_, _) =>
+        {
+            _lineNames = null;
+            OnPropertyChanged(nameof(BackgroundDim));
+            OnPropertyChanged(nameof(ShowAuxiliaryUi));
+            OnPropertyChanged(nameof(ShowLineNames));
+            OnPropertyChanged(nameof(ShowNoteCenters));
+        };
         cache.Changed += (_, _) => OnPropertyChanged(nameof(CacheInfo));
     }
 
@@ -66,6 +77,51 @@ public sealed partial class PreviewViewModel : ObservableObject
             OnPropertyChanged();
         }
     }
+
+    // ================= 显示选项 (工程设置, 不进撤销栈) =================
+
+    private string[]? _lineNames;
+
+    /// <summary>辅助 UI: 判定线锚点, 选中判定线的坐标轴。</summary>
+    public bool ShowAuxiliaryUi
+    {
+        get => Session.Metadata.ShowAuxiliaryUi;
+        set => SetDisplayOption(Session.Metadata.ShowAuxiliaryUi, value, v => Session.Metadata.ShowAuxiliaryUi = v);
+    }
+
+    /// <summary>在锚点旁显示判定线名称。</summary>
+    public bool ShowLineNames
+    {
+        get => Session.Metadata.ShowLineNames;
+        set => SetDisplayOption(Session.Metadata.ShowLineNames, value, v => Session.Metadata.ShowLineNames = v);
+    }
+
+    /// <summary>显示 note 中心点。</summary>
+    public bool ShowNoteCenters
+    {
+        get => Session.Metadata.ShowNoteCenters;
+        set => SetDisplayOption(Session.Metadata.ShowNoteCenters, value, v => Session.Metadata.ShowNoteCenters = v);
+    }
+
+    [RelayCommand]
+    private void ToggleAuxiliaryUi() => ShowAuxiliaryUi = !ShowAuxiliaryUi;
+
+    [RelayCommand]
+    private void ToggleLineNames() => ShowLineNames = !ShowLineNames;
+
+    [RelayCommand]
+    private void ToggleNoteCenters() => ShowNoteCenters = !ShowNoteCenters;
+
+    private void SetDisplayOption(bool current, bool value, Action<bool> set, [System.Runtime.CompilerServices.CallerMemberName] string? name = null)
+    {
+        if (current == value) return;
+        set(value);
+        Session.NotifyViewStateChanged();
+        OnPropertyChanged(name);
+    }
+
+    /// <summary>判定线名称 (下标 = 判定线下标), 谱面修改后重建。</summary>
+    public IReadOnlyList<string> LineNames => _lineNames ??= Session.Chart.Lines.Select(l => l.Name).ToArray();
 
     public string CacheInfo => $"已缓存 {Cache.Count} 帧 · {Cache.UsedBytes / (1024.0 * 1024):0.#} MB";
 

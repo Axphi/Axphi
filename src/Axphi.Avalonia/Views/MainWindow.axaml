@@ -50,7 +50,11 @@
             </MenuItem>
             <MenuItem Header="播放(_P)">
                 <MenuItem Header="{Binding Playback.PlayPauseHeader}" Command="{Binding Playback.TogglePlayCommand}" Tag="playback.toggle" />
+                <MenuItem Header="停止" Command="{Binding Playback.StopCommand}" Tag="playback.stop" />
                 <MenuItem Header="{Binding Playback.SpeedHeader}">
+                    <MenuItem Header="0.1x" Command="{Binding Playback.SetSpeedCommand}">
+                        <MenuItem.CommandParameter><x:Double>0.1</x:Double></MenuItem.CommandParameter>
+                    </MenuItem>
                     <MenuItem Header="0.25x" Command="{Binding Playback.SetSpeedCommand}">
                         <MenuItem.CommandParameter><x:Double>0.25</x:Double></MenuItem.CommandParameter>
                     </MenuItem>
@@ -63,10 +67,17 @@
                     <MenuItem Header="1x" Command="{Binding Playback.SetSpeedCommand}">
                         <MenuItem.CommandParameter><x:Double>1</x:Double></MenuItem.CommandParameter>
                     </MenuItem>
+                    <MenuItem Header="1.5x" Command="{Binding Playback.SetSpeedCommand}">
+                        <MenuItem.CommandParameter><x:Double>1.5</x:Double></MenuItem.CommandParameter>
+                    </MenuItem>
+                    <MenuItem Header="2x" Command="{Binding Playback.SetSpeedCommand}">
+                        <MenuItem.CommandParameter><x:Double>2</x:Double></MenuItem.CommandParameter>
+                    </MenuItem>
                     <Separator />
                     <MenuItem Header="变速时保持音高" ToggleType="CheckBox" IsChecked="{Binding Playback.PreservePitch}" />
                 </MenuItem>
                 <MenuItem Header="打击音" ToggleType="CheckBox" IsChecked="{Binding Playback.HitsoundsEnabled}" Tag="playback.hitsounds" />
+                <MenuItem Header="节拍器" ToggleType="CheckBox" IsChecked="{Binding Playback.MetronomeEnabled}" Tag="playback.metronome" />
                 <Separator />
                 <MenuItem Header="跳到开头" Command="{Binding Timeline.GoToStartCommand}" Tag="time.start" />
                 <MenuItem Header="跳到结尾" Command="{Binding Timeline.GoToEndCommand}" Tag="time.end" />
@@ -83,6 +94,10 @@
                 <Separator />
                 <MenuItem Header="重置预览视图" Command="{Binding Preview.ResetViewCommand}" Tag="view.resetPreview" />
                 <MenuItem Header="清除帧缓存" Command="{Binding Preview.ClearCacheCommand}" Tag="view.clearCache" />
+                <Separator />
+                <MenuItem Header="显示辅助 UI" ToggleType="CheckBox" IsChecked="{Binding Preview.ShowAuxiliaryUi}" Tag="view.auxUi" />
+                <MenuItem Header="显示判定线名称" ToggleType="CheckBox" IsChecked="{Binding Preview.ShowLineNames}" Tag="view.lineNames" />
+                <MenuItem Header="显示 note 中心" ToggleType="CheckBox" IsChecked="{Binding Preview.ShowNoteCenters}" Tag="view.noteCenters" />
                 <Separator />
                 <MenuItem Header="叠加判定线编辑区" Command="{Binding LineEditor.ToggleOverlayCommand}" Tag="view.editorOverlay" />
                 <MenuItem Header="并排判定线编辑区" Command="{Binding LineEditor.ToggleSplitCommand}" Tag="view.editorSplit" />
@@ -136,6 +151,12 @@
                         <Border Classes="panelHeader" DockPanel.Dock="Top">
                             <DockPanel>
                                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                    <ToggleButton Content="辅助" IsChecked="{Binding Preview.ShowAuxiliaryUi}" ToolTip.Tip="显示辅助 UI (判定线锚点、选中判定线的坐标轴)"
+                                                  Focusable="False" Padding="6,0" FontSize="11" Height="20" />
+                                    <ToggleButton Content="名称" IsChecked="{Binding Preview.ShowLineNames}" ToolTip.Tip="显示判定线名称"
+                                                  Focusable="False" Padding="6,0" FontSize="11" Height="20" />
+                                    <ToggleButton Content="note 中心" IsChecked="{Binding Preview.ShowNoteCenters}" ToolTip.Tip="显示 note 中心"
+                                                  Focusable="False" Padding="6,0" FontSize="11" Height="20" />
                                     <TextBlock Classes="label" Text="{Binding Preview.CacheInfo}" VerticalAlignment="Center" />
                                     <Button Content="清除缓存" Command="{Binding Preview.ClearCacheCommand}" Focusable="False"
                                             Padding="6,0" FontSize="11" Height="20" />
@@ -163,8 +184,9 @@
                                 <ToggleButton x:Name="KindDrag" Content="Drag (E)" Command="{Binding LineEditor.PlaceDragCommand}" Focusable="False" Padding="6,0" FontSize="11" Height="20" />
                                 <ToggleButton x:Name="KindFlick" Content="Flick (R)" Command="{Binding LineEditor.PlaceFlickCommand}" Focusable="False" Padding="6,0" FontSize="11" Height="20" />
                                 <TextBlock Classes="label" Text="横向分割" VerticalAlignment="Center" Margin="10,0,0,0" />
-                                <ComboBox ItemsSource="{Binding LineEditor.DivisionPresets}" SelectedItem="{Binding LineEditor.XDivisions}"
-                                          Focusable="False" FontSize="11" MinHeight="20" Height="22" Padding="6,0" />
+                                <NumericUpDown Value="{Binding LineEditor.XDivisions}" Minimum="1" Maximum="64" Increment="1"
+                                               FormatString="0" ParsingNumberStyle="Integer" ClipValueToMinMax="True"
+                                               ToolTip.Tip="横向分割数 (1~64)" FontSize="11" MinHeight="20" Height="22" Width="96" />
                                 <TextBlock Classes="label" Text="{Binding LineEditor.Title}" VerticalAlignment="Center" Margin="10,0,0,0" />
                             </StackPanel>
                         </Border>

@@ -29,6 +29,18 @@ public sealed record SceneRenderOptions
 
     /// <summary>选中的 note (判定线下标, note 下标), 画出轮廓。</summary>
     public IReadOnlySet<(int Line, int Note)>? SelectedNotes { get; init; }
+
+    /// <summary>辅助 UI: 每条判定线的锚点, 选中判定线在锚点处画出坐标轴。</summary>
+    public bool ShowAuxiliaryUi { get; init; }
+
+    /// <summary>在锚点旁写判定线名称 (按判定线下标取 <see cref="LineNames"/>)。</summary>
+    public bool ShowLineNames { get; init; }
+
+    /// <summary>每个 note 的中心 (贴图中心, Hold 为头) 画一个点。</summary>
+    public bool ShowNoteCenters { get; init; }
+
+    /// <summary>判定线名称 (下标 = 判定线下标)。</summary>
+    public IReadOnlyList<string>? LineNames { get; init; }
 }
 
 /// <summary>
@@ -40,6 +52,12 @@ public sealed class SceneRenderer : IDisposable
     private static readonly SKColor LineColor = new(0xFE, 0xFF, 0xA9);
     private static readonly SKColor HitFxColor = new(0xFF, 0xEC, 0xA0, 0xE0);
     private static readonly SKColor SelectionColor = new(0x4D, 0xA3, 0xFF);
+    private static readonly SKColor OverlayShadow = new(0, 0, 0, 0xB0);
+    private static readonly SKColor AnchorColor = new(0xFF, 0xFF, 0xFF, 0xE0);
+    private static readonly SKColor AxisXColor = new(0xFF, 0x5A, 0x5A);
+    private static readonly SKColor AxisYColor = new(0x5A, 0xE0, 0x6A);
+    private static readonly SKColor NoteCenterColor = new(0xFF, 0x7A, 0xE0);
+    private const float AxisLengthPx = 36;
     private const float HitFxWorldSize = 256f * 6 / 8080 * 16;
     private const float ParticleUnit = 6f / 8080 * 16;
 
@@ -49,6 +67,7 @@ public sealed class SceneRenderer : IDisposable
     private readonly SKPaint _image = new() { IsAntialias = true };
     private readonly SKPaint _stroke = new() { IsAntialias = true, Style = SKPaintStyle.Stroke };
     private readonly SKPaint _hitFx = new() { IsAntialias = true, ColorFilter = SKColorFilter.CreateBlendMode(HitFxColor, SKBlendMode.SrcIn) };
+    private SKFont? _labelFont;
 
     private byte[]? _bgSource;
     private SKImage? _bgBlurred;
@@ -86,6 +105,9 @@ public sealed class SceneRenderer : IDisposable
             _stroke.StrokeWidth = 1;
             canvas.DrawRect(screen, _stroke);
         }
+
+        if (o.ShowNoteCenters) DrawNoteCenters(canvas, frame, o);
+        if (o.ShowAuxiliaryUi || o.ShowLineNames) DrawLineOverlay(canvas, frame, o);
         canvas.Restore();
     }
 
@@ -234,6 +256,94 @@ public sealed class SceneRenderer : IDisposable
         return new SKRect(-bw, -bodyEnd - tailPx * k, bw, 0);
     }
 
+    // ================= 辅助 UI (屏幕坐标, 大小与缩放无关) =================
+
+    private void DrawNoteCenters(SKCanvas canvas, SceneFrame frame, SceneRenderOptions o)
+    {
+        foreach (ref readonly var n in frame.Notes.AsSpan())
+        {
+            if (n.Opacity <= 0) continue;
+            var p = Vector2.Transform(Vector2.Transform(Vector2.Zero, frame.NoteWorld(n)), o.WorldToScreen);
+            if (!float.IsFinite(p.X + p.Y)) continue;
+            _fill.Color = OverlayShadow;
+            canvas.DrawCircle(p.X, p.Y, 4, _fill);
+            _fill.Color = NoteCenterColor;
+            canvas.DrawCircle(p.X, p.Y, 2.5f, _fill);
+        }
+    }
+
+    private void DrawLineOverlay(SKCanvas canvas, SceneFrame frame, SceneRenderOptions o)
+    {
+        foreach (ref readonly var line in frame.Lines.AsSpan())
+        {
+            if (!line.IsActive) continue;
+            var world = Vector2.Transform(line.Anchor, line.World);
+            var p = Vector2.Transform(world, o.WorldToScreen);
+            if (!float.IsFinite(p.X + p.Y)) continue;
+            bool selected = o.SelectedLines?.Contains(line.LineIndex) == true;
+
+            if (o.ShowAuxiliaryUi)
+            {
+                if (selected)
+                {
+                    // 判定线局部 +X / +Y 方向在屏幕上的样子
+                    var toScreen = line.World * o.WorldToScreen;
+                    DrawAxis(canvas, p, Vector2.TransformNormal(Vector2.UnitX, toScreen), AxisXColor);
+                    DrawAxis(canvas, p, Vector2.TransformNormal(Vector2.UnitY, toScreen), AxisYColor);
+                }
+                DrawAnchorMarker(canvas, p, selected ? SelectionColor : AnchorColor);
+            }
+
+            if (o.ShowLineNames && o.LineNames is { } names && line.LineIndex < names.Count && names[line.LineIndex] is { Length: > 0 } name)
+            {
+                var font = LabelFont();
+                _fill.Color = OverlayShadow;
+                canvas.DrawText(name, p.X + 9, p.Y - 7, SKTextAlign.Left, font, _fill);
+                _fill.Color = selected ? SelectionColor : AnchorColor;
+                canvas.DrawText(name, p.X + 8, p.Y - 8, SKTextAlign.Left, font, _fill);
+            }
+        }
+    }
+
+    private void DrawAnchorMarker(SKCanvas canvas, Vector2 p, SKColor color)
+    {
+        for (int pass = 0; pass < 2; pass++)
+        {
+            _stroke.Color = pass == 0 ? OverlayShadow : color;
+            _stroke.StrokeWidth = pass == 0 ? 3 : 1.5f;
+            canvas.DrawCircle(p.X, p.Y, 5, _stroke);
+            canvas.DrawLine(p.X - 9, p.Y, p.X - 5, p.Y, _stroke);
+            canvas.DrawLine(p.X + 5, p.Y, p.X + 9, p.Y, _stroke);
+            canvas.DrawLine(p.X, p.Y - 9, p.X, p.Y - 5, _stroke);
+            canvas.DrawLine(p.X, p.Y + 5, p.X, p.Y + 9, _stroke);
+        }
+    }
+
+    private void DrawAxis(SKCanvas canvas, Vector2 origin, Vector2 direction, SKColor color)
+    {
+        if (direction.LengthSquared() < 1e-12f) return;
+        var d = Vector2.Normalize(direction);
+        var tip = origin + d * AxisLengthPx;
+        var side = new Vector2(-d.Y, d.X) * 4;
+        var back = tip - d * 7;
+        for (int pass = 0; pass < 2; pass++)
+        {
+            _stroke.Color = pass == 0 ? OverlayShadow : color;
+            _stroke.StrokeWidth = pass == 0 ? 3.5f : 2;
+            canvas.DrawLine(origin.X, origin.Y, tip.X, tip.Y, _stroke);
+            canvas.DrawLine(tip.X, tip.Y, back.X + side.X, back.Y + side.Y, _stroke);
+            canvas.DrawLine(tip.X, tip.Y, back.X - side.X, back.Y - side.Y, _stroke);
+        }
+    }
+
+    /// <summary>标签字体: 选一个能显示中文的字体 (判定线名称常是中文)。</summary>
+    private SKFont LabelFont()
+    {
+        if (_labelFont is not null) return _labelFont;
+        var typeface = SKFontManager.Default.MatchCharacter('中') ?? SKTypeface.Default;
+        return _labelFont = new SKFont(typeface, 12) { Subpixel = true };
+    }
+
     // ================= 打击特效 =================
 
     private void DrawHitEffects(SKCanvas canvas, SceneFrame frame)
@@ -295,5 +405,6 @@ public sealed class SceneRenderer : IDisposable
         _image.Dispose();
         _stroke.Dispose();
         _hitFx.Dispose();
+        _labelFont?.Dispose();
     }
 }

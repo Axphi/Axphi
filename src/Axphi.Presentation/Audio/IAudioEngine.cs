@@ -5,6 +5,10 @@ public enum HitsoundKind
     Tap,
     Drag,
     Flick,
+    /// <summary>节拍器 (普通拍)。</summary>
+    Metronome,
+    /// <summary>节拍器 (小节第一拍, 音高更高)。</summary>
+    MetronomeAccent,
 }
 
 /// <summary>在音频时间 <see cref="ClipMs"/> 处播放的打击音。</summary>

@@ -87,12 +87,15 @@ public sealed class NAudioEngine : IAudioEngine
 
     public void SetHitsounds(IReadOnlyList<HitsoundEvent> events) => _source.SetHitsounds(events);
 
-    /// <summary>内置打击音 (按 <see cref="HitsoundKind"/> 排列), 解码成输出采样率。</summary>
+    /// <summary>内置打击音 (按 <see cref="HitsoundKind"/> 排列), 解码成输出采样率; 节拍器的声音现场合成。</summary>
     private static float[]?[] LoadHitsounds(int rate)
     {
         var result = new float[]?[Enum.GetValues<HitsoundKind>().Length];
+        result[(int)HitsoundKind.Metronome] = ClickSynth.Generate(rate, ClickSynth.NormalHz);
+        result[(int)HitsoundKind.MetronomeAccent] = ClickSynth.Generate(rate, ClickSynth.AccentHz);
         foreach (var kind in Enum.GetValues<HitsoundKind>())
         {
+            if (result[(int)kind] is not null) continue;
             string name = $"Axphi.Audio.Assets.{kind.ToString().ToLowerInvariant()}.wav";
             using var stream = typeof(NAudioEngine).Assembly.GetManifestResourceStream(name);
             if (stream is null) continue;

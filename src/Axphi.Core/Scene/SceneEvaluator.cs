@@ -57,6 +57,7 @@ public sealed class SceneEvaluator(Chart chart)
             {
                 LineIndex = i,
                 World = ToMatrix(WorldOf(i, ms, illegal)),
+                Anchor = ToVector(line.Properties.Anchor.Evaluate(ms, Time)),
                 Opacity = (float)Math.Clamp(line.Properties.Opacity.Evaluate(ms, Time), 0, 1),
                 IsActive = line.IsActiveAt(ms, Time),
             };
@@ -312,6 +313,8 @@ public sealed class SceneEvaluator(Chart chart)
 
     private static Matrix3x2 ToMatrix(Affine2 m) =>
         new((float)m.M11, (float)m.M12, (float)m.M21, (float)m.M22, (float)m.M31, (float)m.M32);
+
+    private static Vector2 ToVector(Vec2 v) => new((float)v.X, (float)v.Y);
 
     private readonly record struct HitRef(int Line, int Note, double HitMs, double EndMs);
 

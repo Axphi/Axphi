@@ -84,6 +84,10 @@ public class PreviewCanvas : Control
             BackgroundDim = (float)vm.BackgroundDim,
             SelectedLines = lines,
             SelectedNotes = notes,
+            ShowAuxiliaryUi = vm.ShowAuxiliaryUi,
+            ShowLineNames = vm.ShowLineNames,
+            ShowNoteCenters = vm.ShowNoteCenters,
+            LineNames = vm.ShowLineNames ? vm.LineNames : null,
         };
         context.Custom(new SceneDrawOperation(new Rect(Bounds.Size), frame, options));
 

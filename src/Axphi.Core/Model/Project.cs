@@ -33,6 +33,18 @@ public sealed class ProjectMetadata
     public bool HitsoundsEnabled { get; set; } = true;
     public double HitsoundVolume { get; set; } = 0.8;
 
+    /// <summary>播放时是否有节拍器 (每拍一声, 小节第一拍重音)。</summary>
+    public bool MetronomeEnabled { get; set; }
+
+    /// <summary>预览显示辅助 UI (判定线锚点, 选中判定线的坐标轴)。</summary>
+    public bool ShowAuxiliaryUi { get; set; } = true;
+
+    /// <summary>预览在锚点旁显示判定线名称。</summary>
+    public bool ShowLineNames { get; set; }
+
+    /// <summary>预览显示 note 中心点。</summary>
+    public bool ShowNoteCenters { get; set; }
+
     /// <summary>背景 (曲绘) 变暗程度, 0~1。</summary>
     public double BackgroundDim { get; set; } = 0.6;
 }

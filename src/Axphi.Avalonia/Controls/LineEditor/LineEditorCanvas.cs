@@ -12,7 +12,8 @@ namespace Axphi.Controls.LineEditor;
 
 /// <summary>
 /// 判定线编辑区: 自绘 (网格、判定线、note、放置预览、框选)。叠加模式下背景半透明, 透出下面的预览。
-/// 左键交给 ViewModel, 滚轮拖动时间 (Ctrl 缩放), Esc 取消拖动。
+/// 左键交给 ViewModel; 滚轮拖动时间 (Ctrl 缩放, Shift 横向平移), 中键拖动平移 (纵向即拖动时间);
+/// Esc 取消拖动, 没在拖动时关闭编辑区; Delete / X 删除选中的 note。
 /// </summary>
 public class LineEditorCanvas : Control
 {
@@ -38,10 +39,13 @@ public class LineEditorCanvas : Control
     private static readonly IPen MarqueePen = new ImmutablePen(Brush("#4DA3FF"), 1);
     private static readonly IBrush LabelBrush = Brush("#99FFFFFF");
     private static readonly IBrush TitleBrush = Brush("#CCFFFFFF");
+    private static readonly IBrush GhostLabelBack = Brush("#C0101C2C");
+    private static readonly IBrush GhostLabelText = Brush("#F0F5FF");
 
     private const double NoteHeight = 10;
 
     private LineEditorViewModel? _vm;
+    private Point? _panLast;
 
     private static InputModifiers Mods(KeyModifiers m) =>
         (m.HasFlag(KeyModifiers.Shift) ? InputModifiers.Shift : 0)
@@ -125,8 +129,19 @@ public class LineEditorCanvas : Control
 
         if (vm.Ghost is var (gx, gms))
         {
+            double sx = vm.XToScreen(gx), sy = vm.MsToY(gms);
             using (dc.PushOpacity(0.4))
-                DrawShape(dc, vm.XToScreen(gx), vm.MsToY(gms), nw, vm.PlacementKind, multi: false, selected: false);
+                DrawShape(dc, sx, sy, nw, vm.PlacementKind, multi: false, selected: false);
+            if (vm.GhostLabel is { } label)
+            {
+                var t = TimelinePalette.TextOf(label, GhostLabelText, 11);
+                // 放在预览 note 的右上方, 靠边时翻到左边
+                double lx = sx + nw / 2 + 6, ly = sy - t.Height - 6;
+                if (lx + t.Width + 4 > w) lx = sx - nw / 2 - 6 - t.Width;
+                if (ly < 2) ly = sy + 8;
+                dc.FillRectangle(GhostLabelBack, new Rect(lx - 3, ly - 1, t.Width + 6, t.Height + 2), 3);
+                dc.DrawText(t, new Point(lx, ly));
+            }
         }
 
         if (vm.Marquee is var (x0, y0, x1, y1))
@@ -177,7 +192,10 @@ public class LineEditorCanvas : Control
     protected override void OnPointerWheelChanged(PointerWheelEventArgs e)
     {
         base.OnPointerWheelChanged(e);
-        _vm?.Wheel(e.Delta.Y, e.KeyModifiers.HasFlag(KeyModifiers.Control) || e.KeyModifiers.HasFlag(KeyModifiers.Alt));
+        var m = e.KeyModifiers;
+        // 有的平台按住 Shift 时把纵向滚动换成横向
+        double delta = e.Delta.Y != 0 ? e.Delta.Y : e.Delta.X;
+        _vm?.Wheel(delta, m.HasFlag(KeyModifiers.Control) || m.HasFlag(KeyModifiers.Alt), m.HasFlag(KeyModifiers.Shift));
         e.Handled = true;
     }
 
@@ -185,7 +203,17 @@ public class LineEditorCanvas : Control
     {
         base.OnPointerPressed(e);
         Focus();
-        if (_vm is null || !e.GetCurrentPoint(this).Properties.IsLeftButtonPressed) return;
+        if (_vm is null) return;
+        var kind = e.GetCurrentPoint(this).Properties.PointerUpdateKind;
+        if (kind == PointerUpdateKind.MiddleButtonPressed && !_vm.IsInteracting && _panLast is null)
+        {
+            e.Pointer.Capture(this);
+            e.Handled = true;
+            _panLast = e.GetPosition(this);
+            _vm.PointerExited(); // 平移时不显示放置预览
+            return;
+        }
+        if (kind != PointerUpdateKind.LeftButtonPressed || _panLast is not null) return;
         e.Pointer.Capture(this);
         e.Handled = true;
         var p = e.GetPosition(this);
@@ -197,6 +225,12 @@ public class LineEditorCanvas : Control
         base.OnPointerMoved(e);
         if (_vm is null) return;
         var p = e.GetPosition(this);
+        if (_panLast is { } last)
+        {
+            _vm.PanByPixels(p.X - last.X, p.Y - last.Y);
+            _panLast = p;
+            return;
+        }
         _vm.PointerMoved(p.X, p.Y, Mods(e.KeyModifiers));
     }
 
@@ -205,6 +239,14 @@ public class LineEditorCanvas : Control
         base.OnPointerReleased(e);
         if (_vm is null) return;
         e.Handled = true;
+        if (_panLast is not null)
+        {
+            if (e.InitialPressMouseButton != MouseButton.Middle) return;
+            _panLast = null;
+            e.Pointer.Capture(null);
+            return;
+        }
+        if (e.InitialPressMouseButton != MouseButton.Left) return;
         // 先结束交互再释放捕获 (释放捕获会触发 CaptureLost, 那里把进行中的拖动当作取消)
         _vm.PointerReleased(Mods(e.KeyModifiers));
         e.Pointer.Capture(null);
@@ -219,16 +261,23 @@ public class LineEditorCanvas : Control
     protected override void OnPointerCaptureLost(PointerCaptureLostEventArgs e)
     {
         base.OnPointerCaptureLost(e);
+        _panLast = null;
         if (_vm?.IsInteracting == true) _vm.CancelInteraction();
     }
 
     protected override void OnKeyDown(KeyEventArgs e)
     {
         base.OnKeyDown(e);
-        if (e.Key == Key.Escape && _vm?.IsInteracting == true)
+        if (_vm is null || e.KeyModifiers != KeyModifiers.None) return;
+        switch (e.Key)
         {
-            _vm.CancelInteraction();
-            e.Handled = true;
+            case Key.Escape:
+                e.Handled = _vm.Escape();
+                break;
+            case Key.Delete or Key.X when _vm.Selection.Count > 0:
+                _vm.DeleteSelectedCommand.Execute(null);
+                e.Handled = true;
+                break;
         }
     }
 }

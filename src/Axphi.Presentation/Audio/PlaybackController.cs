@@ -11,10 +11,15 @@ namespace Axphi.Presentation.Audio;
 /// 没有输出设备时用系统时钟。
 /// 视图在播放期间每帧调用 <see cref="Tick"/>, 由它推进游标。
 /// 播放中游标被别处移动 (拖动时间尺、跳转) 或偏移、速度改变时, 从新位置继续播放。
+/// <para>暂停: 游标停在播放到的地方; 停止 (像 AE 那样): 游标回到开始播放的位置。</para>
+/// <para>打击音与节拍器都走引擎的打击音表 (精确到采样)。</para>
 /// </summary>
 public sealed partial class PlaybackController : ObservableObject
 {
-    public static IReadOnlyList<double> SpeedPresets { get; } = [0.25, 0.5, 0.75, 1];
+    public static IReadOnlyList<double> SpeedPresets { get; } = [0.1, 0.25, 0.5, 0.75, 1, 1.5, 2];
+
+    /// <summary>节拍器每小节的拍数 (小节第一拍重音)。</summary>
+    public const int MetronomeBeatsPerBar = 4;
 
     private readonly DocumentSession _session;
     private readonly AudioTrack _audio;
@@ -29,6 +34,7 @@ public sealed partial class PlaybackController : ObservableObject
     private bool _movingPlayhead;
     private bool _hitsoundsDirty = true;
     private double _hitsoundOffset = double.NaN;
+    private double _playOriginMs;
 
     public PlaybackController(DocumentSession session, Playhead playhead, AudioTrack audio, IAudioEngine engine, TimeProvider? time = null)
     {
@@ -53,11 +59,12 @@ public sealed partial class PlaybackController : ObservableObject
         };
         session.DocumentReplaced += (_, _) =>
         {
-            Stop();
+            Halt();
             OnPropertyChanged(nameof(Speed));
             OnPropertyChanged(nameof(SpeedHeader));
             OnPropertyChanged(nameof(PreservePitch));
             OnPropertyChanged(nameof(HitsoundsEnabled));
+            OnPropertyChanged(nameof(MetronomeEnabled));
             _engine.HitsoundVolume = (float)_session.Metadata.HitsoundVolume;
         };
         _engine.HitsoundVolume = (float)_session.Metadata.HitsoundVolume;
@@ -111,6 +118,23 @@ public sealed partial class PlaybackController : ObservableObject
     [RelayCommand]
     private void ToggleHitsounds() => HitsoundsEnabled = !HitsoundsEnabled;
 
+    /// <summary>播放时是否有节拍器 (工程设置)。</summary>
+    public bool MetronomeEnabled
+    {
+        get => _session.Metadata.MetronomeEnabled;
+        set
+        {
+            if (value == MetronomeEnabled) return;
+            _session.Metadata.MetronomeEnabled = value;
+            _hitsoundsDirty = true;
+            OnPropertyChanged();
+            if (IsPlaying) PushHitsounds();
+        }
+    }
+
+    [RelayCommand]
+    private void ToggleMetronome() => MetronomeEnabled = !MetronomeEnabled;
+
     private double DurationMs => _session.Chart.Rulers.ToMs(_session.Chart.Duration);
 
     [RelayCommand]
@@ -140,6 +164,7 @@ public sealed partial class PlaybackController : ObservableObject
         if (IsPlaying) return;
         double start = Playhead.Ms;
         if (start >= DurationMs - 1) start = 0;
+        _playOriginMs = start;
         IsPlaying = true;
         if (start != Playhead.Ms) MovePlayhead(start);
         StartAt(start);
@@ -150,8 +175,17 @@ public sealed partial class PlaybackController : ObservableObject
     {
         if (!IsPlaying) return;
         double pos = CurrentMs();
-        Stop();
+        Halt();
         MovePlayhead(Math.Min(pos, DurationMs));
+    }
+
+    /// <summary>停止: 暂停, 游标回到这次开始播放的位置 (没在播放时什么也不做)。</summary>
+    [RelayCommand]
+    public void Stop()
+    {
+        if (!IsPlaying) return;
+        Halt();
+        MovePlayhead(_playOriginMs);
     }
 
     /// <summary>每帧调用: 把游标推进到当前播放位置; 播到结尾时停止。</summary>
@@ -162,7 +196,7 @@ public sealed partial class PlaybackController : ObservableObject
         double end = DurationMs;
         if (pos >= end)
         {
-            Stop();
+            Halt();
             MovePlayhead(end);
             return;
         }
@@ -207,7 +241,38 @@ public sealed partial class PlaybackController : ObservableObject
         if (!_hitsoundsDirty && _hitsoundOffset == _offset) return;
         _hitsoundsDirty = false;
         _hitsoundOffset = _offset;
-        _engine.SetHitsounds(HitsoundsEnabled ? BuildHitsounds(_session.Chart, _offset) : []);
+        var chart = _session.Chart;
+        var events = HitsoundsEnabled ? BuildHitsounds(chart, _offset) : [];
+        if (MetronomeEnabled)
+        {
+            events.AddRange(BuildMetronome(chart, _offset));
+            events.Sort((a, b) => a.ClipMs.CompareTo(b.ClipMs));
+        }
+        _engine.SetHitsounds(events);
+    }
+
+    /// <summary>
+    /// 节拍器: 从第 0 拍到谱面结尾的每个整拍 (音频时间, 升序), 每 <see cref="MetronomeBeatsPerBar"/> 拍一个重音。
+    /// 跟随 BPM 变化; 冻结 (BPM 为 0) 期间拍子不走, 正好落在冻结点上的拍取冻结起点; 同一时刻只响一声。
+    /// </summary>
+    public static List<HitsoundEvent> BuildMetronome(Chart chart, double offsetMs)
+    {
+        const int MaxBeats = 100_000;
+        var tempo = chart.Tempo;
+        double endMs = chart.Rulers.ToMs(chart.Duration);
+        var list = new List<HitsoundEvent>();
+        if (!(endMs >= 0)) return list;
+        double lastBeat = Math.Min(Math.Floor(tempo.MsToBeat(endMs) + 1e-9), MaxBeats);
+        double prevMs = double.NegativeInfinity;
+        for (int b = 0; b <= lastBeat; b++)
+        {
+            double ms = tempo.BeatToMs(b);
+            if (!double.IsFinite(ms) || ms > endMs + 1e-6) break;
+            if (ms - prevMs < 1e-6) continue;
+            prevMs = ms;
+            list.Add(new HitsoundEvent(ms - offsetMs, b % MetronomeBeatsPerBar == 0 ? HitsoundKind.MetronomeAccent : HitsoundKind.Metronome));
+        }
+        return list;
     }
 
     /// <summary>所有真 note 的打击音 (按打击时刻的种类; Hold 用 Tap 的音效), 按音频时间排序。</summary>
@@ -234,7 +299,7 @@ public sealed partial class PlaybackController : ObservableObject
         return list;
     }
 
-    private void Stop()
+    private void Halt()
     {
         if (_engine.IsPlaying) _engine.Pause();
         _usingAudio = false;

@@ -399,7 +399,9 @@ public sealed class KeybindingsTests
         var editor = new LineEditorViewModel(s, t.Playhead, t, notes, preview);
         return new MainWindowViewModel(s, dialogs, new NullLauncher(), new CommandRegistry(OverridesPath),
             new ProjectInfoViewModel(s), t, preview, editor, new NoteInspectorViewModel(s, t, notes),
-            new ClipboardController(s, t, notes, editor, new FakeClipboard()));
+            new ClipboardController(s, t, notes, editor, new FakeClipboard()),
+            new Axphi.Presentation.Easings.EasingPanelViewModel(s, t, new FakeClipboard(),
+                new Axphi.Presentation.Easings.EasingFavoritesStore(Path.Combine(Path.GetTempPath(), $"axphi-fav-{Guid.NewGuid():N}.json"))));
     }
 
     [TestMethod]

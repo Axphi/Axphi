@@ -95,7 +95,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         Registry.Register("edit.redo", "重做", RedoCommand, "Ctrl+Shift+Z");
 
         var t = Timeline;
-        Registry.Register("edit.delete", "删除", DeleteCommand, "Delete");
+        Registry.Register("edit.delete", "删除", DeleteCommand, "Delete", "X");
         Registry.Register("edit.selectAll", "全选图层", t.SelectAllLayersCommand, "Ctrl+A");
         Registry.Register("layer.new", "新建判定线", t.NewLineCommand, "Ctrl+Y");
         Registry.Register("layer.newGroup", "新建线组", t.NewGroupCommand, "Ctrl+Shift+Y");
@@ -109,6 +109,9 @@ public sealed partial class MainWindowViewModel : ObservableObject
         Registry.Register("time.nextTick", "下一个刻度", t.NextTickCommand, "PageDown");
         Registry.Register("time.prevKeyframe", "上一个关键帧", t.PreviousKeyframeCommand, "J");
         Registry.Register("time.nextKeyframe", "下一个关键帧", t.NextKeyframeCommand, "K");
+        Registry.Register("time.workStart", "设置工作区开头", t.SetWorkAreaStartCommand, "B");
+        Registry.Register("time.workEnd", "设置工作区结尾", t.SetWorkAreaEndCommand, "N");
+        Registry.Register("playback.loopWorkArea", "在工作区内循环", Playback.ToggleLoopWorkAreaCommand);
         Registry.Register("view.zoomIn", "放大时间线", t.ZoomInCommand, "OemPlus", "Add");
         Registry.Register("view.zoomOut", "缩小时间线", t.ZoomOutCommand, "OemMinus", "Subtract");
         Registry.Register("view.zoomFit", "时间线适合窗口", t.ZoomToFitCommand, "OemSemicolon");

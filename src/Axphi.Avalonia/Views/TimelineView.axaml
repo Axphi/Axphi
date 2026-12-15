@@ -5,7 +5,7 @@
              x:Class="Axphi.Views.TimelineView"
              x:DataType="vm:TimelineViewModel">
 
-    <Grid x:Name="Root" ColumnDefinitions="330,*,12" RowDefinitions="36,*,12">
+    <Grid x:Name="Root" ColumnDefinitions="330,*,12" RowDefinitions="46,*,12">
         <!-- 左上: 当前时间 + 吸附设置 -->
         <Border Grid.Row="0" Grid.Column="0" Background="#262626" BorderBrush="#141414" BorderThickness="0,0,1,1">
             <DockPanel Margin="8,0" LastChildFill="False">

@@ -1,6 +1,7 @@
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
+using Avalonia.Threading;
 using Axphi.Presentation.Timeline;
 
 namespace Axphi.Controls.Timeline;
@@ -29,6 +30,20 @@ public abstract class TimelineCanvasBase : Control
     }
 
     private void OnInvalidated(object? sender, EventArgs e) => InvalidateVisual();
+
+    protected static readonly Cursor HandCursor = new(StandardCursorType.Hand);
+    protected static readonly Cursor ResizeCursor = new(StandardCursorType.SizeWestEast);
+
+    private DispatcherTimer? _autoScroll;
+
+    /// <summary>拖动期间定时让 ViewModel 检查指针是否在边缘, 需要时自动滚动。</summary>
+    protected void StartAutoScroll()
+    {
+        _autoScroll ??= new DispatcherTimer(TimeSpan.FromMilliseconds(16), DispatcherPriority.Input, (_, _) => _vm?.AutoScrollTick());
+        _autoScroll.Start();
+    }
+
+    protected void StopAutoScroll() => _autoScroll?.Stop();
 
     protected static InputModifiers Mods(KeyModifiers m) =>
         (m.HasFlag(KeyModifiers.Shift) ? InputModifiers.Shift : 0)
@@ -87,6 +102,7 @@ public abstract class TimelineCanvasBase : Control
     {
         base.OnPointerCaptureLost(e);
         _panLast = null;
+        StopAutoScroll();
         if (_vm?.IsInteracting == true) _vm.CancelInteraction();
     }
 }

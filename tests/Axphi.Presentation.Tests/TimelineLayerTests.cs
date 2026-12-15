@@ -1,0 +1,395 @@
+using Axphi.Core.Animation;
+using Axphi.Core.Editing;
+using Axphi.Core.Model;
+using Axphi.Core.Timing;
+using Axphi.Presentation.Documents;
+using Axphi.Presentation.Timeline;
+
+namespace Axphi.Presentation.Tests;
+
+/// <summary>图层条 (移动、修剪)、note 属性行、工作区、吸附目标、父级、流速模式、自动滚动。</summary>
+[TestClass]
+public sealed class TimelineLayerTests
+{
+    // 120 BPM: 1 拍 = 500ms; 默认缩放 0.1 px/ms => 1 拍 = 50px
+    private static (DocumentSession S, TimelineViewModel T, JudgeLine Line) Create()
+    {
+        var s = new DocumentSession();
+        var t = Fakes.CreateTimeline(s);
+        t.SetViewport(1000, 400);
+        t.ScrollTo(ms: 0, y: 0);
+        return (s, t, s.Chart.Lines[0]);
+    }
+
+    private static LineRow RowOf(TimelineViewModel t, JudgeLine line) => t.Rows.OfType<LineRow>().First(r => ReferenceEquals(r.Line, line));
+
+    private static double CenterY(TimelineViewModel t, TimelineRow row) => row.Top + row.Height / 2 - t.ScrollY;
+
+    // ================= 图层条 =================
+
+    [TestMethod]
+    public void DragLayerBar_MovesSpanKeyframesAndNotes_Snapped_OneUndo()
+    {
+        var (s, t, line) = Create();
+        line.Start = TimeRef.Beat(2);   // x = 100
+        line.End = TimeRef.Beat(6);     // x = 300
+        line.Properties.Rotation.Add(new Keyframe<double>(TimeRef.Beat(3), 90));
+        var note = new Note(NoteKind.Hold, TimeRef.Beat(4)) { HoldEnd = TimeRef.Beat(5) };
+        note.Properties.Position.Add(new Keyframe<Core.Mathematics.Vec2>(TimeRef.Beat(4), default));
+        line.AddNote(note);
+        s.MarkDirty();
+        double y = CenterY(t, RowOf(t, line));
+        Assert.AreEqual(LayerBarZone.Body, t.HitTestLayerBar(RowOf(t, line), 200));
+
+        t.GraphPointerPressed(200, y, InputModifiers.None, PointerButton.Left, 1);
+        for (double x = 205; x <= 252; x += 3) t.GraphPointerMoved(x, y, InputModifiers.None);
+        t.GraphPointerMoved(252, y, InputModifiers.None);
+        t.GraphPointerReleased(252, y, InputModifiers.None);
+
+        // 入点 1520ms 吸附到拍 3 => 整体 +1 拍
+        Assert.AreEqual(TimeRef.Beat(3), line.Start);
+        Assert.AreEqual(TimeRef.Beat(7), line.End);
+        Assert.AreEqual(TimeRef.Beat(4), line.Properties.Rotation.Keyframes.Single().Time);
+        Assert.AreEqual(TimeRef.Beat(5), note.HitTime);
+        Assert.AreEqual(TimeRef.Beat(6), note.HoldEnd);
+        Assert.AreEqual(TimeRef.Beat(5), note.Properties.Position.Keyframes.Single().Time);
+        Assert.AreEqual("移动图层", s.History.UndoDescription);
+
+        s.History.Undo();
+        Assert.AreEqual(TimeRef.Beat(2), line.Start);
+        Assert.AreEqual(TimeRef.Beat(6), line.End);
+        Assert.AreEqual(TimeRef.Beat(3), line.Properties.Rotation.Keyframes.Single().Time);
+        Assert.AreEqual(TimeRef.Beat(4), note.HitTime);
+        Assert.AreEqual(TimeRef.Beat(4), note.Properties.Position.Keyframes.Single().Time);
+        Assert.IsFalse(s.History.CanUndo);
+    }
+
+    [TestMethod]
+    public void DragLayerBar_AltIsFree_EscRollsBack()
+    {
+        var (s, t, line) = Create();
+        line.Start = TimeRef.Beat(2);
+        s.MarkDirty();
+        double y = CenterY(t, RowOf(t, line));
+
+        t.GraphPointerPressed(200, y, InputModifiers.None, PointerButton.Left, 1);
+        t.GraphPointerMoved(223, y, InputModifiers.Alt);
+        Assert.AreEqual(1230, s.Chart.Rulers.ToMs(line.Start!.Value), 1e-6);
+        Assert.IsNull(line.End);
+        t.CancelInteraction();
+        Assert.AreEqual(TimeRef.Beat(2), line.Start);
+        Assert.IsFalse(s.History.CanUndo);
+    }
+
+    [TestMethod]
+    public void TrimEdges_InfiniteBecomesFinite_DoubleClickResets()
+    {
+        var (s, t, line) = Create();
+        double y = CenterY(t, RowOf(t, line));
+
+        // 无限入点的把手在 0ms (x = 0)
+        Assert.AreEqual(LayerBarZone.StartEdge, t.HitTestLayerBar(RowOf(t, line), 2));
+        t.GraphPointerPressed(0, y, InputModifiers.None, PointerButton.Left, 1);
+        t.GraphPointerMoved(50, y, InputModifiers.None);
+        t.GraphPointerMoved(103, y, InputModifiers.None);
+        t.GraphPointerReleased(103, y, InputModifiers.None);
+        Assert.AreEqual(TimeRef.Beat(2), line.Start);
+        Assert.AreEqual("修改入点", s.History.UndoDescription);
+
+        // 双击入点 => 恢复无限
+        t.GraphPointerPressed(100, y, InputModifiers.None, PointerButton.Left, 2);
+        t.GraphPointerReleased(100, y, InputModifiers.None);
+        Assert.IsNull(line.Start);
+        s.History.Undo();
+        Assert.AreEqual(TimeRef.Beat(2), line.Start);
+
+        // 无限出点的把手在合成结尾
+        double endMs = t.DurationMs;
+        t.ScrollTo(ms: endMs - 5000);
+        double ex = t.MsToX(endMs);
+        Assert.AreEqual(LayerBarZone.EndEdge, t.HitTestLayerBar(RowOf(t, line), ex));
+        t.GraphPointerPressed(ex, y, InputModifiers.None, PointerButton.Left, 1);
+        t.GraphPointerMoved(ex - 40, y, InputModifiers.None);
+        t.GraphPointerMoved(ex - 50, y, InputModifiers.None);
+        t.GraphPointerReleased(ex - 50, y, InputModifiers.None);
+        Assert.AreEqual(endMs - 500, s.Chart.Rulers.ToMs(line.End!.Value), 1e-6);
+
+        // 出点不能拖到入点之前
+        t.ScrollTo(ms: 0);
+        line.End = TimeRef.Beat(6);
+        s.MarkDirty();
+        t.GraphPointerPressed(300, y, InputModifiers.None, PointerButton.Left, 1);
+        t.GraphPointerMoved(10, y, InputModifiers.Alt);
+        t.GraphPointerReleased(10, y, InputModifiers.Alt);
+        Assert.IsGreaterThan(s.Chart.Rulers.ToMs(line.Start!.Value), s.Chart.Rulers.ToMs(line.End!.Value));
+    }
+
+    [TestMethod]
+    public void ContextActions_ResetEdges()
+    {
+        var (s, t, line) = Create();
+        line.End = TimeRef.Beat(8);
+        s.MarkDirty();
+        var action = t.ContextActions(RowOf(t, line)).Single(a => a.Header.StartsWith("出点"));
+        Assert.IsTrue(action.IsEnabled);
+        action.Execute!();
+        Assert.IsNull(line.End);
+        Assert.IsFalse(t.ContextActions(RowOf(t, line)).Single(a => a.Header.StartsWith("入点")).IsEnabled);
+    }
+
+    // ================= note 属性行 =================
+
+    [TestMethod]
+    public void SingleSelectedNote_ShowsNotePropertyRows_EditableKeyframes()
+    {
+        var (s, t, line) = Create();
+        var a = new Note(NoteKind.Tap, TimeRef.Beat(1));
+        var b = new Note(NoteKind.Tap, TimeRef.Beat(2));
+        s.Execute(new AddNotesCommand([(line, a), (line, b)]));
+        Assert.IsFalse(t.Rows.OfType<NoteRow>().Any());
+
+        t.Notes.Set([a]);
+        var noteRow = t.Rows.OfType<NoteRow>().Single();
+        Assert.AreSame(a, noteRow.Note);
+        var props = t.Rows.OfType<PropertyRow>().Where(r => r.NoteOwner is not null).ToList();
+        // 合法模式: 没有缩放和不透明度
+        CollectionAssert.AreEqual(new[] { "kind", "fake", "anchor", "position", "rotation", "speed" }, props.Select(r => r.Id).ToArray());
+        Assert.IsTrue(props.All(r => ReferenceEquals(r.NoteOwner, a) && ReferenceEquals(r.Owner, line)));
+        // 判定线没展开: note 组紧跟在判定线行之后
+        Assert.AreEqual(t.Rows.ToList().IndexOf(RowOf(t, line)) + 1, t.Rows.ToList().IndexOf(noteRow));
+
+        var rot = props.Single(r => r.Id == "rotation");
+        t.Playhead.Ms = 1000;
+        t.ToggleKeyframeAtPlayhead(rot);
+        Assert.AreEqual(TimeRef.Beat(2), a.Properties.Rotation.Keyframes.Single().Time);
+        Assert.IsTrue(t.TrySetValueFromText(rot, "45"));
+        Assert.AreEqual(45.0, a.Properties.Rotation.Keyframes.Single().Value);
+
+        // 折叠 note 组
+        t.ToggleExpand(noteRow);
+        Assert.IsFalse(t.Rows.OfType<PropertyRow>().Any(r => r.NoteOwner is not null));
+        t.ToggleExpand(t.Rows.OfType<NoteRow>().Single());
+
+        // 选中两个 note: 不显示
+        t.Notes.Set([a, b]);
+        Assert.IsFalse(t.Rows.OfType<NoteRow>().Any());
+
+        // 非法模式显示缩放
+        t.Notes.Set([b]);
+        s.Chart.IsIllegalMode = true;
+        s.MarkDirty();
+        Assert.IsTrue(t.Rows.OfType<PropertyRow>().Any(r => r.NoteOwner is not null && r.Id == "scale"));
+
+        // note 被删掉后自动消失
+        s.Execute(new RemoveNotesCommand([(line, b)]));
+        Assert.IsFalse(t.Rows.OfType<NoteRow>().Any());
+    }
+
+    // ================= 吸附目标 =================
+
+    [TestMethod]
+    public void DragKeyframe_SnapsToOtherKeyframeAndNote()
+    {
+        var (s, t, line) = Create();
+        t.ToggleExpand(RowOf(t, line));
+        var rot = t.Rows.OfType<PropertyRow>().Single(r => r.Id == "rotation");
+        line.Properties.Rotation.Add(new Keyframe<double>(TimeRef.Beat(1), 0));            // x = 50
+        line.Properties.Position.Add(new Keyframe<Core.Mathematics.Vec2>(TimeRef.Ms(1230), default)); // 不在网格上
+        line.AddNote(new Note(NoteKind.Tap, TimeRef.Ms(2370)));
+        s.MarkDirty();
+        double y = CenterY(t, rot);
+
+        // 1220ms: 网格 1250 (3px) 比关键帧 1230 (1px) 远
+        t.GraphPointerPressed(50, y, InputModifiers.None, PointerButton.Left, 1);
+        t.GraphPointerMoved(80, y, InputModifiers.None);
+        t.GraphPointerMoved(122, y, InputModifiers.None);
+        Assert.AreEqual(TimeRef.Ms(1230), line.Properties.Rotation.Keyframes.Single().Time);
+        // 2360ms: note 2370 (1px) 比网格 2375 (1.5px) 近
+        t.GraphPointerMoved(236, y, InputModifiers.None);
+        Assert.AreEqual(TimeRef.Ms(2370), line.Properties.Rotation.Keyframes.Single().Time);
+        t.GraphPointerReleased(236, y, InputModifiers.None);
+    }
+
+    [TestMethod]
+    public void Snapper_TargetsAndTies()
+    {
+        var s = new DocumentSession();
+        var rulers = s.Chart.Rulers;
+        var snapper = new Snapper();
+        // 1240ms: 网格 1250 (1px) 与目标 1230 (1px) 一样近 => 网格优先
+        Assert.IsTrue(snapper.TrySnap(1240, rulers, 0.1, out var r, out double d, targets: [TimeRef.Ms(1230)]));
+        Assert.AreEqual(TimeRef.Beat(2.5), r);
+        Assert.AreEqual(10, d, 1e-9);
+        // 目标更近
+        Assert.AreEqual(TimeRef.Ms(1235), snapper.Snap(1236, rulers, 0.1, targets: [TimeRef.Ms(1235)]));
+        // 超出阈值: 自由放置
+        Assert.IsFalse(snapper.TrySnap(1100, rulers, 1, out var free, out _, targets: [TimeRef.Ms(1300)]));
+        Assert.AreEqual(Snapper.Free(1100, rulers), free);
+        // 游标严格更近时选游标
+        Assert.AreEqual(Snapper.Free(1239, rulers), snapper.Snap(1240, rulers, 0.1, playheadMs: 1239, targets: [TimeRef.Ms(1230)]));
+        // 关闭吸附
+        snapper.Enabled = false;
+        Assert.IsFalse(snapper.TrySnap(1250, rulers, 0.1, out _, out _, targets: [TimeRef.Ms(1250)]));
+    }
+
+    // ================= 工作区 =================
+
+    [TestMethod]
+    public void WorkArea_DragHandles_Snap_EscAndReset()
+    {
+        var (s, t, _) = Create();
+        Assert.AreEqual((0.0, t.DurationMs), t.WorkAreaMs);
+        Assert.AreEqual(WorkAreaZone.Start, t.HitTestWorkArea(3));
+
+        t.RulerPointerPressed(0, InputModifiers.None, onWorkAreaBar: true);
+        t.RulerPointerMoved(148, InputModifiers.None);
+        t.RulerPointerReleased();
+        Assert.AreEqual(TimeRef.Beat(3), s.Metadata.WorkAreaStart);
+        Assert.AreEqual(0, t.Playhead.Ms, 1e-9); // 拖手柄不动游标
+        Assert.IsFalse(s.History.CanUndo);       // 工作区是界面状态, 不进撤销栈
+
+        // 整体移动 (按住中间)
+        Assert.AreEqual(WorkAreaZone.Body, t.HitTestWorkArea(300));
+        t.RulerPointerPressed(300, InputModifiers.None, onWorkAreaBar: true);
+        t.RulerPointerMoved(351, InputModifiers.None);
+        t.RulerPointerReleased();
+        Assert.AreEqual(2000, t.WorkAreaMs.Start, 1e-6);
+
+        // Esc 恢复
+        t.RulerPointerPressed(200, InputModifiers.None, onWorkAreaBar: true);
+        t.RulerPointerMoved(400, InputModifiers.None);
+        t.CancelInteraction();
+        Assert.AreEqual(2000, t.WorkAreaMs.Start, 1e-6);
+
+        // 起点不能越过终点
+        t.Playhead.Ms = 3000;
+        t.SetWorkAreaEndCommand.Execute(null);
+        t.RulerPointerPressed(200, InputModifiers.None, onWorkAreaBar: true);
+        t.RulerPointerMoved(900, InputModifiers.Alt);
+        t.RulerPointerReleased();
+        Assert.IsLessThan(3000, t.WorkAreaMs.Start);
+
+        // 双击恢复为整个合成
+        t.RulerPointerPressed(250, InputModifiers.None, onWorkAreaBar: true, clickCount: 2);
+        t.RulerPointerReleased();
+        Assert.IsNull(s.Metadata.WorkAreaStart);
+        Assert.IsNull(s.Metadata.WorkAreaEnd);
+    }
+
+    [TestMethod]
+    public void WorkArea_KeyboardSetsFromPlayhead()
+    {
+        var (s, t, _) = Create();
+        t.Playhead.Ms = 2000;
+        t.SetWorkAreaEndCommand.Execute(null);
+        Assert.AreEqual(TimeRef.Beat(4), s.Metadata.WorkAreaEnd);
+        t.Playhead.Ms = 500;
+        t.SetWorkAreaStartCommand.Execute(null);
+        Assert.AreEqual((500.0, 2000.0), t.WorkAreaMs);
+
+        // 起点设到终点之后: 终点恢复为结尾
+        t.Playhead.Ms = 5000;
+        t.SetWorkAreaStartCommand.Execute(null);
+        Assert.AreEqual((5000.0, t.DurationMs), t.WorkAreaMs);
+    }
+
+    // ================= 边缘自动滚动 =================
+
+    [TestMethod]
+    public void AutoScroll_WhileDraggingPlayheadNearEdge()
+    {
+        var (_, t, _) = Create();
+        Assert.IsFalse(t.AutoScrollTick()); // 没在拖
+        t.RulerPointerPressed(500, InputModifiers.None);
+        Assert.IsFalse(t.AutoScrollTick()); // 不在边缘
+        t.RulerPointerMoved(995, InputModifiers.None);
+        double before = t.ScrollMs;
+        Assert.IsTrue(t.AutoScrollTick());
+        Assert.IsGreaterThan(before, t.ScrollMs);
+        Assert.AreEqual(t.XToMs(995), t.Playhead.Ms, 1e-6);
+        t.RulerPointerReleased();
+        Assert.IsFalse(t.AutoScrollTick());
+    }
+
+    [TestMethod]
+    public void AutoScroll_KeyframeDragFollowsPointer()
+    {
+        var (s, t, line) = Create();
+        t.ToggleExpand(RowOf(t, line));
+        var rot = t.Rows.OfType<PropertyRow>().Single(r => r.Id == "rotation");
+        line.Properties.Rotation.Add(new Keyframe<double>(TimeRef.Beat(1), 0));
+        s.MarkDirty();
+        double y = CenterY(t, rot);
+        t.GraphPointerPressed(50, y, InputModifiers.None, PointerButton.Left, 1);
+        t.GraphPointerMoved(990, y, InputModifiers.Alt);
+        for (int i = 0; i < 5; i++) t.AutoScrollTick();
+        Assert.AreEqual(t.XToMs(990), s.Chart.Rulers.ToMs(line.Properties.Rotation.Keyframes.Single().Time), 1e-6);
+        t.GraphPointerReleased(990, y, InputModifiers.Alt);
+    }
+
+    // ================= 父级 =================
+
+    [TestMethod]
+    public void PickWhip_SetsParent_RejectsCycles_Undoable()
+    {
+        var (s, t, line1) = Create();
+        t.NewLineCommand.Execute(null);
+        var line2 = s.Chart.Lines[1];
+        var row1 = RowOf(t, line1);
+        var row2 = RowOf(t, line2);
+        double wx = t.Layout.ParentWhipX + 5;
+        Assert.AreEqual(HeaderZone.ParentWhip, t.HitTestHeader(wx, CenterY(t, row2)).Zone);
+
+        t.HeaderPointerPressed(wx, CenterY(t, row2), InputModifiers.None, PointerButton.Left, 1);
+        t.HeaderPointerMoved(100, CenterY(t, row1), InputModifiers.None);
+        Assert.IsNotNull(t.PickWhip);
+        t.HeaderPointerReleased(100, CenterY(t, row1), InputModifiers.None);
+        Assert.AreEqual(line1.Id, line2.ParentId);
+        Assert.AreEqual("判定线 1", t.ParentName(line2));
+        Assert.AreEqual("设置父级", s.History.UndoDescription);
+
+        // 成环: 拒绝
+        Assert.IsFalse(t.CanSetParent(line1, line2));
+        Assert.IsFalse(t.SetParent(line1, line2));
+        Assert.IsNull(line1.ParentId);
+        var choices = t.ParentChoices(line1);
+        Assert.IsTrue(choices[0].IsChecked);
+        Assert.IsFalse(choices.Single(c => c.Header == "判定线 2").IsEnabled);
+
+        // 点击父级列 (松开时) 请求下拉; 选 "无"
+        LineRow? requested = null;
+        t.ParentMenuRequested += (_, r) => requested = r;
+        double mx = t.Layout.ValueX + 10;
+        Assert.AreEqual(HeaderZone.ParentMenu, t.HitTestHeader(mx, CenterY(t, RowOf(t, line2))).Zone);
+        t.HeaderPointerPressed(mx, CenterY(t, RowOf(t, line2)), InputModifiers.None, PointerButton.Left, 1);
+        Assert.IsNull(requested);
+        t.HeaderPointerReleased(mx, CenterY(t, RowOf(t, line2)), InputModifiers.None);
+        Assert.AreSame(line2, requested!.Line);
+        t.ParentChoices(line2)[0].Execute!();
+        Assert.IsNull(line2.ParentId);
+        s.History.Undo();
+        Assert.AreEqual(line1.Id, line2.ParentId);
+        s.History.Undo();
+        Assert.IsNull(line2.ParentId);
+    }
+
+    // ================= 流速模式 =================
+
+    [TestMethod]
+    public void SpeedRowHeader_TogglesSpeedMode()
+    {
+        var (s, t, line) = Create();
+        t.ToggleExpand(RowOf(t, line));
+        var speed = t.Rows.OfType<PropertyRow>().Single(r => r.Id == "speed");
+        double x = t.Layout.SpeedModeX + 5, y = CenterY(t, speed);
+        Assert.AreEqual(HeaderZone.SpeedMode, t.HitTestHeader(x, y).Zone);
+        Assert.AreNotEqual(HeaderZone.SpeedMode, t.HitTestHeader(x, CenterY(t, t.Rows.OfType<PropertyRow>().Single(r => r.Id == "rotation"))).Zone);
+
+        var before = line.SpeedMode;
+        t.HeaderPointerPressed(x, y, InputModifiers.None, PointerButton.Left, 1);
+        t.HeaderPointerReleased(x, y, InputModifiers.None);
+        Assert.AreNotEqual(before, line.SpeedMode);
+        s.History.Undo();
+        Assert.AreEqual(before, line.SpeedMode);
+    }
+}

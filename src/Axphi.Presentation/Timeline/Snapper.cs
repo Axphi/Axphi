@@ -3,7 +3,7 @@ using Axphi.Core.Timing;
 namespace Axphi.Presentation.Timeline;
 
 /// <summary>
-/// 把一个毫秒时刻吸附成 <see cref="TimeRef"/>。候选: B0 的细分网格、启用吸附的派生尺子刻度、T0 整毫秒 (若启用)、游标。
+/// 把一个毫秒时刻吸附成 <see cref="TimeRef"/>。候选: B0 的细分网格、启用吸附的派生尺子刻度、T0 整毫秒 (若启用)、调用方给的额外目标、游标。
 /// 取像素距离最近且在阈值内的; 都不在阈值内则自由放置。
 /// <para>自由放置优先用 B0 小数 (改 BPM 时跟着拍子走); 但在 BPM=0 冻结期间拍子无法区分时刻, 改用 T0。</para>
 /// </summary>
@@ -16,18 +16,33 @@ public sealed class Snapper
 
     public bool Enabled { get; set; } = true;
 
-    public TimeRef Snap(double ms, RulerGraph rulers, double pxPerMs, double? playheadMs = null, double thresholdPx = DefaultThresholdPx)
+    public TimeRef Snap(double ms, RulerGraph rulers, double pxPerMs, double? playheadMs = null, double thresholdPx = DefaultThresholdPx,
+        IReadOnlyCollection<TimeRef>? targets = null) =>
+        TrySnap(ms, rulers, pxPerMs, out var result, out _, playheadMs, thresholdPx, targets) ? result : Free(ms, rulers);
+
+    /// <summary>
+    /// 吸附; 没有候选在阈值内 (或吸附关闭) 时返回 false, <paramref name="result"/> 为自由放置。
+    /// <paramref name="targets"/> 是额外的吸附目标 (其他关键帧、note、图层起止等), 吸上时原样返回该目标。
+    /// 距离相同时网格优先于额外目标; 游标严格更近时才选游标。
+    /// </summary>
+    public bool TrySnap(double ms, RulerGraph rulers, double pxPerMs, out TimeRef result, out double distanceMs,
+        double? playheadMs = null, double thresholdPx = DefaultThresholdPx, IReadOnlyCollection<TimeRef>? targets = null)
     {
-        if (!Enabled) return Free(ms, rulers);
+        distanceMs = double.PositiveInfinity;
+        if (!Enabled)
+        {
+            result = Free(ms, rulers);
+            return false;
+        }
 
         double bestDist = thresholdPx / pxPerMs;
         TimeRef? best = null;
 
-        void Consider(TimeRef candidate)
+        void Consider(TimeRef candidate, bool tieWins)
         {
             double cms = rulers.ToMs(candidate);
             double d = Math.Abs(cms - ms);
-            if (d <= bestDist) { bestDist = d; best = candidate; }
+            if (d < bestDist || (tieWins && d <= bestDist)) { bestDist = d; best = candidate; }
         }
 
         foreach (var r in rulers.Rulers)
@@ -39,21 +54,36 @@ public sealed class Snapper
                 int div = Math.Max(1, BeatDivision);
                 double beat = rulers.ToLocal(RulerId.Beat, ms);
                 double k = Math.Round(beat * div);
-                Consider(TimeRef.Beat(Normalize(k / div)));
+                Consider(TimeRef.Beat(Normalize(k / div)), true);
             }
             else if (r.Id == RulerId.Time)
             {
-                Consider(TimeRef.Ms(Math.Round(ms)));
+                Consider(TimeRef.Ms(Math.Round(ms)), true);
             }
             else if (r.Visible)
             {
                 double local = Math.Round(rulers.ToLocal(r.Id, ms));
-                if (local >= 0 && local <= r.Segments) Consider(new TimeRef(r.Id, local));
+                if (local >= 0 && local <= r.Segments) Consider(new TimeRef(r.Id, local), true);
             }
         }
 
-        if (playheadMs is { } p && Math.Abs(p - ms) < bestDist) return Free(p, rulers);
-        return best ?? Free(ms, rulers);
+        if (targets is not null)
+            foreach (var t in targets) Consider(t, false);
+
+        if (playheadMs is { } p && Math.Abs(p - ms) < bestDist)
+        {
+            distanceMs = Math.Abs(p - ms);
+            result = Free(p, rulers);
+            return true;
+        }
+        if (best is { } b)
+        {
+            distanceMs = bestDist;
+            result = b;
+            return true;
+        }
+        result = Free(ms, rulers);
+        return false;
     }
 
     /// <summary>不吸附: B0 小数, 冻结期间用 T0。</summary>

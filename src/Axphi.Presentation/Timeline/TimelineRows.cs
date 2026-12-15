@@ -47,12 +47,30 @@ public sealed class LineRow(JudgeLine line, LineTrack track, int labelIndex, boo
     public override string Name => string.IsNullOrEmpty(Line.Name) ? "判定线" : Line.Name;
 }
 
-/// <summary>一个可动画属性: 判定线的属性, 或谱面级的属性 (BPM, <see cref="Owner"/> 为 null)。</summary>
+/// <summary>选中的那一个 note 的属性分组 (显示在所属判定线下)。</summary>
+public sealed class NoteRow(JudgeLine line, Note note, bool expanded) : TimelineRow
+{
+    public JudgeLine Line { get; } = line;
+    public Note Note { get; } = note;
+    public override bool CanExpand => true;
+    public override bool IsExpanded => expanded;
+    public override string Name => string.IsNullOrEmpty(Note.Name) ? "Note" : Note.Name;
+}
+
+/// <summary>
+/// 一个可动画属性: 判定线的属性, note 的属性 (<see cref="NoteOwner"/> 非空), 或谱面级的属性 (BPM, <see cref="Owner"/> 为 null)。
+/// </summary>
 public sealed class PropertyRow : TimelineRow
 {
     public PropertyRow(JudgeLine owner, PropertyDescriptor<JudgeLine> descriptor)
         : this(descriptor.Id, descriptor.DisplayName, descriptor.Get(owner), owner)
     {
+    }
+
+    public PropertyRow(JudgeLine line, Note note, PropertyDescriptor<Note> descriptor)
+        : this(descriptor.Id, descriptor.DisplayName, descriptor.Get(note), line)
+    {
+        NoteOwner = note;
     }
 
     public PropertyRow(string id, string name, IAnimatedProperty property, JudgeLine? owner = null)
@@ -63,8 +81,11 @@ public sealed class PropertyRow : TimelineRow
         Owner = owner;
     }
 
-    /// <summary>所属判定线; 谱面级属性 (BPM) 为 null。</summary>
+    /// <summary>所属判定线 (note 属性为 note 所在的线); 谱面级属性 (BPM) 为 null。</summary>
     public JudgeLine? Owner { get; }
+
+    /// <summary>note 属性所属的 note; 判定线属性和谱面级属性为 null。</summary>
+    public Note? NoteOwner { get; }
 
     /// <summary>属性 Id (例如 "rotation", "bpm")。</summary>
     public string Id { get; }

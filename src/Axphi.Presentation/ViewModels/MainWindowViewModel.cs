@@ -52,7 +52,17 @@ public sealed partial class MainWindowViewModel : ObservableObject
             UndoCommand.NotifyCanExecuteChanged();
             RedoCommand.NotifyCanExecuteChanged();
         };
-        session.ChartChanged += (_, _) => OnPropertyChanged(nameof(IsIllegalMode));
+        DisplayOptions = new DisplayOptionsViewModel(preview, Playback);
+        Settings = new SettingsViewModel(session, preview, () => EditKeybindingsCommand.ExecuteAsync(null));
+
+        // 选中 note 时右侧面板切到 Note 页 (从没有选中变成有选中时)
+        int lastNoteCount = timeline.Notes.Count;
+        timeline.Notes.Changed += (_, _) =>
+        {
+            int count = timeline.Notes.Count;
+            if (lastNoteCount == 0 && count > 0) RightPanelTab = RightPanelTabNote;
+            lastNoteCount = count;
+        };
 
         RegisterCommands();
     }
@@ -86,18 +96,17 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
     public string RedoHeader => Session.History.RedoDescription is { } d ? $"重做 {d}" : "重做";
 
-    /// <summary>非法模式 (工程属性, 可撤销)。</summary>
-    public bool IsIllegalMode
-    {
-        get => Session.Chart.IsIllegalMode;
-        set
-        {
-            var chart = Session.Chart;
-            if (chart.IsIllegalMode == value) return;
-            Session.Execute(new SetValueCommand<bool>(value ? "开启非法模式" : "关闭非法模式",
-                chart, nameof(Chart.IsIllegalMode), v => chart.IsIllegalMode = v, chart.IsIllegalMode, value));
-        }
-    }
+    /// <summary>右侧"显示"面板 (播放速度、显示开关、背景暗度等)。</summary>
+    public DisplayOptionsViewModel DisplayOptions { get; }
+
+    /// <summary>设置对话框 (非法模式、缓动方向、帧缓存、快捷键)。</summary>
+    public SettingsViewModel Settings { get; }
+
+    public const int RightPanelTabDisplay = 0;
+    public const int RightPanelTabNote = 1;
+
+    /// <summary>右侧面板当前的页: 0 显示, 1 Note, 2 尺子。</summary>
+    [ObservableProperty] private int _rightPanelTab = RightPanelTabDisplay;
 
     private void RegisterCommands()
     {
@@ -152,6 +161,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         Registry.Register("view.lineNames", "显示判定线名称", Preview.ToggleLineNamesCommand);
         Registry.Register("view.noteCenters", "显示 note 中心", Preview.ToggleNoteCentersCommand);
         Registry.Register("edit.keybindings", "快捷键设置", EditKeybindingsCommand, "Ctrl+Shift+Alt+K");
+        Registry.Register("edit.settings", "设置", OpenSettingsCommand, "Ctrl+Alt+OemSemicolon");
     }
 
     // ---------------- 文件 ----------------
@@ -293,6 +303,10 @@ public sealed partial class MainWindowViewModel : ObservableObject
     private void Redo() => Session.History.Redo();
 
     private bool CanRedo() => Session.History.CanRedo;
+
+    /// <summary>设置对话框: 修改即时生效 (工程设置走撤销栈), 只有"关闭"。</summary>
+    [RelayCommand]
+    private Task OpenSettings() => _dialogs.ShowSettingsAsync(Settings);
 
     /// <summary>快捷键设置: 在草稿上编辑, 点确定才写回注册表。</summary>
     [RelayCommand]

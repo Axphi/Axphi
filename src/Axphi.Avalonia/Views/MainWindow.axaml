@@ -6,6 +6,7 @@
         xmlns:views="using:Axphi.Views"
         xmlns:preview="using:Axphi.Controls.Preview"
         xmlns:lineEditor="using:Axphi.Controls.LineEditor"
+        xmlns:c="using:Axphi.Controls"
         mc:Ignorable="d" d:DesignWidth="1600" d:DesignHeight="900"
         x:Class="Axphi.Views.MainWindow"
         x:DataType="vm:MainWindowViewModel"
@@ -41,8 +42,7 @@
                 <MenuItem Header="删除" Command="{Binding DeleteCommand}" Tag="edit.delete" />
                 <MenuItem Header="全选图层" Command="{Binding Timeline.SelectAllLayersCommand}" Tag="edit.selectAll" />
                 <Separator />
-                <MenuItem Header="非法模式" ToggleType="CheckBox" IsChecked="{Binding IsIllegalMode}" />
-                <Separator />
+                <MenuItem Header="设置..." Command="{Binding OpenSettingsCommand}" Tag="edit.settings" />
                 <MenuItem Header="快捷键设置..." Command="{Binding EditKeybindingsCommand}" Tag="edit.keybindings" />
             </MenuItem>
             <MenuItem Header="图层(_L)">
@@ -103,7 +103,6 @@
                 <MenuItem Header="时间线适合窗口" Command="{Binding Timeline.ZoomToFitCommand}" Tag="view.zoomFit" />
                 <Separator />
                 <MenuItem Header="重置预览视图" Command="{Binding Preview.ResetViewCommand}" Tag="view.resetPreview" />
-                <MenuItem Header="清除帧缓存" Command="{Binding Preview.ClearCacheCommand}" Tag="view.clearCache" />
                 <Separator />
                 <MenuItem Header="显示辅助 UI" ToggleType="CheckBox" IsChecked="{Binding Preview.ShowAuxiliaryUi}" Tag="view.auxUi" />
                 <MenuItem Header="显示判定线名称" ToggleType="CheckBox" IsChecked="{Binding Preview.ShowLineNames}" Tag="view.lineNames" />
@@ -114,153 +113,205 @@
             </MenuItem>
         </Menu>
 
-        <Grid RowDefinitions="*,4,340" Margin="4">
-            <Grid ColumnDefinitions="240,4,*,4,260">
-                <!-- 左: 工程信息 -->
-                <Border Classes="panel">
-                    <DockPanel>
-                        <Border Classes="panelHeader" DockPanel.Dock="Top">
-                            <TextBlock Text="工程" />
-                        </Border>
-                        <ScrollViewer>
-                          <StackPanel>
-                            <Grid DataContext="{Binding ProjectInfo}" x:DataType="vm:ProjectInfoViewModel"
-                                  ColumnDefinitions="56,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto"
-                                  Margin="8" RowSpacing="6">
-                                <TextBlock Grid.Row="0" Classes="label" Text="曲名" />
-                                <TextBox Grid.Row="0" Grid.Column="1" Text="{Binding SongName, UpdateSourceTrigger=LostFocus}" />
-                                <TextBlock Grid.Row="1" Classes="label" Text="曲师" />
-                                <TextBox Grid.Row="1" Grid.Column="1" Text="{Binding Composer, UpdateSourceTrigger=LostFocus}" />
-                                <TextBlock Grid.Row="2" Classes="label" Text="谱师" />
-                                <TextBox Grid.Row="2" Grid.Column="1" Text="{Binding Charter, UpdateSourceTrigger=LostFocus}" />
-                                <TextBlock Grid.Row="3" Classes="label" Text="画师" />
-                                <TextBox Grid.Row="3" Grid.Column="1" Text="{Binding Illustrator, UpdateSourceTrigger=LostFocus}" />
-                                <TextBlock Grid.Row="4" Classes="label" Text="难度" />
-                                <ComboBox Grid.Row="4" Grid.Column="1" HorizontalAlignment="Stretch"
-                                          ItemsSource="{x:Static vm:ProjectInfoViewModel.Difficulties}"
-                                          SelectedItem="{Binding Difficulty}" />
-                                <TextBlock Grid.Row="5" Classes="label" Text="定数" />
-                                <NumericUpDown Grid.Row="5" Grid.Column="1" Value="{Binding Level}" Increment="0.1"
-                                               FormatString="0.0" Minimum="0" Maximum="99" />
-                                <TextBlock Grid.Row="6" Classes="label" Text="BPM" />
-                                <NumericUpDown Grid.Row="6" Grid.Column="1" Value="{Binding InitialBpm}" Increment="1"
-                                               FormatString="0.###" Minimum="0" Maximum="9999" />
-                                <TextBlock Grid.Row="7" Classes="label" Text="音频" />
-                                <TextBlock Grid.Row="7" Grid.Column="1" Text="{Binding AudioFileName}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
-                                <TextBlock Grid.Row="8" Classes="label" Text="曲绘" />
-                                <TextBlock Grid.Row="8" Grid.Column="1" Text="{Binding IllustrationFileName}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
-                                <TextBlock Grid.Row="9" Classes="label" Text="时长" />
-                                <TextBox Grid.Row="9" Grid.Column="1" Text="{Binding DurationText, UpdateSourceTrigger=LostFocus}"
-                                         ToolTip.Tip="秒数, 或 分:秒 (如 2:15.5)" />
-                            </Grid>
-                            <StackPanel Margin="8,0,8,8" Spacing="6">
-                                <Button Content="导入音频…" Command="{Binding ImportAudioCommand}" HorizontalAlignment="Stretch" />
-                                <Button Content="导入曲绘…" Command="{Binding ImportIllustrationCommand}" HorizontalAlignment="Stretch" />
-                                <CheckBox Content="非法模式" IsChecked="{Binding IsIllegalMode}"
-                                          ToolTip.Tip="显示缩放、不透明度等官谱不支持的属性 (关闭只是隐藏, 不删数据)" />
+        <!-- 布局同旧版: 上排 缓动 | 预览 | 显示/Note/尺子; 下排 时间轴 (跨左、中两列) | 工程 -->
+        <Grid Margin="4">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="1.618*" MinHeight="180" />
+                <RowDefinition Height="4" />
+                <RowDefinition Height="1*" MinHeight="180" />
+            </Grid.RowDefinitions>
+            <Grid.Styles>
+                <Style Selector="TextBlock.section">
+                    <Setter Property="FontWeight" Value="SemiBold" />
+                    <Setter Property="Margin" Value="0,4,0,0" />
+                </Style>
+                <Style Selector="TabControl.panelTabs TabItem">
+                    <Setter Property="FontSize" Value="12" />
+                    <Setter Property="MinHeight" Value="26" />
+                    <Setter Property="Padding" Value="10,0" />
+                </Style>
+                <!-- 编辑区工具条: 当前的放置种类要一眼看出来 -->
+                <Style Selector="ToggleButton.tool:checked /template/ ContentPresenter#PART_ContentPresenter">
+                    <Setter Property="Background" Value="{StaticResource AxAccentBrush}" />
+                    <Setter Property="Foreground" Value="White" />
+                </Style>
+            </Grid.Styles>
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="1*" MinWidth="220" />
+                <ColumnDefinition Width="4" />
+                <ColumnDefinition Width="2.8*" MinWidth="360" />
+                <ColumnDefinition Width="4" />
+                <ColumnDefinition Width="1*" MinWidth="220" />
+            </Grid.ColumnDefinitions>
+
+            <!-- 左上: 缓动 (贝塞尔) -->
+            <Border Grid.Row="0" Grid.Column="0" Classes="panel">
+                <DockPanel>
+                    <Border Classes="panelHeader" DockPanel.Dock="Top">
+                        <DockPanel>
+                            <TextBlock DockPanel.Dock="Right" Classes="label" FontSize="11" FontWeight="Normal"
+                                       Text="{Binding Easing.DirectionHint}" TextTrimming="CharacterEllipsis"
+                                       ToolTip.Tip="关键帧的缓动作用于哪一段。在 编辑 → 设置 里修改缓动方向" />
+                            <TextBlock Text="缓动" VerticalAlignment="Center" FontWeight="SemiBold" />
+                        </DockPanel>
+                    </Border>
+                    <views:EasingPanelView DataContext="{Binding Easing}" />
+                </DockPanel>
+            </Border>
+
+            <GridSplitter Grid.Row="0" Grid.Column="1" ResizeDirection="Columns" />
+
+            <!-- 中上: 预览 (判定线编辑区叠加或并排) -->
+            <Border Grid.Row="0" Grid.Column="2" Classes="panel">
+                <DockPanel>
+                    <Border Classes="panelHeader" DockPanel.Dock="Top">
+                        <DockPanel>
+                            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                <Button Content="{Binding Preview.ZoomText}" Command="{Binding Preview.ResetViewCommand}"
+                                        ToolTip.Tip="重置视图" Focusable="False" Padding="6,0" FontSize="11" Height="20" MinWidth="48" />
                             </StackPanel>
-                          </StackPanel>
-                        </ScrollViewer>
-                    </DockPanel>
-                </Border>
-
-                <GridSplitter Grid.Column="1" ResizeDirection="Columns" />
-
-                <!-- 中: 预览 -->
-                <Border Grid.Column="2" Classes="panel">
-                    <DockPanel>
-                        <Border Classes="panelHeader" DockPanel.Dock="Top">
-                            <DockPanel>
-                                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                                    <ToggleButton Content="辅助" IsChecked="{Binding Preview.ShowAuxiliaryUi}" ToolTip.Tip="显示辅助 UI (判定线锚点、选中判定线的坐标轴)"
-                                                  Focusable="False" Padding="6,0" FontSize="11" Height="20" />
-                                    <ToggleButton Content="名称" IsChecked="{Binding Preview.ShowLineNames}" ToolTip.Tip="显示判定线名称"
-                                                  Focusable="False" Padding="6,0" FontSize="11" Height="20" />
-                                    <ToggleButton Content="note 中心" IsChecked="{Binding Preview.ShowNoteCenters}" ToolTip.Tip="显示 note 中心"
-                                                  Focusable="False" Padding="6,0" FontSize="11" Height="20" />
-                                    <TextBlock Classes="label" Text="{Binding Preview.CacheInfo}" VerticalAlignment="Center" />
-                                    <Button Content="清除缓存" Command="{Binding Preview.ClearCacheCommand}" Focusable="False"
-                                            Padding="6,0" FontSize="11" Height="20" />
-                                    <TextBlock Classes="label" Text="背景暗度" VerticalAlignment="Center" />
-                                    <Slider Width="80" Minimum="0" Maximum="1" Value="{Binding Preview.BackgroundDim}"
-                                            Focusable="False" VerticalAlignment="Center" Margin="0,-10" />
-                                    <Button Content="{Binding Preview.ZoomText}" Command="{Binding Preview.ResetViewCommand}"
-                                            ToolTip.Tip="重置视图" Focusable="False" Padding="6,0" FontSize="11" Height="20" MinWidth="48" />
-                                </StackPanel>
-                                <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
-                                    <TextBlock Text="预览" VerticalAlignment="Center" Margin="0,0,6,0" />
-                                    <ToggleButton x:Name="OverlayToggle" Content="叠加编辑" Command="{Binding LineEditor.ToggleOverlayCommand}"
-                                                  ToolTip.Tip="判定线编辑区叠在预览上 (Ctrl+E)" Focusable="False" Padding="6,0" FontSize="11" Height="20" />
-                                    <ToggleButton x:Name="SplitToggle" Content="并排编辑" Command="{Binding LineEditor.ToggleSplitCommand}"
-                                                  ToolTip.Tip="预览与判定线编辑区并排 (Ctrl+Shift+E)" Focusable="False" Padding="6,0" FontSize="11" Height="20" />
-                                </StackPanel>
-                            </DockPanel>
-                        </Border>
-                        <!-- 编辑区工具条 (编辑区显示时) -->
-                        <Border Classes="panelHeader" DockPanel.Dock="Top" IsVisible="{Binding LineEditor.IsVisible}">
+                            <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                                <TextBlock Text="预览" VerticalAlignment="Center" Margin="0,0,6,0" />
+                                <ToggleButton x:Name="OverlayToggle" Content="叠加编辑" Command="{Binding LineEditor.ToggleOverlayCommand}"
+                                              ToolTip.Tip="判定线编辑区叠在预览上, 在里面放置 note (Ctrl+E)" Focusable="False" Padding="6,0" FontSize="11" Height="20" />
+                                <ToggleButton x:Name="SplitToggle" Content="并排编辑" Command="{Binding LineEditor.ToggleSplitCommand}"
+                                              ToolTip.Tip="预览与判定线编辑区并排 (Ctrl+Shift+E)" Focusable="False" Padding="6,0" FontSize="11" Height="20" />
+                            </StackPanel>
+                        </DockPanel>
+                    </Border>
+                    <!-- 编辑区工具条 (编辑区显示时) -->
+                    <Border Classes="panelHeader" DockPanel.Dock="Top" IsVisible="{Binding LineEditor.IsVisible}">
+                        <DockPanel>
+                            <TextBlock DockPanel.Dock="Right" Classes="label" Text="{Binding LineEditor.Title}" VerticalAlignment="Center"
+                                       Margin="10,0,0,0" TextTrimming="CharacterEllipsis" />
                             <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
                                 <TextBlock Classes="label" Text="放置" VerticalAlignment="Center" />
-                                <ToggleButton x:Name="KindTap" Content="Tap (Q)" Command="{Binding LineEditor.PlaceTapCommand}" Focusable="False" Padding="6,0" FontSize="11" Height="20" />
-                                <ToggleButton x:Name="KindHold" Content="Hold (W)" Command="{Binding LineEditor.PlaceHoldCommand}" Focusable="False" Padding="6,0" FontSize="11" Height="20" />
-                                <ToggleButton x:Name="KindDrag" Content="Drag (E)" Command="{Binding LineEditor.PlaceDragCommand}" Focusable="False" Padding="6,0" FontSize="11" Height="20" />
-                                <ToggleButton x:Name="KindFlick" Content="Flick (R)" Command="{Binding LineEditor.PlaceFlickCommand}" Focusable="False" Padding="6,0" FontSize="11" Height="20" />
+                                <ToggleButton x:Name="KindTap" Classes="tool" Content="Tap (Q)" Command="{Binding LineEditor.PlaceTapCommand}" Focusable="False" Padding="6,0" FontSize="11" Height="20" />
+                                <ToggleButton x:Name="KindHold" Classes="tool" Content="Hold (W)" Command="{Binding LineEditor.PlaceHoldCommand}" Focusable="False" Padding="6,0" FontSize="11" Height="20" />
+                                <ToggleButton x:Name="KindDrag" Classes="tool" Content="Drag (E)" Command="{Binding LineEditor.PlaceDragCommand}" Focusable="False" Padding="6,0" FontSize="11" Height="20" />
+                                <ToggleButton x:Name="KindFlick" Classes="tool" Content="Flick (R)" Command="{Binding LineEditor.PlaceFlickCommand}" Focusable="False" Padding="6,0" FontSize="11" Height="20" />
                                 <TextBlock Classes="label" Text="横向分割" VerticalAlignment="Center" Margin="10,0,0,0" />
                                 <NumericUpDown Value="{Binding LineEditor.XDivisions}" Minimum="1" Maximum="64" Increment="1"
                                                FormatString="0" ParsingNumberStyle="Integer" ClipValueToMinMax="True"
                                                ToolTip.Tip="横向分割数 (1~64)" FontSize="11" MinHeight="20" Height="22" Width="96" />
-                                <TextBlock Classes="label" Text="{Binding LineEditor.Title}" VerticalAlignment="Center" Margin="10,0,0,0" />
                             </StackPanel>
-                        </Border>
-                        <Grid x:Name="CenterGrid" ColumnDefinitions="*,0,0">
-                            <preview:PreviewCanvas x:Name="Preview" Grid.ColumnSpan="3" />
-                            <GridSplitter x:Name="CenterSplitter" Grid.Column="1" ResizeDirection="Columns" IsVisible="False" />
-                            <lineEditor:LineEditorCanvas x:Name="LineEditorView" Grid.ColumnSpan="3" IsVisible="False" />
-                        </Grid>
-                    </DockPanel>
-                </Border>
+                        </DockPanel>
+                    </Border>
+                    <Border DockPanel.Dock="Top" Background="#1C1C1C" Padding="8,2" IsVisible="{Binding LineEditor.IsVisible}">
+                        <TextBlock Classes="label" FontSize="11" TextTrimming="CharacterEllipsis"
+                                   Text="单击空白处放置当前种类 · Hold 按住向上拖出长度 · 拖动空白处框选 · 拖动 note 移动 · Delete 删除 · Alt 不吸附 · Esc 关闭" />
+                    </Border>
+                    <Grid x:Name="CenterGrid" ColumnDefinitions="*,0,0">
+                        <preview:PreviewCanvas x:Name="Preview" Grid.ColumnSpan="3" />
+                        <GridSplitter x:Name="CenterSplitter" Grid.Column="1" ResizeDirection="Columns" IsVisible="False" />
+                        <lineEditor:LineEditorCanvas x:Name="LineEditorView" Grid.ColumnSpan="3" IsVisible="False" />
+                    </Grid>
+                </DockPanel>
+            </Border>
 
-                <GridSplitter Grid.Column="3" ResizeDirection="Columns" />
+            <GridSplitter Grid.Row="0" Grid.Column="3" ResizeDirection="Columns" />
 
-                <!-- 右: 尺子等工具面板 -->
-                <Border Grid.Column="4" Classes="panel" x:Name="RightPanel">
-                    <DockPanel>
-                        <Border Classes="panelHeader" DockPanel.Dock="Top">
-                            <TextBlock Text="属性" />
-                        </Border>
-                        <TabControl x:Name="RightPanelTabs" Padding="0" Margin="0">
-                            <TabControl.Styles>
-                                <Style Selector="TabItem">
-                                    <Setter Property="FontSize" Value="12" />
-                                    <Setter Property="MinHeight" Value="26" />
-                                    <Setter Property="Padding" Value="10,0" />
-                                </Style>
-                            </TabControl.Styles>
-                            <TabItem Header="Note">
-                                <views:NoteInspectorView DataContext="{Binding Inspector}" />
-                            </TabItem>
-                            <TabItem Header="缓动">
-                                <views:EasingPanelView DataContext="{Binding Easing}" />
-                            </TabItem>
-                            <!-- 尺子工具 (待实现) -->
-                            <TabItem Header="尺子">
-                                <ContentControl x:Name="RightPanelContent">
-                                    <TextBlock Classes="label" Text="尺子工具 (待实现)" Margin="8" VerticalAlignment="Top" />
-                                </ContentControl>
-                            </TabItem>
-                        </TabControl>
-                    </DockPanel>
-                </Border>
-            </Grid>
+            <!-- 右上: 显示 / Note / 尺子 -->
+            <Border Grid.Row="0" Grid.Column="4" Classes="panel" x:Name="RightPanel">
+                <TabControl x:Name="RightPanelTabs" Classes="panelTabs" Padding="0" Margin="0"
+                            SelectedIndex="{Binding RightPanelTab}">
+                    <TabItem Header="显示">
+                        <ScrollViewer DataContext="{Binding DisplayOptions}" x:DataType="vm:DisplayOptionsViewModel">
+                            <StackPanel Margin="10,6,10,10" Spacing="6">
+                                <TextBlock Classes="section" Text="播放" />
+                                <WrapPanel>
+                                    <TextBlock Classes="label" Text="播放速度" Margin="0,0,8,0" />
+                                    <c:ValueBox Width="64" Source="{Binding PlaybackSpeed}" ToolTip.Tip="播放速度 (0.1x ~ 4x): 左右拖动或单击输入" />
+                                    <CheckBox Content="保持音高" IsChecked="{Binding Playback.PreservePitch}" Margin="10,0,0,0"
+                                              Focusable="False" ToolTip.Tip="变速时保持音高" />
+                                </WrapPanel>
+                                <CheckBox Content="打击音" IsChecked="{Binding Playback.HitsoundsEnabled}" Focusable="False" />
+                                <CheckBox Content="节拍器" IsChecked="{Binding Playback.MetronomeEnabled}" Focusable="False" />
+                                <CheckBox Content="在工作区内循环" IsChecked="{Binding Playback.LoopWorkArea}" Focusable="False" />
 
-            <GridSplitter Grid.Row="1" ResizeDirection="Rows" />
+                                <TextBlock Classes="section" Text="预览" Margin="0,8,0,0" />
+                                <CheckBox Content="显示辅助 UI" IsChecked="{Binding Preview.ShowAuxiliaryUi}" Focusable="False"
+                                          ToolTip.Tip="判定线锚点、选中判定线的坐标轴" />
+                                <CheckBox Content="显示判定线名称" IsChecked="{Binding Preview.ShowLineNames}" Focusable="False" />
+                                <CheckBox Content="显示 note 中心" IsChecked="{Binding Preview.ShowNoteCenters}" Focusable="False" />
+                                <Grid ColumnDefinitions="Auto,72,*">
+                                    <TextBlock Classes="label" Text="背景暗度" Margin="0,0,8,0" />
+                                    <c:ValueBox Grid.Column="1" Source="{Binding BackgroundDim}" ToolTip.Tip="曲绘背景变暗的程度 (0 ~ 1)" />
+                                    <Slider Grid.Column="2" Minimum="0" Maximum="1" Value="{Binding Preview.BackgroundDim}"
+                                            Focusable="False" VerticalAlignment="Center" Margin="10,-10,0,-10" />
+                                </Grid>
+                            </StackPanel>
+                        </ScrollViewer>
+                    </TabItem>
+                    <TabItem Header="Note">
+                        <views:NoteInspectorView DataContext="{Binding Inspector}" />
+                    </TabItem>
+                    <!-- 尺子工具 (待实现) -->
+                    <TabItem Header="尺子">
+                        <ContentControl x:Name="RightPanelContent">
+                            <TextBlock Classes="label" Text="尺子工具 (待实现)" Margin="8" VerticalAlignment="Top" />
+                        </ContentControl>
+                    </TabItem>
+                </TabControl>
+            </Border>
 
-            <!-- 下: 时间轴 -->
-            <Border Grid.Row="2" Classes="panel">
+            <GridSplitter Grid.Row="1" Grid.ColumnSpan="5" ResizeDirection="Rows" />
+
+            <!-- 下: 时间轴 (跨左、中两列) -->
+            <Border Grid.Row="2" Grid.Column="0" Grid.ColumnSpan="3" Classes="panel">
                 <DockPanel>
                     <Border Classes="panelHeader" DockPanel.Dock="Top">
                         <TextBlock Text="时间轴" />
                     </Border>
                     <views:TimelineView DataContext="{Binding Timeline}" />
+                </DockPanel>
+            </Border>
+
+            <GridSplitter Grid.Row="2" Grid.Column="3" ResizeDirection="Columns" />
+
+            <!-- 右下: 工程信息 -->
+            <Border Grid.Row="2" Grid.Column="4" Classes="panel">
+                <DockPanel>
+                    <Border Classes="panelHeader" DockPanel.Dock="Top">
+                        <TextBlock Text="工程" />
+                    </Border>
+                    <ScrollViewer>
+                      <StackPanel>
+                        <Grid DataContext="{Binding ProjectInfo}" x:DataType="vm:ProjectInfoViewModel"
+                              ColumnDefinitions="56,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto"
+                              Margin="8" RowSpacing="6">
+                            <TextBlock Grid.Row="0" Classes="label" Text="曲名" />
+                            <TextBox Grid.Row="0" Grid.Column="1" Text="{Binding SongName, UpdateSourceTrigger=LostFocus}" />
+                            <TextBlock Grid.Row="1" Classes="label" Text="曲师" />
+                            <TextBox Grid.Row="1" Grid.Column="1" Text="{Binding Composer, UpdateSourceTrigger=LostFocus}" />
+                            <TextBlock Grid.Row="2" Classes="label" Text="谱师" />
+                            <TextBox Grid.Row="2" Grid.Column="1" Text="{Binding Charter, UpdateSourceTrigger=LostFocus}" />
+                            <TextBlock Grid.Row="3" Classes="label" Text="画师" />
+                            <TextBox Grid.Row="3" Grid.Column="1" Text="{Binding Illustrator, UpdateSourceTrigger=LostFocus}" />
+                            <TextBlock Grid.Row="4" Classes="label" Text="难度" />
+                            <ComboBox Grid.Row="4" Grid.Column="1" HorizontalAlignment="Stretch"
+                                      ItemsSource="{x:Static vm:ProjectInfoViewModel.Difficulties}"
+                                      SelectedItem="{Binding Difficulty}" />
+                            <TextBlock Grid.Row="5" Classes="label" Text="定数" />
+                            <NumericUpDown Grid.Row="5" Grid.Column="1" Value="{Binding Level}" Increment="0.1"
+                                           FormatString="0.0" Minimum="0" Maximum="99" />
+                            <TextBlock Grid.Row="6" Classes="label" Text="BPM" />
+                            <NumericUpDown Grid.Row="6" Grid.Column="1" Value="{Binding InitialBpm}" Increment="1"
+                                           FormatString="0.###" Minimum="0" Maximum="9999" />
+                            <TextBlock Grid.Row="7" Classes="label" Text="音频" />
+                            <TextBlock Grid.Row="7" Grid.Column="1" Text="{Binding AudioFileName}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                            <TextBlock Grid.Row="8" Classes="label" Text="曲绘" />
+                            <TextBlock Grid.Row="8" Grid.Column="1" Text="{Binding IllustrationFileName}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                            <TextBlock Grid.Row="9" Classes="label" Text="时长" />
+                            <TextBox Grid.Row="9" Grid.Column="1" Text="{Binding DurationText, UpdateSourceTrigger=LostFocus}"
+                                     ToolTip.Tip="秒数, 或 分:秒 (如 2:15.5)" />
+                        </Grid>
+                        <StackPanel Margin="8,0,8,8" Spacing="6">
+                            <Button Content="导入音频…" Command="{Binding ImportAudioCommand}" HorizontalAlignment="Stretch" />
+                            <Button Content="导入曲绘…" Command="{Binding ImportIllustrationCommand}" HorizontalAlignment="Stretch" />
+                        </StackPanel>
+                      </StackPanel>
+                    </ScrollViewer>
                 </DockPanel>
             </Border>
         </Grid>

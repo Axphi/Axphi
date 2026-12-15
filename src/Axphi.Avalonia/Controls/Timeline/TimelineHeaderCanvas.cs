@@ -161,7 +161,12 @@ public sealed class TimelineHeaderCanvas : TimelineCanvasBase
         }
         else if (row is LineRow l)
         {
-            P.DrawTextClipped(dc, P.TextOf(row.Name, P.Text), nameX, cy, layout.ParentWhipX - 4);
+            P.DrawTextClipped(dc, P.TextOf(row.Name, P.Text), nameX, cy, layout.EditLineX - 4);
+            // 编辑判定线 (放 note) 按钮: 正在编辑的线高亮
+            bool editing = ReferenceEquals(vm.EditingLine, l.Line);
+            dc.DrawRectangle(editing ? P.EditLineActiveBg : P.SpeedModeBg, null,
+                new Rect(layout.EditLineX, cy - 8, HeaderLayout.EditLineWidth, 16), 3, 3);
+            P.DrawAt(dc, P.Pencil, editing ? P.Text : P.TextDim, null, layout.EditLineX + HeaderLayout.EditLineWidth / 2, cy + 0.5);
             // 父级关联器 (螺旋) + 父级名称 (点击弹出下拉)
             var c = new Point(layout.ParentWhipX + HeaderLayout.NavButtonWidth / 2, cy);
             dc.DrawEllipse(null, P.WhipPen, c, 5, 5);
@@ -223,7 +228,7 @@ public sealed class TimelineHeaderCanvas : TimelineCanvasBase
         Cursor = zone switch
         {
             HeaderZone.Value0 or HeaderZone.Value1 or HeaderZone.AudioOffset or HeaderZone.AudioVolume => ResizeCursor,
-            HeaderZone.ParentWhip or HeaderZone.ParentMenu or HeaderZone.SpeedMode => HandCursor,
+            HeaderZone.ParentWhip or HeaderZone.ParentMenu or HeaderZone.SpeedMode or HeaderZone.EditLine => HandCursor,
             HeaderZone.ExpressionToggle or HeaderZone.ExpressionEnable => HandCursor,
             _ => Cursor.Default,
         };
@@ -231,6 +236,7 @@ public sealed class TimelineHeaderCanvas : TimelineCanvasBase
         {
             HeaderZone.ExpressionToggle => "表达式: 单击添加 / 启用 / 停用, Alt+单击删除",
             HeaderZone.ExpressionEnable => "启用 / 停用表达式",
+            HeaderZone.EditLine => "编辑判定线: 打开判定线编辑区, 在里面放置 note (Q Tap  W Hold  E Drag  R Flick)",
             HeaderZone.KeyframeToggle => "在当前时间添加 / 删除关键帧 (Alt+单击: 添加 / 删除表达式)",
             _ when row is ExpressionRow er => vm.ExpressionTooltip(er),
             _ when row is PropertyRow pr && vm.ExpressionErrorOf(pr) is { } err => err,

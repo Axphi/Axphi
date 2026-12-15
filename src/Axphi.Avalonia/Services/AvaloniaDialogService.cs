@@ -5,6 +5,7 @@ using Avalonia.Platform.Storage;
 using Axphi.Core.IO;
 using Axphi.Presentation.Input;
 using Axphi.Presentation.Services;
+using Axphi.Presentation.ViewModels;
 using Axphi.Views.Dialogs;
 
 namespace Axphi.Services;
@@ -15,9 +16,16 @@ public sealed class AvaloniaDialogService : IDialogService
     private static readonly FilePickerFileType AudioType = new("音频") { Patterns = ["*.ogg", "*.mp3", "*.wav", "*.flac"] };
     private static readonly FilePickerFileType ImageType = new("图片") { Patterns = ["*.png", "*.jpg", "*.jpeg", "*.webp"] };
 
-    private static Window Owner =>
-        (Application.Current?.ApplicationLifetime as IClassicDesktopStyleApplicationLifetime)?.MainWindow
-        ?? throw new InvalidOperationException("主窗口尚未创建。");
+    /// <summary>对话框的所有者: 当前激活的窗口 (例如从设置对话框里打开快捷键设置), 没有时用主窗口。</summary>
+    private static Window Owner
+    {
+        get
+        {
+            var desktop = Application.Current?.ApplicationLifetime as IClassicDesktopStyleApplicationLifetime;
+            return desktop?.Windows.LastOrDefault(w => w.IsActive) ?? desktop?.MainWindow
+                ?? throw new InvalidOperationException("主窗口尚未创建。");
+        }
+    }
 
     public Task<string?> PickProjectToOpenAsync() => PickOne("打开工程", ProjectType);
     public Task<string?> PickAudioAsync() => PickOne("导入音频", AudioType);
@@ -52,6 +60,9 @@ public sealed class AvaloniaDialogService : IDialogService
 
     public Task<bool> ShowKeybindingsAsync(KeybindingsViewModel viewModel) =>
         new KeybindingsDialog(viewModel).ShowDialog<bool>(Owner);
+
+    public Task ShowSettingsAsync(SettingsViewModel viewModel) =>
+        new SettingsDialog(viewModel).ShowDialog(Owner);
 
     private static async Task<string?> PickOne(string title, FilePickerFileType type)
     {

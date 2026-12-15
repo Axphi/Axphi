@@ -59,12 +59,18 @@ public sealed partial class EasingPanelViewModel : ObservableObject
         timeline.SelectionChanged += (_, _) => OnSelectionChanged();
         session.ChartChanged += (_, _) => { if (!_selfSelecting) RefreshSelectionInfo(); };
         session.DocumentReplaced += (_, _) => OnSelectionChanged();
+        session.ModelChanged += (_, _) => OnPropertyChanged(nameof(DirectionHint));
         UpdateSamples();
         OnSelectionChanged();
     }
 
     public DocumentSession Session { get; }
     public TimelineViewModel Timeline { get; }
+
+    /// <summary>关键帧的缓动作用于哪一段 (谱面的缓动方向, 在 编辑 → 设置 里修改)。</summary>
+    public string DirectionHint => Session.Chart.EasingDirection == EasingDirection.FromPrevious
+        ? "作用于: 从上一个关键帧"
+        : "作用于: 到下一个关键帧";
 
     /// <summary>曲线或控制点变化, 需要重绘曲线编辑器。</summary>
     public event EventHandler? Invalidated;

@@ -53,6 +53,9 @@ public partial class MainWindow : Window
         };
         ApplyCenterLayout(vm.LineEditor);
         ApplyPlacementKind(vm.LineEditor);
+        // 从时间线打开编辑区时把焦点交给它 (Esc 关闭、Delete 删除直接可用); 等布局把它显示出来再聚焦
+        vm.LineEditor.OpenRequested += (_, _) =>
+            Avalonia.Threading.Dispatcher.UIThread.Post(() => LineEditorView.Focus(), Avalonia.Threading.DispatcherPriority.Input);
         _shortcuts = new ShortcutDispatcher(vm.Registry);
         vm.Registry.Changed += (_, _) => ApplyMenuGestures();
         ApplyMenuGestures();

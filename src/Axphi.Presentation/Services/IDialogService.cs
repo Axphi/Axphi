@@ -1,4 +1,5 @@
 using Axphi.Presentation.Input;
+using Axphi.Presentation.ViewModels;
 
 namespace Axphi.Presentation.Services;
 
@@ -22,6 +23,9 @@ public interface IDialogService
 
     /// <summary>显示快捷键设置对话框 (在 <paramref name="viewModel"/> 的草稿上编辑)。点确定返回 true, 取消或关闭返回 false。</summary>
     Task<bool> ShowKeybindingsAsync(KeybindingsViewModel viewModel);
+
+    /// <summary>显示设置对话框 (修改即时生效, 关闭后返回)。</summary>
+    Task ShowSettingsAsync(SettingsViewModel viewModel);
 }
 
 /// <summary>启动新的 Axphi 进程 (多开)。</summary>

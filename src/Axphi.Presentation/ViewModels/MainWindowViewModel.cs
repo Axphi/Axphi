@@ -4,6 +4,7 @@ using Axphi.Core.Model;
 using Axphi.Presentation.Audio;
 using Axphi.Presentation.Documents;
 using Axphi.Presentation.Input;
+using Axphi.Presentation.Inspector;
 using Axphi.Presentation.LineEditor;
 using Axphi.Presentation.Preview;
 using Axphi.Presentation.Services;
@@ -21,8 +22,10 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
     public MainWindowViewModel(
         DocumentSession session, IDialogService dialogs, IInstanceLauncher launcher, CommandRegistry registry,
-        ProjectInfoViewModel projectInfo, TimelineViewModel timeline, PreviewViewModel preview, LineEditorViewModel lineEditor)
+        ProjectInfoViewModel projectInfo, TimelineViewModel timeline, PreviewViewModel preview, LineEditorViewModel lineEditor,
+        NoteInspectorViewModel inspector)
     {
+        Inspector = inspector;
         Preview = preview;
         LineEditor = lineEditor;
         Session = session;
@@ -61,6 +64,9 @@ public sealed partial class MainWindowViewModel : ObservableObject
     public PreviewViewModel Preview { get; }
 
     public LineEditorViewModel LineEditor { get; }
+
+    /// <summary>属性面板 (选中 note 的属性)。</summary>
+    public NoteInspectorViewModel Inspector { get; }
 
     public CommandRegistry Registry { get; }
 

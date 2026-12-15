@@ -370,10 +370,17 @@ public sealed class KeybindingsTests
     {
         public Task<string?> PickProjectToOpenAsync() => Task.FromResult<string?>(null);
         public Task<string?> PickProjectSavePathAsync(string suggestedName) => Task.FromResult<string?>(null);
+        public string? OfficialChartPath { get; set; }
+        public Task<string?> PickOfficialChartSavePathAsync(string suggestedName) => Task.FromResult(OfficialChartPath);
+        public List<(string Title, string Message)> Errors { get; } = [];
         public Task<string?> PickAudioAsync() => Task.FromResult<string?>(null);
         public Task<string?> PickImageAsync() => Task.FromResult<string?>(null);
         public Task<UnsavedChangesChoice> AskSaveChangesAsync(string documentName) => Task.FromResult(UnsavedChangesChoice.Cancel);
-        public Task ShowErrorAsync(string title, string message) => Task.CompletedTask;
+        public Task ShowErrorAsync(string title, string message)
+        {
+            Errors.Add((title, message));
+            return Task.CompletedTask;
+        }
 
         public bool KeybindingsResult { get; set; }
         public Func<KeybindingsViewModel, Task>? OnKeybindings { get; set; }
@@ -423,6 +430,29 @@ public sealed class KeybindingsTests
         foreach (var c in main.Registry.Commands)
             foreach (var g in c.DefaultGestures)
                 Assert.AreNotEqual("", GestureText.Normalize(g), $"{c.Id}: {g}");
+    }
+
+    [TestMethod]
+    public async Task MainWindow_ExportOfficial_WritesJson()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"axphi-official-{Guid.NewGuid():N}.json");
+        var dialogs = new NullDialogs { OfficialChartPath = path };
+        var main = CreateMainWindow(dialogs);
+        main.Session.Chart.Lines[0].AddNote(new Axphi.Core.Model.Note(Axphi.Core.Model.NoteKind.Tap, Axphi.Core.Timing.TimeRef.Beat(4)));
+        try
+        {
+            await main.ExportOfficialCommand.ExecuteAsync(null);
+            Assert.IsEmpty(dialogs.Errors, string.Join("; ", dialogs.Errors));
+            using var stream = File.OpenRead(path);
+            var chart = System.Text.Json.JsonSerializer.Deserialize(stream, Axphi.Core.IO.Official.OfficialJsonContext.Default.OfficialChart)!;
+            Assert.AreEqual(3, chart.FormatVersion);
+            Assert.HasCount(main.Session.Chart.Lines.Count, chart.JudgeLineList);
+            Assert.HasCount(1, chart.JudgeLineList[0].NotesAbove);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
     }
 
     [TestMethod]

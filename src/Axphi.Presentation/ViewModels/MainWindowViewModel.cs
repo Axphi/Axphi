@@ -1,5 +1,6 @@
 using Axphi.Core.History;
 using Axphi.Core.IO;
+using Axphi.Core.IO.Official;
 using Axphi.Core.Model;
 using Axphi.Presentation.Audio;
 using Axphi.Presentation.Documents;
@@ -226,6 +227,36 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
     [RelayCommand]
     private void NewWindow() => _launcher.LaunchNewInstance();
+
+    /// <summary>
+    /// 导出官谱。在谱面的副本上 (重新挂接表达式) 后台烘焙, 不阻塞界面, 也不和预览抢同一份谱面的缓存。
+    /// 有无法精确表达的内容时在导出后列出。
+    /// </summary>
+    [RelayCommand]
+    private async Task ExportOfficial()
+    {
+        var path = await _dialogs.PickOfficialChartSavePathAsync(Session.DisplayName + ".json");
+        if (path is null) return;
+        try
+        {
+            var chart = AxpFile.CloneChart(Session.Chart);
+            new Axphi.Expressions.ExpressionRuntime().Bind(chart);
+            var options = new OfficialExportOptions { AudioOffsetMs = Session.Metadata.AudioOffsetMs };
+            var result = await Task.Run(() =>
+            {
+                var r = OfficialChartExporter.Export(chart, options);
+                using var stream = File.Create(path);
+                OfficialChartExporter.Write(r.Chart, stream);
+                return r;
+            });
+            if (result.Warnings.Count > 0)
+                await _dialogs.ShowErrorAsync("官谱已导出", "以下内容无法在官谱中精确表达:\n\n" + string.Join("\n", result.Warnings));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or ArgumentException)
+        {
+            await _dialogs.ShowErrorAsync("导出官谱失败", $"{path}\n\n{ex.Message}");
+        }
+    }
 
     [RelayCommand]
     private async Task ImportAudio()

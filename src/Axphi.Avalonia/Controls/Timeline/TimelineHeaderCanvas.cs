@@ -8,7 +8,8 @@ namespace Axphi.Controls.Timeline;
 
 /// <summary>
 /// 轨道头: 小三角、标签色、名称; 判定线行有父级关联器 (拖到另一条线上) 和父级下拉;
-/// 属性行有表达式按钮 (=)、关键帧导航 (◀ ◆ ▶) 和数值 (可拖动、可点击输入), 速度行还有流速模式开关;
+/// 属性行有表达式按钮 (=)、关键帧导航 (◀ ◆ ▶) 和数值 (可拖动、可点击输入; 游标在双向关键帧上时是 "进入值 → 离开值"),
+/// 速度行还有流速模式开关;
 /// 表达式行有启用开关和错误标记; 拍号行有拍号点导航和游标处的拍号。
 /// </summary>
 public sealed class TimelineHeaderCanvas : TimelineCanvasBase
@@ -109,10 +110,14 @@ public sealed class TimelineHeaderCanvas : TimelineCanvasBase
             }
 
             bool animated = p.Property.IsAnimated;
-            bool atPlayhead = animated && vm.KeyframeAtPlayhead(p) is not null;
+            var keyAtPlayhead = animated ? vm.KeyframeAtPlayhead(p) : null;
+            bool atPlayhead = keyAtPlayhead is not null;
             double nx = layout.NavX + HeaderLayout.NavButtonWidth / 2;
             if (animated) P.DrawAt(dc, P.NavPrev, P.TextDim, null, nx, cy);
-            P.DrawAt(dc, P.NavDiamond, atPlayhead ? P.Accent : null, atPlayhead ? null : P.RulerTick, nx + HeaderLayout.NavButtonWidth, cy);
+            double dx = nx + HeaderLayout.NavButtonWidth;
+            P.DrawAt(dc, P.NavDiamond, atPlayhead ? P.Accent : null, atPlayhead ? null : P.RulerTick, dx, cy);
+            // 双向关键帧: 和关键帧区域一样, 菱形中间一道缝
+            if (keyAtPlayhead is { IsSplit: true }) dc.DrawLine(P.SplitSeam, new Point(dx, cy - 4.5), new Point(dx, cy + 4.5));
             if (animated) P.DrawAt(dc, P.NavNext, P.TextDim, null, nx + HeaderLayout.NavButtonWidth * 2, cy);
 
             var value = vm.CurrentValue(p);
@@ -131,7 +136,11 @@ public sealed class TimelineHeaderCanvas : TimelineCanvasBase
             }
             var valueBrush = state == ExpressionState.Active ? P.ExpressionValue : P.Value;
             int comps = ValueFormat.ScrubComponents(p.Property.ValueType);
-            if (comps == 2 && value is Core.Mathematics.Vec2 v)
+            if (vm.SplitKeyframeAtPlayhead(p) is { BoxedInValue: { } inValue } split)
+            {
+                DrawSplitValues(dc, layout, p, inValue, split.BoxedValue, comps, cy);
+            }
+            else if (comps == 2 && value is Core.Mathematics.Vec2 v)
             {
                 var (x0, w0) = layout.ValueComponent(0, 2);
                 var (x1, w1) = layout.ValueComponent(1, 2);
@@ -194,6 +203,43 @@ public sealed class TimelineHeaderCanvas : TimelineCanvasBase
         }
     }
 
+    /// <summary>
+    /// 游标在双向关键帧上: "进入值 → 离开值", 两边都是可拖动的数值 (Vec2 每边两个分量, 字号小一点以免挤不下)。
+    /// 进入值靠右、离开值靠左, 贴着中间的箭头。
+    /// </summary>
+    private static void DrawSplitValues(DrawingContext dc, HeaderLayout layout, PropertyRow p, object inValue, object outValue, int comps, double cy)
+    {
+        var arrow = P.TextOf("→", P.TextDim, 11);
+        dc.DrawText(arrow, new Point(Math.Round(layout.SplitArrowX + (HeaderLayout.SplitArrowWidth - arrow.Width) / 2), Math.Round(cy - arrow.Height / 2)));
+        string suffix = p.Id == "rotation" ? "°" : "";
+        for (int side = 0; side < 2; side++)
+        {
+            bool isIn = side == 0;
+            var value = isIn ? inValue : outValue;
+            if (comps == 2 && value is Core.Mathematics.Vec2 v)
+            {
+                for (int i = 0; i < 2; i++)
+                {
+                    var (x, w) = layout.SplitValueComponent(isIn, i, 2);
+                    DrawSplitText(dc, P.TextOf(TimeFormat.Number(i == 0 ? v.X : v.Y), P.Value, 11), x, w, cy, isIn);
+                }
+            }
+            else
+            {
+                var (x, w) = layout.SplitValueComponent(isIn, 0, 1);
+                DrawSplitText(dc, P.TextOf(ValueFormat.Format(value) + suffix, P.Value), x, w, cy, isIn);
+            }
+        }
+    }
+
+    /// <summary>在数值框里画文字: 靠右 (进入值) 或靠左 (离开值), 太长时裁掉。</summary>
+    private static void DrawSplitText(DrawingContext dc, FormattedText ft, double x, double w, double cy, bool alignRight)
+    {
+        double right = x + w - 3;
+        double left = alignRight ? Math.Max(x, right - ft.Width) : x;
+        P.DrawTextClipped(dc, ft, left, cy, right);
+    }
+
     private static void DrawGlyph(DrawingContext dc, string glyph, IBrush brush, double cx, double cy)
     {
         var ft = P.TextOf(glyph, brush, 13);
@@ -241,7 +287,8 @@ public sealed class TimelineHeaderCanvas : TimelineCanvasBase
         Cursor = zone switch
         {
             HeaderZone.Value0 when row is MeterRow => HandCursor,
-            HeaderZone.Value0 or HeaderZone.Value1 or HeaderZone.AudioOffset or HeaderZone.AudioVolume => ResizeCursor,
+            HeaderZone.Value0 or HeaderZone.Value1 or HeaderZone.InValue0 or HeaderZone.InValue1
+                or HeaderZone.AudioOffset or HeaderZone.AudioVolume => ResizeCursor,
             HeaderZone.ParentWhip or HeaderZone.ParentMenu or HeaderZone.SpeedMode or HeaderZone.EditLine => HandCursor,
             HeaderZone.ExpressionToggle or HeaderZone.ExpressionEnable => HandCursor,
             _ => Cursor.Default,
@@ -254,7 +301,12 @@ public sealed class TimelineHeaderCanvas : TimelineCanvasBase
             HeaderZone.KeyframeToggle when row is MeterRow => "在游标处 (最近的小节线) 添加 / 删除拍号点",
             HeaderZone.Value0 when row is MeterRow => "游标处的拍号: 单击输入 (例如 3/4、6/8)。右键菜单: 设置拍号、变成连音",
             _ when row is MeterRow => "拍号: 只决定小节怎么分组, 不改变任何时间。右键菜单: 设置拍号、变成连音",
+            HeaderZone.KeyframeToggle when row is PropertyRow { Property.SupportsSplitKeyframes: true } =>
+                "在当前时间添加 / 删除关键帧 (Alt+单击: 添加 / 删除表达式)。右键: 转为双向关键帧 (这一时刻从进入值跳到离开值)",
             HeaderZone.KeyframeToggle => "在当前时间添加 / 删除关键帧 (Alt+单击: 添加 / 删除表达式)",
+            HeaderZone.InValue0 or HeaderZone.InValue1 => "进入值: 到达这一时刻之前的值。左右拖动或单击输入",
+            HeaderZone.Value0 or HeaderZone.Value1 when row is PropertyRow sp && vm.SplitKeyframeAtPlayhead(sp) is not null =>
+                "离开值: 这一时刻起的值。左右拖动或单击输入",
             _ when row is ExpressionRow er => vm.ExpressionTooltip(er),
             _ when row is PropertyRow pr && vm.ExpressionErrorOf(pr) is { } err => err,
             _ => null,

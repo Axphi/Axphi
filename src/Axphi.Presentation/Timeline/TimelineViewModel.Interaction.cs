@@ -33,6 +33,10 @@ public enum HeaderZone
     KeyframeNext,
     Value0,
     Value1,
+    /// <summary>属性行 (游标在双向关键帧上): 进入值的第一个分量。</summary>
+    InValue0,
+    /// <summary>属性行 (游标在双向关键帧上): 进入值的第二个分量 (Vec2)。</summary>
+    InValue1,
     /// <summary>音频行: 锁定开关。</summary>
     AudioLock,
     /// <summary>音频行: 偏移数值。</summary>
@@ -79,6 +83,22 @@ public readonly record struct HeaderLayout(double Width)
 
     public (double X, double Width) ValueComponent(int index, int count) =>
         count <= 1 ? (ValueX, ValueWidth) : (ValueX + index * ValueWidth / 2, ValueWidth / 2);
+
+    /// <summary>双向关键帧的数值区中间 "→" 的宽度。</summary>
+    public const double SplitArrowWidth = 14;
+
+    /// <summary>"→" 的左边缘。</summary>
+    public double SplitArrowX => ValueX + (ValueWidth - SplitArrowWidth) / 2;
+
+    /// <summary>
+    /// 游标在双向关键帧上时的数值框: 左半边是进入值, 中间 "→", 右半边是离开值; Vec2 每边再分成两个分量。
+    /// </summary>
+    public (double X, double Width) SplitValueComponent(bool inValue, int index, int count)
+    {
+        double half = (ValueWidth - SplitArrowWidth) / 2;
+        double x = inValue ? ValueX : SplitArrowX + SplitArrowWidth;
+        return count <= 1 ? (x, half) : (x + index * half / 2, half / 2);
+    }
 }
 
 /// <summary>拖放目标: 放进 <see cref="Parent"/> 的第 <see cref="Index"/> 个位置; 指示线画在 <see cref="IndicatorY"/> (内容坐标)。</summary>
@@ -120,6 +140,8 @@ public sealed partial class TimelineViewModel
     private Transaction? _tx;
     private TimelineRow? _pressRow;
     private int _scrubComponent;
+    /// <summary>拖动的是双向关键帧的进入值。</summary>
+    private bool _scrubIn;
     private object? _scrubStart;
     private List<DragItem> _dragItems = [];
     private DragItem? _dragAnchor;
@@ -201,9 +223,15 @@ public sealed partial class TimelineViewModel
                     return new(row, i switch { 0 => HeaderZone.KeyframePrev, 1 => HeaderZone.KeyframeToggle, _ => HeaderZone.KeyframeNext });
             }
             int comps = Math.Max(1, ValueFormat.ScrubComponents(p.Property.ValueType));
+            bool split = SplitKeyframeAtPlayhead(p) is not null;
             for (int i = 0; i < comps; i++)
             {
-                var (vx, vw) = l.ValueComponent(i, comps);
+                if (split)
+                {
+                    var (ix, iw) = l.SplitValueComponent(true, i, comps);
+                    if (x >= ix && x < ix + iw) return new(row, i == 0 ? HeaderZone.InValue0 : HeaderZone.InValue1);
+                }
+                var (vx, vw) = split ? l.SplitValueComponent(false, i, comps) : l.ValueComponent(i, comps);
                 if (x >= vx && x < vx + vw) return new(row, i == 0 ? HeaderZone.Value0 : HeaderZone.Value1);
             }
             return new(row, HeaderZone.None);
@@ -295,8 +323,14 @@ public sealed partial class TimelineViewModel
                 _audioZone = hit.Zone;
                 _drag = DragKind.PendingAudioScrub;
                 return;
+            case HeaderZone.InValue0 or HeaderZone.InValue1:
+                _scrubComponent = hit.Zone == HeaderZone.InValue0 ? 0 : 1;
+                _scrubIn = true;
+                _drag = DragKind.PendingScrub;
+                return;
             case HeaderZone.Value0 or HeaderZone.Value1:
                 _scrubComponent = hit.Zone == HeaderZone.Value0 ? 0 : 1;
+                _scrubIn = false;
                 _drag = ValueFormat.ScrubComponents(((PropertyRow)hit.Row).Property.ValueType) > 0 ? DragKind.PendingScrub : DragKind.None;
                 if (_drag == DragKind.None) ValueEditRequested?.Invoke(this, ((PropertyRow)hit.Row, -1));
                 return;
@@ -334,14 +368,23 @@ public sealed partial class TimelineViewModel
                 Invalidate();
                 break;
             case DragKind.PendingScrub when Math.Abs(x - _pressX) > 2:
+                var scrubRow = (PropertyRow)_pressRow!;
+                if (_scrubIn)
+                {
+                    // 进入值: 从游标处双向关键帧的进入值开始拖 (中途游标被移走等情况下不再拖动)
+                    if (SplitKeyframeAtPlayhead(scrubRow)?.BoxedInValue is not { } inValue) break;
+                    _scrubStart = inValue;
+                }
+                else _scrubStart = CurrentValue(scrubRow);
                 _drag = DragKind.Scrub;
-                _scrubStart = CurrentValue((PropertyRow)_pressRow!);
-                _tx = Session.BeginTransaction("修改" + _pressRow!.Name);
+                _tx = Session.BeginTransaction("修改" + scrubRow.Name + (_scrubIn ? "进入值" : ""));
                 goto case DragKind.Scrub;
             case DragKind.Scrub:
                 var row = (PropertyRow)_pressRow!;
                 double step = ScrubStep(row) * (mods.HasFlag(InputModifiers.Shift) ? 10 : mods.HasFlag(InputModifiers.Ctrl) ? 0.1 : 1);
-                SetValue(row, ValueFormat.AddToComponent(_scrubStart!, _scrubComponent, (x - _pressX) * step), "scrub");
+                var scrubbed = ValueFormat.AddToComponent(_scrubStart!, _scrubComponent, (x - _pressX) * step);
+                if (_scrubIn) SetInValueAtPlayhead(row, scrubbed, "scrub");
+                else SetValue(row, scrubbed, "scrub");
                 break;
             case DragKind.PendingAudioScrub when Math.Abs(x - _pressX) > 2:
                 _drag = DragKind.AudioScrub;
@@ -369,6 +412,10 @@ public sealed partial class TimelineViewModel
                 break;
             case DragKind.PickWhip when _pressRow is LineRow child && LineAtY(y) is { } parent:
                 if (!ReferenceEquals(parent, child.Line)) SetParent(child.Line, parent);
+                break;
+            case DragKind.PendingScrub when _scrubIn:
+                if (SplitKeyframeAtPlayhead((PropertyRow)_pressRow!) is not null)
+                    InValueEditRequested?.Invoke(this, ((PropertyRow)_pressRow!, _scrubComponent));
                 break;
             case DragKind.PendingScrub:
                 ValueEditRequested?.Invoke(this, ((PropertyRow)_pressRow!, _scrubComponent));
@@ -827,6 +874,7 @@ public sealed partial class TimelineViewModel
     {
         _tx = null;
         _drag = DragKind.None;
+        _scrubIn = false;
         _dragItems = [];
         _dragAnchor = null;
         _pressRow = null;
@@ -903,6 +951,12 @@ public sealed partial class TimelineViewModel
             // 拍号行: 针对游标所在的小节
             list.Add(TimelineAction.Separator);
             list.AddRange(MeterActions(PlayheadBeatValue));
+        }
+        if (row is PropertyRow pr)
+        {
+            // 属性行: 游标处的关键帧 (添加 / 删除, 转为双向 / 普通)
+            list.Add(TimelineAction.Separator);
+            list.AddRange(PlayheadKeyframeActions(pr));
         }
         list.AddRange(ExpressionActions(row));
         return list;

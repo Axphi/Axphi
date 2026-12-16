@@ -206,8 +206,11 @@ public sealed partial class LineEditorViewModel : ObservableObject
         Invalidate();
     }
 
-    /// <summary>判定线 (游标时刻) 在视图中的 y。</summary>
-    public double JudgeY => ViewportHeight * 0.82;
+    /// <summary>判定线 (游标时刻) 在视图中的 y: 默认在下方 82% 处, 加上纵向平移 (中键拖动 / 缩放锚点, 同旧版)。</summary>
+    public double JudgeY => ViewportHeight * 0.82 + _panY;
+
+    /// <summary>纵向平移 (像素): 只移动视图 (判定线与 note 一起上下移动), 不改变游标时刻。</summary>
+    private double _panY;
 
     /// <summary>叠加在预览上 (横向与预览对齐)。</summary>
     private bool FollowsPreview => Layout == CenterLayout.Overlay && Preview is not null;
@@ -229,14 +232,22 @@ public sealed partial class LineEditorViewModel : ObservableObject
     /// <summary>视图缩放 (相对默认时间密度), 显示在工具条上。</summary>
     public string ViewZoomText => $"{PxPerMs / DefaultPxPerMs * 100:0}%";
 
+    /// <summary>每格滚轮滚动 / 横向平移的像素 (同旧版: WPF 的一格 120 × 0.2)。</summary>
+    public const double WheelStepPx = 24;
+
+    /// <summary>Ctrl / Alt + 滚轮每格的缩放倍数 (同旧版)。</summary>
+    public const double WheelZoomStep = 1.1;
+
     /// <summary>
-    /// 整体缩放 (同旧版): 横向以 <paramref name="anchorX"/> 为中心、时间以判定线为中心一起缩放, 视野同时变宽变高。
+    /// 整体缩放 (同旧版): 以指针 (<paramref name="anchorX"/>, <paramref name="anchorY"/>) 为中心, 横向与时间一起缩放,
+    /// 指针下的位置和时刻不动 (判定线随之上下移动); 不给 <paramref name="anchorY"/> 时以判定线为中心。
     /// </summary>
-    public void ZoomView(double factor, double anchorX)
+    public void ZoomView(double factor, double anchorX, double? anchorY = null)
     {
         double before = PxPerMs;
         PxPerMs = Math.Clamp(PxPerMs * factor, MinPxPerMs, MaxPxPerMs);
         factor = PxPerMs / before; // 两个方向保持同样的比例
+        ZoomPanY(factor, anchorY);
         if (FollowsPreview)
         {
             Preview!.ZoomAt(factor, anchorX, Preview.ViewportHeight / 2);
@@ -251,6 +262,13 @@ public sealed partial class LineEditorViewModel : ObservableObject
         Invalidate();
     }
 
+    /// <summary>时间密度变为 <paramref name="factor"/> 倍后, 让 <paramref name="anchorY"/> 处的时刻留在原地 (挪动判定线)。</summary>
+    private void ZoomPanY(double factor, double? anchorY)
+    {
+        if (anchorY is not { } ay) return;
+        _panY -= (ay - JudgeY) * (factor - 1);
+    }
+
     /// <summary>横向平移 (像素, 内容跟着指针走)。</summary>
     private void PanX(double dx)
     {
@@ -260,13 +278,14 @@ public sealed partial class LineEditorViewModel : ObservableObject
         Invalidate();
     }
 
-    /// <summary>视图恢复默认 (时间密度、横向缩放与平移)。</summary>
+    /// <summary>视图恢复默认 (时间密度、横向缩放与平移、纵向平移)。</summary>
     [RelayCommand]
     private void ResetView()
     {
         PxPerMs = DefaultPxPerMs;
         _splitZoom = 1;
         _splitPanX = 0;
+        _panY = 0;
         if (FollowsPreview) Preview!.ResetViewCommand.Execute(null);
         Invalidate();
     }
@@ -334,35 +353,43 @@ public sealed partial class LineEditorViewModel : ObservableObject
     }
 
     /// <summary>
-    /// 滚轮: Ctrl 整体缩放 (横向与时间一起, 同旧版), Alt 只缩放时间密度, Shift 横向平移, 否则拖动时间 (移动游标)。
+    /// 滚轮 (同旧版, 每格 <see cref="WheelStepPx"/> 像素): Ctrl 以指针为中心整体缩放 (横向与时间一起),
+    /// Alt 以指针为中心只缩放时间密度, Shift 横向平移, 否则拖动时间 (移动游标, 向上滚 = 往后)。
     /// </summary>
-    public void Wheel(double deltaY, bool ctrl, bool shift = false, bool alt = false, double? anchorX = null)
+    public void Wheel(double deltaY, bool ctrl, bool shift = false, bool alt = false, double? anchorX = null, double? anchorY = null)
     {
         if (ctrl)
         {
-            ZoomView(Math.Pow(1.15, deltaY), anchorX ?? ViewportWidth / 2);
+            ZoomView(Math.Pow(WheelZoomStep, deltaY), anchorX ?? ViewportWidth / 2, anchorY);
             return;
         }
         if (alt)
         {
-            PxPerMs = Math.Clamp(PxPerMs * Math.Pow(1.15, deltaY), MinPxPerMs, MaxPxPerMs);
+            double before = PxPerMs;
+            PxPerMs = Math.Clamp(PxPerMs * Math.Pow(WheelZoomStep, deltaY), MinPxPerMs, MaxPxPerMs);
+            ZoomPanY(PxPerMs / before, anchorY);
+            RefreshGhost();
+            Invalidate();
             return;
         }
         if (shift)
         {
-            PanX(deltaY * 60);
+            PanX(deltaY * WheelStepPx);
             return;
         }
-        ScrollTime(deltaY * 60);
+        ScrollTime(deltaY * WheelStepPx);
     }
 
     /// <summary>
-    /// 中键拖动: 内容跟着指针走。纵向拖动时间 (向下拖 = 往后), 横向平移视图 (叠加模式下与预览一起)。
+    /// 中键拖动 (同旧版): 平移视图, 内容跟着指针走, 与缩放无关 (1 像素对 1 像素)。
+    /// 横向平移 note 位置 (叠加模式下与预览一起), 纵向把判定线连同 note 一起上下移动; 不改变游标时刻。
     /// </summary>
     public void PanByPixels(double dx, double dy)
     {
         PanX(dx);
-        if (dy != 0) ScrollTime(dy);
+        if (dy == 0) return;
+        _panY += dy;
+        Invalidate();
     }
 
     /// <summary>游标移动 <paramref name="px"/> 像素对应的时间 (正数 = 往后)。播放中先暂停。</summary>

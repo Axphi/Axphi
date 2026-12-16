@@ -7,9 +7,125 @@ namespace Axphi.Presentation.Timeline;
 /// <summary>
 /// 时间线: 双向关键帧 (同一时刻有进入值和离开值, 在这一时刻瞬间跳变, 见 <see cref="Keyframe{T}.InValue"/>)。
 /// 平时放的都是普通关键帧, 需要运动中途跳变时把它转成双向的, 再改进入值。
+/// <para>游标停在双向关键帧上时, 属性行的数值区显示 "进入值 → 离开值", 两边都可以直接拖动或单击输入;
+/// 关键帧导航 (◀ ◆ ▶) 的右键菜单可以把游标处的关键帧转成双向 / 普通的。</para>
 /// </summary>
 public sealed partial class TimelineViewModel
 {
+    /// <summary>请求视图在属性行的进入值 (第几个分量) 上显示输入框。</summary>
+    public event EventHandler<(PropertyRow Row, int Component)>? InValueEditRequested;
+
+    /// <summary>
+    /// 游标处的双向关键帧 (属性行的数值区要分成 "进入值 → 离开值" 时); 不是双向的、属性不支持双向 (离散类型、BPM)
+    /// 或表达式启用 (显示的是表达式的结果) 时为 null。
+    /// </summary>
+    public IKeyframe? SplitKeyframeAtPlayhead(PropertyRow row)
+    {
+        if (!row.Property.SupportsSplitKeyframes || !row.Property.IsAnimated) return null;
+        if (KeyframeAtPlayhead(row) is not { IsSplit: true } k) return null;
+        return ExpressionStateOf(row) == ExpressionState.Active ? null : k;
+    }
+
+    /// <summary>
+    /// 改游标处双向关键帧的进入值 (普通关键帧先转成双向)。<paramref name="mergeKey"/> 非空时可在事务中链式合并 (拖动数值)。
+    /// 返回是否修改。
+    /// </summary>
+    public bool SetInValueAtPlayhead(PropertyRow row, object value, string? mergeKey = null)
+    {
+        var prop = row.Property;
+        if (!prop.SupportsSplitKeyframes || value.GetType() != prop.ValueType) return false;
+        if (KeyframeAtPlayhead(row) is not { } existing || Equals(existing.BoxedInValue, value)) return false;
+        var replaced = existing.WithInValue(value);
+        ReplaceSelected(prop, existing, replaced); // 先改选择: 执行后会清理失效的选择
+        Session.Execute(new KeyframesCommand("修改" + row.Name + "进入值", [new KeyframeChange(prop, existing, replaced)], mergeKey));
+        return true;
+    }
+
+    /// <summary>输入游标处双向关键帧的进入值 (Vec2 可以只输入一个分量)。无法解析时返回 false。</summary>
+    public bool TrySetInValueFromText(PropertyRow row, string text, int component = -1)
+    {
+        if (SplitKeyframeAtPlayhead(row)?.BoxedInValue is not { } current) return false;
+        var type = row.Property.ValueType;
+        object value;
+        if (component >= 0 && ValueFormat.ScrubComponents(type) == 2)
+        {
+            string composed = component == 0 ? text : ", " + text;
+            if (!ValueFormat.TryParse(type, composed, current, out value)) return false;
+        }
+        else if (!ValueFormat.TryParse(type, text, current, out value)) return false;
+        SetInValueAtPlayhead(row, value);
+        return true;
+    }
+
+    /// <summary>
+    /// 属性行数值框的位置 (视图坐标 x 与宽度): 游标在双向关键帧上时分成进入值 / 离开值两半, 否则整块 (Vec2 两个分量)。
+    /// <paramref name="component"/> 为 -1 时是整个数值区 (离散类型的输入框)。
+    /// </summary>
+    public (double X, double Width) ValueBoxOf(PropertyRow row, bool inValue, int component)
+    {
+        var l = Layout;
+        int comps = ValueFormat.ScrubComponents(row.Property.ValueType);
+        if (component < 0 || comps == 0) return (l.ValueX, l.ValueWidth);
+        if (inValue || SplitKeyframeAtPlayhead(row) is not null) return l.SplitValueComponent(inValue, component, comps);
+        return l.ValueComponent(component, comps);
+    }
+
+    /// <summary>输入框里的初始文本: 某个分量 (Vec2) 或整个值。</summary>
+    public static string ComponentText(object value, int component) =>
+        component >= 0 && value is Core.Mathematics.Vec2 v ? TimeFormat.Number(component == 0 ? v.X : v.Y) : ValueFormat.Format(value);
+
+    /// <summary>
+    /// 游标处的关键帧转成双向 / 转回普通的 (一步撤销); 游标处没有关键帧时添加一个双向关键帧 (进入值与离开值都取当前值)。
+    /// 属性不支持双向时什么都不做。返回是否修改。
+    /// </summary>
+    public bool ToggleSplitAtPlayhead(PropertyRow row)
+    {
+        var prop = row.Property;
+        if (!prop.SupportsSplitKeyframes) return false;
+        if (KeyframeAtPlayhead(row) is { } k)
+            return ApplyToKeyframes([new KeyframeRef(prop, k)], x => x.WithInValue(x.IsSplit ? null : x.BoxedValue),
+                k.IsSplit ? "转为普通关键帧" : "转为双向关键帧");
+        var value = CurrentValue(row);
+        var nk = prop.CreateKeyframe(PlayheadTimeRef(), value, Easing.Linear).WithInValue(value);
+        Session.Execute(new KeyframesCommand("添加双向关键帧", [new KeyframeChange(prop, null, nk)]));
+        _selectedKeyframes.Clear();
+        _selectedKeyframes.Add(new KeyframeRef(prop, nk));
+        RaiseSelectionChanged();
+        return true;
+    }
+
+    /// <summary>"转为双向" 菜单项的文字 (随游标处关键帧的状态变化); 属性不支持双向时为 null。</summary>
+    public string? SplitAtPlayheadHeader(PropertyRow row)
+    {
+        if (!row.Property.SupportsSplitKeyframes) return null;
+        return KeyframeAtPlayhead(row) switch
+        {
+            null => "在游标处添加双向关键帧",
+            { IsSplit: true } => "转为普通关键帧",
+            _ => "转为双向关键帧 (进入值 → 离开值)",
+        };
+    }
+
+    /// <summary>属性行关键帧导航 (◀ ◆ ▶) 的右键菜单: 游标处关键帧的添加 / 删除, 转为双向 / 普通。</summary>
+    public IReadOnlyList<TimelineAction> PlayheadKeyframeActions(PropertyRow row)
+    {
+        var list = new List<TimelineAction>
+        {
+            new(KeyframeAtPlayhead(row) is null ? "在游标处添加关键帧" : "删除游标处的关键帧", () => ToggleKeyframeAtPlayhead(row)),
+        };
+        if (SplitAtPlayheadHeader(row) is { } header) list.Add(new(header, () => ToggleSplitAtPlayhead(row)));
+        return list;
+    }
+
+    /// <summary>轨道头的右键菜单: 在属性行的关键帧导航上时只列出游标处关键帧的操作, 否则是图层菜单。</summary>
+    public IReadOnlyList<TimelineAction> HeaderContextActions(double x, double y)
+    {
+        var hit = HitTestHeader(x, y);
+        if (hit.Row is PropertyRow p && hit.Zone is HeaderZone.KeyframePrev or HeaderZone.KeyframeToggle or HeaderZone.KeyframeNext)
+            return PlayheadKeyframeActions(p);
+        return ContextActions(hit.Row);
+    }
+
     /// <summary>选中的关键帧里有能转成双向的 (属性支持, 还不是双向)。</summary>
     private bool CanSplitKeyframes() => _selectedKeyframes.Any(k => k.Property.SupportsSplitKeyframes && !k.Keyframe.IsSplit);
 

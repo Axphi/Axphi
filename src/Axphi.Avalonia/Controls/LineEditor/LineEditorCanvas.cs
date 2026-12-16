@@ -19,7 +19,7 @@ namespace Axphi.Controls.LineEditor;
 
 /// <summary>
 /// 判定线编辑区: 自绘 (网格、判定线、note、放置预览、框选)。叠加模式下背景半透明, 透出下面的预览。
-/// 左键交给 ViewModel; 滚轮拖动时间 (Ctrl 缩放, Shift 横向平移), 中键拖动平移 (纵向即拖动时间);
+/// 左键交给 ViewModel; 滚轮拖动时间 (Ctrl / Alt 以指针为中心缩放, Shift 横向平移), 中键拖动平移视图 (同旧版, 不动游标);
 /// Esc 取消拖动, 没在拖动时关闭编辑区; Delete / X 删除选中的 note。
 /// </summary>
 public class LineEditorCanvas : Control, ICustomHitTest
@@ -237,7 +237,8 @@ public class LineEditorCanvas : Control, ICustomHitTest
         var m = e.KeyModifiers;
         // 有的平台按住 Shift 时把纵向滚动换成横向
         double delta = e.Delta.Y != 0 ? e.Delta.Y : e.Delta.X;
-        _vm?.Wheel(delta, m.HasFlag(KeyModifiers.Control), m.HasFlag(KeyModifiers.Shift), m.HasFlag(KeyModifiers.Alt), e.GetPosition(this).X);
+        var p = e.GetPosition(this);
+        _vm?.Wheel(delta, m.HasFlag(KeyModifiers.Control), m.HasFlag(KeyModifiers.Shift), m.HasFlag(KeyModifiers.Alt), p.X, p.Y);
         e.Handled = true;
     }
 

@@ -42,7 +42,7 @@ public partial class TimelineView : UserControl
 
         EditBox.KeyDown += OnEditBoxKeyDown;
         EditBox.LostFocus += (_, _) => CommitEdit();
-        Header.ContextMenuRequested += (_, a) => ShowContextMenu(a.Row);
+        Header.ContextMenuRequested += (_, a) => { if (_vm is not null) ShowMenu(_vm.HeaderContextActions(a.Position.X, a.Position.Y), radio: false); };
         Ruler.ContextMenuRequested += (_, x) => { if (_vm is not null) ShowMenu(_vm.RulerContextActions(x), radio: false, Ruler); };
         Graph.ContextMenuRequested += (_, p) =>
         {
@@ -64,6 +64,7 @@ public partial class TimelineView : UserControl
             _vm.Invalidated -= OnInvalidated;
             _vm.RenameRequested -= OnRenameRequested;
             _vm.ValueEditRequested -= OnValueEditRequested;
+            _vm.InValueEditRequested -= OnInValueEditRequested;
             _vm.AudioValueEditRequested -= OnAudioValueEditRequested;
             _vm.ParentMenuRequested -= OnParentMenuRequested;
             _vm.ExpressionEditRequested -= OnExpressionEditRequested;
@@ -78,6 +79,7 @@ public partial class TimelineView : UserControl
         _vm.Invalidated += OnInvalidated;
         _vm.RenameRequested += OnRenameRequested;
         _vm.ValueEditRequested += OnValueEditRequested;
+        _vm.InValueEditRequested += OnInValueEditRequested;
         _vm.AudioValueEditRequested += OnAudioValueEditRequested;
         _vm.ParentMenuRequested += OnParentMenuRequested;
         _vm.ExpressionEditRequested += OnExpressionEditRequested;
@@ -138,13 +140,22 @@ public partial class TimelineView : UserControl
         if (_vm is null) return;
         var (row, comp) = e;
         int comps = ValueFormat.ScrubComponents(row.Property.ValueType);
-        var (x, w) = _vm.Layout.ValueComponent(Math.Max(0, comp), comps == 2 ? 2 : 1);
-        var value = _vm.CurrentValue(row);
-        string text = comps == 2 && comp >= 0 && value is Core.Mathematics.Vec2 v
-            ? TimeFormat.Number(comp == 0 ? v.X : v.Y)
-            : ValueFormat.Format(value);
-        ShowEditBox(x - 4, row, comps == 2 && comp >= 0 ? w : _vm.HeaderWidth - x, text,
+        var (x, w) = _vm.ValueBoxOf(row, inValue: false, comp);
+        bool split = _vm.SplitKeyframeAtPlayhead(row) is not null;
+        string text = TimelineViewModel.ComponentText(_vm.CurrentValue(row), comps == 2 ? comp : -1);
+        ShowEditBox(x - 4, row, split ? w + 4 : comps == 2 && comp >= 0 ? w : _vm.HeaderWidth - x, text,
             t => _vm.TrySetValueFromText(row, t, comps == 2 ? comp : -1));
+    }
+
+    /// <summary>输入双向关键帧的进入值: 输入框盖在数值区左半边 (Vec2 的一个分量) 上。</summary>
+    private void OnInValueEditRequested(object? sender, (PropertyRow Row, int Component) e)
+    {
+        if (_vm is null || _vm.SplitKeyframeAtPlayhead(e.Row)?.BoxedInValue is not { } current) return;
+        var (row, comp) = e;
+        int comps = ValueFormat.ScrubComponents(row.Property.ValueType);
+        var (x, w) = _vm.ValueBoxOf(row, inValue: true, comp);
+        ShowEditBox(x - 4, row, w + 4, TimelineViewModel.ComponentText(current, comps == 2 ? comp : -1),
+            t => _vm.TrySetInValueFromText(row, t, comps == 2 ? comp : -1));
     }
 
     private void OnAudioValueEditRequested(object? sender, HeaderZone zone)
@@ -283,12 +294,6 @@ public partial class TimelineView : UserControl
     }
 
     // ---------------- 菜单与按键 ----------------
-
-    private void ShowContextMenu(TimelineRow? row)
-    {
-        if (_vm is null) return;
-        ShowMenu(_vm.ContextActions(row), radio: false);
-    }
 
     /// <summary>判定线行的父级下拉: "无" + 其他判定线, 当前父级打点。</summary>
     private void OnParentMenuRequested(object? sender, LineRow row)

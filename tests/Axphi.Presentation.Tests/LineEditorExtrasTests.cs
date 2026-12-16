@@ -106,14 +106,72 @@ public sealed class LineEditorExtrasTests
     }
 
     [TestMethod]
-    public void MiddleDrag_ScrubsTime()
+    public void MiddleDrag_PansViewInScreenSpace_WithoutMovingPlayhead()
     {
         var (_, e, _, _) = Create();
-        e.PanByPixels(30, 125); // 向下拖一拍: 往后
-        Assert.AreEqual(500, e.Playhead.Ms, 1e-9);
-        e.PanByPixels(0, -125);
+        e.Playhead.Ms = 1000;
+        e.PanByPixels(30, 125); // 同旧版: 视图跟着指针走, 1 像素对 1 像素, 游标不动
+        Assert.AreEqual(1000, e.Playhead.Ms, 1e-9);
+        Assert.AreEqual(JudgeY + 125, e.JudgeY, 1e-9);           // 判定线跟着往下
+        Assert.AreEqual(Y(1) + 125, e.MsToY(1500), 1e-9);        // note 也一起往下
+        Assert.AreEqual(1500, e.YToMs(Y(1) + 125), 1e-9);
+        Assert.AreEqual(Cx + 30, e.XToScreen(0), 1e-9);
+
+        // 缩放后拖动的距离仍是 1:1
+        e.Wheel(3, ctrl: true, anchorX: Cx, anchorY: e.JudgeY);
+        double jy = e.JudgeY, x0 = e.XToScreen(0);
+        e.PanByPixels(-10, -40);
+        Assert.AreEqual(jy - 40, e.JudgeY, 1e-9);
+        Assert.AreEqual(x0 - 10, e.XToScreen(0), 1e-9);
+        Assert.AreEqual(1000, e.Playhead.Ms, 1e-9);
+
+        e.ResetViewCommand.Execute(null);
+        Assert.AreEqual(JudgeY, e.JudgeY, 1e-9);
+        Assert.AreEqual(Cx, e.XToScreen(0), 1e-9);
+    }
+
+    [TestMethod]
+    public void MiddleDrag_PlacementFollowsPannedView()
+    {
+        var (_, e, _, _) = Create();
+        e.PanByPixels(0, -200);
+        e.PointerMoved(X(1.9), Y(1.26) - 200, InputModifiers.None);
+        Assert.AreEqual((2.0, 625.0), e.Ghost);
+    }
+
+    [TestMethod]
+    public void Wheel_StepsMatchOldVersion()
+    {
+        var (_, e, _, _) = Create();
+        e.Wheel(1, ctrl: false);                 // 一格 = 24 像素的时间 (向上滚 = 往后; 游标落在最小单位 1/128 小节上)
+        Assert.AreEqual(24 / 0.25, e.Playhead.Ms, 2000.0 / 128 / 2 + 1e-9);
+        e.Wheel(-1, ctrl: false);
         Assert.AreEqual(0, e.Playhead.Ms, 1e-9);
-        Assert.AreEqual(Cx + 30, e.XToScreen(0), 1e-9); // 并排时横向也跟着平移 (同旧版)
+
+        e.Wheel(1, ctrl: false, shift: true);    // Shift: 横向平移 24 像素
+        Assert.AreEqual(Cx + 24, e.XToScreen(0), 1e-9);
+        Assert.AreEqual(0, e.Playhead.Ms, 1e-9);
+    }
+
+    [TestMethod]
+    public void CtrlWheel_KeepsTimeUnderPointer()
+    {
+        var (_, e, _, _) = Create();
+        double ay = Y(2), ax = X(-4);
+        double ms = e.YToMs(ay);
+        e.Wheel(2, ctrl: true, anchorX: ax, anchorY: ay);
+        Assert.AreEqual(0.25 * 1.1 * 1.1, e.PxPerMs, 1e-9);
+        Assert.AreEqual(ms, e.YToMs(ay), 1e-6);   // 指针下的时刻不动 (同旧版), 判定线随之移动
+        Assert.AreEqual(-4, e.ScreenToX(ax), 1e-9);
+        Assert.AreEqual(0, e.Playhead.Ms, 1e-9);
+        Assert.AreNotEqual(JudgeY, e.JudgeY);
+
+        // Alt 只缩放时间, 同样以指针为中心
+        double ay2 = Y(1);
+        double ms2 = e.YToMs(ay2), ppu = e.PxPerUnit;
+        e.Wheel(-1, ctrl: false, alt: true, anchorY: ay2);
+        Assert.AreEqual(ms2, e.YToMs(ay2), 1e-6);
+        Assert.AreEqual(ppu, e.PxPerUnit, 1e-9);
     }
 
     [TestMethod]
@@ -122,7 +180,7 @@ public sealed class LineEditorExtrasTests
         var (_, e, p, _) = Create();
         double ppu = e.PxPerUnit, ppm = e.PxPerMs;
         double anchor = X(3);
-        e.Wheel(-Math.Log(2) / Math.Log(1.15), ctrl: true, anchorX: anchor); // 缩小一半
+        e.Wheel(-Math.Log(2) / Math.Log(1.1), ctrl: true, anchorX: anchor); // 缩小一半
         Assert.AreEqual(ppu / 2, e.PxPerUnit, 1e-9);
         Assert.AreEqual(ppm / 2, e.PxPerMs, 1e-9);
         Assert.AreEqual(3, e.ScreenToX(anchor), 1e-9);       // 指针下的位置不动
@@ -130,7 +188,7 @@ public sealed class LineEditorExtrasTests
 
         e.Wheel(1, ctrl: false, alt: true);                    // Alt 只缩放时间
         Assert.AreEqual(ppu / 2, e.PxPerUnit, 1e-9);
-        Assert.AreEqual(ppm / 2 * 1.15, e.PxPerMs, 1e-9);
+        Assert.AreEqual(ppm / 2 * 1.1, e.PxPerMs, 1e-9);
 
         e.PanByPixels(50, 0);                                  // 并排模式也能横向平移
         Assert.AreEqual(3, e.ScreenToX(anchor + 50), 1e-9);
@@ -144,7 +202,7 @@ public sealed class LineEditorExtrasTests
         e.Layout = CenterLayout.Overlay;
         double before = p.PixelsPerUnit;
         e.Wheel(1, ctrl: true, anchorX: 300);
-        Assert.AreEqual(before * 1.15, p.PixelsPerUnit, 1e-9);
+        Assert.AreEqual(before * 1.1, p.PixelsPerUnit, 1e-9);
         Assert.AreEqual(p.PixelsPerUnit, e.PxPerUnit, 1e-9);
     }
 

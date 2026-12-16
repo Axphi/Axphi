@@ -1,6 +1,9 @@
 using Avalonia;
+using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Media;
+using Axphi.Input;
+using Axphi.Presentation.Input;
 using Axphi.Presentation.Timeline;
 using P = Axphi.Controls.Timeline.TimelinePalette;
 
@@ -271,8 +274,34 @@ public sealed class TimelineHeaderCanvas : TimelineCanvasBase
         var p = e.GetPosition(this);
         var button = ButtonOf(e);
         vm.HeaderPointerPressed(p.X, p.Y, Mods(e.KeyModifiers), button, e.ClickCount);
-        if (button == PointerButton.Left) e.Pointer.Capture(this);
+        if (button == PointerButton.Left)
+        {
+            e.Pointer.Capture(this);
+            // 拖动数值时光标在屏幕边缘回环 (同数值框): 交给视图模型的是累加出来的"虚拟" x, 不受瞬移影响
+            var screen = this.PointToScreen(p);
+            _wrap.Begin(screen.X, screen.Y, CursorWarp.AreaAt(this, screen));
+            _scrubX = p.X;
+        }
         e.Handled = true;
+    }
+
+    private readonly WrapScrubTracker _wrap = new();
+    private double _scrubX;
+
+    /// <summary>拖动表头数值时的 x: 按屏幕位移累加 (光标回环后照样连续); 其他拖动用真实位置。</summary>
+    private double ScrubX(TimelineViewModel vm, Point p)
+    {
+        if (!vm.IsHeaderScrubbing) return p.X;
+        var screen = this.PointToScreen(p);
+        var move = _wrap.Move(screen.X, screen.Y);
+        _scrubX += move.DeltaX / (TopLevel.GetTopLevel(this)?.RenderScaling ?? 1);
+        if (move.Warp)
+        {
+            var target = new PixelPoint((int)Math.Round(move.WarpX), (int)Math.Round(move.WarpY));
+            if (CursorWarp.TryMoveTo(target, out var landed)) _wrap.Warped(landed.X, landed.Y);
+            else _wrap.WarpFailed();
+        }
+        return _scrubX;
     }
 
     protected override void OnPointerMoved(PointerEventArgs e)
@@ -281,7 +310,7 @@ public sealed class TimelineHeaderCanvas : TimelineCanvasBase
         var vm = ViewModel;
         if (vm is null || TryPan(e)) return;
         var p = e.GetPosition(this);
-        vm.HeaderPointerMoved(p.X, p.Y, Mods(e.KeyModifiers));
+        vm.HeaderPointerMoved(ScrubX(vm, p), p.Y, Mods(e.KeyModifiers));
         if (vm.IsInteracting) return;
         var (row, zone) = vm.HitTestHeader(p.X, p.Y);
         Cursor = zone switch
@@ -324,7 +353,7 @@ public sealed class TimelineHeaderCanvas : TimelineCanvasBase
             ContextMenuRequested?.Invoke(this, (vm.RowAtY(p.Y), p));
             return;
         }
-        vm.HeaderPointerReleased(p.X, p.Y, Mods(e.KeyModifiers));
+        vm.HeaderPointerReleased(vm.IsHeaderScrubbing ? _scrubX : p.X, p.Y, Mods(e.KeyModifiers));
         e.Pointer.Capture(null);
     }
 }

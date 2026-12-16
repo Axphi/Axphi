@@ -172,13 +172,7 @@ public class ValueBox : Border
     }
 
     /// <summary>光标所在屏幕的范围 (物理像素); 不能移动光标的平台返回 null (不回环)。</summary>
-    private WrapArea? WrapAreaAt(PixelPoint screenPoint)
-    {
-        if (!CursorWarp.IsSupported) return null;
-        if (TopLevel.GetTopLevel(this)?.Screens?.ScreenFromPoint(screenPoint) is not { } screen) return null;
-        var b = screen.Bounds;
-        return new WrapArea(b.X, b.Y, b.Right, b.Bottom);
-    }
+    private WrapArea? WrapAreaAt(PixelPoint screenPoint) => CursorWarp.AreaAt(this, screenPoint);
 
     protected override void OnPointerReleased(PointerReleasedEventArgs e)
     {

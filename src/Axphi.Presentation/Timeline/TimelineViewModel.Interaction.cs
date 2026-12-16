@@ -120,6 +120,9 @@ public sealed partial class TimelineViewModel
 {
     private const double DragThreshold = 4;
 
+    /// <summary>正在 (或准备) 拖动表头的数值 (属性值、音频偏移/音量): 视图据此让光标在屏幕边缘回环。</summary>
+    public bool IsHeaderScrubbing => _drag is DragKind.PendingScrub or DragKind.Scrub or DragKind.PendingAudioScrub or DragKind.AudioScrub;
+
     private enum DragKind
     {
         None, PendingRowDrag, RowDrag, PendingScrub, Scrub, PendingAudioScrub, AudioScrub,

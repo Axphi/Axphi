@@ -85,7 +85,7 @@ public sealed class EasingPanelTests
         var e = Create();
         var (a, _, _) = AddThree(e, Easing.Linear, Easing.Linear, Easing.Linear);
         Select(e, a);
-        e.P.UsePresetCommand.Execute(EasingPresets.All.First(p => p.Name == "ease"));
+        e.P.UsePresetCommand.Execute(EasingPresets.All.First(p => p.Easing.Equals(EasingPresets.CssEase)));
         e.T.SelectLine(e.Line, toggle: false); // 关键帧选择没变
         Assert.AreEqual(EasingPresets.CssEase, e.P.Curve);
         Assert.AreEqual(Easing.Linear, a.Easing, "没点应用不写入");
@@ -311,12 +311,165 @@ public sealed class EasingPanelTests
     }
 
     [TestMethod]
+    public void Favorites_AnyEasingType_PersistRoundTrip()
+    {
+        var e = Create();
+        Easing[] curves = [new BezierEasing(0.1, 0.9, 0.2, 1), new MathEasing("t*t*t"), new PresetEasing(EasingPreset.BounceOut), Easing.Hold, Easing.Linear];
+        foreach (var c in curves)
+        {
+            e.P.UseCurve(c);
+            e.P.AddFavorite(null);
+        }
+        var reloaded = Create();
+        CollectionAssert.AreEqual(curves, reloaded.P.Favorites.Select(f => f.Easing).ToArray());
+    }
+
+    [TestMethod]
+    public void Favorites_Move_ReordersAndPersists_KeepsSelection()
+    {
+        var e = Create();
+        e.P.UseCurve(new PresetEasing(EasingPreset.QuadOut));
+        var a = e.P.AddFavorite("甲");
+        e.P.UseCurve(new PresetEasing(EasingPreset.CubicOut));
+        var b = e.P.AddFavorite("乙");
+        e.P.UseCurve(new PresetEasing(EasingPreset.QuartOut));
+        var c = e.P.AddFavorite("丙");
+
+        Assert.AreSame(c, e.P.SelectedFavorite);
+        Assert.IsFalse(e.P.MoveFavoriteDownCommand.CanExecute(null), "最后一个不能下移");
+        Assert.IsTrue(e.P.MoveFavoriteUpCommand.CanExecute(null));
+
+        e.P.MoveFavoriteUpCommand.Execute(null);
+        e.P.MoveFavoriteUpCommand.Execute(null);
+        CollectionAssert.AreEqual(new[] { "丙", "甲", "乙" }, e.P.Favorites.Select(f => f.Name).ToArray());
+        Assert.AreSame(c, e.P.SelectedFavorite, "移动后仍选中");
+        Assert.IsFalse(e.P.MoveFavoriteUpCommand.CanExecute(null), "第一个不能上移");
+        Assert.IsFalse(e.P.MoveFavorite(c, -1), "超出范围不动");
+
+        // 移动不改变当前曲线
+        e.P.UseCurve(Easing.Linear);
+        Assert.IsTrue(e.P.MoveFavorite(a, +5));
+        Assert.AreEqual(Easing.Linear, e.P.Curve);
+        CollectionAssert.AreEqual(new[] { "丙", "乙", "甲" }, e.P.Favorites.Select(f => f.Name).ToArray());
+
+        var reloaded = Create();
+        CollectionAssert.AreEqual(new[] { "丙", "乙", "甲" }, reloaded.P.Favorites.Select(f => f.Name).ToArray());
+        Assert.AreEqual(new PresetEasing(EasingPreset.CubicOut), reloaded.P.Favorites[1].Easing);
+        _ = b;
+    }
+
+    [TestMethod]
+    public void Favorites_UseFavorite_ReloadsEvenIfAlreadySelected()
+    {
+        var e = Create();
+        var curve = new BezierEasing(0.2, 0, 0.8, 1);
+        e.P.UseCurve(curve);
+        var f = e.P.AddFavorite("我的");
+        e.P.UseCurve(Easing.Linear);
+        Assert.AreSame(f, e.P.SelectedFavorite);
+
+        e.P.UseFavorite(f);
+        Assert.AreEqual(curve, e.P.Curve);
+        Assert.AreEqual("我的", e.P.FavoriteName);
+    }
+
+    [TestMethod]
+    public void Favorites_OldFileFormat_StillLoads()
+    {
+        // 旧版写出的文件 (格式没变): 贝塞尔数组、预设名字符串、表达式对象
+        Directory.CreateDirectory(Path.GetDirectoryName(FavPath)!);
+        File.WriteAllText(FavPath, """
+            [
+              {"name": "回弹", "easing": [0.3, -0.4, 0.6, 1.3]},
+              {"name": "三次", "easing": "cubicOut"},
+              {"name": "表达式", "easing": {"math": "t*t"}},
+              {"name": "定格", "easing": "hold"}
+            ]
+            """);
+        var e = Create();
+        Assert.HasCount(4, e.P.Favorites);
+        Assert.AreEqual(new BezierEasing(0.3, -0.4, 0.6, 1.3), e.P.Favorites[0].Easing);
+        Assert.AreEqual(new PresetEasing(EasingPreset.CubicOut), e.P.Favorites[1].Easing);
+        Assert.AreEqual(new MathEasing("t*t"), e.P.Favorites[2].Easing);
+        Assert.AreEqual(Easing.Hold, e.P.Favorites[3].Easing);
+    }
+
+    [TestMethod]
     public void Favorites_CorruptFile_LoadsEmpty()
     {
         Directory.CreateDirectory(Path.GetDirectoryName(FavPath)!);
         File.WriteAllText(FavPath, "{ not json");
         var e = Create();
         Assert.IsEmpty(e.P.Favorites);
+    }
+
+    // ================= 预设分栏 =================
+
+    private static readonly string[] OfficialFamilies = ["Quad", "Cubic", "Quart", "Quint"];
+
+    private static EasingPreset PresetOf(EasingPresetItem item) => ((PresetEasing)item.Easing).Preset;
+
+    [TestMethod]
+    public void SpecialTab_OfficialGroup_Exactly12_QuadToQuint()
+    {
+        var e = Create();
+        var official = e.P.OfficialSpecialPresets;
+        Assert.HasCount(12, official);
+        Assert.IsTrue(official.All(p => p.Easing is PresetEasing));
+        var expected = OfficialFamilies.SelectMany(f => new[] { f + "In", f + "Out", f + "InOut" }).Select(Enum.Parse<EasingPreset>).ToArray();
+        CollectionAssert.AreEqual(expected, official.Select(PresetOf).ToArray(), "按族排列, 每族 缓入/缓出/缓入缓出");
+    }
+
+    [TestMethod]
+    public void SpecialTab_OtherGroup_Exactly18_RestOfPenner()
+    {
+        var e = Create();
+        var other = e.P.OtherSpecialPresets;
+        Assert.HasCount(18, other);
+        Assert.IsTrue(other.All(p => p.Easing is PresetEasing));
+        Assert.IsFalse(other.Any(p => OfficialFamilies.Any(f => PresetOf(p).ToString().StartsWith(f))));
+        foreach (var family in new[] { "Sine", "Expo", "Circ", "Back", "Elastic", "Bounce" })
+            Assert.AreEqual(3, other.Count(p => PresetOf(p).ToString().StartsWith(family)), family);
+
+        // 两组合起来恰好是全部 Penner 预设, 不重不漏
+        var all = e.P.OfficialSpecialPresets.Concat(other).Select(PresetOf).ToHashSet();
+        Assert.HasCount(Enum.GetValues<EasingPreset>().Length, all);
+        Assert.HasCount(30, all);
+    }
+
+    [TestMethod]
+    public void BezierTab_NoPennerPresets_BezierItemsAreEditable()
+    {
+        var e = Create();
+        var bez = e.P.BezierPresets;
+        Assert.IsFalse(bez.Any(p => p.Easing is PresetEasing), "Penner 缓动只放在特殊缓动栏");
+        CollectionAssert.IsSubsetOf(
+            new Easing[] { Easing.Linear, EasingPresets.CssEase, EasingPresets.CssEaseIn, EasingPresets.CssEaseOut, EasingPresets.CssEaseInOut },
+            bez.Select(p => p.Easing).ToArray());
+
+        // 点贝塞尔预设后可以直接拖动控制点继续编辑
+        foreach (var item in bez.Where(p => p.Easing is BezierEasing or LinearEasing))
+        {
+            e.P.UsePresetCommand.Execute(item);
+            Assert.IsTrue(e.P.IsEditable, item.Name);
+        }
+
+        // 预设名唯一, 显示名可查到
+        Assert.AreEqual(EasingPresets.All.Count, EasingPresets.All.Select(p => p.Name).Distinct().Count());
+        Assert.HasCount(bez.Count + 30, EasingPresets.All);
+        Assert.AreEqual("三次 缓出", EasingPresets.DisplayName(new PresetEasing(EasingPreset.CubicOut)));
+    }
+
+    [TestMethod]
+    public void SpecialPreset_AppliesExactPresetToKeyframes()
+    {
+        var e = Create();
+        var (a, _, _) = AddThree(e, Easing.Linear, Easing.Linear, Easing.Linear);
+        Select(e, a);
+        var item = e.P.OfficialSpecialPresets.First(p => PresetOf(p) == EasingPreset.QuartInOut);
+        e.P.UsePresetCommand.Execute(item);
+        e.P.ApplyCommand.Execute(null);
+        Assert.AreEqual(new PresetEasing(EasingPreset.QuartInOut), e.Rotation.KeyframeList[0].Easing, "预设写入精确公式而不是贝塞尔近似");
     }
 
     // ================= 其他 =================

@@ -18,7 +18,8 @@ namespace Axphi.Presentation.Easings;
 /// 打开"实时应用"后每次修改立即写入, 一次拖动合并为一步撤销。</para>
 /// <para>复制/粘贴: 复制当前曲线 (同时以 <c>cubic-bezier(...)</c> 等文本放进系统剪贴板, 可在多开的窗口间传递);
 /// 粘贴设为当前曲线, 并直接应用到选中的关键帧。</para>
-/// <para>收藏: 存在 %APPDATA%/Axphi/easing-favorites.json, 所有工程共用。</para>
+/// <para>预设分三栏: 特殊缓动 (Penner 公式; 官谱用到的 12 个 / 其余 18 个)、贝塞尔预设 (线性、ease 系列、定格)、收藏。</para>
+/// <para>收藏: 存在 %APPDATA%/Axphi/easing-favorites.json, 所有工程共用; 可收藏任何类型的缓动, 可改名、删除、调整顺序。</para>
 /// </summary>
 public sealed partial class EasingPanelViewModel : ObservableObject
 {
@@ -55,6 +56,12 @@ public sealed partial class EasingPanelViewModel : ObservableObject
         X2 = new ControlPointValue(this, 2);
         Y2 = new ControlPointValue(this, 3);
         Favorites = new ObservableCollection<EasingFavorite>(_store.Load());
+        Favorites.CollectionChanged += (_, _) =>
+        {
+            // 增删、移动后选中项的位置可能变了
+            MoveFavoriteUpCommand.NotifyCanExecuteChanged();
+            MoveFavoriteDownCommand.NotifyCanExecuteChanged();
+        };
 
         timeline.SelectionChanged += (_, _) => OnSelectionChanged();
         session.ChartChanged += (_, _) => { if (!_selfSelecting) RefreshSelectionInfo(); };
@@ -465,9 +472,16 @@ public sealed partial class EasingPanelViewModel : ObservableObject
         ApplyCore(easing, "粘贴缓动", null);
     }
 
-    // ================= 预设 =================
+    // ================= 预设 (分栏: 特殊缓动 / 贝塞尔预设 / 收藏) =================
 
-    public IReadOnlyList<EasingPresetItem> Presets => EasingPresets.All;
+    /// <summary>特殊缓动栏上组: 官谱用到的 12 个 Penner 缓动。</summary>
+    public IReadOnlyList<EasingPresetItem> OfficialSpecialPresets => EasingPresets.OfficialSpecial;
+
+    /// <summary>特殊缓动栏下组: 其余 18 个 Penner 缓动。</summary>
+    public IReadOnlyList<EasingPresetItem> OtherSpecialPresets => EasingPresets.OtherSpecial;
+
+    /// <summary>贝塞尔预设栏: 线性、ease 系列、定格。</summary>
+    public IReadOnlyList<EasingPresetItem> BezierPresets => EasingPresets.Bezier;
 
     [RelayCommand]
     private void UsePreset(EasingPresetItem? item)
@@ -476,6 +490,8 @@ public sealed partial class EasingPanelViewModel : ObservableObject
     }
 
     // ================= 收藏 =================
+    // 用户自己的曲线集合 (可修改的自定义预设): 任何类型的缓动都能收藏, 可改名、删除、调整顺序。
+    // 文件里的顺序即显示顺序。
 
     public ObservableCollection<EasingFavorite> Favorites { get; }
 
@@ -485,6 +501,8 @@ public sealed partial class EasingPanelViewModel : ObservableObject
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(RenameFavoriteCommand))]
     [NotifyCanExecuteChangedFor(nameof(DeleteFavoriteCommand))]
+    [NotifyCanExecuteChangedFor(nameof(MoveFavoriteUpCommand))]
+    [NotifyCanExecuteChangedFor(nameof(MoveFavoriteDownCommand))]
     private EasingFavorite? _selectedFavorite;
 
     /// <summary>名称框: 收藏或重命名时用的名字。</summary>
@@ -498,6 +516,14 @@ public sealed partial class EasingPanelViewModel : ObservableObject
     }
 
     private bool HasSelectedFavorite() => SelectedFavorite is not null;
+
+    /// <summary>使用收藏 (再次点击已选中的收藏时也重新载入, 选择没变不会触发 <see cref="SelectedFavorite"/>)。</summary>
+    public void UseFavorite(EasingFavorite favorite)
+    {
+        if (!Favorites.Contains(favorite)) return;
+        FavoriteName = favorite.Name;
+        UseCurve(favorite.Easing);
+    }
 
     /// <summary>把当前曲线存为收藏 (名称框为空时自动命名)。</summary>
     [RelayCommand]
@@ -553,6 +579,42 @@ public sealed partial class EasingPanelViewModel : ObservableObject
         if (!Favorites.Remove(favorite)) return;
         if (ReferenceEquals(SelectedFavorite, favorite)) SelectedFavorite = null;
         SaveFavorites();
+    }
+
+    [RelayCommand(CanExecute = nameof(CanMoveFavoriteUp))]
+    private void MoveFavoriteUp()
+    {
+        if (SelectedFavorite is { } f) MoveFavorite(f, -1);
+    }
+
+    [RelayCommand(CanExecute = nameof(CanMoveFavoriteDown))]
+    private void MoveFavoriteDown()
+    {
+        if (SelectedFavorite is { } f) MoveFavorite(f, +1);
+    }
+
+    private bool CanMoveFavoriteUp() => SelectedFavorite is { } f && Favorites.IndexOf(f) > 0;
+
+    private bool CanMoveFavoriteDown() => SelectedFavorite is { } f && Favorites.IndexOf(f) is var i && i >= 0 && i < Favorites.Count - 1;
+
+    /// <summary>把收藏移动 <paramref name="delta"/> 位 (负数向上), 超出范围时停在两端。返回是否移动了。</summary>
+    public bool MoveFavorite(EasingFavorite favorite, int delta)
+    {
+        int from = Favorites.IndexOf(favorite);
+        if (from < 0) return false;
+        int to = Math.Clamp(from + delta, 0, Favorites.Count - 1);
+        if (to == from) return false;
+        var selected = SelectedFavorite;
+        // 列表控件可能把 Move 当作删除 + 插入而清掉选择: 移动期间不载入曲线, 移完恢复选择
+        _loadingFavorite = true;
+        try
+        {
+            Favorites.Move(from, to);
+            SelectedFavorite = selected;
+        }
+        finally { _loadingFavorite = false; }
+        SaveFavorites();
+        return true;
     }
 
     private void SaveFavorites()

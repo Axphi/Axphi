@@ -10,6 +10,20 @@
              x:DataType="e:EasingPanelViewModel">
 
     <!-- 缓动面板: 选中关键帧的缓动 (到下一个关键帧的曲线)。逻辑全在 EasingPanelViewModel -->
+    <UserControl.Resources>
+        <!-- 预设按钮: 缩略图, 悬停显示名字和文本形式 -->
+        <DataTemplate x:Key="PresetButton" x:DataType="e:EasingPresetItem">
+            <Button Classes="preset" Focusable="False" ToolTip.Tip="{Binding ToolTip}"
+                    Command="{Binding $parent[ItemsControl].((e:EasingPanelViewModel)DataContext).UsePresetCommand}"
+                    CommandParameter="{Binding}">
+                <ee:EasingThumbnail Easing="{Binding Easing}" />
+            </Button>
+        </DataTemplate>
+        <ItemsPanelTemplate x:Key="PresetWrap">
+            <WrapPanel />
+        </ItemsPanelTemplate>
+    </UserControl.Resources>
+
     <UserControl.Styles>
         <Style Selector="Button.small">
             <Setter Property="MinHeight" Value="22" />
@@ -25,9 +39,22 @@
             <Setter Property="Width" Value="38" />
             <Setter Property="Height" Value="30" />
         </Style>
-        <Style Selector="TextBlock.section">
-            <Setter Property="FontWeight" Value="SemiBold" />
-            <Setter Property="Margin" Value="0,6,0,0" />
+        <Style Selector="TabControl.presetTabs TabItem">
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="MinHeight" Value="24" />
+            <Setter Property="Padding" Value="8,0" />
+        </Style>
+        <!-- 栏内小组标题 (例如 "官谱" / "其他") -->
+        <Style Selector="TextBlock.group">
+            <Setter Property="FontSize" Value="11" />
+            <Setter Property="Foreground" Value="{StaticResource AxTextDimBrush}" />
+        </Style>
+        <!-- 栏内小组之间的浅色细线 -->
+        <Style Selector="Border.groupSeparator">
+            <Setter Property="Height" Value="1" />
+            <Setter Property="Background" Value="{StaticResource AxTextDimBrush}" />
+            <Setter Property="Opacity" Value="0.35" />
+            <Setter Property="Margin" Value="0,3,3,3" />
         </Style>
     </UserControl.Styles>
 
@@ -74,49 +101,60 @@
             <TextBlock Text="{Binding Message}" Foreground="#E07070" TextWrapping="Wrap" FontSize="11"
                        IsVisible="{Binding Message, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
 
-            <!-- 预设 -->
-            <TextBlock Classes="section" Text="预设" />
-            <ItemsControl ItemsSource="{Binding Presets}">
-                <ItemsControl.ItemsPanel>
-                    <ItemsPanelTemplate>
-                        <WrapPanel />
-                    </ItemsPanelTemplate>
-                </ItemsControl.ItemsPanel>
-                <ItemsControl.ItemTemplate>
-                    <DataTemplate x:DataType="e:EasingPresetItem">
-                        <Button Classes="preset" Focusable="False" ToolTip.Tip="{Binding ToolTip}"
-                                Command="{Binding $parent[ItemsControl].((e:EasingPanelViewModel)DataContext).UsePresetCommand}"
-                                CommandParameter="{Binding}">
-                            <ee:EasingThumbnail Easing="{Binding Easing}" />
-                        </Button>
-                    </DataTemplate>
-                </ItemsControl.ItemTemplate>
-            </ItemsControl>
+            <!-- 预设: 按语义分三栏 (特殊缓动 / 贝塞尔预设 / 收藏) -->
+            <TabControl Classes="presetTabs" Padding="0,4,0,0" Margin="0,4,0,0">
+                <TabItem Header="特殊缓动" ToolTip.Tip="有固定公式的 Penner 缓动 (不靠贝塞尔工具表示的曲线), 始终按精确公式求值">
+                    <StackPanel Spacing="2">
+                        <TextBlock Classes="group" Text="官谱" ToolTip.Tip="统计 41 张官谱, 官方只用了这 12 种: 二次 ~ 五次 × 缓入 / 缓出 / 缓入缓出" />
+                        <ItemsControl ItemsSource="{Binding OfficialSpecialPresets}" ItemTemplate="{StaticResource PresetButton}"
+                                      ItemsPanel="{StaticResource PresetWrap}" />
+                        <!-- 两组之间的浅色细线 -->
+                        <Border Classes="groupSeparator" />
+                        <TextBlock Classes="group" Text="其他" ToolTip.Tip="正弦、指数、圆形、回拉、弹性、弹跳" />
+                        <ItemsControl ItemsSource="{Binding OtherSpecialPresets}" ItemTemplate="{StaticResource PresetButton}"
+                                      ItemsPanel="{StaticResource PresetWrap}" />
+                    </StackPanel>
+                </TabItem>
 
-            <!-- 收藏 -->
-            <TextBlock Classes="section" Text="收藏" />
-            <ListBox ItemsSource="{Binding Favorites}" SelectedItem="{Binding SelectedFavorite}" MaxHeight="180"
-                     IsVisible="{Binding !!Favorites.Count}">
-                <ListBox.ItemTemplate>
-                    <DataTemplate x:DataType="e:EasingFavorite">
-                        <StackPanel Orientation="Horizontal" Spacing="6" ToolTip.Tip="{Binding ToolTip}">
-                            <ee:EasingThumbnail Easing="{Binding Easing}" Width="28" Height="22" />
-                            <TextBlock Text="{Binding Name}" VerticalAlignment="Center" />
-                        </StackPanel>
-                    </DataTemplate>
-                </ListBox.ItemTemplate>
-            </ListBox>
-            <TextBlock Classes="label" Text="还没有收藏。输入名称后点 &quot;收藏&quot; 保存当前曲线。" TextWrapping="Wrap" FontSize="11"
-                       IsVisible="{Binding !Favorites.Count}" />
-            <TextBox Text="{Binding FavoriteName}" PlaceholderText="名称" FontSize="12" MinHeight="22" Padding="4,1" />
-            <WrapPanel>
-                <Button Classes="small" Content="收藏" Margin="0,0,4,4" Focusable="False"
-                        Command="{Binding AddFavoriteCommand}" ToolTip.Tip="把当前曲线存为收藏 (所有工程共用)" />
-                <Button Classes="small" Content="重命名" Margin="0,0,4,4" Focusable="False"
-                        Command="{Binding RenameFavoriteCommand}" ToolTip.Tip="把选中的收藏改为名称框里的名字" />
-                <Button Classes="small" Content="删除" Margin="0,0,4,4" Focusable="False"
-                        Command="{Binding DeleteFavoriteCommand}" ToolTip.Tip="删除选中的收藏" />
-            </WrapPanel>
+                <TabItem Header="贝塞尔" ToolTip.Tip="缓入、缓出、缓入缓出等贝塞尔预设, 点选后可直接拖动控制点继续编辑">
+                    <StackPanel Spacing="2">
+                        <TextBlock Classes="group" Text="点选后可拖动上方曲线的控制点继续编辑" TextWrapping="Wrap" />
+                        <ItemsControl ItemsSource="{Binding BezierPresets}" ItemTemplate="{StaticResource PresetButton}"
+                                      ItemsPanel="{StaticResource PresetWrap}" />
+                    </StackPanel>
+                </TabItem>
+
+                <TabItem Header="收藏" ToolTip.Tip="自己的曲线集合 (所有工程共用): 可收藏任何缓动, 可改名、删除、调整顺序">
+                    <StackPanel Spacing="6">
+                        <ListBox x:Name="FavoritesList" ItemsSource="{Binding Favorites}" SelectedItem="{Binding SelectedFavorite}"
+                                 MaxHeight="220" IsVisible="{Binding !!Favorites.Count}" Tapped="OnFavoriteTapped">
+                            <ListBox.ItemTemplate>
+                                <DataTemplate x:DataType="e:EasingFavorite">
+                                    <StackPanel Orientation="Horizontal" Spacing="6" ToolTip.Tip="{Binding ToolTip}">
+                                        <ee:EasingThumbnail Easing="{Binding Easing}" Width="28" Height="22" />
+                                        <TextBlock Text="{Binding Name}" VerticalAlignment="Center" />
+                                    </StackPanel>
+                                </DataTemplate>
+                            </ListBox.ItemTemplate>
+                        </ListBox>
+                        <TextBlock Classes="label" Text="还没有收藏。输入名称后点 &quot;收藏当前&quot; 保存当前曲线 (贝塞尔、表达式、特殊缓动都可以)。"
+                                   TextWrapping="Wrap" FontSize="11" IsVisible="{Binding !Favorites.Count}" />
+                        <TextBox Text="{Binding FavoriteName}" PlaceholderText="名称" FontSize="12" MinHeight="22" Padding="4,1" />
+                        <WrapPanel>
+                            <Button Classes="small" Content="收藏当前" Margin="0,0,4,4" Focusable="False"
+                                    Command="{Binding AddFavoriteCommand}" ToolTip.Tip="把当前曲线存为收藏 (名称为空时自动命名)" />
+                            <Button Classes="small" Content="重命名" Margin="0,0,4,4" Focusable="False"
+                                    Command="{Binding RenameFavoriteCommand}" ToolTip.Tip="把选中的收藏改为名称框里的名字" />
+                            <Button Classes="small" Content="删除" Margin="0,0,4,4" Focusable="False"
+                                    Command="{Binding DeleteFavoriteCommand}" ToolTip.Tip="删除选中的收藏" />
+                            <Button Classes="small" Content="上移" Margin="0,0,4,4" Focusable="False"
+                                    Command="{Binding MoveFavoriteUpCommand}" ToolTip.Tip="把选中的收藏往前移一位" />
+                            <Button Classes="small" Content="下移" Margin="0,0,4,4" Focusable="False"
+                                    Command="{Binding MoveFavoriteDownCommand}" ToolTip.Tip="把选中的收藏往后移一位" />
+                        </WrapPanel>
+                    </StackPanel>
+                </TabItem>
+            </TabControl>
         </StackPanel>
     </ScrollViewer>
 </UserControl>

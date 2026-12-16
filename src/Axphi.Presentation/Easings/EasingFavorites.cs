@@ -32,19 +32,63 @@ public sealed class EasingFavoritesStore
 
     public string FilePath { get; }
 
-    /// <summary>读取收藏。文件不存在或损坏时返回空列表 (不阻止启动)。</summary>
+    /// <summary>
+    /// 读取收藏。逐条容错: 认不出的条目 (例如新版本才有的缓动类型) 跳过, 其余照常读。
+    /// 有条目被跳过或整个文件读不了时, 先把原文件另存为 .bak (下次保存会覆盖原文件, 不能让收藏无声丢失)。
+    /// 文件不存在或损坏时返回空列表 (不阻止启动)。
+    /// </summary>
     public List<EasingFavorite> Load()
     {
+        string text;
         try
         {
             if (!File.Exists(FilePath)) return [];
-            var items = JsonSerializer.Deserialize(File.ReadAllText(FilePath), EasingFavoritesJsonContext.Default.ListFavoriteDto);
-            return items?.Where(d => d.Easing is not null).Select(d => new EasingFavorite(d.Name ?? "", d.Easing!)).ToList() ?? [];
+            text = File.ReadAllText(FilePath);
         }
-        catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException or ArgumentException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             return [];
         }
+
+        var result = new List<EasingFavorite>();
+        bool lost = false;
+        try
+        {
+            using var doc = JsonDocument.Parse(text);
+            if (doc.RootElement.ValueKind != JsonValueKind.Array) lost = true;
+            else
+                foreach (var el in doc.RootElement.EnumerateArray())
+                {
+                    try
+                    {
+                        var d = el.Deserialize(EasingFavoritesJsonContext.Default.FavoriteDto);
+                        if (d?.Easing is { } e) result.Add(new EasingFavorite(d.Name ?? "", e));
+                        else lost = true;
+                    }
+                    catch (Exception ex) when (ex is JsonException or ArgumentException or InvalidOperationException or NotSupportedException)
+                    {
+                        lost = true;
+                    }
+                }
+        }
+        catch (JsonException)
+        {
+            lost = true;
+        }
+        if (lost) Backup();
+        return result;
+    }
+
+    /// <summary>原文件另存为 .bak (已有就加序号)。失败就算了。</summary>
+    private void Backup()
+    {
+        try
+        {
+            string bak = FilePath + ".bak";
+            for (int n = 1; File.Exists(bak); n++) bak = $"{FilePath}.{n}.bak";
+            File.Copy(FilePath, bak);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
     }
 
     /// <summary>保存收藏。写入失败 (只读、被占用) 时返回 false。</summary>
@@ -76,4 +120,5 @@ internal sealed class FavoriteDto
 
 [JsonSourceGenerationOptions(WriteIndented = true)]
 [JsonSerializable(typeof(List<FavoriteDto>))]
+[JsonSerializable(typeof(FavoriteDto))]
 internal sealed partial class EasingFavoritesJsonContext : JsonSerializerContext;

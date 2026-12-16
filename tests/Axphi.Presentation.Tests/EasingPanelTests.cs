@@ -491,6 +491,23 @@ public sealed class EasingPanelTests
     }
 
     [TestMethod]
+    public void Favorites_UnknownEntrySkipped_OthersKept_OriginalBackedUp()
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(FavPath)!);
+        string original = """[{"name":"好","easing":[0.25,0.1,0.25,1]},{"name":"未来的","easing":{"kind":"from-the-future"}},{"name":"也好","easing":"hold"}]""";
+        File.WriteAllText(FavPath, original);
+        var store = new EasingFavoritesStore(FavPath);
+        var loaded = store.Load();
+        CollectionAssert.AreEqual(new[] { "好", "也好" }, loaded.Select(f => f.Name).ToArray());
+        Assert.AreEqual(original, File.ReadAllText(FavPath + ".bak"));
+
+        // 整个文件坏了: 空列表, 也备份
+        File.WriteAllText(FavPath, "{not json");
+        Assert.IsEmpty(store.Load());
+        Assert.AreEqual("{not json", File.ReadAllText(FavPath + ".1.bak"));
+    }
+
+    [TestMethod]
     public void Vec2Property_Supported_DiscreteNot()
     {
         Assert.IsTrue(EasingPanelViewModel.SupportsEasing(new AnimatedProperty<Vec2>(Vec2.Zero)));

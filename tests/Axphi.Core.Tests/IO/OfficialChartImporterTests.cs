@@ -181,8 +181,9 @@ public sealed class OfficialChartImporterTests
             int k = Math.Min((int)x, 99);
             return QuartInOut(k / 100.0) + (QuartInOut((k + 1) / 100.0) - QuartInOut(k / 100.0)) * (x - k);
         }
-        // 90°: 查表与精确公式差 < 容差; 16 T 内的弦偏差 (~0.07°) 超过以前的上限 (只有 1 T 步长时才不设限)
-        const double amp = 90;
+        // 1080°: 查表与精确公式相差约 0.3°, 16 T 内的弦偏差约 0.8°, 都远超角度容差 (0.05°);
+        // 仍应认出是一整段 QuartInOut (还原谱师的曲线), 而不是切成几十段去贴合烘焙出的折线
+        const double amp = 1080;
         var evs = new List<(double, double, double, double)> { (-999999, 1024, 0, 0) };
         for (double t = 1024; t < 2048; t += 16)
             evs.Add((t, t + 16, (float)(amp * Lut((t - 1024) / 1024)), (float)(amp * Lut((t + 16 - 1024) / 1024))));
@@ -191,6 +192,7 @@ public sealed class OfficialChartImporterTests
         var kfs = project.Chart.Lines[0].Properties.Rotation.Keyframes;
         Assert.HasCount(2, kfs, string.Join("; ", kfs.Select(k => $"{k.Time} {k.Easing}")));
         Assert.AreEqual(new PresetEasing(EasingPreset.QuartInOut), kfs[0].Easing);
+        Assert.AreEqual(amp, kfs[1].Value, 1e-3);
         Assert.AreEqual(1, report.Rotate.Preset);
     }
 
@@ -595,6 +597,8 @@ public sealed class OfficialChartImporterTests
         void Track(int kind, List<E> evs, int comp, double t, double got, double tol, int line)
         {
             var (expected, allowance) = Expected(evs, comp, t, tol);
+            // 官谱按 100 段查表烘焙, 导入还原成精确曲线: 允许相差查表误差 × 附近的运动幅度
+            allowance += EventCurveFitter.OfficialLutMaxDeviation * 1.05 * LocalRange(evs, comp, t);
             double err = kind == 1 ? Math.Abs(Math.IEEERemainder(got - expected, 360)) : Math.Abs(got - expected);
             raw[kind] = Math.Max(raw[kind], err);
             double n = err / (tol + allowance);
@@ -629,6 +633,34 @@ public sealed class OfficialChartImporterTests
             li++;
         }
         return new Accuracy(raw, norm, where, samples);
+    }
+
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<List<E>, double[][]> RangeCache = new();
+
+    /// <summary>t 附近 (前后各 64 个事件, 覆盖 16 T 步长的最长补间) 的值域, 用来估计补间的变化量。</summary>
+    private static double LocalRange(List<E> evs, int comp, double t)
+    {
+        var ranges = RangeCache.GetValue(evs, list =>
+        {
+            var r = new double[2][];
+            for (int c = 0; c < 2; c++)
+            {
+                r[c] = new double[list.Count];
+                for (int k = 0; k < list.Count; k++)
+                {
+                    double lo = double.PositiveInfinity, hi = double.NegativeInfinity;
+                    for (int m = Math.Max(0, k - 64); m <= Math.Min(list.Count - 1, k + 64); m++)
+                    {
+                        lo = Math.Min(lo, Math.Min(V0(list[m], c), V1(list[m], c)));
+                        hi = Math.Max(hi, Math.Max(V0(list[m], c), V1(list[m], c)));
+                    }
+                    r[c][k] = hi - lo;
+                }
+            }
+            return r;
+        });
+        int k = Find(evs, t);
+        return k < 0 ? 0 : ranges[comp][k];
     }
 
     /// <summary>官谱在 t 处的值, 以及该处额外允许的误差 (短事件内部的弦偏差)。</summary>

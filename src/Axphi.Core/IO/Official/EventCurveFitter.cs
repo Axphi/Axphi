@@ -136,11 +136,23 @@ internal sealed class EventCurveFitter
 
     /// <summary>
     /// 官方预设的查表版本 (与 <see cref="AllPresets"/> 对齐, 非官方预设为 null)。精确拟合 (找锚点) 用它比较,
-    /// 因为官谱的值是按查表烘焙的: 精确公式与之相差可达变化量的 ~4e-4 (Quart / Quint / InOut 尤甚), 会错过锚点。
-    /// 还原出的关键帧仍用精确的预设缓动。
+    /// 因为官谱的值是按查表烘焙的: 事件端点 (整 T) 一般不在百分点上, 取的是折线上的值, 与精确公式相差最多
+    /// <see cref="OfficialLutMaxDeviation"/> × 变化量, 大幅度的运动 (如 335° 的旋转) 会因此错过锚点、被切成多段。
+    /// <para>认出之后, 还原出的关键帧用精确的预设缓动 (目标是还原谱师最初的曲线, 而不是迎合烘焙时的性能妥协),
+    /// 所以导入结果与官谱可以相差这点查表误差。</para>
     /// </summary>
     private static readonly Func<double, double>?[] OfficialLutFns =
         AllPresets.Select(p => IsOfficialPreset(p) ? OfficialLut(FastPreset(p)) : null).ToArray();
+
+    /// <summary>官方预设的查表版与精确公式之差的上限 (相对变化量), 各预设取最大。</summary>
+    internal static readonly double OfficialLutMaxDeviation = AllPresets.Select((p, k) =>
+    {
+        if (OfficialLutFns[k] is not { } lut) return 0.0;
+        var exact = FastPreset(p);
+        double max = 0;
+        for (int n = 0; n <= 100_000; n++) max = Math.Max(max, Math.Abs(exact(n / 100_000.0) - lut(n / 100_000.0)));
+        return max;
+    }).Max();
 
     internal static Func<double, double> OfficialLut(Func<double, double> f)
     {
@@ -634,8 +646,6 @@ internal sealed class EventCurveFitter
             var fn = strict ? OfficialLutFns[p] : PresetFns[p];
             if (fn is null) continue;
             double e = MaxError(fn, i, j, t0, span, ax, ay, dx, dy, bestErr, bpTolX, bpTolY, uncappedChords: strict);
-            // 还原出的关键帧用精确公式: 它与查表版相差最多约变化量的 5e-4, 也得在普通容差内
-            if (e <= bestErr && strict && MaxError(PresetFns[p], i, j, t0, span, ax, ay, dx, dy, 1, _tolX, _tolY, uncappedChords: true) > 1) continue;
             if (e <= bestErr) { bestErr = e; bestPreset = p; }
         }
         if (bestPreset >= 0)

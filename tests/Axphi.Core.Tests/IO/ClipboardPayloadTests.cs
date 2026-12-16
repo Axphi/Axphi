@@ -72,6 +72,35 @@ public sealed class ClipboardPayloadTests
     }
 
     [TestMethod]
+    public void Keyframes_RecordSourceLayersInStackingOrder_OldDataFallsBackToTrackOrder()
+    {
+        var chart = new Chart(120);
+        var top = new JudgeLine();
+        var bottom = new JudgeLine();
+        chart.AddLine(top);
+        chart.AddLine(bottom);
+        var kb = new Keyframe<double>(TimeRef.Beat(0), 1);
+        var kt = new Keyframe<double>(TimeRef.Beat(1), 2);
+        bottom.Properties.Opacity.Add(kb);
+        top.Properties.Rotation.Add(kt);
+        // 先列出下面那条线的关键帧: 记下的仍是叠放顺序 (从上到下)
+        var payload = ClipboardPayload.FromKeyframes(chart,
+        [
+            new KeyframeSource(KeyframeOwnerKind.Line, bottom.Id, null, "opacity", bottom.Properties.Opacity, kb),
+            new KeyframeSource(KeyframeOwnerKind.Line, top.Id, null, "rotation", top.Properties.Rotation, kt),
+        ]);
+        var parsed = ClipboardPayload.TryParse(payload.Serialize())!;
+        CollectionAssert.AreEqual(new[] { top.Id, bottom.Id }, parsed.KeyframeSourceLayers.ToArray());
+
+        // 旧数据没有 layers: 按关键帧分组出现的顺序, 仍能读
+        var json = System.Text.Json.Nodes.JsonNode.Parse(payload.Serialize())!.AsObject();
+        Assert.IsTrue(json.Remove("layers"));
+        var old = ClipboardPayload.TryParse(json.ToJsonString())!;
+        CollectionAssert.AreEqual(new[] { bottom.Id, top.Id }, old.KeyframeSourceLayers.ToArray());
+        Assert.HasCount(2, old.GetKeyframeTracks());
+    }
+
+    [TestMethod]
     public void Layers_RoundTrip_NewIds_GroupKept_ParentsRemapped()
     {
         var (chart, parent, child, _, group) = Build();

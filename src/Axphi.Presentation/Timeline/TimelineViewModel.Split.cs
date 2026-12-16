@@ -210,6 +210,8 @@ public sealed partial class TimelineViewModel
         {
             _selectedKeyframes.Clear();
             _selectedKeyframes.Add(hit);
+            _selectedProperties.Clear();
+            if ((RowAtY(y) as PropertyRow)?.Owner is { } owner) SelectOwnerLayers([owner], []);
             RaiseSelectionChanged();
         }
         bool anySplittable = _selectedKeyframes.Any(k => k.Property.SupportsSplitKeyframes);

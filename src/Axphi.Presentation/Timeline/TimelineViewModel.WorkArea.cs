@@ -183,6 +183,7 @@ public sealed partial class TimelineViewModel
     private void BeginDurationPress()
     {
         _durationOrigMs = DurationMs;
+        _scrollExtentHoldMs = DurationMs;
         _drag = DragKind.PendingDurationDrag;
     }
 
@@ -201,6 +202,7 @@ public sealed partial class TimelineViewModel
         var to = snap ? Snapper.Snap(ms, Rulers, PxPerMs, Playhead.Ms, targets: _snapTargets) : Snapper.Place(ms, Rulers);
         double end = Math.Round(Math.Max(Rulers.ToMs(to), MinDurationMs), 3);
         if (!double.IsFinite(end) || Math.Abs(end - DurationMs) < 0.0005) return;
+        _scrollExtentHoldMs = Math.Max(_scrollExtentHoldMs, end);
         var chart = Chart;
         Session.Execute(new SetValueCommand<TimeRef>("修改时长", chart, nameof(chart.Duration), v => chart.Duration = v,
             chart.Duration, TimeRef.Ms(end)));
@@ -208,38 +210,56 @@ public sealed partial class TimelineViewModel
 
     // ================= 边缘自动滚动 =================
 
+    /// <summary>指针不动、内容滚动时需要重新放置的拖动 (被拖的东西跟着指针下的时刻; 框选范围随内容伸缩)。</summary>
+    private bool IsPointerFollowingDrag => _drag is DragKind.Playhead or DragKind.KeyframeDrag or DragKind.LayerMove or DragKind.Trim
+        or DragKind.WorkArea or DragKind.NoteDrag or DragKind.HoldTail or DragKind.AudioDrag or DragKind.DurationDrag or DragKind.Marquee;
+
     /// <summary>
-    /// 拖动游标、关键帧、图层条或工作区手柄时, 指针靠近 (或越过) 关键帧区域左右边缘就横向滚动,
-    /// 并让被拖动的东西跟着指针。视图在拖动期间用定时器反复调用。返回这次是否滚动了。
+    /// 自动滚动每次 (16ms) 滚动的像素: 只在指针离边缘不到 <see cref="AutoScrollMargin"/> 或越过边缘时滚动,
+    /// 速度与深入程度成正比 (每次 2 ~ 40 像素)。指针在区域内部时为 0。
+    /// </summary>
+    internal static double AutoScrollStep(double pos, double extent)
+    {
+        double over = 0;
+        if (pos < AutoScrollMargin) over = pos - AutoScrollMargin;
+        else if (pos > extent - AutoScrollMargin) over = pos - (extent - AutoScrollMargin);
+        if (over == 0) return 0;
+        double px = Math.Clamp(over * 0.5, -40, 40);
+        return Math.Abs(px) < 2 ? Math.Sign(px) * 2 : px;
+    }
+
+    /// <summary>
+    /// 拖动游标、关键帧、图层条、工作区手柄或框选时, 指针靠近 (或越过) 关键帧区域左右边缘就横向滚动,
+    /// 并让被拖动的东西跟着指针; 框选时靠近上下边缘也纵向滚动 (同 AE)。视图在拖动期间用定时器反复调用。返回这次是否滚动了。
     /// </summary>
     public bool AutoScrollTick()
     {
-        if (_drag is not (DragKind.Playhead or DragKind.KeyframeDrag or DragKind.LayerMove or DragKind.Trim or DragKind.WorkArea
-            or DragKind.NoteDrag or DragKind.HoldTail or DragKind.AudioDrag or DragKind.DurationDrag))
-            return false;
-        double x = _lastX, over = 0;
-        if (x < AutoScrollMargin) over = x - AutoScrollMargin;
-        else if (x > ViewportWidth - AutoScrollMargin) over = x - (ViewportWidth - AutoScrollMargin);
-        if (over == 0) return false;
+        if (!IsPointerFollowingDrag) return false;
+        double dx = AutoScrollStep(_lastX, ViewportWidth);
+        double dy = _drag == DragKind.Marquee ? AutoScrollStep(_lastY, ViewportHeight) : 0;
+        if (dx == 0 && dy == 0) return false;
 
-        double px = Math.Clamp(over * 0.5, -40, 40);
-        if (Math.Abs(px) < 2) px = Math.Sign(px) * 2;
-        double before = ScrollMs;
-        ScrollBy(px, 0);
-        if (ScrollMs == before) return false;
+        double beforeX = ScrollMs, beforeY = ScrollY;
+        ScrollBy(dx, dy);
+        if (ScrollMs == beforeX && ScrollY == beforeY) return false;
 
         // 指针在屏幕上没动, 但它下面的时间变了
+        FollowPointerAfterScroll();
+        return true;
+    }
+
+    /// <summary>滚动 (自动滚动、拖动中的滚轮) 之后, 按指针当前位置重新放置被拖动的东西。</summary>
+    private void FollowPointerAfterScroll()
+    {
+        if (!IsPointerFollowingDrag) return;
         if (_rulerDrag) RulerPointerMoved(_lastX, _lastMods);
         else GraphPointerMoved(_lastX, _lastY, _lastMods);
-        return true;
     }
 
     /// <summary>修饰键单独按下/松开 (指针没动): 拖动中按新的吸附状态 (Shift) 重新放置被拖动的东西。</summary>
     public void ModifiersChanged(InputModifiers mods)
     {
-        if (_drag is not (DragKind.Playhead or DragKind.KeyframeDrag or DragKind.LayerMove or DragKind.Trim or DragKind.WorkArea
-            or DragKind.NoteDrag or DragKind.HoldTail or DragKind.AudioDrag or DragKind.DurationDrag))
-            return;
+        if (!IsPointerFollowingDrag || _drag == DragKind.Marquee) return;
         if (_rulerDrag) RulerPointerMoved(_lastX, mods);
         else GraphPointerMoved(_lastX, _lastY, mods);
     }

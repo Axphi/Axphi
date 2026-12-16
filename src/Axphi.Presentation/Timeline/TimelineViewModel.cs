@@ -34,6 +34,8 @@ public sealed partial class TimelineViewModel : ObservableObject
     private readonly HashSet<string> _expandedLines = [];
     private readonly HashSet<KeyframeRef> _selectedKeyframes = [];
     private readonly HashSet<TrackNode> _selectedNodes = new(ReferenceEqualityComparer.Instance);
+    /// <summary>选中的属性 (在轨道头上单击属性名, 同 AE): 粘贴关键帧时优先粘到这里。</summary>
+    private readonly HashSet<IAnimatedProperty> _selectedProperties = new(ReferenceEqualityComparer.Instance);
     private readonly Dictionary<JudgeLine, (long Version, double[] Times)> _noteTimes = new(ReferenceEqualityComparer.Instance);
     private List<TimelineRow> _rows = [];
     private bool _rowsDirty = true;
@@ -119,7 +121,16 @@ public sealed partial class TimelineViewModel : ObservableObject
     public double ContentHeight => Rows.Count == 0 ? 0 : Rows[^1].Bottom;
 
     public double MinScrollMs => -2000;
-    public double MaxScrollMs => Math.Max(DurationMs + 2000 - ViewportWidth / PxPerMs, MinScrollMs);
+    public double MaxScrollMs => Math.Max(ScrollExtentMs + 2000 - ViewportWidth / PxPerMs, MinScrollMs);
+
+    /// <summary>
+    /// 横向可滚动范围的右端 (毫秒): 合成结尾。拖动合成结尾时保持拖动前 (及拖动中到过) 的最大值,
+    /// 否则时长变短 → 滚动上限变小 → 视图被迫左移 → 指针下的时间变小 → 时长更短, 结尾线一路飞到开头。
+    /// </summary>
+    private double ScrollExtentMs => double.IsNaN(_scrollExtentHoldMs) ? DurationMs : Math.Max(DurationMs, _scrollExtentHoldMs);
+
+    /// <summary>拖动合成结尾期间保持的滚动范围右端 (NaN 表示不保持)。</summary>
+    private double _scrollExtentHoldMs = double.NaN;
     /// <summary>竖直滚动上限: 内容下面留一行空白; 浮动编辑框伸出内容底部时也要能滚到它的底边。</summary>
     public double MaxScrollY => Math.Max(0, Math.Max(ContentHeight + RowHeight, OverlayBottom + OverlayMargin) - ViewportHeight);
 
@@ -235,9 +246,11 @@ public sealed partial class TimelineViewModel : ObservableObject
     private void ResetForNewDocument()
     {
         _expandedLines.Clear();
+        _revealFilters.Clear();
         _selectedKeyframes.Clear();
         _selectedMeterBeats.Clear();
         _selectedNodes.Clear();
+        _selectedProperties.Clear();
         _noteTimes.Clear();
         _noteSpans.Clear();
         _rowsDirty = true;
@@ -293,11 +306,12 @@ public sealed partial class TimelineViewModel : ObservableObject
                     bool expanded = _expandedLines.Contains(line.Id);
                     rows.Add(new LineRow(line, t, labelIndex[line.Id], expanded) { Depth = depth });
                     if (expanded)
-                        foreach (var p in props) AddProperty(new PropertyRow(line, p) { Depth = depth + 1 });
+                        foreach (var p in props)
+                            if (IsPropertyShown(line, p.Id)) AddProperty(new PropertyRow(line, p) { Depth = depth + 1 });
 
-                    // note 行 (所有 note): 判定线展开, 或线上有选中的 note 时显示 (选中 note 就是想看它)
+                    // note 行 (所有 note): 判定线展开 (按 U 筛选属性时不算), 或线上有选中的 note 时显示 (选中 note 就是想看它)
                     var sel = single is { } sn && ReferenceEquals(sn.Line, line) ? sn.Note : null;
-                    if (expanded || sel is not null || selectedLines.Contains(line))
+                    if (expanded && !IsRevealFiltered(line) || sel is not null || selectedLines.Contains(line))
                     {
                         rows.Add(new NoteRow(line, sel, _noteRowsExpanded) { Depth = depth + 1 });
                         // 恰好选中一个 note 时, 下面是它的属性
@@ -334,6 +348,8 @@ public sealed partial class TimelineViewModel : ObservableObject
                 g.Group.IsExpanded = !g.Group.IsExpanded;
                 break;
             case LineRow l:
+                // 点小三角清除 U 的筛选 (同 AE): 筛选中 (展开着) 时折叠, 再点展开全部属性
+                _revealFilters.Remove(l.Line.Id);
                 if (!_expandedLines.Remove(l.Line.Id)) _expandedLines.Add(l.Line.Id);
                 break;
             case NoteRow { CanExpand: true }:
@@ -368,10 +384,19 @@ public sealed partial class TimelineViewModel : ObservableObject
         Session.NotifyViewStateChanged();
     }
 
-    /// <summary>展开某判定线的属性 (例如选中后按快捷键显示关键帧)。</summary>
-    public void ExpandLine(JudgeLine line)
+    /// <summary>
+    /// 展开某判定线的属性 (例如粘贴关键帧之后)。按 U 筛选过属性的线: 给出 <paramref name="propertyId"/> 时把它加进筛选
+    /// (让粘贴的关键帧看得见), 否则清除筛选显示全部属性。
+    /// </summary>
+    public void ExpandLine(JudgeLine line, string? propertyId = null)
     {
-        if (_expandedLines.Add(line.Id))
+        bool changed = _expandedLines.Add(line.Id);
+        if (_revealFilters.TryGetValue(line.Id, out var ids))
+        {
+            if (propertyId is null) changed |= _revealFilters.Remove(line.Id);
+            else changed |= ids.Add(propertyId);
+        }
+        if (changed)
         {
             _rowsDirty = true;
             Invalidate();
@@ -474,12 +499,16 @@ public sealed partial class TimelineViewModel : ObservableObject
     public IReadOnlyCollection<KeyframeRef> SelectedKeyframes => _selectedKeyframes;
     public IReadOnlyCollection<TrackNode> SelectedNodes => _selectedNodes;
 
+    /// <summary>选中的属性 (轨道头上单击属性名)。</summary>
+    public IReadOnlyCollection<IAnimatedProperty> SelectedProperties => _selectedProperties;
+
     public bool IsSelected(KeyframeRef k) => _selectedKeyframes.Contains(k);
 
     public bool IsSelected(TimelineRow row) => row switch
     {
         LineRow l => _selectedNodes.Contains(l.Track),
         GroupRow g => _selectedNodes.Contains(g.Group),
+        PropertyRow p => _selectedProperties.Contains(p.Property),
         _ => false,
     };
 
@@ -489,6 +518,19 @@ public sealed partial class TimelineViewModel : ObservableObject
     /// <summary>选中的判定线 (时间线、预览共用的图层选择), 按判定线列表顺序; 包括折叠在线组里的。</summary>
     public IEnumerable<JudgeLine> SelectedLines =>
         Chart.Lines.Where(l => Chart.Layout.FindTrack(l.Id) is { } t && _selectedNodes.Contains(t));
+
+    /// <summary>选中的判定线, 按时间线上的叠放顺序 (从上到下)。粘贴多个图层的关键帧时按这个顺序对应。</summary>
+    public IReadOnlyList<JudgeLine> SelectedLinesInStackOrder() =>
+        Chart.Layout.Descendants().OfType<LineTrack>().Where(_selectedNodes.Contains)
+            .Select(t => Chart.FindLine(t.LineId)).OfType<JudgeLine>().ToList();
+
+    /// <summary>只选中这些判定线 (粘贴关键帧之后: 关键帧所在的图层)。不改关键帧和属性的选择。</summary>
+    public void SelectLayersOf(IEnumerable<JudgeLine> lines)
+    {
+        _selectedNodes.Clear();
+        SelectOwnerLayers(lines, []);
+        RaiseSelectionChanged();
+    }
 
     public bool IsLineSelected(JudgeLine line) =>
         Chart.Layout.FindTrack(line.Id) is { } t && _selectedNodes.Contains(t);
@@ -503,9 +545,10 @@ public sealed partial class TimelineViewModel : ObservableObject
         }
         else
         {
-            if (_selectedNodes.Count == 1 && _selectedNodes.Contains(track)) return;
+            if (_selectedNodes.Count == 1 && _selectedNodes.Contains(track) && _selectedProperties.Count == 0) return;
             _selectedNodes.Clear();
             _selectedNodes.Add(track);
+            _selectedProperties.Clear();
         }
         _rangeAnchor = track;
         RaiseSelectionChanged();
@@ -513,8 +556,9 @@ public sealed partial class TimelineViewModel : ObservableObject
 
     public void ClearLayerSelection()
     {
-        if (_selectedNodes.Count == 0) return;
+        if (_selectedNodes.Count == 0 && _selectedProperties.Count == 0) return;
         _selectedNodes.Clear();
+        _selectedProperties.Clear();
         RaiseSelectionChanged();
     }
 
@@ -553,7 +597,11 @@ public sealed partial class TimelineViewModel : ObservableObject
             int a = structural.IndexOf(_rangeAnchor), b = structural.IndexOf(node);
             if (a >= 0 && b >= 0)
             {
-                if (!toggle) _selectedNodes.Clear();
+                if (!toggle)
+                {
+                    _selectedNodes.Clear();
+                    _selectedProperties.Clear();
+                }
                 for (int i = Math.Min(a, b); i <= Math.Max(a, b); i++) _selectedNodes.Add(structural[i]!);
             }
         }
@@ -566,9 +614,67 @@ public sealed partial class TimelineViewModel : ObservableObject
         {
             _selectedNodes.Clear();
             _selectedNodes.Add(node);
+            _selectedProperties.Clear();
             _rangeAnchor = node;
         }
         RaiseSelectionChanged();
+    }
+
+    /// <summary>
+    /// 单击属性名 (同 AE): 选中这个属性和它的全部关键帧, 连同所在的图层。<paramref name="toggle"/> (Ctrl/Shift) 时加选或取消。
+    /// 粘贴关键帧时选中的属性优先作为目标 (见 ClipboardController)。
+    /// </summary>
+    public void SelectProperty(PropertyRow row, bool toggle)
+    {
+        var prop = row.Property;
+        bool on = !toggle || !_selectedProperties.Contains(prop);
+        if (!toggle)
+        {
+            _selectedProperties.Clear();
+            _selectedKeyframes.Clear();
+            _selectedMeterBeats.Clear();
+        }
+        if (on)
+        {
+            _selectedProperties.Add(prop);
+            foreach (var k in prop.KeyframeList) _selectedKeyframes.Add(new KeyframeRef(prop, k));
+            if (row.Owner is { } line) SelectOwnerLayers([line], toggle ? _selectedNodes.ToList() : []);
+        }
+        else
+        {
+            _selectedProperties.Remove(prop);
+            _selectedKeyframes.RemoveWhere(k => ReferenceEquals(k.Property, prop));
+        }
+        RaiseSelectionChanged();
+    }
+
+    /// <summary>
+    /// 选中关键帧时也选中它们所在的图层 (同 AE): 图层选择 = <paramref name="baseNodes"/> ∪ 这些判定线。
+    /// 不触发 <see cref="SelectionChanged"/> (调用方随后统一触发)。
+    /// </summary>
+    private void SelectOwnerLayers(IEnumerable<JudgeLine> lines, IReadOnlyCollection<TrackNode> baseNodes)
+    {
+        var tracks = lines.Select(l => Chart.Layout.FindTrack(l.Id)).OfType<TrackNode>().ToList();
+        if (tracks.Count == 0) return;
+        _selectedNodes.Clear();
+        _selectedNodes.UnionWith(baseNodes);
+        _selectedNodes.UnionWith(tracks);
+        _rangeAnchor = tracks[^1];
+    }
+
+    /// <summary>属性还在谱面里 (判定线、note 被删除后它们的属性就不在了)。</summary>
+    private bool IsLiveProperty(IAnimatedProperty prop)
+    {
+        if (ReferenceEquals(prop, Chart.TempoProperty)) return true;
+        foreach (var line in Chart.Lines)
+        {
+            foreach (var d in PropertyCatalog.Line)
+                if (ReferenceEquals(d.Get(line), prop)) return true;
+            foreach (var n in line.Notes)
+                foreach (var d in PropertyCatalog.Note)
+                    if (ReferenceEquals(d.Get(n), prop)) return true;
+        }
+        return false;
     }
 
     /// <summary>删掉指向已不存在对象的选择 (撤销、删除之后)。</summary>
@@ -578,6 +684,7 @@ public sealed partial class TimelineViewModel : ObservableObject
         changed |= PruneMeterSelection();
         var alive = Chart.Layout.Descendants().ToHashSet(ReferenceEqualityComparer.Instance);
         changed |= _selectedNodes.RemoveWhere(n => !alive.Contains(n)) > 0;
+        if (_selectedProperties.Count > 0) changed |= _selectedProperties.RemoveWhere(p => !IsLiveProperty(p)) > 0;
         if (changed) RaiseSelectionChanged();
     }
 

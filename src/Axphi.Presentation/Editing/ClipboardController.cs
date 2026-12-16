@@ -18,7 +18,8 @@ namespace Axphi.Presentation.Editing;
 /// <para>粘贴到哪:</para>
 /// <list type="bullet">
 /// <item>图层: 换新 Id, 插在选中项之后, 粘贴后选中它们。</item>
-/// <item>关键帧: 最早的一个落在游标上, 放进选中判定线的同名属性 (同一时刻已有关键帧则替换); BPM 关键帧放回 BPM 图层。</item>
+/// <item>关键帧 (同 AE): 最早的一个落在游标上, 其余保持相对时间; 放进目标图层的同名属性 (同一时刻已有关键帧则替换);
+/// BPM 关键帧放回 BPM 图层。从多个图层复制的按图层对应, 规则见 <see cref="MapSourceLayers"/>; 选中了属性时优先粘到选中的属性上。</item>
 /// <item>note: 放到判定线编辑区正在编辑的判定线 (或时间线上唯一选中的判定线) 上, 最早的一个落在游标上, 粘贴后选中它们。</item>
 /// </list>
 /// 每次粘贴是一步撤销。
@@ -222,14 +223,17 @@ public sealed partial class ClipboardController
         var changes = new List<KeyframeChange>();
         var existing = new Dictionary<IAnimatedProperty, List<(double Ms, IKeyframe Keyframe)>>(ReferenceEqualityComparer.Instance);
         var pastedAt = new Dictionary<IAnimatedProperty, List<(double Ms, int Change)>>(ReferenceEqualityComparer.Instance);
-        var expand = new HashSet<JudgeLine>(ReferenceEqualityComparer.Instance);
+        var expand = new List<(JudgeLine Line, string PropertyId)>();
 
-        var owners = tracks.Where(t => t.Owner != KeyframeOwnerKind.Chart)
+        var noteOwners = tracks.Where(t => t.Owner == KeyframeOwnerKind.Note)
             .Select(t => (t.Owner, t.LineId, t.NoteId)).Distinct().ToList();
+        var layerMap = MapSourceLayers(payload.KeyframeSourceLayers);
+        var selectedTargets = SelectedPropertyTargets(tracks);
 
         foreach (var track in tracks)
         {
-            foreach (var (prop, line) in TargetProperties(track, owners))
+            var targets = selectedTargets ?? TargetProperties(track, noteOwners, layerMap);
+            foreach (var (prop, line, propId) in targets)
             {
                 if (prop.ValueType != track.ValueType) continue;
                 if (!existing.TryGetValue(prop, out var olds))
@@ -260,60 +264,122 @@ public sealed partial class ClipboardController
                     pasted.Add((ms, changes.Count));
                     changes.Add(new KeyframeChange(prop, old, nk));
                 }
-                if (line is not null) expand.Add(line);
+                if (line is not null) expand.Add((line, propId));
             }
         }
         if (changes.Count == 0) return false;
 
         Timeline.ClearKeyframeSelection(); // 被替换的关键帧可能正被选中
-        Session.Execute(new KeyframesCommand("粘贴关键帧", changes));
-        foreach (var line in expand) Timeline.ExpandLine(line);
+        Session.Execute(new KeyframesCommand("粘贴关键帧", changes)); // 一步撤销
+        foreach (var (line, propId) in expand) Timeline.ExpandLine(line, propId);
         Timeline.SelectKeyframes(changes.Select(c => new KeyframeRef(c.Property, c.New!)));
+        // 粘贴后的关键帧所在的图层也选中 (同 AE 选中关键帧即选中图层)
+        var lines = expand.Select(x => x.Line).Distinct().ToList();
+        if (lines.Count > 0) Timeline.SelectLayersOf(lines);
         return true;
     }
 
     /// <summary>
-    /// 关键帧要粘到哪些属性上 (以及属性所在的判定线, 用于展开)。
+    /// 选中的属性优先 (同 AE "要粘到别的属性上, 先选中那个属性"): 剪贴板里只有一个属性的关键帧 (不是 BPM),
+    /// 且选中了属性时, 粘到每个值类型相同的选中属性上 (属性名可以不同)。否则返回 null, 按图层对应。
+    /// </summary>
+    private List<(IAnimatedProperty Property, JudgeLine? Line, string PropertyId)>? SelectedPropertyTargets(IReadOnlyList<ClipKeyframeTrack> tracks)
+    {
+        if (tracks.Count != 1 || tracks[0].Owner == KeyframeOwnerKind.Chart || Timeline.SelectedProperties.Count == 0) return null;
+        var result = new List<(IAnimatedProperty, JudgeLine?, string)>();
+        foreach (var prop in Timeline.SelectedProperties)
+        {
+            if (ReferenceEquals(prop, Chart.TempoProperty) || prop.ValueType != tracks[0].ValueType) continue;
+            if (LocateProperty(prop) is { } loc) result.Add((prop, loc.Line, loc.PropertyId));
+        }
+        return result.Count > 0 ? result : null;
+    }
+
+    /// <summary>属性所在的判定线 (note 属性为 null) 和属性 Id; 不在谱面里时返回 null。</summary>
+    private (JudgeLine? Line, string PropertyId)? LocateProperty(IAnimatedProperty prop)
+    {
+        foreach (var line in Chart.Lines)
+        {
+            foreach (var d in PropertyCatalog.Line)
+                if (ReferenceEquals(d.Get(line), prop)) return (line, d.Id);
+            foreach (var n in line.Notes)
+                foreach (var d in PropertyCatalog.Note)
+                    if (ReferenceEquals(d.Get(n), prop)) return (null, d.Id);
+        }
+        return null;
+    }
+
+    /// <summary>
+    /// 从多个图层复制的关键帧粘到哪些图层 (来源判定线 Id → 目标判定线)。<paramref name="sources"/> 按复制时的叠放顺序,
+    /// 目标是选中的判定线, 按现在的叠放顺序 (从上到下):
     /// <list type="bullet">
-    /// <item>BPM: BPM 图层。</item>
-    /// <item>来自 note 且选中了 note: 选中 note 的同名属性。</item>
-    /// <item>选中了判定线: 判定线的同名属性。只有一个来源或只选了一条线时全都粘到每条选中的线上;
-    /// 否则按 Id 对应 (同一工程), 对不上的按顺序对应。</item>
-    /// <item>什么都没选: 来源判定线还在本工程里就粘回去, 否则粘到判定线编辑区正在编辑的线上。</item>
+    /// <item>来源图层都在选中的图层里 (例如复制后没改选择): 各自粘回自己的属性。</item>
+    /// <item>只从一个图层复制: 粘到每个选中的图层。</item>
+    /// <item>否则按叠放顺序一一对应: 第 i 个来源 → 第 i 个选中的图层; 选中的少时多出来的来源不粘, 选中的多时多出来的图层不粘。</item>
+    /// <item>没选图层: 来源判定线还在本工程里就粘回去; 都不在时 (别的工程复制来的) 第一个来源粘到判定线编辑区正在编辑的线上。</item>
     /// </list>
     /// </summary>
-    private IEnumerable<(IAnimatedProperty Property, JudgeLine? Line)> TargetProperties(
-        ClipKeyframeTrack track, List<(KeyframeOwnerKind Owner, string? LineId, string? NoteId)> owners)
+    private Dictionary<string, List<JudgeLine>> MapSourceLayers(IReadOnlyList<string> sources)
+    {
+        var map = new Dictionary<string, List<JudgeLine>>();
+        if (sources.Count == 0) return map;
+        var targets = Timeline.SelectedLinesInStackOrder();
+        if (targets.Count == 0)
+        {
+            foreach (var id in sources)
+                if (Chart.FindLine(id) is { } own) map[id] = [own];
+            if (map.Count == 0 && LineEditor.ActiveLine is { } active && Chart.FindLine(active.Id) is not null)
+                map[sources[0]] = [active];
+            return map;
+        }
+        if (sources.All(id => targets.Any(t => t.Id == id)))
+        {
+            foreach (var id in sources) map[id] = [targets.First(t => t.Id == id)];
+            return map;
+        }
+        if (sources.Count == 1)
+        {
+            map[sources[0]] = targets.ToList();
+            return map;
+        }
+        for (int i = 0; i < Math.Min(sources.Count, targets.Count); i++) map[sources[i]] = [targets[i]];
+        return map;
+    }
+
+    /// <summary>
+    /// 关键帧要粘到哪些属性上 (以及属性所在的判定线和属性 Id, 用于展开)。
+    /// <list type="bullet">
+    /// <item>BPM: BPM 图层。</item>
+    /// <item>判定线的属性: 按 <paramref name="layerMap"/> 对应到目标判定线的同名属性。</item>
+    /// <item>来自 note 且选中了 note: 选中 note 的同名属性 (只有一个来源或一个 note 时全都粘上; 否则按 Id, 对不上按顺序)。</item>
+    /// </list>
+    /// </summary>
+    private IEnumerable<(IAnimatedProperty Property, JudgeLine? Line, string PropertyId)> TargetProperties(
+        ClipKeyframeTrack track, List<(KeyframeOwnerKind Owner, string? LineId, string? NoteId)> noteOwners,
+        Dictionary<string, List<JudgeLine>> layerMap)
     {
         if (track.Owner == KeyframeOwnerKind.Chart)
         {
-            yield return (Chart.TempoProperty, null);
+            yield return (Chart.TempoProperty, null, track.PropertyId);
             yield break;
         }
 
-        int index = owners.IndexOf((track.Owner, track.LineId, track.NoteId));
-        bool single = owners.Count == 1;
-
-        if (track.Owner == KeyframeOwnerKind.Note && Notes.Count > 0)
+        if (track.Owner == KeyframeOwnerKind.Note)
         {
+            if (Notes.Count == 0) yield break;
+            int index = noteOwners.IndexOf((track.Owner, track.LineId, track.NoteId));
             var notes = Notes.WithLines()
                 .OrderBy(x => Rulers.ToMs(x.Note.HitTime)).ToList();
-            foreach (var (line, note) in Pick(notes, x => x.Note.Id, track.NoteId, index, single))
+            foreach (var (_, note) in Pick(notes, x => x.Note.Id, track.NoteId, index, noteOwners.Count == 1))
                 if (FindProperty(PropertyCatalog.Note, note, track.PropertyId) is { } p)
-                    yield return (p, null);
+                    yield return (p, null, track.PropertyId);
             yield break;
         }
 
-        var lines = Timeline.SelectedLines.ToList();
-        if (lines.Count == 0)
-        {
-            var fallback = (track.LineId is not null ? Chart.FindLine(track.LineId) : null) ?? LineEditor.ActiveLine;
-            if (fallback is not null) lines.Add(fallback);
-            single = true;
-        }
-        foreach (var line in Pick(lines, l => l.Id, track.LineId, index, single))
+        if (track.LineId is null || !layerMap.TryGetValue(track.LineId, out var lines)) yield break;
+        foreach (var line in lines)
             if (FindProperty(PropertyCatalog.Line, line, track.PropertyId) is { } p)
-                yield return (p, line);
+                yield return (p, line, track.PropertyId);
     }
 
     /// <summary>从候选目标里挑: 只有一个来源或一个候选时全选; 否则按 Id 对应, 对不上按顺序。</summary>

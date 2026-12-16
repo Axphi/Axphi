@@ -477,6 +477,10 @@ public sealed class KeybindingsTests
         var conflicts = main.Registry.FindConflicts();
         Assert.IsEmpty(conflicts, string.Join("; ", conflicts.Select(c => $"{c.Gesture}: {string.Join(", ", c.Commands.Select(x => x.Id))}")));
         Assert.IsNotNull(main.Registry.Find("edit.keybindings"));
+        // U: 显示有动画的属性 (同 AE); 单键, 在文本框和表达式编辑器里打字时不响应
+        var reveal = main.Registry.Find("view.revealAnimated")!;
+        CollectionAssert.AreEqual(new[] { "U" }, reveal.DefaultGestures.ToArray());
+        Assert.IsFalse(reveal.WorksInTextInput);
         // 所有默认手势都能规范化 (没有拼写错误的修饰键)
         foreach (var c in main.Registry.Commands)
             foreach (var g in c.DefaultGestures)

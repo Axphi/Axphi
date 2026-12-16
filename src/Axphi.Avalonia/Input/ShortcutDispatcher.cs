@@ -1,5 +1,6 @@
 using Avalonia.Controls;
 using Avalonia.Input;
+using AvaloniaEdit.Editing;
 using Axphi.Presentation.Input;
 
 namespace Axphi.Input;
@@ -7,7 +8,7 @@ namespace Axphi.Input;
 /// <summary>
 /// 把按键映射到 <see cref="CommandRegistry"/> 里的命令。
 /// 挂在窗口的 KeyDown (冒泡) 上: 文本框先处理自己的按键, 处理不了的才轮到这里;
-/// 不带 Ctrl 的单键快捷键在文本框获得焦点时不响应 (否则打字时按空格会播放)。
+/// 不带 Ctrl 的单键快捷键在文本框 (包括表达式编辑器的 TextArea) 获得焦点时不响应 (否则打字时按空格会播放)。
 /// </summary>
 public sealed class ShortcutDispatcher
 {
@@ -26,7 +27,7 @@ public sealed class ShortcutDispatcher
         if (e.Handled) return false;
         var gesture = new KeyGesture(e.Key, e.KeyModifiers);
         if (!_map.TryGetValue(gesture, out var cmd)) return false;
-        if (focused is TextBox && !cmd.WorksInTextInput) return false;
+        if (focused is TextBox or TextArea && !cmd.WorksInTextInput) return false;
         if (!cmd.Command.CanExecute(null)) return false;
         cmd.Command.Execute(null);
         e.Handled = true;

@@ -1,6 +1,7 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:tl="using:Axphi.Controls.Timeline"
+             xmlns:ae="using:AvaloniaEdit"
              xmlns:vm="using:Axphi.Presentation.Timeline"
              x:Class="Axphi.Views.TimelineView"
              x:DataType="vm:TimelineViewModel">
@@ -37,15 +38,16 @@
         </Panel>
 
         <tl:TimelineGraphCanvas x:Name="Graph" Grid.Row="1" Grid.Column="1" />
-        <!-- 表达式编辑框 (盖在表达式行上): Ctrl+Enter 或失去焦点时提交, Esc 取消 -->
+        <!-- 表达式编辑框 (盖在表达式行上, 带语法高亮): Ctrl+Enter、Tab 或失去焦点时提交, Esc 取消。
+             高度随行数增长, 最高到整个编辑框刚好放进时间线可见区域 (再多就在框里滚动), 见 PlaceExpressionEditor -->
         <Canvas x:Name="GraphOverlay" Grid.Row="1" Grid.Column="1" ClipToBounds="True">
             <Border x:Name="ExprEditor" IsVisible="False" Background="#141414" BorderBrush="#4DA3FF" BorderThickness="1"
                     CornerRadius="2">
                 <StackPanel>
-                    <TextBox x:Name="ExprBox" AcceptsReturn="True" AcceptsTab="False" TextWrapping="NoWrap"
-                             FontFamily="Cascadia Mono, Consolas, Menlo, monospace" FontSize="12" Padding="5,2"
-                             MinHeight="20" MaxHeight="220" BorderThickness="0" Background="#141414" Foreground="#E6E6E6"
-                             ScrollViewer.VerticalScrollBarVisibility="Auto" />
+                    <ae:TextEditor x:Name="ExprBox" WordWrap="False" ShowLineNumbers="False"
+                                   FontFamily="Cascadia Mono, Consolas, Menlo, monospace" FontSize="12" Padding="5,2"
+                                   MinHeight="20" Background="#141414" Foreground="#D4D8DF"
+                                   HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto" />
                     <TextBlock x:Name="ExprSyntaxError" IsVisible="False" Foreground="#E07070" FontSize="11"
                                Margin="6,2,6,0" TextWrapping="Wrap" />
                     <TextBlock x:Name="ExprHelp" Foreground="#8A8A8A" FontSize="10.5" Margin="6,2,6,3" TextWrapping="Wrap" />

@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using Axphi.Core.Animation;
 using Axphi.Core.Editing;
 
@@ -60,6 +61,24 @@ public sealed partial class TimelineViewModel
         shown.Add($"… (共 {all.Length} 行)");
         return shown;
     }
+
+    private readonly ConditionalWeakTable<ExpressionRow, IReadOnlyList<IReadOnlyList<CodeToken>>> _previewTokens = new();
+
+    /// <summary>
+    /// 表达式行里每一行文字的语法高亮记号 (与 <see cref="ExpressionRow.Lines"/> 一一对应, 位置相对于行首)。
+    /// 按整段文本分析, 所以跨行的块注释也对; 折叠后的提示行 "… (共 N 行)" 当作注释 (暗色)。
+    /// </summary>
+    public IReadOnlyList<IReadOnlyList<CodeToken>> ExpressionPreviewTokens(ExpressionRow row) =>
+        _previewTokens.GetValue(row, static r =>
+        {
+            var all = ExpressionTokenizer.TokenizeLines(r.Target.ExpressionText);
+            bool folded = all.Count > r.Lines.Count;
+            var shown = new IReadOnlyList<CodeToken>[r.Lines.Count];
+            for (int i = 0; i < shown.Length; i++)
+                shown[i] = folded && i == shown.Length - 1 ? [new CodeToken(0, r.Lines[i].Length, CodeTokenKind.Comment)]
+                    : i < all.Count ? all[i] : [];
+            return shown;
+        });
 
     /// <summary>某属性的表达式行 (当前可见的行里)。</summary>
     public ExpressionRow? ExpressionRowOf(IAnimatedProperty property) =>
@@ -170,5 +189,39 @@ public sealed partial class TimelineViewModel
         yield return new("编辑表达式", () => RequestExpressionEdit(p.Property));
         yield return new(t.ExpressionEnabled ? "停用表达式" : "启用表达式", () => SetExpressionEnabled(p, !t.ExpressionEnabled));
         yield return new("删除表达式", () => RemoveExpression(p));
+    }
+
+    // ---------------- 浮动编辑框与滚动范围 ----------------
+
+    /// <summary>浮动编辑框底边下面留出的空白 (内容坐标)。</summary>
+    public const double OverlayMargin = 8;
+
+    /// <summary>
+    /// 盖在时间线上的浮动编辑框 (表达式编辑框) 的底边, 内容坐标 (不减滚动); 没有编辑框时为 0。
+    /// 编辑框可能比它盖住的行高很多: 竖直滚动范围要包含它 (见 <see cref="MaxScrollY"/>),
+    /// 否则编辑框靠近时间线底部时下半截既看不到也滚不过去。
+    /// </summary>
+    public double OverlayBottom { get; private set; }
+
+    /// <summary>视图设置浮动编辑框的底边 (内容坐标, 0 表示没有编辑框); 滚动范围随之变化。</summary>
+    public void SetOverlayBottom(double bottom)
+    {
+        bottom = Math.Max(0, bottom);
+        if (Math.Abs(bottom - OverlayBottom) < 0.5) return;
+        OverlayBottom = bottom;
+        ClampScroll();
+        Invalidate();
+    }
+
+    /// <summary>
+    /// 竖直滚动到刚好能看见内容坐标 [<paramref name="top"/>, <paramref name="bottom"/>] (已经看得见就不动)。
+    /// 比视口高时优先顶边。
+    /// </summary>
+    public void ScrollIntoView(double top, double bottom)
+    {
+        double y = ScrollY;
+        if (bottom > y + ViewportHeight) y = bottom - ViewportHeight;
+        if (top < y) y = top;
+        if (Math.Abs(y - ScrollY) > 0.01) ScrollTo(y: y);
     }
 }

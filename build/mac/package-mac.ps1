@@ -4,10 +4,10 @@
 
 .DESCRIPTION
     每个架构生成一个 zip (Axphi-macos-arm64.zip: Apple 芯片; Axphi-macos-x64.zip: Intel 芯片),
-    里面是 Axphi.app 和 使用说明.txt。
+    里面是 Axphi.app; 脚本旁边有 使用说明.txt (不在仓库里) 时一起放进去。
 
-    .NET 10 SDK 交叉发布时会给可执行文件做 ad-hoc 签名; 整个 .app 没有开发者签名和公证,
-    所以下载后要按 使用说明.txt 去掉隔离属性才能打开。
+    .NET 10 SDK 交叉发布时只给主可执行文件做 ad-hoc 签名, 整个 .app 的签名要用 -Codesign 指定的 rcodesign 补上。
+    没有开发者证书和公证, 第一次打开要在 系统设置 → 隐私与安全性 里允许。
 
     Windows 上压 zip 不会记录 Unix 权限, 这里用 System.IO.Compression 手动写入 (可执行文件 0755, 其余 0644),
     否则在 mac 上解压后 Axphi 不能执行。
@@ -21,13 +21,20 @@
 .PARAMETER Version
     写进 Info.plist 的版本号。
 
+.PARAMETER Codesign
+    rcodesign (apple-codesign, https://github.com/indygreg/apple-platform-rs) 可执行文件的路径。
+    给出时对整个 Axphi.app 做 ad-hoc 签名 (所有 Mach-O 加上 Info.plist 与资源封印):
+    签名完整的 .app 第一次打开时, 用户可以在 系统设置 → 隐私与安全性 里点"仍要打开";
+    不签名的话系统会说"已损坏", 只能用终端命令去掉隔离属性。
+
 .EXAMPLE
     pwsh build/mac/package-mac.ps1 -OutDir D:\temp\axphi-mac
 #>
 param(
     [string]$OutDir = (Join-Path $PSScriptRoot '../../artifacts/mac'),
     [string[]]$Runtimes = @('osx-arm64', 'osx-x64'),
-    [string]$Version = '0.1.0'
+    [string]$Version = '0.1.0',
+    [string]$Codesign = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -90,7 +97,17 @@ foreach ($rid in $Runtimes) {
     $plist = $plist.Replace('$(Version)', $Version)
     [System.IO.File]::WriteAllText((Join-Path $app 'Contents/Info.plist'), $plist, [System.Text.UTF8Encoding]::new($false))
     [System.IO.File]::WriteAllText((Join-Path $app 'Contents/PkgInfo'), 'APPL????', [System.Text.UTF8Encoding]::new($false))
-    Copy-Item (Join-Path $PSScriptRoot '使用说明.txt') $stage
+    $readme = Join-Path $PSScriptRoot '使用说明.txt'
+    if (Test-Path $readme) { Copy-Item $readme $stage }
+
+    # ---- ad-hoc 签名整个 .app ----
+    if ($Codesign) {
+        & $Codesign sign $app
+        if ($LASTEXITCODE -ne 0) { throw "签名 ($rid) 失败" }
+    }
+    else {
+        Write-Warning '没有指定 -Codesign: .app 没有完整签名, 用户打开时会被提示"已损坏"。'
+    }
 
     # ---- 压 zip (写入 Unix 权限) ----
     $arch = $rid -replace '^osx-', ''

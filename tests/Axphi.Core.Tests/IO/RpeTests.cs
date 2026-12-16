@@ -571,6 +571,144 @@ public sealed class RpeTests
         StringAssert.Contains(r.Json, "\"numOfNotes\": 3");
     }
 
+    // ---------------- 翻转 (合法模式下的缩放 ±1) ----------------
+
+    /// <summary>两份谱面里每个 note 的世界位置一致 (按线、note 下标对应)。</summary>
+    private static void AssertNotePositionsEqual(Chart a, Chart b, double toMs, double tol = 0.01)
+    {
+        var ea = new SceneEvaluator(a);
+        var eb = new SceneEvaluator(b);
+        int compared = 0;
+        for (double ms = 0; ms <= toMs; ms += 23.1)
+        {
+            var fa = ea.Evaluate(ms);
+            var fb = eb.Evaluate(ms);
+            var na = fa.Notes.OrderBy(n => n.LineIndex).ThenBy(n => n.NoteIndex).ToArray();
+            var nb = fb.Notes.OrderBy(n => n.LineIndex).ThenBy(n => n.NoteIndex).ToArray();
+            Assert.HasCount(na.Length, nb, $"notes at {ms}");
+            for (int i = 0; i < na.Length; i++)
+            {
+                var pa = Vector2.Transform(Vector2.Zero, fa.NoteWorld(na[i]));
+                var pb = Vector2.Transform(Vector2.Zero, fb.NoteWorld(nb[i]));
+                Assert.AreEqual(0, (pa - pb).Length(), tol, $"note {na[i].LineIndex}/{na[i].NoteIndex} at {ms}: {pa} vs {pb}");
+                compared++;
+            }
+        }
+        Assert.IsGreaterThan(0, compared);
+    }
+
+    [TestMethod]
+    public void Export_LegalFlip_BakedIntoNotes_NoScaleEvents()
+    {
+        var chart = new Chart(120) { Duration = TimeRef.Beat(12) };
+        var line = new JudgeLine { SpeedMode = SpeedMode.Integral };
+        line.Properties.Position.InitialValue = new Vec2(1, -1);
+        line.Properties.Rotation.InitialValue = 20;
+        line.Properties.Scale.InitialValue = new Vec2(-1, -1);
+        chart.AddLine(line);
+        var tap = new Note(NoteKind.Tap, TimeRef.Beat(4));
+        tap.Properties.Position.InitialValue = new Vec2(4, 0);
+        var below = new Note(NoteKind.Drag, TimeRef.Beat(5));
+        below.Properties.Speed.InitialValue = -1;
+        below.Properties.Position.InitialValue = new Vec2(-2, 0);
+        line.AddNote(tap);
+        line.AddNote(below);
+
+        var r = RpeChartExporter.Export(new Project { Chart = chart });
+        var l = r.Chart.Lines[0];
+        Assert.IsNull(l.ScaleX, "合法模式的翻转不写缩放事件 (RPE 的线缩放不作用于 note)");
+        Assert.IsNull(l.ScaleY);
+        Assert.AreEqual(-337.5, l.Notes[0].PositionX, 1e-9, "X 翻转: positionX 取反");
+        Assert.AreEqual(2, l.Notes[0].Above, "Y 翻转: 换到下方");
+        Assert.AreEqual(1, l.Notes[1].Above, "从下方来的换到上方");
+        Assert.AreEqual(-20, l.EventLayers[0].Rotate![0].Start, 1e-9, "没有父线: 角度不变");
+
+        var back = RpeChartImporter.Import(r.Json).Project.Chart;
+        AssertNotePositionsEqual(chart, back, Ms(chart, 6));
+    }
+
+    [TestMethod]
+    public void Export_ParentFlip_MirrorsChildPositionAndReversesRotation()
+    {
+        var chart = new Chart(120) { Duration = TimeRef.Beat(12) };
+        var parent = new JudgeLine { SpeedMode = SpeedMode.Integral };
+        parent.Properties.Position.InitialValue = new Vec2(-1, 0.5);
+        parent.Properties.Rotation.InitialValue = 30;
+        parent.Properties.Scale.InitialValue = new Vec2(-1, 1);
+        var child = new JudgeLine { SpeedMode = SpeedMode.Integral };
+        child.Properties.Position.InitialValue = new Vec2(3, 1);
+        child.Properties.Rotation.InitialValue = 10;
+        chart.AddLine(parent);
+        chart.AddLine(child);
+        chart.SetParent(child, parent.Id);
+        var tap = new Note(NoteKind.Tap, TimeRef.Beat(4));
+        tap.Properties.Position.InitialValue = new Vec2(1, 0);
+        child.AddNote(tap);
+        var hold = new Note(NoteKind.Hold, TimeRef.Beat(5)) { HoldEnd = TimeRef.Beat(6) };
+        hold.Properties.Position.InitialValue = new Vec2(-1.5, 0);
+        child.AddNote(hold);
+
+        var r = RpeChartExporter.Export(new Project { Chart = chart });
+        var lc = r.Chart.Lines[1];
+        Assert.AreEqual(-3 / RpeUnits.XScale, lc.EventLayers[0].MoveX![0].Start, 1e-6, "父线 X 翻转: 子线相对父线的位置镜像");
+        Assert.AreEqual(10, lc.EventLayers[0].Rotate![0].Start, 1e-9, "父线镜像: 子线角度取反 (RPE 角度本来就取负)");
+        Assert.IsLessThan(0, lc.Notes[0].PositionX, "子线上的 note 跟着父线镜像");
+
+        var back = RpeChartImporter.Import(r.Json).Project.Chart;
+        var ea = new SceneEvaluator(chart);
+        var eb = new SceneEvaluator(back);
+        for (double ms = 0; ms < 3000; ms += 97)
+        {
+            var wa = ea.LineWorldAt(1, ms);
+            var wb = eb.LineWorldAt(1, ms);
+            Assert.AreEqual(wa.M31, wb.M31, 0.01, $"x at {ms}");
+            Assert.AreEqual(wa.M32, wb.M32, 0.01, $"y at {ms}");
+        }
+        AssertNotePositionsEqual(chart, back, Ms(chart, 6));
+    }
+
+    [TestMethod]
+    public void Export_IllegalMode_KeepsScaleEvents()
+    {
+        var chart = new Chart(120) { IsIllegalMode = true };
+        var line = new JudgeLine();
+        line.Properties.Scale.InitialValue = new Vec2(-1, 1);
+        chart.AddLine(line);
+        var tap = new Note(NoteKind.Tap, TimeRef.Beat(4));
+        tap.Properties.Position.InitialValue = new Vec2(4, 0);
+        line.AddNote(tap);
+        var l = RpeChartExporter.Export(new Project { Chart = chart }).Chart.Lines[0];
+        Assert.AreEqual(-1, l.ScaleX![0].Start);
+        Assert.AreEqual(337.5, l.Notes[0].PositionX, 1e-9, "非法模式照旧写缩放事件, note 不镜像");
+    }
+
+    [TestMethod]
+    public void Export_TimeVaryingFlip_NoteAtHitTimeState_WarnsWhenVisible()
+    {
+        var chart = new Chart(120) { Duration = TimeRef.Beat(20) };
+        var line = new JudgeLine { SpeedMode = SpeedMode.Integral };
+        line.Properties.Scale.SetAll([
+            new Keyframe<Vec2>(TimeRef.Beat(0), Vec2.One, Easing.Hold),
+            new Keyframe<Vec2>(TimeRef.Beat(4), new Vec2(-1, 1), Easing.Hold),
+        ]);
+        chart.AddLine(line);
+        var before = new Note(NoteKind.Tap, TimeRef.Beat(2));
+        before.Properties.Position.InitialValue = new Vec2(1, 0);
+        var crossing = new Note(NoteKind.Tap, TimeRef.Beat(4.5)); // 翻转时在画面上
+        crossing.Properties.Position.InitialValue = new Vec2(1, 0);
+        var far = new Note(NoteKind.Tap, TimeRef.Beat(16)); // 翻转时远在画面外
+        far.Properties.Position.InitialValue = new Vec2(1, 0);
+        foreach (var n in new[] { before, crossing, far }) line.AddNote(n);
+
+        var r = RpeChartExporter.Export(new Project { Chart = chart });
+        var notes = r.Chart.Lines[0].Notes;
+        Assert.IsGreaterThan(0, notes[0].PositionX, "翻转前打击: 不镜像");
+        Assert.IsLessThan(0, notes[1].PositionX, "按打击时刻的翻转状态");
+        Assert.IsLessThan(0, notes[2].PositionX);
+        var warn = r.Warnings.Single(w => w.Contains("判定线翻转时画面上有 note"));
+        Assert.DoesNotContain("×", warn, "只有一个 note 受影响");
+    }
+
     [TestMethod]
     public void Export_MathEasing_IsBaked()
     {

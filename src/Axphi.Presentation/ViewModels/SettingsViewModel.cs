@@ -34,6 +34,8 @@ public sealed partial class SettingsViewModel : ObservableObject
         session.ChartChanged += (_, _) =>
         {
             OnPropertyChanged(nameof(IsIllegalMode));
+            OnPropertyChanged(nameof(ScaleNotice));
+            OnPropertyChanged(nameof(HasScaleNotice));
             OnPropertyChanged(nameof(EasingDirection));
             OnPropertyChanged(nameof(SelectedEasingDirection));
         };
@@ -106,6 +108,23 @@ public sealed partial class SettingsViewModel : ObservableObject
                 chart, nameof(Chart.IsIllegalMode), v => chart.IsIllegalMode = v, chart.IsIllegalMode, value));
         }
     }
+
+    /// <summary>
+    /// 合法模式下有判定线的缩放数据不是 ±100% (例如从非法模式切回来) 时的提示: 数据保留, 按正负号当作 100% / -100%
+    /// (同其他非法属性: 关闭非法模式只是不用, 不删数据)。没有这种情况时为 null。
+    /// </summary>
+    public string? ScaleNotice
+    {
+        get
+        {
+            var chart = Session.Chart;
+            if (chart.IsIllegalMode) return null;
+            int n = chart.Lines.Count(l => !SignScale.IsSignOnly(l.Properties.Scale));
+            return n == 0 ? null : $"{n} 条判定线的缩放不只是 ±100%: 合法模式下按正负号当作 100% / -100% (翻转), 数据保留, 打开非法模式即恢复。";
+        }
+    }
+
+    public bool HasScaleNotice => ScaleNotice is not null;
 
     public static IReadOnlyList<ChoiceOption<EasingDirection>> EasingDirections { get; } =
     [

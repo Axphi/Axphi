@@ -1,5 +1,6 @@
 using Axphi.Core.Animation;
 using Axphi.Core.Editing;
+using Axphi.Core.Model;
 using CommunityToolkit.Mvvm.Input;
 
 namespace Axphi.Presentation.Timeline;
@@ -34,6 +35,7 @@ public sealed partial class TimelineViewModel
     {
         var prop = row.Property;
         if (!prop.SupportsSplitKeyframes || value.GetType() != prop.ValueType) return false;
+        value = PropertyRules.Constrain(prop, Chart.IsIllegalMode, value);
         if (KeyframeAtPlayhead(row) is not { } existing || Equals(existing.BoxedInValue, value)) return false;
         var replaced = existing.WithInValue(value);
         ReplaceSelected(prop, existing, replaced); // 先改选择: 执行后会清理失效的选择
@@ -46,13 +48,14 @@ public sealed partial class TimelineViewModel
     {
         if (SplitKeyframeAtPlayhead(row)?.BoxedInValue is not { } current) return false;
         var type = row.Property.ValueType;
+        var unit = ValueFormat.UnitOf(row.Property);
         object value;
         if (component >= 0 && ValueFormat.ScrubComponents(type) == 2)
         {
             string composed = component == 0 ? text : ", " + text;
-            if (!ValueFormat.TryParse(type, composed, current, out value)) return false;
+            if (!ValueFormat.TryParse(type, composed, current, unit, out value)) return false;
         }
-        else if (!ValueFormat.TryParse(type, text, current, out value)) return false;
+        else if (!ValueFormat.TryParse(type, text, current, unit, out value)) return false;
         SetInValueAtPlayhead(row, value);
         return true;
     }
@@ -74,6 +77,10 @@ public sealed partial class TimelineViewModel
     public static string ComponentText(object value, int component) =>
         component >= 0 && value is Core.Mathematics.Vec2 v ? TimeFormat.Number(component == 0 ? v.X : v.Y) : ValueFormat.Format(value);
 
+    /// <summary>输入框里的初始文本, 按属性的单位 (百分比显示 ×100, 不带单位符号)。</summary>
+    public static string ComponentText(PropertyRow row, object value, int component) =>
+        ValueFormat.EditText(value, component, ValueFormat.UnitOf(row.Property));
+
     /// <summary>
     /// 游标处的关键帧转成双向 / 转回普通的 (一步撤销); 游标处没有关键帧时添加一个双向关键帧 (进入值与离开值都取当前值)。
     /// 属性不支持双向时什么都不做。返回是否修改。
@@ -86,7 +93,7 @@ public sealed partial class TimelineViewModel
             return ApplyToKeyframes([new KeyframeRef(prop, k)], x => x.WithInValue(x.IsSplit ? null : x.BoxedValue),
                 k.IsSplit ? "转为普通关键帧" : "转为双向关键帧");
         var value = CurrentValue(row);
-        var nk = prop.CreateKeyframe(PlayheadTimeRef(), value, Easing.Linear).WithInValue(value);
+        var nk = PropertyRules.CreateKeyframe(prop, Chart.IsIllegalMode, PlayheadTimeRef(), value, Easing.Linear).WithInValue(value);
         Session.Execute(new KeyframesCommand("添加双向关键帧", [new KeyframeChange(prop, null, nk)]));
         _selectedKeyframes.Clear();
         _selectedKeyframes.Add(new KeyframeRef(prop, nk));

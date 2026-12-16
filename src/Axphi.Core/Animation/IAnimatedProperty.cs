@@ -26,10 +26,31 @@ public interface IKeyframe
     IKeyframe WithInValue(object? inValue) => this;
 }
 
+/// <summary>
+/// 属性在谱面里的角色: 决定数值的约束 (不透明度 0~1, 合法模式下判定线缩放只能 ±1, 见 <see cref="Model.PropertyRules"/>)
+/// 和界面上的单位 (百分比、角度)。
+/// </summary>
+public enum PropertyRole
+{
+    None,
+    /// <summary>判定线缩放 (合法模式下只能是 ±1, 即翻转)。</summary>
+    LineScale,
+    /// <summary>note 缩放 (非法属性)。</summary>
+    NoteScale,
+    /// <summary>不透明度 (判定线、note), 0~1。</summary>
+    Opacity,
+    /// <summary>角度 (判定线、note)。</summary>
+    Rotation,
+}
+
 /// <summary>不带泛型的可动画属性视图。关键帧以引用区分 (记录类型的值相等不代表是同一个关键帧)。</summary>
 public interface IAnimatedProperty
 {
     Type ValueType { get; }
+
+    /// <summary>属性的角色 (约束和单位); 普通属性为 <see cref="PropertyRole.None"/>。</summary>
+    PropertyRole Role => PropertyRole.None;
+
     bool IsAnimated { get; }
     long Revision { get; }
     IReadOnlyList<IKeyframe> KeyframeList { get; }

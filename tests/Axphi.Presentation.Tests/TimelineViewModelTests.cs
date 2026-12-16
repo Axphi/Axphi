@@ -137,8 +137,8 @@ public sealed class TimelineViewModelTests
         Assert.HasCount(2, t.Rows);
 
         ExpandAndGet(t, "position");
-        // 合法模式: 判定线没有缩放
-        CollectionAssert.AreEqual(new[] { "anchor", "position", "rotation", "opacity", "speed" },
+        // 合法模式也有缩放 (只能 ±100%, 用来翻转)
+        CollectionAssert.AreEqual(new[] { "anchor", "position", "scale", "rotation", "opacity", "speed" },
             t.Rows.OfType<PropertyRow>().Where(r => r.Owner is not null).Select(r => r.Id).ToArray());
     }
 

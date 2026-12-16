@@ -31,8 +31,14 @@ public abstract class TimelineCanvasBase : Control, ICustomHitTest
             if (_vm is not null) _vm.Invalidated -= OnInvalidated;
             _vm = value;
             if (_vm is not null) _vm.Invalidated += OnInvalidated;
+            OnViewModelChanged(_vm);
             InvalidateVisual();
         }
+    }
+
+    /// <summary>换了 ViewModel (可能为 null)。</summary>
+    protected virtual void OnViewModelChanged(TimelineViewModel? vm)
+    {
     }
 
     private void OnInvalidated(object? sender, EventArgs e) => InvalidateVisual();

@@ -651,7 +651,8 @@ public sealed class KeybindingsTests
     {
         var main = CreateMainWindow(new NullDialogs());
         var speed = main.DisplayOptions.PlaybackSpeed;
-        Assert.AreEqual("1.00x", speed.DisplayText);
+        Assert.AreEqual("1.00", speed.DisplayText);
+        Assert.AreEqual("x", speed.DisplayUnit); // 单位符号单独画成暗色
         speed.BeginScrub();
         speed.ScrubTo(0.5);
         speed.EndScrub();

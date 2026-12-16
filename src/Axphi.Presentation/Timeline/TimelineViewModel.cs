@@ -398,7 +398,12 @@ public sealed partial class TimelineViewModel : ObservableObject
         return times;
     }
 
-    public object CurrentValue(PropertyRow row) => row.Property.EvaluateBoxed(Playhead.Ms, Rulers);
+    /// <summary>属性在游标处的值 (合法模式下判定线缩放按正负号取 ±1, 即实际生效的翻转)。</summary>
+    public object CurrentValue(PropertyRow row) =>
+        PropertyRules.Effective(row.Property, Chart.IsIllegalMode, row.Property.EvaluateBoxed(Playhead.Ms, Rulers));
+
+    /// <summary>合法模式下的判定线缩放 (只能 100% / -100%, 单击翻转, 拖动按方向取正负)。</summary>
+    public bool IsSignScale(PropertyRow row) => PropertyRules.IsSignScale(row.Property, Chart.IsIllegalMode);
 
     public IKeyframe? KeyframeAtPlayhead(PropertyRow row) => KeyframeAt(row.Property, Playhead.Ms);
 
@@ -775,11 +780,14 @@ public sealed partial class TimelineViewModel : ObservableObject
 
     /// <summary>
     /// 在游标处把属性设为 <paramref name="value"/>: 没有关键帧时改初始值; 有关键帧时改游标处的关键帧, 没有就新建一个。
-    /// 时间线、预览、判定线编辑区都走这里。
+    /// 时间线、预览、判定线编辑区都走这里。值先经过 <see cref="PropertyRules.Constrain"/> (不透明度 0~1, 合法模式下判定线缩放 ±1),
+    /// 新关键帧的缓动经过 <see cref="PropertyRules.KeyframeEasing"/> (合法模式下的判定线缩放为定格)。
     /// </summary>
     public void SetValueAtPlayhead(IAnimatedProperty prop, string name, object value, string? mergeKey = null)
     {
         string desc = "修改" + name;
+        bool illegal = Chart.IsIllegalMode;
+        value = PropertyRules.Constrain(prop, illegal, value);
         if (!prop.IsAnimated)
         {
             if (Equals(prop.BoxedInitialValue, value)) return;
@@ -795,7 +803,7 @@ public sealed partial class TimelineViewModel : ObservableObject
         }
         else
         {
-            var k = prop.CreateKeyframe(PlayheadTimeRef(), value, Easing.Linear);
+            var k = PropertyRules.CreateKeyframe(prop, illegal, PlayheadTimeRef(), value, Easing.Linear);
             Session.Execute(new KeyframesCommand(desc, [new KeyframeChange(prop, null, k)], mergeKey));
         }
     }
@@ -804,13 +812,14 @@ public sealed partial class TimelineViewModel : ObservableObject
     {
         var type = row.Property.ValueType;
         var current = CurrentValue(row);
+        var unit = ValueFormat.UnitOf(row.Property);
         object value;
         if (component >= 0 && ValueFormat.ScrubComponents(type) == 2)
         {
             string composed = component == 0 ? text : ", " + text;
-            if (!ValueFormat.TryParse(type, composed, current, out value)) return false;
+            if (!ValueFormat.TryParse(type, composed, current, unit, out value)) return false;
         }
-        else if (!ValueFormat.TryParse(type, text, current, out value)) return false;
+        else if (!ValueFormat.TryParse(type, text, current, unit, out value)) return false;
         SetValue(row, value);
         return true;
     }
@@ -824,7 +833,7 @@ public sealed partial class TimelineViewModel : ObservableObject
             Session.Execute(new KeyframesCommand("删除关键帧", [new KeyframeChange(prop, k, null)]));
             return;
         }
-        var nk = prop.CreateKeyframe(PlayheadTimeRef(), CurrentValue(row), Easing.Linear);
+        var nk = PropertyRules.CreateKeyframe(prop, Chart.IsIllegalMode, PlayheadTimeRef(), CurrentValue(row), Easing.Linear);
         Session.Execute(new KeyframesCommand("添加关键帧", [new KeyframeChange(prop, null, nk)]));
         _selectedKeyframes.Clear();
         _selectedKeyframes.Add(new KeyframeRef(prop, nk));

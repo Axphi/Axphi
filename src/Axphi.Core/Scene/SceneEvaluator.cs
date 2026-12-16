@@ -13,7 +13,8 @@ namespace Axphi.Core.Scene;
 /// <para>判定线变换: 绕锚点缩放、旋转, 再平移到位置, 再乘父线的世界变换。不透明度不继承。
 /// note 在所属判定线的局部坐标里: 自然位置 = 位置偏移 + (0, 距离), 距离由流速决定:
 /// 实时模式 = 当前线速 × 当前 note 速 × 剩余时间; 积分模式 = 线速对时间的积分 × 当前 note 速。</para>
-/// <para>非法模式关闭时忽略非法属性 (缩放、note 不透明度), 预览即导出效果。</para>
+/// <para>非法模式关闭时忽略非法属性 (note 缩放、note 不透明度), 判定线缩放按正负号取 ±1 (翻转, 见 <see cref="SignScale"/>),
+/// 预览即导出效果。</para>
 /// </summary>
 public sealed class SceneEvaluator(Chart chart)
 {
@@ -114,7 +115,8 @@ public sealed class SceneEvaluator(Chart chart)
     private Affine2 LocalOf(JudgeLine line, double ms, bool illegal)
     {
         var p = line.Properties;
-        var scale = illegal ? p.Scale.Evaluate(ms, Time) : Vec2.One;
+        var scale = p.Scale.Evaluate(ms, Time);
+        if (!illegal) scale = SignScale.Snap(scale); // 合法模式: 只能翻转 (表达式的结果也按正负号取)
         return Affine2.ScaleRotateAround(p.Anchor.Evaluate(ms, Time), scale, p.Rotation.Evaluate(ms, Time))
              * Affine2.Translation(p.Position.Evaluate(ms, Time));
     }

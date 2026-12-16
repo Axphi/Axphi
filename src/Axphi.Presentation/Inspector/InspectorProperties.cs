@@ -55,7 +55,10 @@ public abstract partial class InspectorProperty : ObservableObject
     }
 }
 
-/// <summary>数值属性 (double 一个分量, Vec2 两个分量)。</summary>
+/// <summary>
+/// 数值属性 (double 一个分量, Vec2 两个分量)。显示、输入、拖动都按属性的单位 (<see cref="Unit"/>: 不透明度、缩放为百分比, 角度为 °);
+/// <see cref="Step"/> 是每像素变化的显示单位数 (百分比的属性 1 = 1%), <see cref="Min"/> / <see cref="Max"/> 是存储值的范围。
+/// </summary>
 public sealed class NumberProperty : InspectorProperty
 {
     public NumberProperty(NoteInspectorViewModel owner, PropertyDescriptor<Note> descriptor, double step,
@@ -65,13 +68,16 @@ public sealed class NumberProperty : InspectorProperty
         Step = step;
         Min = min;
         Max = max;
-        var type = descriptor.Get(new Note()).ValueType;
+        var sample = descriptor.Get(new Note());
+        Unit = ValueFormat.UnitOf(sample);
+        var type = sample.ValueType;
         Components = type == typeof(Vec2)
             ? [new NumberComponent(owner, this, 0, "X"), new NumberComponent(owner, this, 1, "Y")]
             : [new NumberComponent(owner, this, 0, "")];
     }
 
     public double Step { get; }
+    public ValueUnit Unit { get; }
     public double Min { get; }
     public double Max { get; }
 
@@ -144,12 +150,16 @@ public sealed class NumberComponent : ObservableObject, IScrubValue
             if (_owner.Notes.Count == 0) return "-";
             if (_owner.IsDeltaMode)
                 return _scrub is null ? "0" : (_scrubDelta >= 0 ? "+" : "") + TimeFormat.Number(Math.Round(_scrubDelta, 4));
-            return TimeFormat.Number(Value);
+            return ValueFormat.Number(Value, _property.Unit);
         }
     }
 
-    public string EditText => _owner.IsDeltaMode ? "0" : TimeFormat.Number(Value);
+    /// <summary>单位符号 (百分比 %、角度 °), 视图画成暗色。</summary>
+    public string DisplayUnit => _owner.Notes.Count == 0 ? "" : ValueFormat.Symbol(_property.Unit);
 
+    public string EditText => _owner.IsDeltaMode ? "0" : ValueFormat.Number(Value, _property.Unit);
+
+    /// <summary>每像素变化的显示单位数 (百分比的属性 1 = 1%)。</summary>
     public double ScrubStep => _property.Step;
 
     public void BeginScrub()
@@ -163,10 +173,11 @@ public sealed class NumberComponent : ObservableObject, IScrubValue
     public void ScrubTo(double delta)
     {
         if (_scrub is null) return;
-        _scrubDelta = delta;
+        _scrubDelta = delta; // 显示单位
+        double d = ValueFormat.FromDisplay(delta, _property.Unit);
         foreach (var (note, start) in _scrub)
         {
-            double x = Math.Round(NumberProperty.GetComponent(start, _index) + delta, 4);
+            double x = Math.Round(NumberProperty.GetComponent(start, _index) + d, _property.Unit == ValueUnit.Percent ? 6 : 4);
             Apply(note, start, x, ScrubMergeKey);
         }
         OnPropertyChanged(nameof(DisplayText));
@@ -192,14 +203,14 @@ public sealed class NumberComponent : ObservableObject, IScrubValue
         OnPropertyChanged(string.Empty);
     }
 
-    /// <summary>单选: 输入的是新值 (支持 "+=2"); 多选: 输入的是增量。</summary>
+    /// <summary>单选: 输入的是新值 (支持 "+=2"); 多选: 输入的是增量。都按显示单位 (百分比 "50" 或 "50%" = 0.5)。</summary>
     public bool TryCommitText(string text)
     {
         var notes = _owner.Notes;
         if (notes.Count == 0) return false;
         if (_owner.IsDeltaMode)
         {
-            if (!ValueFormat.TryParse(typeof(double), text, 0.0, out var d)) return false;
+            if (!ValueFormat.TryParse(typeof(double), text, 0.0, _property.Unit, out var d)) return false;
             double delta = (double)d;
             if (delta == 0) return true;
             using var tx = _owner.Session.BeginTransaction("修改" + _property.Name);
@@ -214,7 +225,7 @@ public sealed class NumberComponent : ObservableObject, IScrubValue
 
         var note = notes[0];
         var current = _property.Get(note).EvaluateBoxed(_owner.PlayheadMs, _owner.Rulers);
-        if (!ValueFormat.TryParse(typeof(double), text, NumberProperty.GetComponent(current, _index), out var v)) return false;
+        if (!ValueFormat.TryParse(typeof(double), text, NumberProperty.GetComponent(current, _index), _property.Unit, out var v)) return false;
         Apply(note, current, (double)v, null);
         return true;
     }

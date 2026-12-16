@@ -59,6 +59,18 @@ public enum HeaderZone
 
 public readonly record struct HeaderHit(TimelineRow? Row, HeaderZone Zone);
 
+/// <summary>
+/// 轨道头上的一个数值 (属性值的一个分量、进入值、音频偏移 / 音量、拍号): 数字和暗色的单位符号,
+/// 画在框 [<see cref="X"/>, <see cref="X"/> + <see cref="Width"/>) 里 (靠左, 或靠右 = 进入值), 超出 <see cref="MaxRight"/> 的部分裁掉。
+/// 视图按它绘制, 命中测试只认文字本身 (见 <see cref="TimelineViewModel.ValueHitRange"/>)。
+/// </summary>
+public readonly record struct HeaderValueSlot(HeaderZone Zone, string Number, string Unit, double X, double Width, double MaxRight,
+    bool AlignRight, double FontSize)
+{
+    /// <summary>文字的左边缘 (<paramref name="textWidth"/> 为数字 + 单位的总宽)。</summary>
+    public double TextX(double textWidth) => AlignRight ? Math.Max(X, X + Width - 3 - textWidth) : X;
+}
+
 /// <summary>轨道头各列的位置 (视图按同样的布局绘制)。</summary>
 public readonly record struct HeaderLayout(double Width)
 {
@@ -155,6 +167,110 @@ public sealed partial class TimelineViewModel
 
     public HeaderLayout Layout => new(HeaderWidth);
 
+    /// <summary>
+    /// 量文字宽度 (文字, 字号) → 像素。视图设成和绘制相同的字体; 默认按每个字符 0.6 个字号估算 (测试用)。
+    /// 轨道头的数值只在文字本身上可以拖动 / 点击, 所以命中测试要知道文字有多宽。
+    /// </summary>
+    public Func<string, double, double> MeasureText { get; set; } = static (text, size) => text.Length * size * 0.6;
+
+    /// <summary>数字和单位符号之间的空隙。</summary>
+    public const double UnitGap = 1;
+
+    /// <summary>数值命中区在文字两边多出的宽度。</summary>
+    public const double ValueHitPadding = 3;
+
+    /// <summary>数值命中区的最小宽度 (一位数也好抓)。</summary>
+    public const double MinValueHitWidth = 18;
+
+    /// <summary>数字 + 单位符号的总宽。</summary>
+    public double ValueTextWidth(string number, string unit, double fontSize) =>
+        MeasureText(number, fontSize) + (unit.Length > 0 ? UnitGap + MeasureText(unit, fontSize) : 0);
+
+    /// <summary>数值的命中范围 [From, To): 文字左右各多 <see cref="ValueHitPadding"/>, 至少 <see cref="MinValueHitWidth"/>, 不超出所在的框。</summary>
+    public (double From, double To) ValueHitRange(HeaderValueSlot slot)
+    {
+        double w = ValueTextWidth(slot.Number, slot.Unit, slot.FontSize);
+        double left = slot.TextX(w);
+        double visible = Math.Min(w, Math.Max(0, slot.MaxRight - left));
+        double hw = Math.Max(visible + 2 * ValueHitPadding, MinValueHitWidth);
+        double from = slot.AlignRight ? left + visible + ValueHitPadding - hw : left - ValueHitPadding;
+        double to = from + hw;
+        return (Math.Max(from, slot.X - ValueHitPadding), Math.Min(to, slot.X + slot.Width));
+    }
+
+    /// <summary>
+    /// 一行轨道头上的数值 (绘制和命中测试共用): 属性行每个分量一个 (游标在双向关键帧上时进入值、离开值各一组),
+    /// 音频行是偏移, 音量行是音量, 拍号行是游标处的拍号。其他行没有。
+    /// </summary>
+    public IReadOnlyList<HeaderValueSlot> ValueSlots(TimelineRow row)
+    {
+        var l = Layout;
+        double end = HeaderWidth - 4;
+        switch (row)
+        {
+            case AudioRow:
+                return [new(HeaderZone.AudioOffset, (Audio.OffsetMs >= 0 ? "+" : "") + TimeFormat.Number(Audio.OffsetMs), " ms",
+                    l.ValueX, l.ValueWidth, end, false, 12)];
+            case AudioVolumeRow:
+                return [new(HeaderZone.AudioVolume, TimeFormat.Number(Math.Round(Audio.Volume * 100)), "%", l.ValueX, l.ValueWidth, end, false, 12)];
+            case MeterRow:
+                return [new(HeaderZone.Value0, SignatureAtPlayhead.ToString(), "", l.ValueX, l.ValueWidth, end, false, 12)];
+            case PropertyRow p:
+            {
+                var unit = ValueFormat.UnitOf(p.Property);
+                string sym = ValueFormat.Symbol(unit);
+                int comps = ValueFormat.ScrubComponents(p.Property.ValueType);
+                var slots = new List<HeaderValueSlot>(4);
+                if (SplitKeyframeAtPlayhead(p) is { BoxedInValue: { } inValue } split)
+                {
+                    // "进入值 → 离开值": 进入值靠右、离开值靠左, 贴着中间的箭头; Vec2 字号小一点以免挤不下
+                    int n = Math.Max(1, comps);
+                    double size = n == 2 ? 11 : 12;
+                    for (int side = 0; side < 2; side++)
+                    {
+                        bool isIn = side == 0;
+                        var value = isIn ? inValue : split.BoxedValue;
+                        for (int i = 0; i < n; i++)
+                        {
+                            var (x, w) = l.SplitValueComponent(isIn, i, n);
+                            var zone = isIn ? (i == 0 ? HeaderZone.InValue0 : HeaderZone.InValue1) : (i == 0 ? HeaderZone.Value0 : HeaderZone.Value1);
+                            slots.Add(new(zone, ValueFormat.Number(ValueFormat.Component(value, i), unit), sym, x, w, x + w - 3, isIn, size));
+                        }
+                    }
+                    return slots;
+                }
+                var current = CurrentValue(p);
+                if (comps == 2)
+                {
+                    for (int i = 0; i < 2; i++)
+                    {
+                        var (x, w) = l.ValueComponent(i, 2);
+                        slots.Add(new(i == 0 ? HeaderZone.Value0 : HeaderZone.Value1, ValueFormat.Number(ValueFormat.Component(current, i), unit), sym,
+                            x, w, x + w - 4, false, 12));
+                    }
+                }
+                else if (comps == 1)
+                    slots.Add(new(HeaderZone.Value0, ValueFormat.Number((double)current, unit), sym, l.ValueX, l.ValueWidth, end, false, 12));
+                else
+                    slots.Add(new(HeaderZone.Value0, ValueFormat.Format(current), "", l.ValueX, l.ValueWidth, end, false, 12));
+                return slots;
+            }
+            default:
+                return [];
+        }
+    }
+
+    /// <summary>落在哪个数值的文字上 (没有返回 <see cref="HeaderZone.None"/>)。</summary>
+    private HeaderZone HitValue(TimelineRow row, double x)
+    {
+        foreach (var slot in ValueSlots(row))
+        {
+            var (from, to) = ValueHitRange(slot);
+            if (x >= from && x < to) return slot.Zone;
+        }
+        return HeaderZone.None;
+    }
+
     /// <summary>拖动图层时的放置位置 (null 表示无效位置)。</summary>
     public DropTarget? CurrentDrop { get; private set; }
 
@@ -179,14 +295,13 @@ public sealed partial class TimelineViewModel
         {
             double lockX = l.NavX + HeaderLayout.NavButtonWidth;
             if (x >= lockX && x < lockX + HeaderLayout.NavButtonWidth) return new(row, HeaderZone.AudioLock);
-            if (x >= l.ValueX && x < l.ValueX + l.ValueWidth && !Audio.IsLocked) return new(row, HeaderZone.AudioOffset);
-            return new(row, HeaderZone.None);
+            return new(row, Audio.IsLocked ? HeaderZone.None : HitValue(row, x));
         }
         if (row is AudioVolumeRow)
         {
             // 音量在行的第一行 (下面是波形)
             bool firstLine = y + ScrollY - row.Top < RowHeight;
-            return new(row, firstLine && x >= l.ValueX && x < l.ValueX + l.ValueWidth ? HeaderZone.AudioVolume : HeaderZone.None);
+            return new(row, firstLine ? HitValue(row, x) : HeaderZone.None);
         }
         if (row is LineRow)
         {
@@ -203,8 +318,7 @@ public sealed partial class TimelineViewModel
                 if (x >= bx && x < bx + HeaderLayout.NavButtonWidth)
                     return new(row, i switch { 0 => HeaderZone.KeyframePrev, 1 => HeaderZone.KeyframeToggle, _ => HeaderZone.KeyframeNext });
             }
-            if (x >= l.ValueX && x < l.ValueX + l.ValueWidth) return new(row, HeaderZone.Value0);
-            return new(row, HeaderZone.None);
+            return new(row, HitValue(row, x));
         }
         if (row is ExpressionRow)
         {
@@ -222,19 +336,8 @@ public sealed partial class TimelineViewModel
                 if (x >= bx && x < bx + HeaderLayout.NavButtonWidth)
                     return new(row, i switch { 0 => HeaderZone.KeyframePrev, 1 => HeaderZone.KeyframeToggle, _ => HeaderZone.KeyframeNext });
             }
-            int comps = Math.Max(1, ValueFormat.ScrubComponents(p.Property.ValueType));
-            bool split = SplitKeyframeAtPlayhead(p) is not null;
-            for (int i = 0; i < comps; i++)
-            {
-                if (split)
-                {
-                    var (ix, iw) = l.SplitValueComponent(true, i, comps);
-                    if (x >= ix && x < ix + iw) return new(row, i == 0 ? HeaderZone.InValue0 : HeaderZone.InValue1);
-                }
-                var (vx, vw) = split ? l.SplitValueComponent(false, i, comps) : l.ValueComponent(i, comps);
-                if (x >= vx && x < vx + vw) return new(row, i == 0 ? HeaderZone.Value0 : HeaderZone.Value1);
-            }
-            return new(row, HeaderZone.None);
+            // 数值: 只在文字本身 (含单位) 上, 文字外面的空白照常是行的其他部分
+            return new(row, HitValue(row, x));
         }
         return new(row, HeaderZone.Name);
     }
@@ -381,8 +484,20 @@ public sealed partial class TimelineViewModel
                 goto case DragKind.Scrub;
             case DragKind.Scrub:
                 var row = (PropertyRow)_pressRow!;
-                double step = ScrubStep(row) * (mods.HasFlag(InputModifiers.Shift) ? 10 : mods.HasFlag(InputModifiers.Ctrl) ? 0.1 : 1);
-                var scrubbed = ValueFormat.AddToComponent(_scrubStart!, _scrubComponent, (x - _pressX) * step);
+                object scrubbed;
+                if (IsSignScale(row))
+                {
+                    // 合法模式的缩放只有 ±100%: 拖到按下处左边是 -100%, 右边是 100%
+                    scrubbed = ValueFormat.WithComponent(_scrubStart!, _scrubComponent, x < _pressX ? -1 : 1);
+                }
+                else
+                {
+                    double step = ScrubStep(row) * (mods.HasFlag(InputModifiers.Shift) ? 10 : mods.HasFlag(InputModifiers.Ctrl) ? 0.1 : 1);
+                    scrubbed = ValueFormat.AddToComponent(_scrubStart!, _scrubComponent, (x - _pressX) * step);
+                    // 百分比按 0.01% 取整, 免得出现 24.500000001%
+                    if (ValueFormat.UnitOf(row.Property) == ValueUnit.Percent)
+                        scrubbed = ValueFormat.WithComponent(scrubbed, _scrubComponent, Math.Round(ValueFormat.Component(scrubbed, _scrubComponent), 4));
+                }
                 if (_scrubIn) SetInValueAtPlayhead(row, scrubbed, "scrub");
                 else SetValue(row, scrubbed, "scrub");
                 break;
@@ -413,6 +528,9 @@ public sealed partial class TimelineViewModel
             case DragKind.PickWhip when _pressRow is LineRow child && LineAtY(y) is { } parent:
                 if (!ReferenceEquals(parent, child.Line)) SetParent(child.Line, parent);
                 break;
+            case DragKind.PendingScrub when IsSignScale((PropertyRow)_pressRow!):
+                ToggleSignAtPlayhead((PropertyRow)_pressRow!, _scrubComponent, _scrubIn);
+                break;
             case DragKind.PendingScrub when _scrubIn:
                 if (SplitKeyframeAtPlayhead((PropertyRow)_pressRow!) is not null)
                     InValueEditRequested?.Invoke(this, ((PropertyRow)_pressRow!, _scrubComponent));
@@ -430,14 +548,29 @@ public sealed partial class TimelineViewModel
         EndInteraction();
     }
 
-    /// <summary>拖动数值时每像素的变化量。</summary>
+    /// <summary>拖动数值时每像素的变化量 (百分比的属性每像素 1%)。</summary>
     private static double ScrubStep(PropertyRow row) => row.Id switch
     {
         TimelineViewModel.BpmRowId => 0.5,
+        _ when ValueFormat.UnitOf(row.Property) == ValueUnit.Percent => 0.01,
         "rotation" => 1,
-        "opacity" => 0.005,
         _ => 0.02,
     };
+
+    /// <summary>
+    /// 合法模式的缩放: 单击数值把这个分量翻转 (100% ↔ -100%)。<paramref name="inValue"/> 为 true 时翻转游标处双向关键帧的进入值。
+    /// </summary>
+    public void ToggleSignAtPlayhead(PropertyRow row, int component, bool inValue = false)
+    {
+        if (inValue)
+        {
+            if (SplitKeyframeAtPlayhead(row)?.BoxedInValue is not { } cur) return;
+            SetInValueAtPlayhead(row, ValueFormat.WithComponent(cur, component, -SignScale.Sign(ValueFormat.Component(cur, component))));
+            return;
+        }
+        var current = CurrentValue(row);
+        SetValue(row, ValueFormat.WithComponent(current, component, -SignScale.Sign(ValueFormat.Component(current, component))));
+    }
 
     private DropTarget? ComputeDrop(double y)
     {

@@ -356,6 +356,15 @@ public sealed class LegacyAxpImporterTests
     }
 
     [TestMethod]
+    public void FlipOnlyScale_StaysLegal()
+    {
+        // 缩放只是翻转 (±1): 合法模式下也能表示, 不打开非法模式
+        var flipped = LegacyAxpImporter.ImportJson(ChartJson([Line("a", props: Props(scale: Prop(V(-1, 1))))])).Project.Chart;
+        Assert.IsFalse(flipped.IsIllegalMode);
+        Assert.AreEqual(new Vec2(-1, 1), flipped.Lines[0].Properties.Scale.InitialValue);
+    }
+
+    [TestMethod]
     public void Expressions_WrappedWithOldConventions()
     {
         var line = Line("a", props: Props(

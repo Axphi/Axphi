@@ -21,6 +21,12 @@ namespace Axphi.Core.IO.Official;
 /// (2) 显示时间不重叠的载体按区间调度轮流使用同一条线: 空闲时载体线停在画面外,
 /// 每段之间用 1 刻的高速速度事件把 floorPosition 抬高 <see cref="LevelGap"/>, 后面的 note 因此远在画面外, 直到轮到它们。</para>
 /// <para><b>假 note</b>: 官谱没有假 note, 按 <see cref="OfficialExportOptions.FakeNotes"/> 当作真 note 导出或丢弃。</para>
+/// <para><b>翻转</b> (合法模式下判定线缩放 ±1, 见 <see cref="SignScale"/>; 非法模式下始终为 ±1 的缩放同样处理):
+/// 父子链上的世界变换 = 翻转 S × 旋转 R(Θ), 其中 S 是链上各线翻转的乘积, Θ 从根往下累加, 子线自己的角度在父线翻转了奇数次时取反
+/// (镜像把逆时针变成顺时针)。官谱线的角度取 Θ, 翻转落到 note 上: X 翻转 → positionX 取反, Y 翻转 → notesAbove / notesBelow 互换,
+/// 静态的翻转因此是精确的。官谱 note 的 positionX 和所在的侧是固定的, 所以按打击时刻的翻转状态放置;
+/// 翻转会变化时不走"无需校验"的捷径, 逐刻校验, note 在画面上时线翻转了就校验不过, 改用载体线 (载体线的变换就是 note 在预览里的变换, 也是精确的)。
+/// 载体线上的 Hold 按打击时刻的身体朝向放在线的上方或下方, 之后身体朝向翻转时载体线转 180° 补偿, 所以也精确。</para>
 /// </summary>
 public static class OfficialChartExporter
 {
@@ -108,6 +114,8 @@ public static class OfficialChartExporter
         private readonly Dictionary<string, int> _warnings = new();
         private int[][] _chains = [];
         private bool[] _rigid = [];
+        /// <summary>链上的翻转恒定 (各线缩放没有关键帧和表达式)。</summary>
+        private bool[] _flipConst = [];
         private double _bpm;
         private int _mult;
         private double _msPerT;
@@ -213,6 +221,7 @@ public static class OfficialChartExporter
             for (int i = 0; i < lines.Count; i++) index[lines[i].Id] = i;
             _chains = new int[lines.Count][];
             _rigid = new bool[lines.Count];
+            _flipConst = new bool[lines.Count];
             for (int i = 0; i < lines.Count; i++)
             {
                 var chain = new List<int> { i };
@@ -222,7 +231,9 @@ public static class OfficialChartExporter
                     chain.Add(pi);
                 }
                 _chains[i] = [.. chain];
-                _rigid[i] = !_illegal || chain.All(c => IsStaticValue(lines[c].Properties.Scale, Vec2.One));
+                // 合法模式下缩放只能翻转 (±1), 变换仍是刚体 (含镜像); 非法模式下缩放始终为 ±1 时也是
+                _rigid[i] = !_illegal || chain.All(c => SignScale.IsSignOnly(lines[c].Properties.Scale));
+                _flipConst[i] = chain.All(c => IsStatic(lines[c].Properties.Scale));
                 if (!_rigid[i]) Warn("判定线缩放无法导出, 只保留位置和旋转");
             }
         }
@@ -349,11 +360,26 @@ public static class OfficialChartExporter
             };
         }
 
-        private double ChainRotation(int i, double ms)
+        /// <summary>官谱线的角度 Θ (见 <see cref="ChainFrame"/>)。</summary>
+        private double ChainRotation(int i, double ms) => ChainFrame(i, ms).Theta;
+
+        /// <summary>
+        /// 刚体链的世界变换分解成 翻转 (Fx, Fy) × 旋转 Θ: 从根往下, Θ += 父链翻转的行列式 × 本线角度, 翻转逐分量相乘。
+        /// (镜像 S 与旋转的交换: R(θ)·S = S·R(det(S)·θ)。) 没有翻转时 Θ 就是链上角度之和。
+        /// </summary>
+        private (double Fx, double Fy, double Theta) ChainFrame(int i, double ms)
         {
-            double sum = 0;
-            foreach (int c in _chains[i]) sum += chart.Lines[c].Properties.Rotation.Evaluate(ms, _time);
-            return sum;
+            double fx = 1, fy = 1, theta = 0;
+            var chain = _chains[i];
+            for (int k = chain.Length - 1; k >= 0; k--)
+            {
+                var p = chart.Lines[chain[k]].Properties;
+                theta += fx * fy * p.Rotation.Evaluate(ms, _time);
+                var s = SignScale.Snap(p.Scale.Evaluate(ms, _time));
+                fx *= s.X;
+                fy *= s.Y;
+            }
+            return (fx, fy, theta);
         }
 
         // ================= note: 直接放在线上 =================
@@ -379,7 +405,9 @@ public static class OfficialChartExporter
 
             double hitT = Math.Round(ToT(hitMs));
             double holdT = isHold ? Math.Max(1, Math.Round(ToT(endMs)) - hitT) : 0;
-            bool above = ns >= 0;
+            // 翻转按打击时刻: X 翻转 → positionX 取反, Y 翻转 → 换到线的另一侧
+            var (fx, fy, _) = ChainFrame(i, hitMs);
+            bool above = ns >= 0 == fy > 0;
             double speed = Math.Abs(ns);
             if (isHold)
             {
@@ -392,12 +420,12 @@ public static class OfficialChartExporter
                 Type = type,
                 Time = hitT,
                 HoldTime = holdT,
-                PositionX = Math.Round(np.Position.InitialValue.X / OfficialLineEvaluator.PositionXUnit, 6),
+                PositionX = Math.Round(fx * np.Position.InitialValue.X / OfficialLineEvaluator.PositionXUnit, 6),
                 Speed = speed,
                 FloorPosition = _mainEval[i].FloorPosition(hitT),
             };
 
-            bool trivial = line.Start is null && line.End is null && _minSpeed[i] >= 0
+            bool trivial = line.Start is null && line.End is null && _minSpeed[i] >= 0 && _flipConst[i]
                 && (line.SpeedMode == SpeedMode.Integral || IsStatic(line.Properties.Speed));
             if (!trivial && !VerifyInline(i, j, official, above, hitMs, endMs, isHold)) return false;
 
@@ -469,7 +497,8 @@ public static class OfficialChartExporter
                 if (axShown != ofShown) return false;
                 var head = st.LineWorld.Transform(st.Natural);
                 if ((head - oh).Length > o.InlineTolerance) return false;
-                if (isHold && ms < hitLo)
+                // 尾巴: 打击前, 以及按住期间 (按住时线翻转, 身体会换到另一侧)
+                if (isHold && (ms < hitLo || ms > hitHi))
                 {
                     var tail = st.LineWorld.Transform(st.Natural + new Vec2(0, st.Tail - st.Head));
                     if ((tail - ot).Length > o.InlineTolerance) return false;
@@ -529,7 +558,7 @@ public static class OfficialChartExporter
             {
                 Line = i,
                 Note = j,
-                OffsetForm = _rigid[i] && ConstantX(np.Position) is not null && IsStatic(np.Rotation)
+                OffsetForm = _rigid[i] && _flipConst[i] && ConstantX(np.Position) is not null && IsStatic(np.Rotation)
                     && Math.Abs(Math.IEEERemainder(np.Rotation.InitialValue, 360)) < 1e-9
                     && (!_illegal || IsStaticValue(np.Scale, Vec2.One)),
                 Type = type,
@@ -539,11 +568,13 @@ public static class OfficialChartExporter
                 EndMs = endMs,
                 IsHold = isHold,
             };
-            c.LocalX = c.OffsetForm ? ConstantX(np.Position)!.Value : 0;
+            var (fx, fy, _) = ChainFrame(i, hitMs);
+            c.LocalX = c.OffsetForm ? fx * ConstantX(np.Position)!.Value : 0;
             if (isHold && _ev.TryEvaluateNote(i, j, hitMs, out var atHit))
             {
                 c.BodySpeed = atHit.HoldLength / SceneMetrics.FlowPerSecond / (c.HoldT * _secPerT);
-                c.Below = atHit.Below;
+                // 身体朝向: 载体线角度 = 线角度 (偏移形式) 时看 Y 翻转; 完整形式的载体角度 = note 的 X 轴方向, 看变换是否镜像
+                c.Below = c.OffsetForm ? atHit.Below != fy < 0 : Det(atHit.World) < 0;
             }
 
             double first = FirstTick(LineStartT(i), c.EndT, T => _ev.TryEvaluateNote(i, j, Math.Min(ToMs(T), endMs - Eps), out var st) && OnScreen(st, isHold));
@@ -641,9 +672,15 @@ public static class OfficialChartExporter
                 {
                     var m = st.World;
                     origin = new Vec2(m.M31, m.M32);
-                    rot = _rigid[c.Line] && (!_illegal || IsStaticValue(np.Scale, Vec2.One))
-                        ? ChainRotation(c.Line, ms) + np.Rotation.Evaluate(ms, _time)
-                        : Unwrap(AxisAngle(m), ref prevRot);
+                    if (_rigid[c.Line] && (!_illegal || IsStaticValue(np.Scale, Vec2.One)))
+                    {
+                        // note 的 X 轴方向: 线翻转 S·R(Θ) 下 note 自己的角度在镜像时取反, X 翻转再转 180°
+                        var (fx, fy, theta) = ChainFrame(c.Line, ms);
+                        rot = theta + fx * fy * np.Rotation.Evaluate(ms, _time) + (fx < 0 ? 180 : 0);
+                    }
+                    else rot = Unwrap(AxisAngle(m), ref prevRot);
+                    // Hold 放在载体线的哪一侧按打击时刻定; 之后身体朝向 (变换是否镜像) 变了就把载体线转 180°, 身体仍朝正确的方向
+                    if (c.IsHold && Det(m) < 0 != c.Below) rot += 180;
                 }
                 x[k] = ScreenX(origin.X);
                 y[k] = ScreenY(origin.Y);
@@ -977,6 +1014,9 @@ public static class OfficialChartExporter
 
         private static double AxisAngle(Affine2 m) => Math.Atan2(m.M12, m.M11) * (180 / Math.PI);
 
+        /// <summary>线性部分的行列式 (负 = 镜像)。</summary>
+        private static double Det(Affine2 m) => m.M11 * m.M22 - m.M12 * m.M21;
+
         /// <summary>把 atan2 的角度接到上一个采样附近 (去掉 ±180° 的折返)。</summary>
         private static double Unwrap(double raw, ref double prev)
         {
@@ -1017,7 +1057,7 @@ public static class OfficialChartExporter
                 AddKeyframes(bps, p.Anchor);
                 AddKeyframes(bps, p.Position);
                 AddKeyframes(bps, p.Rotation);
-                if (_illegal) AddKeyframes(bps, p.Scale);
+                AddKeyframes(bps, p.Scale); // 合法模式下的翻转也是跳变
             }
         }
 

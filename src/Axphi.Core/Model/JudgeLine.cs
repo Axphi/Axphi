@@ -8,9 +8,10 @@ public sealed class LineProperties
 {
     public AnimatedProperty<Vec2> Anchor { get; } = new(Vec2.Zero);
     public AnimatedProperty<Vec2> Position { get; } = new(Vec2.Zero);
-    public AnimatedProperty<Vec2> Scale { get; } = new(Vec2.One);       // 非法
-    public AnimatedProperty<double> Rotation { get; } = new(0);
-    public AnimatedProperty<double> Opacity { get; } = new(1);
+    /// <summary>缩放。合法模式下只能是 ±1 (翻转, 求值时按正负号取 ±1); 任意缩放属于非法属性。</summary>
+    public AnimatedProperty<Vec2> Scale { get; } = new(Vec2.One) { Role = PropertyRole.LineScale };
+    public AnimatedProperty<double> Rotation { get; } = new(0) { Role = PropertyRole.Rotation };
+    public AnimatedProperty<double> Opacity { get; } = new(1) { Role = PropertyRole.Opacity };
 
     /// <summary>流速。可为负, 不单独设"下落方向"。</summary>
     public AnimatedProperty<double> Speed { get; } = new(1);

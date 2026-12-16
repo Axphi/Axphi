@@ -244,8 +244,10 @@ public sealed partial class ClipboardController
                 {
                     var time = prop.CoerceTime(kf.Place(anchorMs, anchorBeat));
                     double ms = Rulers.ToMs(time);
-                    var nk = prop.CreateKeyframe(time, kf.Value, kf.Easing);
-                    if (kf.InValue is { } inValue && prop.SupportsSplitKeyframes) nk = nk.WithInValue(inValue);
+                    // 值和缓动按目标属性的约束 (不透明度 0~1; 合法模式下判定线缩放只能 ±1、定格)
+                    bool illegal = Session.Chart.IsIllegalMode;
+                    var nk = PropertyRules.CreateKeyframe(prop, illegal, time, kf.Value, kf.Easing);
+                    if (kf.InValue is { } inValue && prop.SupportsSplitKeyframes) nk = nk.WithInValue(PropertyRules.Constrain(prop, illegal, inValue));
 
                     int p = pasted.FindIndex(x => Math.Abs(x.Ms - ms) <= SameTimeToleranceMs);
                     if (p >= 0)

@@ -519,6 +519,7 @@ public sealed partial class TimelineViewModel : ObservableObject
     {
         SelectionChanged?.Invoke(this, EventArgs.Empty);
         DeleteSelectionCommand.NotifyCanExecuteChanged();
+        MergeUnitRampsCommand.NotifyCanExecuteChanged();
         Invalidate();
     }
 

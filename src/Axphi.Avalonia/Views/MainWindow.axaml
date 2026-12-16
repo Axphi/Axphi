@@ -47,6 +47,8 @@
                 <MenuItem Header="重复图层" Command="{Binding Clipboard.DuplicateCommand}" Tag="edit.duplicate" />
                 <MenuItem Header="删除" Command="{Binding DeleteCommand}" Tag="edit.delete" />
                 <MenuItem Header="全选图层" Command="{Binding Timeline.SelectAllLayersCommand}" Tag="edit.selectAll" />
+                <MenuItem Header="合并 1 单位斜坡为定格" Command="{Binding MergeUnitRampsCommand}" Tag="edit.mergeUnitRamps"
+                          ToolTip.Tip="官谱里常见的 1T 线性斜坡 (L 型跳变) 合并成定格关键帧: 整单位时刻的值不变, 少一个关键帧。作用于选中的关键帧, 没选关键帧时作用于选中的判定线" />
                 <Separator />
                 <MenuItem Header="设置..." Command="{Binding OpenSettingsCommand}" Tag="edit.settings" />
                 <MenuItem Header="快捷键设置..." Command="{Binding EditKeybindingsCommand}" Tag="edit.keybindings" />

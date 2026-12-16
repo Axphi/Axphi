@@ -132,6 +132,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         var t = Timeline;
         Registry.Register("edit.delete", "删除", DeleteCommand, "Delete", "X");
         Registry.Register("edit.selectAll", "全选图层", t.SelectAllLayersCommand, "Ctrl+A");
+        Registry.Register("edit.mergeUnitRamps", "合并 1 单位斜坡为定格", MergeUnitRampsCommand);
         Registry.Register("layer.new", "新建判定线", t.NewLineCommand, "Ctrl+Y");
         Registry.Register("layer.newGroup", "新建线组", t.NewGroupCommand, "Ctrl+Shift+Y");
         Registry.Register("layer.group", "编组", t.GroupSelectionCommand, "Ctrl+G");
@@ -433,6 +434,22 @@ public sealed partial class MainWindowViewModel : ObservableObject
             return;
         }
         if (Timeline.DeleteSelectionCommand.CanExecute(null)) Timeline.DeleteSelectionCommand.Execute(null);
+    }
+
+    /// <summary>把选中关键帧 (或选中判定线) 里 1 个单位长的线性斜坡合并成定格; 没有可合并的时提示。</summary>
+    [RelayCommand]
+    private async Task MergeUnitRamps()
+    {
+        var cmd = Timeline.MergeUnitRampsCommand;
+        if (!cmd.CanExecute(null))
+        {
+            await _dialogs.ShowErrorAsync("合并斜坡", "请先选中关键帧或判定线。");
+            return;
+        }
+        cmd.Execute(null);
+        if (Timeline.LastMergedRamps == 0)
+            await _dialogs.ShowErrorAsync("合并斜坡",
+                "选中的范围里没有可合并的斜坡。\n可合并的是: 前一帧与斜坡起点同值, 斜坡是线性的且不超过 1/32 拍 (官谱的 1 T)。");
     }
 
     [RelayCommand(CanExecute = nameof(CanUndo))]

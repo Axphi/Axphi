@@ -118,11 +118,11 @@ internal static class TimelinePalette
     // 关键帧图形, 以 (0,0) 为中心, 绘制时平移
     public static readonly Geometry Diamond = Geometry.Parse("M 0,-5.5 L 5.5,0 L 0,5.5 L -5.5,0 Z");
     public static readonly Geometry HoldSquare = Geometry.Parse("M -4.5,-4.5 L 4.5,-4.5 L 4.5,4.5 L -4.5,4.5 Z");
-    /// <summary>缓动 (贝塞尔 / 特殊缓动) 关键帧: 上下两个梯形拼成的沙漏, 腰部是平的; 宽度同菱形和方块。</summary>
-    public static readonly Geometry Hourglass = Geometry.Parse("M -5,-5.5 L 5,-5.5 L 2,0 L -2,0 Z M -5,5.5 L 5,5.5 L 2,0 L -2,0 Z");
-
-    /// <summary>双向的缓动关键帧: 同一个沙漏但腰部不画分界线, 中间的竖缝把它分成左右两半 (进入 / 离开)。</summary>
-    public static readonly Geometry HourglassSplit = Geometry.Parse("M -5,-5.5 L 5,-5.5 L 2,0 L 5,5.5 L -5,5.5 L -2,0 Z");
+    /// <summary>
+    /// 缓动 (贝塞尔 / 特殊缓动) 关键帧: 上下两个梯形在平的腰部连成一体的沙漏 (一个闭合图形, 腰部没有分界线);
+    /// 宽度同菱形和方块。双向关键帧用同一个图形, 中间的竖缝把它分成左右两半 (进入 / 离开)。
+    /// </summary>
+    public static readonly Geometry Hourglass = Geometry.Parse("M -5,-5.5 L 5,-5.5 L 2,0 L 5,5.5 L -5,5.5 L -2,0 Z");
     public static readonly Geometry TwirlCollapsed = Geometry.Parse("M 0,-4 L 5,0 L 0,4 Z");
     public static readonly Geometry TwirlExpanded = Geometry.Parse("M -4,-2 L 4,-2 L 0,3 Z");
     public static readonly Geometry NavPrev = Geometry.Parse("M 3,-4 L -3,0 L 3,4 Z");

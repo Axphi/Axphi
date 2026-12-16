@@ -209,7 +209,7 @@ public sealed class TimelineGraphCanvas : TimelineCanvasBase
             {
                 HoldEasing => P.HoldSquare,
                 LinearEasing => P.Diamond,
-                _ => k.IsSplit ? P.HourglassSplit : P.Hourglass,
+                _ => P.Hourglass,
             };
             double kx = Math.Round(vm.MsToX(times[i])) + 0.5, ky = Math.Round(cy) + 0.5;
             P.DrawAt(dc, shape, selected ? P.KeyframeSelected : P.Keyframe, P.KeyframeOutline, kx, ky);

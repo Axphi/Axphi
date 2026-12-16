@@ -103,7 +103,7 @@ public sealed class TimelineViewModelTests
 
         t.GraphPointerPressed(50, y, InputModifiers.None, PointerButton.Left, 1);
         t.GraphPointerMoved(73, y, InputModifiers.Shift);
-        Assert.AreEqual(1.46, row.Property.KeyframeList.Single().Time.Local, 1e-9); // 730ms
+        Assert.AreEqual(1.46875, row.Property.KeyframeList.Single().Time.Local, 1e-9); // 730ms → 最小单位
         t.CancelInteraction();
         Assert.AreEqual(TimeRef.Beat(1), row.Property.KeyframeList.Single().Time);
         Assert.AreEqual("添加关键帧", s.History.UndoDescription);

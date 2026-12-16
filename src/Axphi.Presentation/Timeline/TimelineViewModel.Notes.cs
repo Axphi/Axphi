@@ -91,7 +91,7 @@ public sealed partial class TimelineViewModel
     }
 
     private TimeRef SnapNoteTime(double ms, bool snap) =>
-        snap ? Snapper.Snap(ms, Rulers, PxPerMs, Playhead.Ms, targets: _snapTargets) : Snapper.Free(ms, Rulers);
+        snap ? Snapper.Snap(ms, Rulers, PxPerMs, Playhead.Ms, targets: _snapTargets) : Snapper.Place(ms, Rulers);
 
     private void DragNotesTo(double x, bool snap)
     {

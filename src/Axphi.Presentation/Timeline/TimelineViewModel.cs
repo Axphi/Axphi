@@ -386,16 +386,7 @@ public sealed partial class TimelineViewModel : ObservableObject
     /// 时间的最小单位: 每拍分几份。4/4 拍一小节 128 份 = 每拍 32 份 (同旧版的 tick);
     /// 吸附细分不是 2 的幂 (三连音等) 时取两者的最小公倍数, 让细分网格也落在单位上。
     /// </summary>
-    public int UnitsPerBeat
-    {
-        get
-        {
-            int div = Math.Max(1, Snapper.BeatDivision);
-            int a = 32, b = div;
-            while (b != 0) (a, b) = (b, a % b);
-            return 32 / a * div;
-        }
-    }
+    public int UnitsPerBeat => Snapper.UnitsPerBeat;
 
     /// <summary>
     /// 网格线 (节拍)。放大时动态加细, 最细到 <see cref="UnitsPerBeat"/> 的一份 (1/128 小节, 同旧版); 间距小于 <see cref="MinGridPx"/> 的层级不画。

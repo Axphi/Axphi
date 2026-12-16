@@ -64,23 +64,23 @@ public sealed partial class TimelineViewModel
         double minLen = 1 / PxPerMs;
 
         TimeRef SnapOrFree(double ms) =>
-            snap ? Snapper.Snap(ms, Rulers, PxPerMs, Playhead.Ms, targets: _snapTargets) : Snapper.Free(ms, Rulers);
+            snap ? Snapper.Snap(ms, Rulers, PxPerMs, Playhead.Ms, targets: _snapTargets) : Snapper.Place(ms, Rulers);
 
         switch (_workZone)
         {
             case WorkAreaZone.Start:
                 var s = SnapOrFree(startMs + delta);
-                if (Rulers.ToMs(s) > endMs - minLen) s = Snapper.Free(endMs - minLen, Rulers);
+                if (Rulers.ToMs(s) > endMs - minLen) s = Snapper.Place(endMs - minLen, Rulers, -1);
                 meta.WorkAreaStart = s;
                 break;
             case WorkAreaZone.End:
                 var e = SnapOrFree(endMs + delta);
-                if (Rulers.ToMs(e) < startMs + minLen) e = Snapper.Free(startMs + minLen, Rulers);
+                if (Rulers.ToMs(e) < startMs + minLen) e = Snapper.Place(startMs + minLen, Rulers, +1);
                 meta.WorkAreaEnd = e;
                 break;
             case WorkAreaZone.Body:
                 // 整体移动: 两端中离吸附目标较近的一端吸附, 另一端等量平移
-                TimeRef from = startRef, to = Snapper.Free(startMs + delta, Rulers);
+                TimeRef from = startRef, to = Snapper.Place(startMs + delta, Rulers);
                 if (snap)
                 {
                     double best = double.PositiveInfinity;

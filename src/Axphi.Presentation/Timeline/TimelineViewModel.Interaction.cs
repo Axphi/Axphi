@@ -644,7 +644,7 @@ public sealed partial class TimelineViewModel
         var tempo = _dragItems.Select(d => d.Current).OfType<TempoKeyframe>().ToList();
         using (Chart.Tempo.Suspend(tempo))
         {
-            var anchorTo = snap ? Snapper.Snap(ms, Rulers, PxPerMs, Playhead.Ms, targets: _snapTargets) : Snapper.Free(ms, Rulers);
+            var anchorTo = snap ? Snapper.Snap(ms, Rulers, PxPerMs, Playhead.Ms, targets: _snapTargets) : Snapper.Place(ms, Rulers);
             var anchorFrom = _dragAnchor.Original.Time;
             foreach (var d in _dragItems)
             {

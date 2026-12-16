@@ -289,7 +289,7 @@ public sealed partial class LineEditorViewModel : ObservableObject
     /// <summary>时间吸附到节拍细分 (编辑区网格上的线); 不吸附时取自由时间。</summary>
     public TimeRef SnapTime(double ms, bool snap)
     {
-        if (!snap) return Snapper.Free(ms, Rulers);
+        if (!snap) return Snapper.Place(ms, Rulers);
         int div = Math.Max(1, Snapper.BeatDivision);
         double beat = Rulers.ToLocal(RulerId.Beat, ms);
         return TimeRef.Beat(Snapper.Normalize(Math.Round(beat * div) / div));

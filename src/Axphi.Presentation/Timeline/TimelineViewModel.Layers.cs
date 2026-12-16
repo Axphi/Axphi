@@ -111,8 +111,8 @@ public sealed partial class TimelineViewModel
         var anchor = _layerLines.First(l => ReferenceEquals(l.Line, _layerAnchor));
         TimeRef? anchorStart = anchor.Start, anchorEnd = anchor.End;
 
-        TimeRef anchorFrom = anchorStart ?? anchorEnd ?? Snapper.Free(_pressTimeMs, Rulers);
-        TimeRef anchorTo = Snapper.Free(Rulers.ToMs(anchorFrom) + delta, Rulers);
+        TimeRef anchorFrom = anchorStart ?? anchorEnd ?? Snapper.Place(_pressTimeMs, Rulers);
+        TimeRef anchorTo = Snapper.Place(Rulers.ToMs(anchorFrom) + delta, Rulers);
         if (snap)
         {
             double best = double.PositiveInfinity;
@@ -153,14 +153,14 @@ public sealed partial class TimelineViewModel
     {
         if (_trimLine is not { } line) return;
         double ms = _trimOriginMs + XToMs(x) - _pressTimeMs;
-        var to = snap ? Snapper.Snap(ms, Rulers, PxPerMs, Playhead.Ms, targets: _snapTargets) : Snapper.Free(ms, Rulers);
+        var to = snap ? Snapper.Snap(ms, Rulers, PxPerMs, Playhead.Ms, targets: _snapTargets) : Snapper.Place(ms, Rulers);
 
         // 至少留 1 像素
         double minLen = 1 / PxPerMs;
         if (_trimStart && line.End is { } end && Rulers.ToMs(to) > Rulers.ToMs(end) - minLen)
-            to = Snapper.Free(Rulers.ToMs(end) - minLen, Rulers);
+            to = Snapper.Place(Rulers.ToMs(end) - minLen, Rulers, -1);
         if (!_trimStart && line.Start is { } start && Rulers.ToMs(to) < Rulers.ToMs(start) + minLen)
-            to = Snapper.Free(Rulers.ToMs(start) + minLen, Rulers);
+            to = Snapper.Place(Rulers.ToMs(start) + minLen, Rulers, +1);
 
         SetLineEdge(line, _trimStart, to);
     }

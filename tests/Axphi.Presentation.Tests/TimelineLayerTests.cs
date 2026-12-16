@@ -74,7 +74,7 @@ public sealed class TimelineLayerTests
 
         t.GraphPointerPressed(200, y, InputModifiers.None, PointerButton.Left, 1);
         t.GraphPointerMoved(223, y, InputModifiers.Shift);
-        Assert.AreEqual(1230, s.Chart.Rulers.ToMs(line.Start!.Value), 1e-6);
+        Assert.AreEqual(1234.375, s.Chart.Rulers.ToMs(line.Start!.Value), 1e-6);
         Assert.IsNull(line.End);
         t.CancelInteraction();
         Assert.AreEqual(TimeRef.Beat(2), line.Start);
@@ -235,7 +235,7 @@ public sealed class TimelineLayerTests
 
         // 一直吸附时按住 Shift: 不吸附
         Drag(100, 152, InputModifiers.Shift);
-        Assert.AreEqual(1520, s.Chart.Rulers.ToMs(a.HitTime), 1e-6);
+        Assert.AreEqual(1515.625, s.Chart.Rulers.ToMs(a.HitTime), 1e-6);
         s.History.Undo();
 
         // Shift 加选, 一起拖动 (Hold 结尾跟着走)
@@ -320,11 +320,18 @@ public sealed class TimelineLayerTests
         Assert.AreEqual(10, d, 1e-9);
         // 目标更近
         Assert.AreEqual(TimeRef.Ms(1235), snapper.Snap(1236, rulers, 0.1, targets: [TimeRef.Ms(1235)]));
-        // 超出阈值: 自由放置
+        // 超出阈值: 不吸附, 落在最小单位 (1/32 拍) 上; 自由尺时按毫秒
         Assert.IsFalse(snapper.TrySnap(1100, rulers, 1, out var free, out _, targets: [TimeRef.Ms(1300)]));
+        Assert.AreEqual(TimeRef.Beat(2.1875), free);
+        Assert.AreEqual(TimeRef.Beat(2.21875), snapper.Place(1105, rulers, +1));
+        Assert.AreEqual(TimeRef.Beat(2.1875), snapper.Place(1105, rulers, -1));
+        Assert.AreEqual(TimeRef.Beat(2.1875), snapper.Place(1093.75, rulers, +1)); // 恰好在单位上不跳格
+        snapper.FreePlacement = true;
+        Assert.IsFalse(snapper.TrySnap(1100, rulers, 1, out free, out _, targets: [TimeRef.Ms(1300)]));
         Assert.AreEqual(Snapper.Free(1100, rulers), free);
+        snapper.FreePlacement = false;
         // 游标严格更近时选游标
-        Assert.AreEqual(Snapper.Free(1239, rulers), snapper.Snap(1240, rulers, 0.1, playheadMs: 1239, targets: [TimeRef.Ms(1230)]));
+        Assert.AreEqual(snapper.Place(1239, rulers), snapper.Snap(1240, rulers, 0.1, playheadMs: 1239, targets: [TimeRef.Ms(1230)]));
         // 是否吸附: "吸附"开关与 Shift 异或 (默认关闭, 同旧版: 按住 Shift 才吸附); Alt 不再影响
         Assert.IsFalse(snapper.Enabled);
         Assert.IsFalse(snapper.ShouldSnap(InputModifiers.None));

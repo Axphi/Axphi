@@ -38,17 +38,24 @@ public sealed class SnapModifierTests
         double y = row.Top + row.Height / 2 - t.ScrollY;
         double Ms() => s.Chart.Rulers.ToMs(line.Properties.Rotation.Keyframes.Single().Time);
 
-        // 不按修饰键: 自由 (730ms)
+        // 不按修饰键: 不吸附, 但落在最小单位上 (730ms → 1/32 拍 = 15.625ms 的倍数 734.375ms)
         t.GraphPointerPressed(50, y, InputModifiers.None, PointerButton.Left, 1);
         t.GraphPointerMoved(73, y, InputModifiers.None);
-        Assert.AreEqual(730, Ms(), 1e-6);
+        Assert.AreEqual(734.375, Ms(), 1e-6);
 
         // 拖动中按下 Shift (鼠标不动): 立刻吸附到 1/4 拍网格 (750ms)
         t.ModifiersChanged(InputModifiers.Shift);
         Assert.AreEqual(750, Ms(), 1e-6);
-        // 松开 Shift: 回到自由位置
+        // 松开 Shift: 回到不吸附的位置
+        t.ModifiersChanged(InputModifiers.None);
+        Assert.AreEqual(734.375, Ms(), 1e-6);
+        // 自由尺: 按毫秒连续
+        t.FreePlayhead = true;
         t.ModifiersChanged(InputModifiers.None);
         Assert.AreEqual(730, Ms(), 1e-6);
+        t.FreePlayhead = false;
+        t.ModifiersChanged(InputModifiers.None);
+        Assert.AreEqual(734.375, Ms(), 1e-6);
         t.GraphPointerReleased(73, y, InputModifiers.None);
         Assert.AreEqual("移动关键帧", s.History.UndoDescription);
 
@@ -58,7 +65,7 @@ public sealed class SnapModifierTests
         t.GraphPointerMoved(122, y, InputModifiers.None);
         Assert.AreEqual(1250, Ms(), 1e-6);
         t.GraphPointerMoved(122, y, InputModifiers.Shift);
-        Assert.AreEqual(1220, Ms(), 1e-6);
+        Assert.AreEqual(1218.75, Ms(), 1e-6);
         // Alt 不影响吸附
         t.GraphPointerMoved(122, y, InputModifiers.Alt);
         Assert.AreEqual(1250, Ms(), 1e-6);
@@ -100,7 +107,7 @@ public sealed class SnapModifierTests
         e.PointerReleased(InputModifiers.None);
         var a = line.Notes.Single();
         Assert.AreEqual(1, a.Properties.Position.InitialValue.X, 1e-9);
-        Assert.AreEqual(265, Ms(a), 1e-6);
+        Assert.AreEqual(265.625, Ms(a), 1e-6); // 落在最小单位上
 
         // Shift+单击: 时间吸附到节拍细分 (1/4 拍)
         e.PointerPressed(X(3.4), Y(0.53), InputModifiers.Shift);
@@ -113,7 +120,7 @@ public sealed class SnapModifierTests
         // 拖动 note: 默认不吸附
         Drag(e, X(3), Y(0.5), X(4.3), Y(1.07));
         Assert.AreEqual(4.3, b.Properties.Position.InitialValue.X, 1e-9);
-        Assert.AreEqual(535, Ms(b), 1e-6);
+        Assert.AreEqual(531.25, Ms(b), 1e-6);
         s.History.Undo();
 
         // 按住 Shift 拖动: 横向和时间都吸附
@@ -140,10 +147,10 @@ public sealed class SnapModifierTests
     {
         var (_, e, _) = CreateEditor();
         e.PointerMoved(X(1.234), Y(0.53), InputModifiers.None);
-        Assert.AreEqual((1.0, 265.0), e.Ghost);
+        Assert.AreEqual((1.0, 265.625), e.Ghost);
         e.ModifiersChanged(InputModifiers.Shift);
         Assert.AreEqual((1.0, 250.0), e.Ghost);
         e.ModifiersChanged(InputModifiers.None);
-        Assert.AreEqual((1.0, 265.0), e.Ghost);
+        Assert.AreEqual((1.0, 265.625), e.Ghost);
     }
 }

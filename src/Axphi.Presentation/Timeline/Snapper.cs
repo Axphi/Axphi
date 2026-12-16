@@ -3,9 +3,12 @@ using Axphi.Core.Timing;
 namespace Axphi.Presentation.Timeline;
 
 /// <summary>
-/// 把一个毫秒时刻吸附成 <see cref="TimeRef"/>。候选: B0 的细分网格、启用吸附的派生尺子刻度、T0 整毫秒 (若启用)、调用方给的额外目标、游标。
-/// 取像素距离最近且在阈值内的; 都不在阈值内则自由放置。
-/// <para>自由放置优先用 B0 小数 (改 BPM 时跟着拍子走); 但在 BPM=0 冻结期间拍子无法区分时刻, 改用 T0。</para>
+/// 把一个毫秒时刻吸附成 <see cref="TimeRef"/>。候选: B0 的细分网格、启用吸附的派生尺子刻度、T0 整毫秒 (若启用, 且是自由尺或冻结中)、
+/// 调用方给的额外目标、游标。取像素距离最近且在阈值内的; 都不在阈值内则按 <see cref="Place"/> 放置。
+/// <para>
+/// 离散 (同 AE 的帧): 不是自由尺时, 一切位置都落在 B0 的最小单位上 (每拍 <see cref="UnitsPerBeat"/> 份, 4/4 拍即 1/128 小节)。
+/// 自由尺 (<see cref="FreePlacement"/>) 时按毫秒连续放置。BPM=0 冻结期间拍子分不出时刻, 用 T0 整毫秒。
+/// </para>
 /// </summary>
 public sealed class Snapper
 {
@@ -13,6 +16,24 @@ public sealed class Snapper
 
     /// <summary>B0 每拍细分数 (1, 2, 3, 4, 6, 8, 12, 16 ...)。</summary>
     public int BeatDivision { get; set; } = 4;
+
+    /// <summary>
+    /// 时间的最小单位: 每拍分几份。4/4 拍一小节 128 份 = 每拍 32 份 (同旧版的 tick);
+    /// 吸附细分不是 2 的幂 (三连音等) 时取两者的最小公倍数, 让细分网格也落在单位上。
+    /// </summary>
+    public int UnitsPerBeat
+    {
+        get
+        {
+            int div = Math.Max(1, BeatDivision);
+            int a = 32, b = div;
+            while (b != 0) (a, b) = (b, a % b);
+            return 32 / a * div;
+        }
+    }
+
+    /// <summary>自由尺 (时间线工具条上的"自由"): 游标和拖动按毫秒连续移动, 不落在最小单位上。</summary>
+    public bool FreePlacement { get; set; }
 
     /// <summary>
     /// 一直吸附 (时间线工具条上的"吸附"开关)。关闭时 (默认, 同旧版 / AE) 拖动不吸附, 按住 Shift 才吸附;
@@ -72,7 +93,7 @@ public sealed class Snapper
             }
             else if (r.Id == RulerId.Time)
             {
-                Consider(TimeRef.Ms(Math.Round(ms)), true);
+                if (FreePlacement || IsFrozen(ms, rulers)) Consider(TimeRef.Ms(Math.Round(ms)), true);
             }
             else if (r.Visible)
             {
@@ -87,7 +108,7 @@ public sealed class Snapper
         if (playheadMs is { } p && Math.Abs(p - ms) < bestDist)
         {
             distanceMs = Math.Abs(p - ms);
-            result = Free(p, rulers);
+            result = Place(p, rulers);
             return true;
         }
         if (best is { } b)
@@ -96,9 +117,38 @@ public sealed class Snapper
             result = b;
             return true;
         }
-        result = Free(ms, rulers);
+        result = Place(ms, rulers);
         return false;
     }
+
+    /// <summary>
+    /// 不吸附时的放置: 自由尺时同 <see cref="Free"/>; 否则落到 B0 的最小单位上 (冻结中取 T0 整毫秒)。
+    /// <paramref name="direction"/>: 0 取最近的, 负数向前取 (不晚于 ms), 正数向后取 (不早于 ms) —— 限制最短长度时用。
+    /// </summary>
+    public TimeRef Place(double ms, RulerGraph rulers, int direction = 0)
+    {
+        if (FreePlacement || !double.IsFinite(ms)) return Free(ms, rulers);
+        double beat = rulers.ToLocal(RulerId.Beat, ms);
+        Func<double, double> round = direction switch { < 0 => Math.Floor, > 0 => Math.Ceiling, _ => Math.Round };
+        const double eps = 1e-6; // 恰好在单位上时不要因浮点误差跳到下一格
+        double Units(double v) => direction == 0 ? round(v) : round(v - Math.Sign(direction) * eps);
+        if (IsFrozen(ms, rulers, beat)) return TimeRef.Ms(Units(ms));
+        int units = UnitsPerBeat;
+        return TimeRef.Beat(Normalize(Units(beat * units) / units));
+    }
+
+    /// <summary><see cref="Place"/> 的毫秒值 (游标用): 自由尺时取整毫秒。</summary>
+    public double PlaceMs(double ms, RulerGraph rulers)
+    {
+        if (!double.IsFinite(ms)) return ms;
+        if (FreePlacement) return Math.Round(ms);
+        double q = rulers.ToMs(Place(ms, rulers));
+        return double.IsFinite(q) ? q : Math.Round(ms);
+    }
+
+    /// <summary>BPM=0 冻结中: 拍子无法区分这一时刻。</summary>
+    private static bool IsFrozen(double ms, RulerGraph rulers, double? beat = null) =>
+        Math.Abs(rulers.ToMs(TimeRef.Beat(beat ?? rulers.ToLocal(RulerId.Beat, ms))) - ms) > 0.01;
 
     /// <summary>不吸附: B0 小数, 冻结期间用 T0。</summary>
     public static TimeRef Free(double ms, RulerGraph rulers)

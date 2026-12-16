@@ -22,6 +22,12 @@ public sealed class TimelineHeaderCanvas : TimelineCanvasBase
 
     protected override double WheelX(Point p) => (ViewModel?.ViewportWidth ?? 0) / 2;
 
+    /// <summary>数值的命中测试按文字本身: 用和绘制相同的字体量宽度。</summary>
+    protected override void OnViewModelChanged(TimelineViewModel? vm)
+    {
+        if (vm is not null) vm.MeasureText = static (text, size) => P.TextOf(text, P.Value, size).Width;
+    }
+
     public override void Render(DrawingContext dc)
     {
         var vm = ViewModel;
@@ -118,7 +124,6 @@ public sealed class TimelineHeaderCanvas : TimelineCanvasBase
             if (keyAtPlayhead is { IsSplit: true }) dc.DrawLine(P.SplitSeam, new Point(dx, cy - 4.5), new Point(dx, cy + 4.5));
             if (animated) P.DrawAt(dc, P.NavNext, P.TextDim, null, nx + HeaderLayout.NavButtonWidth * 2, cy);
 
-            var value = vm.CurrentValue(p);
             // 表达式按钮: 没有表达式时很淡; 启用时橙红色 (值也是), 出错时换成警告标记
             var state = p.ExpressionTarget is null ? ExpressionState.None : vm.ExpressionStateOf(p);
             if (p.ExpressionTarget is not null)
@@ -132,24 +137,15 @@ public sealed class TimelineHeaderCanvas : TimelineCanvasBase
                 };
                 DrawGlyph(dc, glyph, brush, tx + 5, cy);
             }
-            var valueBrush = state == ExpressionState.Active ? P.ExpressionValue : P.Value;
-            int comps = ValueFormat.ScrubComponents(p.Property.ValueType);
-            if (vm.SplitKeyframeAtPlayhead(p) is { BoxedInValue: { } inValue } split)
+            bool split = vm.SplitKeyframeAtPlayhead(p) is not null;
+            // 双向关键帧上是 "进入值 → 离开值" (表达式启用时不会分开)
+            var valueBrush = state == ExpressionState.Active && !split ? P.ExpressionValue : P.Value;
+            if (split)
             {
-                DrawSplitValues(dc, layout, p, inValue, split.BoxedValue, comps, cy);
+                var arrow = P.TextOf("→", P.TextDim, 11);
+                dc.DrawText(arrow, new Point(Math.Round(layout.SplitArrowX + (HeaderLayout.SplitArrowWidth - arrow.Width) / 2), Math.Round(cy - arrow.Height / 2)));
             }
-            else if (comps == 2 && value is Core.Mathematics.Vec2 v)
-            {
-                var (x0, w0) = layout.ValueComponent(0, 2);
-                var (x1, w1) = layout.ValueComponent(1, 2);
-                P.DrawTextClipped(dc, P.TextOf(TimeFormat.Number(v.X), valueBrush), x0, cy, x0 + w0 - 4);
-                P.DrawTextClipped(dc, P.TextOf(TimeFormat.Number(v.Y), valueBrush), x1, cy, x1 + w1 - 4);
-            }
-            else
-            {
-                string text = ValueFormat.Format(value) + (p.Id == "rotation" ? "°" : "");
-                P.DrawTextClipped(dc, P.TextOf(text, valueBrush), layout.ValueX, cy, width - 4);
-            }
+            DrawValues(dc, vm, row, valueBrush, cy);
         }
         else if (row is ExpressionRow e)
         {
@@ -170,7 +166,7 @@ public sealed class TimelineHeaderCanvas : TimelineCanvasBase
         {
             // 音量 (音频的子行, 同属性行缩进): 下面的关键帧区域是波形
             P.DrawTextClipped(dc, P.TextOf(row.Name, P.TextDim), nameX - 18, cy, layout.ValueX - 4);
-            P.DrawTextClipped(dc, P.TextOf(Math.Round(vm.Audio.Volume * 100) + "%", P.Value), layout.ValueX, cy, width - 4);
+            DrawValues(dc, vm, row, P.Value, cy);
         }
         else if (row is MeterRow)
         {
@@ -182,7 +178,7 @@ public sealed class TimelineHeaderCanvas : TimelineCanvasBase
             if (hasChanges) P.DrawAt(dc, P.NavPrev, P.TextDim, null, nx, cy);
             P.DrawAt(dc, P.NavDiamond, atPlayhead ? P.Accent : null, atPlayhead ? null : P.RulerTick, nx + HeaderLayout.NavButtonWidth, cy);
             if (hasChanges) P.DrawAt(dc, P.NavNext, P.TextDim, null, nx + HeaderLayout.NavButtonWidth * 2, cy);
-            P.DrawTextClipped(dc, P.TextOf(vm.SignatureAtPlayhead.ToString(), P.Value), layout.ValueX, cy, width - 4);
+            DrawValues(dc, vm, row, P.Value, cy);
         }
         else if (row is LineRow l)
         {
@@ -207,40 +203,20 @@ public sealed class TimelineHeaderCanvas : TimelineCanvasBase
     }
 
     /// <summary>
-    /// 游标在双向关键帧上: "进入值 → 离开值", 两边都是可拖动的数值 (Vec2 每边两个分量, 字号小一点以免挤不下)。
-    /// 进入值靠右、离开值靠左, 贴着中间的箭头。
+    /// 画一行的数值 (<see cref="TimelineViewModel.ValueSlots"/>): 数字用 <paramref name="brush"/>, 单位符号 (%、°、ms) 用暗色。
+    /// 游标在双向关键帧上时进入值靠右、离开值靠左, 贴着中间的箭头。太长时裁掉。
     /// </summary>
-    private static void DrawSplitValues(DrawingContext dc, HeaderLayout layout, PropertyRow p, object inValue, object outValue, int comps, double cy)
+    private static void DrawValues(DrawingContext dc, TimelineViewModel vm, TimelineRow row, IBrush brush, double cy)
     {
-        var arrow = P.TextOf("→", P.TextDim, 11);
-        dc.DrawText(arrow, new Point(Math.Round(layout.SplitArrowX + (HeaderLayout.SplitArrowWidth - arrow.Width) / 2), Math.Round(cy - arrow.Height / 2)));
-        string suffix = p.Id == "rotation" ? "°" : "";
-        for (int side = 0; side < 2; side++)
+        foreach (var slot in vm.ValueSlots(row))
         {
-            bool isIn = side == 0;
-            var value = isIn ? inValue : outValue;
-            if (comps == 2 && value is Core.Mathematics.Vec2 v)
-            {
-                for (int i = 0; i < 2; i++)
-                {
-                    var (x, w) = layout.SplitValueComponent(isIn, i, 2);
-                    DrawSplitText(dc, P.TextOf(TimeFormat.Number(i == 0 ? v.X : v.Y), P.Value, 11), x, w, cy, isIn);
-                }
-            }
-            else
-            {
-                var (x, w) = layout.SplitValueComponent(isIn, 0, 1);
-                DrawSplitText(dc, P.TextOf(ValueFormat.Format(value) + suffix, P.Value), x, w, cy, isIn);
-            }
+            var number = P.TextOf(slot.Number, brush, slot.FontSize);
+            var unit = slot.Unit.Length > 0 ? P.TextOf(slot.Unit, P.TextDim, slot.FontSize) : null;
+            double w = number.Width + (unit is null ? 0 : TimelineViewModel.UnitGap + unit.Width);
+            double x = slot.TextX(w);
+            P.DrawTextClipped(dc, number, x, cy, slot.MaxRight);
+            if (unit is not null) P.DrawTextClipped(dc, unit, x + number.Width + TimelineViewModel.UnitGap, cy, slot.MaxRight);
         }
-    }
-
-    /// <summary>在数值框里画文字: 靠右 (进入值) 或靠左 (离开值), 太长时裁掉。</summary>
-    private static void DrawSplitText(DrawingContext dc, FormattedText ft, double x, double w, double cy, bool alignRight)
-    {
-        double right = x + w - 3;
-        double left = alignRight ? Math.Max(x, right - ft.Width) : x;
-        P.DrawTextClipped(dc, ft, left, cy, right);
     }
 
     private static void DrawGlyph(DrawingContext dc, string glyph, IBrush brush, double cx, double cy)
@@ -256,8 +232,7 @@ public sealed class TimelineHeaderCanvas : TimelineCanvasBase
         bool locked = audio.IsLocked;
         P.DrawAt(dc, locked ? P.LockClosed : P.LockOpen, locked ? P.Accent : P.TextDim, null,
             layout.NavX + HeaderLayout.NavButtonWidth * 1.5, cy);
-        string offset = (audio.OffsetMs >= 0 ? "+" : "") + TimeFormat.Number(audio.OffsetMs) + " ms";
-        P.DrawTextClipped(dc, P.TextOf(offset, locked ? P.TextDim : P.Value), layout.ValueX, cy, width - 4);
+        DrawValues(dc, vm, row, locked ? P.TextDim : P.Value, cy);
     }
 
     protected override void OnPointerPressed(PointerPressedEventArgs e)
@@ -328,6 +303,9 @@ public sealed class TimelineHeaderCanvas : TimelineCanvasBase
             HeaderZone.KeyframeToggle when row is PropertyRow { Property.SupportsSplitKeyframes: true } =>
                 "在当前时间添加 / 删除关键帧 (Alt+单击: 添加 / 删除表达式)。右键: 转为双向关键帧 (这一时刻从进入值跳到离开值)",
             HeaderZone.KeyframeToggle => "在当前时间添加 / 删除关键帧 (Alt+单击: 添加 / 删除表达式)",
+            HeaderZone.Value0 or HeaderZone.Value1 or HeaderZone.InValue0 or HeaderZone.InValue1
+                when row is PropertyRow sr && vm.IsSignScale(sr) =>
+                "缩放 (合法模式): 只能是 100% 或 -100% (翻转)。单击翻转; 拖动: 向左 -100%, 向右 100%。任意缩放需要打开非法模式",
             HeaderZone.InValue0 or HeaderZone.InValue1 => "进入值: 到达这一时刻之前的值。左右拖动或单击输入",
             HeaderZone.Value0 or HeaderZone.Value1 when row is PropertyRow sp && vm.SplitKeyframeAtPlayhead(sp) is not null =>
                 "离开值: 这一时刻起的值。左右拖动或单击输入",

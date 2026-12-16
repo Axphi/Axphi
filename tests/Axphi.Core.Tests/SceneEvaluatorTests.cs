@@ -186,6 +186,77 @@ public sealed class SceneEvaluatorTests
     }
 
     [TestMethod]
+    public void LegalFlips_RenderLikeIllegalModeScale()
+    {
+        // 合法模式下的 ±1 缩放与非法模式下同样的缩放画出来完全一样: X 翻转镜像横向位置, Y 翻转让 note 从另一侧来
+        foreach (var flip in new[] { new Vec2(-1, 1), new Vec2(1, -1), new Vec2(-1, -1) })
+        {
+            var (chart, line, eval) = Create();
+            line.Properties.Rotation.InitialValue = 30;
+            line.Properties.Anchor.InitialValue = new Vec2(0.5, 0);
+            line.Properties.Scale.InitialValue = flip;
+            var tap = new Note(NoteKind.Tap, TimeRef.Ms(1000));
+            tap.Properties.Position.InitialValue = new Vec2(2, 0);
+            line.AddNote(tap);
+            line.AddNote(new Note(NoteKind.Hold, TimeRef.Ms(1500)) { HoldEnd = TimeRef.Ms(2000) });
+
+            var legal = eval.Evaluate(200);
+            chart.IsIllegalMode = true;
+            var illegal = eval.Evaluate(200);
+            Assert.AreEqual(illegal.Lines[0].World, legal.Lines[0].World, $"{flip}");
+            for (int i = 0; i < legal.Notes.Length; i++)
+                Assert.AreEqual(illegal.NoteWorld(illegal.Notes[i]), legal.NoteWorld(legal.Notes[i]), $"{flip} note {i}");
+        }
+    }
+
+    [TestMethod]
+    public void LegalFlips_MirrorPositionAndSide()
+    {
+        var (_, line, eval) = Create();
+        var tap = new Note(NoteKind.Tap, TimeRef.Ms(1000));
+        tap.Properties.Position.InitialValue = new Vec2(2, 0);
+        line.AddNote(tap);
+
+        line.Properties.Scale.InitialValue = new Vec2(-1, 1);
+        AssertNear(-2, Flow, NoteWorldPos(eval.Evaluate(0), 0));
+        line.Properties.Scale.InitialValue = new Vec2(1, -1);
+        AssertNear(2, -Flow, NoteWorldPos(eval.Evaluate(0), 0));
+        line.Properties.Scale.InitialValue = new Vec2(-1, -1);
+        AssertNear(-2, -Flow, NoteWorldPos(eval.Evaluate(0), 0));
+    }
+
+    [TestMethod]
+    public void LegalMode_ScaleSnapsToSign_IncludingExpressionsAndInterpolation()
+    {
+        var (chart, line, eval) = Create();
+        line.AddNote(new Note(NoteKind.Tap, TimeRef.Ms(1000)));
+        line.Properties.Scale.InitialValue = new Vec2(0.25, -0.5); // 非法模式下留下的数据: 按正负号取 (1, -1)
+        AssertNear(0, -Flow, NoteWorldPos(eval.Evaluate(0), 0));
+        chart.IsIllegalMode = true;
+        AssertNear(0, -0.5 * Flow, NoteWorldPos(eval.Evaluate(0), 0));
+        chart.IsIllegalMode = false;
+
+        // 线性插值从 1 到 -1: 合法模式下在穿过 0 的时刻 (中点) 瞬间翻转
+        line.Properties.Scale.SetAll([new Keyframe<Vec2>(TimeRef.Ms(0), Vec2.One), new Keyframe<Vec2>(TimeRef.Ms(1000), new Vec2(1, -1))]);
+        AssertNear(0, Flow * 0.6, NoteWorldPos(eval.Evaluate(400), 0));
+        AssertNear(0, -Flow * 0.4, NoteWorldPos(eval.Evaluate(600), 0));
+    }
+
+    [TestMethod]
+    public void ParentFlip_AppliesToChild()
+    {
+        var (chart, parent, eval) = Create();
+        parent.Properties.Scale.InitialValue = new Vec2(-1, 1);
+        var child = new JudgeLine { Name = "c" };
+        child.Properties.Position.InitialValue = new Vec2(3, 0);
+        chart.AddLine(child);
+        chart.SetParent(child, parent.Id);
+        eval.Invalidate();
+        var w = eval.Evaluate(0).Lines[1].World;
+        AssertNear(-3, 0, Vector2.Transform(Vector2.Zero, w));
+    }
+
+    [TestMethod]
     public void InactiveLine_HidesItsNotes()
     {
         var (_, line, eval) = Create();

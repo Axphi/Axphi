@@ -14,9 +14,9 @@ public sealed class NoteProperties
     public AnimatedProperty<NoteKind> Kind { get; } = new(NoteKind.Tap);
     public AnimatedProperty<Vec2> Anchor { get; } = new(Vec2.Zero);
     public AnimatedProperty<Vec2> Position { get; } = new(Vec2.Zero);
-    public AnimatedProperty<Vec2> Scale { get; } = new(Vec2.One);       // 非法
-    public AnimatedProperty<double> Rotation { get; } = new(0);
-    public AnimatedProperty<double> Opacity { get; } = new(1);          // 非法
+    public AnimatedProperty<Vec2> Scale { get; } = new(Vec2.One) { Role = PropertyRole.NoteScale };       // 非法
+    public AnimatedProperty<double> Rotation { get; } = new(0) { Role = PropertyRole.Rotation };
+    public AnimatedProperty<double> Opacity { get; } = new(1) { Role = PropertyRole.Opacity };          // 非法
     public AnimatedProperty<double> Speed { get; } = new(1);
 
     /// <summary>假 note 不可被打击。合法模式下导出官谱时由优化器用真 note 冒充。</summary>

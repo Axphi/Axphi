@@ -5,7 +5,7 @@ namespace Axphi.Presentation.Inspector;
 
 /// <summary>
 /// 不进撤销栈的一个数值 (显示设置里的播放速度、背景暗度等), 给可拖动数值框用。
-/// 读写都委托出去; 值在别处变化时调用 <see cref="Refresh"/>。
+/// 读写都委托出去; 值在别处变化时调用 <see cref="Refresh"/>。<paramref name="suffix"/> 是单位符号 (见 <see cref="DisplayUnit"/>)。
 /// </summary>
 public sealed class ScrubNumber(Func<double> get, Action<double> set, double min, double max, double step, string format, string suffix = "")
     : ObservableObject, IScrubValue
@@ -23,7 +23,9 @@ public sealed class ScrubNumber(Func<double> get, Action<double> set, double min
         }
     }
 
-    public string DisplayText => Value.ToString(format, CultureInfo.InvariantCulture) + suffix;
+    public string DisplayText => Value.ToString(format, CultureInfo.InvariantCulture);
+
+    public string DisplayUnit => suffix;
 
     public string EditText => Value.ToString(format, CultureInfo.InvariantCulture);
 
@@ -56,6 +58,7 @@ public sealed class ScrubNumber(Func<double> get, Action<double> set, double min
     {
         OnPropertyChanged(nameof(Value));
         OnPropertyChanged(nameof(DisplayText));
+        OnPropertyChanged(nameof(DisplayUnit));
         OnPropertyChanged(nameof(EditText));
     }
 }

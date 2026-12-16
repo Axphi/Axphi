@@ -4,6 +4,7 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Avalonia.Controls.Documents;
 using Avalonia.Media.Immutable;
 using Axphi.Input;
 using Axphi.Presentation.Input;
@@ -24,6 +25,8 @@ public class ValueBox : Border
         AvaloniaProperty.Register<ValueBox, IScrubValue?>(nameof(Source));
 
     private static readonly IBrush ValueBrush = new ImmutableSolidColorBrush(Color.Parse("#4DA3FF"));
+    /// <summary>单位符号 (%、°、x) 的颜色 (同时间线的暗色文字)。</summary>
+    private static readonly IBrush UnitBrush = new ImmutableSolidColorBrush(Color.Parse("#8A8A8A"));
     private static readonly IBrush HoverBrush = new ImmutableSolidColorBrush(Color.Parse("#14FFFFFF"));
     private const double DragThreshold = 2;
 
@@ -107,10 +110,19 @@ public class ValueBox : Border
 
     private void OnSourceChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (string.IsNullOrEmpty(e.PropertyName) || e.PropertyName == nameof(IScrubValue.DisplayText)) UpdateText();
+        if (string.IsNullOrEmpty(e.PropertyName) || e.PropertyName is nameof(IScrubValue.DisplayText) or nameof(IScrubValue.DisplayUnit)) UpdateText();
     }
 
-    private void UpdateText() => _text.Text = _subscribed?.DisplayText ?? string.Empty;
+    /// <summary>数字 + 暗色的单位符号。</summary>
+    private void UpdateText()
+    {
+        string text = _subscribed?.DisplayText ?? string.Empty;
+        string unit = _subscribed?.DisplayUnit ?? string.Empty;
+        var inlines = _text.Inlines ??= new InlineCollection();
+        inlines.Clear();
+        inlines.Add(new Run(text));
+        if (unit.Length > 0) inlines.Add(new Run(unit) { Foreground = UnitBrush });
+    }
 
     // ---------------- 拖动 ----------------
 

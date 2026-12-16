@@ -35,9 +35,9 @@ public sealed class NoteInspectorViewModel : ObservableObject
         IsFake = new BoolProperty(this, D("fake"));
         Anchor = new NumberProperty(this, D("anchor"), 0.02);
         Position = new NumberProperty(this, D("position"), 0.02);
-        Scale = new NumberProperty(this, D("scale"), 0.01);
+        Scale = new NumberProperty(this, D("scale"), 1);              // 显示为百分比, 每像素 1%
         Rotation = new NumberProperty(this, D("rotation"), 1);
-        Opacity = new NumberProperty(this, D("opacity"), 0.005, 0, 1);
+        Opacity = new NumberProperty(this, D("opacity"), 1, 0, 1);    // 显示为百分比, 每像素 1%, 限制在 0~100%
         Speed = new NumberProperty(this, D("speed"), 0.02);
         Properties = [Kind, IsFake, Anchor, Position, Scale, Rotation, Opacity, Speed];
         HitTime = new TimeField(this, isEnd: false);
@@ -191,7 +191,8 @@ public sealed class NoteInspectorViewModel : ObservableObject
         }
         var time = Timeline.PlayheadTimeRef();
         var added = existing.Where(e => e.Key is null)
-            .Select(e => new KeyframeChange(e.Prop, null, e.Prop.CreateKeyframe(time, e.Prop.EvaluateBoxed(ms, Rulers), Easing.Linear)))
+            .Select(e => new KeyframeChange(e.Prop, null,
+                PropertyRules.CreateKeyframe(e.Prop, IsIllegalMode, time, e.Prop.EvaluateBoxed(ms, Rulers), Easing.Linear)))
             .ToList();
         Session.Execute(new KeyframesCommand("添加关键帧", added));
     }

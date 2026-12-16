@@ -32,6 +32,9 @@ public sealed class AnimatedProperty<T> : IAnimatedProperty, IExpressionTarget w
 
     public T InitialValue { get; set; }
 
+    /// <summary>属性的角色 (约束和单位, 见 <see cref="PropertyRole"/>)。</summary>
+    public PropertyRole Role { get; init; }
+
     public bool ExpressionEnabled { get; set; }
 
     public string ExpressionText { get; set; } = string.Empty;

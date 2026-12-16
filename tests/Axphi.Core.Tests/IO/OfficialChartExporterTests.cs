@@ -536,11 +536,183 @@ public sealed class OfficialChartExporterTests
         AssertReplayMatches(chart, r.Chart);
     }
 
+    // ================= 翻转 (合法模式下的缩放 ±1) =================
+
+    [TestMethod]
+    public void LegalFlipX_MirrorsPositionX_KeepsRotation()
+    {
+        var (chart, line) = Create();
+        line.Properties.Rotation.InitialValue = 30;
+        line.Properties.Scale.InitialValue = new Vec2(-1, 1);
+        var tap = new Note(NoteKind.Tap, TimeRef.Beat(4));
+        tap.Properties.Position.InitialValue = new Vec2(0.9, 0); // positionX 1 → -1
+        line.AddNote(tap);
+        line.AddNote(new Note(NoteKind.Hold, TimeRef.Beat(6)) { HoldEnd = TimeRef.Beat(7) });
+
+        var r = Export(chart);
+        Assert.IsFalse(chart.IsIllegalMode);
+        var l = r.Chart.JudgeLineList.Single();
+        Assert.AreEqual(30, l.JudgeLineRotateEvents.Single().Start, 1e-9, "X 翻转不改角度");
+        Assert.HasCount(2, l.NotesAbove);
+        Assert.IsEmpty(l.NotesBelow);
+        Assert.AreEqual(-1, l.NotesAbove[0].PositionX, 1e-9);
+        Assert.AreEqual(0, r.Stats.CarrierLines);
+        Assert.IsEmpty(r.Warnings);
+        AssertReplayMatches(chart, r.Chart, holdTails: true);
+    }
+
+    [TestMethod]
+    public void LegalFlipY_SwapsAboveAndBelow()
+    {
+        var (chart, line) = Create();
+        line.Properties.Position.InitialValue = new Vec2(0, 1);
+        line.Properties.Scale.InitialValue = new Vec2(1, -1);
+        var tap = new Note(NoteKind.Tap, TimeRef.Beat(4));
+        tap.Properties.Position.InitialValue = new Vec2(0.9, 0);
+        line.AddNote(tap);
+        var fromBelow = new Note(NoteKind.Drag, TimeRef.Beat(5));
+        fromBelow.Properties.Speed.InitialValue = -1;
+        line.AddNote(fromBelow);
+        line.AddNote(new Note(NoteKind.Hold, TimeRef.Beat(6)) { HoldEnd = TimeRef.Beat(7) });
+
+        var r = Export(chart);
+        var l = r.Chart.JudgeLineList.Single();
+        Assert.AreEqual(0, l.JudgeLineRotateEvents.Single().Start, 1e-9);
+        CollectionAssert.AreEqual(new[] { 1, 3 }, l.NotesBelow.Select(n => n.Type).ToArray(), "原来在上方的 note 换到下方");
+        CollectionAssert.AreEqual(new[] { 2 }, l.NotesAbove.Select(n => n.Type).ToArray(), "原来从下方来的换到上方");
+        Assert.AreEqual(1, l.NotesBelow[0].PositionX, 1e-9, "Y 翻转不改横向位置");
+        Assert.AreEqual(0, r.Stats.CarrierLines);
+        AssertReplayMatches(chart, r.Chart, holdTails: true);
+    }
+
+    [TestMethod]
+    public void LegalFlipBoth_MirrorsAndSwaps_SameAsRotating180()
+    {
+        var (chart, line) = Create();
+        line.Properties.Rotation.InitialValue = 15;
+        line.Properties.Scale.InitialValue = new Vec2(-1, -1);
+        var tap = new Note(NoteKind.Tap, TimeRef.Beat(4));
+        tap.Properties.Position.InitialValue = new Vec2(1.8, 0);
+        line.AddNote(tap);
+        line.AddNote(new Note(NoteKind.Hold, TimeRef.Beat(6)) { HoldEnd = TimeRef.Beat(7) });
+
+        var r = Export(chart);
+        var l = r.Chart.JudgeLineList.Single();
+        Assert.IsEmpty(l.NotesAbove);
+        Assert.AreEqual(-2, l.NotesBelow[0].PositionX, 1e-9);
+        AssertReplayMatches(chart, r.Chart, holdTails: true);
+
+        // 与角度 +180° 的线看起来一样
+        var (rotChart, rotLine) = Create();
+        rotLine.Properties.Rotation.InitialValue = 195;
+        var t2 = new Note(NoteKind.Tap, TimeRef.Beat(4));
+        t2.Properties.Position.InitialValue = new Vec2(1.8, 0);
+        rotLine.AddNote(t2);
+        var a = new SceneEvaluator(chart).Evaluate(1000);
+        var b = new SceneEvaluator(rotChart).Evaluate(1000);
+        var pa = Vector2.Transform(Vector2.Zero, a.NoteWorld(a.Notes.First(n => n.Kind == NoteKind.Tap)));
+        var pb = Vector2.Transform(Vector2.Zero, b.NoteWorld(b.Notes[0]));
+        Assert.AreEqual(0, (pa - pb).Length(), 1e-4);
+    }
+
+    [TestMethod]
+    public void ParentFlip_MirrorsChildAndReversesItsRotation()
+    {
+        var (chart, parent) = Create();
+        parent.Properties.Position.InitialValue = new Vec2(-1, 0.5);
+        parent.Properties.Rotation.InitialValue = 20;
+        parent.Properties.Scale.InitialValue = new Vec2(-1, 1);
+        var child = new JudgeLine { Name = "child", SpeedMode = SpeedMode.Integral };
+        child.Properties.Position.InitialValue = new Vec2(3, 1);
+        child.Properties.Rotation.SetAll([Kf(0, 10.0), Kf(3000, 40.0)]);
+        chart.AddLine(child);
+        chart.SetParent(child, parent.Id);
+        var tap = new Note(NoteKind.Tap, TimeRef.Beat(5));
+        tap.Properties.Position.InitialValue = new Vec2(0.9, 0);
+        child.AddNote(tap);
+        var hold = new Note(NoteKind.Hold, TimeRef.Beat(8)) { HoldEnd = TimeRef.Beat(9) };
+        hold.Properties.Position.InitialValue = new Vec2(-1.8, 0);
+        child.AddNote(hold);
+
+        var r = Export(chart);
+        Assert.AreEqual(0, r.Stats.CarrierLines, "静态的翻转不需要载体");
+        var l = r.Chart.JudgeLineList[1];
+        Assert.AreEqual(-1, l.NotesAbove.Single(n => n.Type == 1).PositionX, 1e-9, "父线 X 翻转 → 子线上的 note 镜像");
+        // 角度: 父线 20° + (父线镜像 → 子线角度取反) -10° = 10°
+        var off = new OfficialLineEvaluator(l);
+        Assert.AreEqual(10, off.Rotation(0), 1e-6);
+        var ev = new SceneEvaluator(chart);
+        for (double ms = 0; ms < 4000; ms += 37)
+        {
+            var w = ev.LineWorldAt(1, ms);
+            Assert.AreEqual(0, (new Vec2(w.M31, w.M32) - off.Position(ms / MsPerT120)).Length, 0.02, $"@ {ms}");
+        }
+        AssertReplayMatches(chart, r.Chart, holdTails: true);
+    }
+
+    [TestMethod]
+    public void TimeVaryingFlip_NotesOnScreenUseCarriers_OthersInlineAtHitTimeState()
+    {
+        var (chart, line) = Create();
+        // 2 秒时 X 翻转, 4 秒时 Y 翻转 (定格关键帧)
+        line.Properties.Scale.SetAll([Kf(2000, new Vec2(-1, 1), Easing.Hold), Kf(4000, new Vec2(-1, -1), Easing.Hold)]);
+        line.Properties.Scale.Insert(0, Kf(0, new Vec2(1, 1), Easing.Hold));
+        var early = new Note(NoteKind.Tap, TimeRef.Ms(1000)); // 翻转前打击
+        early.Properties.Position.InitialValue = new Vec2(0.9, 0);
+        line.AddNote(early);
+        var crossing = new Note(NoteKind.Tap, TimeRef.Ms(2343.75)); // 翻转时已在画面上
+        crossing.Properties.Position.InitialValue = new Vec2(2.7, 0);
+        line.AddNote(crossing);
+        var holdAcross = new Note(NoteKind.Hold, TimeRef.Ms(3500)) { HoldEnd = TimeRef.Ms(4593.75) }; // 按住期间 Y 翻转
+        holdAcross.Properties.Position.InitialValue = new Vec2(-1.8, 0);
+        line.AddNote(holdAcross);
+        var late = new Note(NoteKind.Tap, TimeRef.Ms(7500)); // 4 秒时还远在画面外
+        late.Properties.Position.InitialValue = new Vec2(0.9, 0);
+        line.AddNote(late);
+
+        var r = Export(chart);
+        var main = r.Chart.JudgeLineList[0];
+        Assert.AreEqual(1, main.NotesAbove.Single(n => n.Time == Math.Round(1000 / MsPerT120)).PositionX, 1e-9, "翻转前打击: 不镜像");
+        var lateOfficial = main.NotesBelow.Single(n => n.Time == Math.Round(7500 / MsPerT120));
+        Assert.AreEqual(-1, lateOfficial.PositionX, 1e-9, "打击时 X、Y 都翻转了: 镜像且在下方");
+        Assert.IsGreaterThanOrEqualTo(1, r.Stats.CarrierLines, "翻转时在画面上的 note 用载体线");
+        AssertReplayMatches(chart, r.Chart, holdTails: true);
+    }
+
+    [TestMethod]
+    public void IllegalMode_FlipOnlyScale_IsStillRigid()
+    {
+        var (chart, line) = Create();
+        chart.IsIllegalMode = true;
+        line.Properties.Scale.InitialValue = new Vec2(1, -1);
+        line.AddNote(new Note(NoteKind.Tap, TimeRef.Beat(4)));
+        var r = Export(chart);
+        Assert.IsEmpty(r.Warnings, "只有翻转的缩放能精确导出");
+        Assert.HasCount(1, r.Chart.JudgeLineList[0].NotesBelow);
+        AssertReplayMatches(chart, r.Chart);
+    }
+
+    [TestMethod]
+    public void LegalMode_NonSignScaleData_ExportsAsSign()
+    {
+        var (chart, line) = Create();
+        line.Properties.Scale.InitialValue = new Vec2(0.5, -2); // 从非法模式切回来的数据: 按正负号当作 (1, -1)
+        var tap = new Note(NoteKind.Tap, TimeRef.Beat(4));
+        tap.Properties.Position.InitialValue = new Vec2(0.9, 0);
+        line.AddNote(tap);
+        var r = Export(chart);
+        var l = r.Chart.JudgeLineList.Single();
+        Assert.AreEqual(1, l.NotesBelow.Single().PositionX, 1e-9);
+        Assert.IsEmpty(r.Warnings);
+        AssertReplayMatches(chart, r.Chart);
+    }
+
     /// <summary>
     /// 自检: 在许多时刻, 预览里画面内的每个 note 都能在官谱回放里找到位置相同的 note, 反之亦然。
     /// 打击时刻附近 (官谱时间取整) 不比较。
     /// </summary>
-    private void AssertReplayMatches(Chart chart, OfficialChart official, double tolerance = 0.08)
+    /// <param name="holdTails">同时比较 Hold 尾巴的位置 (身体朝向)。</param>
+    private void AssertReplayMatches(Chart chart, OfficialChart official, double tolerance = 0.08, bool holdTails = false)
     {
         var ev = new SceneEvaluator(chart);
         var evals = official.JudgeLineList.Select(l => new OfficialLineEvaluator(l)).ToList();
@@ -572,6 +744,20 @@ public sealed class OfficialChartExporterTests
             }
             foreach (var p in expected.Where(p => OnScreen(p)))
                 Assert.IsTrue(actual.Any(q => (q - p).Length < tolerance), $"{ms:0.#}ms: 预览中 {p} 处的 note 在官谱里没有对应 (最近 {Nearest(actual, p):0.###})");
+            if (holdTails)
+            {
+                var expectedTails = frame.Notes.Where(n => (n.Flags & NoteVisualFlags.Hold) != 0 && n.HoldLength > 0.05f)
+                    .Select(n => ToVec(Vector2.Transform(new Vector2(0, n.HoldLength), frame.NoteWorld(n)))).ToList();
+                var actualTails = new List<Vec2>();
+                for (int li = 0; li < evals.Count; li++)
+                {
+                    var l = official.JudgeLineList[li];
+                    foreach (var (n, above) in l.NotesAbove.Select(n => (n, true)).Concat(l.NotesBelow.Select(n => (n, false))))
+                        if (n.Type == 3 && evals[li].TryEvaluateNote(n, above, t, out _, out var tl)) actualTails.Add(tl);
+                }
+                foreach (var p in expectedTails.Where(p => OnScreen(p)))
+                    Assert.IsTrue(actualTails.Any(q => (q - p).Length < tolerance * 2), $"{ms:0.#}ms: 预览中 Hold 尾巴 {p} 在官谱里没有对应 (最近 {Nearest(actualTails, p):0.###})");
+            }
             foreach (var p in actual.Where(p => OnScreen(p)))
                 Assert.IsTrue(expected.Any(q => (q - p).Length < tolerance), $"{ms:0.#}ms: 官谱 {p} 处多出一个 note (最近 {Nearest(expected, p):0.###})");
             compared += expected.Count(p => OnScreen(p));

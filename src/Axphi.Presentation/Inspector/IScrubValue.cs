@@ -8,8 +8,11 @@ namespace Axphi.Presentation.Inspector;
 /// </summary>
 public interface IScrubValue : INotifyPropertyChanged
 {
-    /// <summary>显示的文本。</summary>
+    /// <summary>显示的文本 (数字, 不含单位符号)。</summary>
     string DisplayText { get; }
+
+    /// <summary>跟在数字后面的单位符号 (%、°、x), 画成暗色; 没有单位为空。</summary>
+    string DisplayUnit => "";
 
     /// <summary>进入输入状态时输入框里的初始文本。</summary>
     string EditText { get; }

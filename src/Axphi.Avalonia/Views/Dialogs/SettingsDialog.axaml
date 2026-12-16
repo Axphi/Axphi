@@ -79,7 +79,9 @@
                         <StackPanel Spacing="8" IsVisible="{Binding IsProjectPage}">
                             <CheckBox Content="非法模式" IsChecked="{Binding IsIllegalMode}" />
                             <TextBlock Classes="hint" Margin="28,-6,0,6"
-                                       Text="显示缩放、不透明度等官谱不支持的属性。关闭只是隐藏, 不删数据。" />
+                                       Text="显示任意缩放、note 的不透明度等官谱不支持的属性。关闭只是隐藏, 不删数据 (合法模式下判定线缩放只能是 ±100%, 用来翻转)。" />
+                            <TextBlock Classes="hint" Margin="28,-4,0,6" Foreground="#E0B050"
+                                       IsVisible="{Binding HasScaleNotice}" Text="{Binding ScaleNotice}" />
                             <Grid ColumnDefinitions="Auto,*">
                                 <TextBlock Classes="label" Text="缓动方向" Margin="0,0,10,0" />
                                 <ComboBox Grid.Column="1" HorizontalAlignment="Stretch"

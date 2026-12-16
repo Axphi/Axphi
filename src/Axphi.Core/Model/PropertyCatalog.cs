@@ -12,7 +12,7 @@ public static class PropertyCatalog
     [
         new("anchor", "锚点", false, l => l.Properties.Anchor),
         new("position", "位置", false, l => l.Properties.Position),
-        new("scale", "缩放", true, l => l.Properties.Scale),
+        new("scale", "缩放", false, l => l.Properties.Scale), // 合法模式下只能 ±100% (翻转)
         new("rotation", "旋转", false, l => l.Properties.Rotation),
         new("opacity", "不透明度", false, l => l.Properties.Opacity),
         new("speed", "速度", false, l => l.Properties.Speed),

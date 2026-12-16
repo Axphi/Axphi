@@ -177,7 +177,7 @@ public static class LegacyAxpImporter
             if (_illegal)
             {
                 _chart.IsIllegalMode = true;
-                _warnings.Add("旧工程用到了缩放或 note 的不透明度 (新版里属于非法属性), 已打开非法模式。");
+                _warnings.Add("旧工程用到了缩放 (±100% 以外) 或 note 的不透明度 (新版里属于非法属性), 已打开非法模式。");
             }
             _chart.Normalize();
             KeyframeJumps.NormalizeChart(_chart); // 同一时刻的两个关键帧 → 双向关键帧
@@ -272,7 +272,8 @@ public static class LegacyAxpImporter
                 var p = line.Properties;
                 Vec(ap.Anchor, p.Anchor, new Vec2(0, 0), v => v, LegacyExpressionTarget.LineAnchor);
                 Vec(ap.Offset, p.Position, new Vec2(0, 0), v => v, LegacyExpressionTarget.LinePosition);
-                if (Vec(ap.Scale, p.Scale, new Vec2(1, 1), v => v, LegacyExpressionTarget.LineScale)) _illegal = true;
+                // 判定线缩放只是翻转 (始终 ±1) 时合法模式也能表示
+                if (Vec(ap.Scale, p.Scale, new Vec2(1, 1), v => v, LegacyExpressionTarget.LineScale) && !SignScale.IsSignOnly(p.Scale)) _illegal = true;
                 Scalar(ap.Rotation, p.Rotation, 0, v => v, LegacyExpressionTarget.LineRotation);
                 Scalar(ap.Opacity, p.Opacity, 100, v => v / 100, LegacyExpressionTarget.LineOpacity);
                 Scalar(new LegacyScalarPropertyDto

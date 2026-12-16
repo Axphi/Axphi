@@ -2,6 +2,7 @@ using System.Collections.ObjectModel;
 using Axphi.Core.Animation;
 using Axphi.Core.Editing;
 using Axphi.Core.Mathematics;
+using Axphi.Core.Model;
 using Axphi.Presentation.Documents;
 using Axphi.Presentation.Services;
 using Axphi.Presentation.Timeline;
@@ -362,20 +363,30 @@ public sealed partial class EasingPanelViewModel : ObservableObject
         if (!_selfSelecting) RefreshSelectionInfo();
     }
 
+    /// <summary>
+    /// 这个关键帧能否设置缓动: 属性支持缓动 (<see cref="SupportsEasing"/>), 且不是合法模式下的判定线缩放
+    /// (只能 ±100%, 翻转是瞬间的, 只能定格; 见 <see cref="PropertyRules.AllowsEasing"/>)。
+    /// </summary>
+    private bool IsEligible(KeyframeRef r) =>
+        SupportsEasing(r.Property) && PropertyRules.AllowsEasing(r.Property, Session.Chart.IsIllegalMode);
+
     private void RefreshSelectionInfo()
     {
         var all = Timeline.SelectedKeyframes;
-        var eligible = all.Where(r => SupportsEasing(r.Property)).ToList();
-        int ignored = all.Count - eligible.Count;
+        var eligible = all.Where(IsEligible).ToList();
+        int flips = all.Count(r => SupportsEasing(r.Property) && !IsEligible(r));
+        int ignored = all.Count - eligible.Count - flips;
         var distinct = eligible.Select(r => r.Keyframe.Easing).Distinct().ToList();
 
         EligibleCount = eligible.Count;
         IsMixed = distinct.Count > 1;
         SelectedEasing = distinct.Count == 1 ? distinct[0] : null;
         string text = eligible.Count == 0
-            ? ignored > 0 ? "选中的关键帧不支持缓动 (BPM、离散属性)" : "未选中关键帧"
+            ? flips > 0 ? "合法模式下缩放只能是 ±100% (翻转), 关键帧固定为定格"
+                : ignored > 0 ? "选中的关键帧不支持缓动 (BPM、离散属性)" : "未选中关键帧"
             : $"{eligible.Count} 个关键帧: {(IsMixed ? "多个" : EasingPresets.DisplayName(distinct[0]))}";
         if (eligible.Count > 0 && ignored > 0) text += $" (另有 {ignored} 个不支持缓动)";
+        if (eligible.Count > 0 && flips > 0) text += $" (另有 {flips} 个缩放关键帧: 合法模式下只能定格)";
         SelectionText = text;
         ApplyCommand.NotifyCanExecuteChanged();
     }
@@ -397,7 +408,7 @@ public sealed partial class EasingPanelViewModel : ObservableObject
         var selection = new List<KeyframeRef>();
         foreach (var r in Timeline.SelectedKeyframes)
         {
-            if (!SupportsEasing(r.Property) || r.Keyframe.Easing.Equals(curve))
+            if (!IsEligible(r) || r.Keyframe.Easing.Equals(curve))
             {
                 selection.Add(r);
                 continue;

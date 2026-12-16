@@ -12,11 +12,16 @@ namespace Axphi.Presentation.Tests;
 /// 属性行上直接编辑双向关键帧: 游标在双向关键帧上时数值区分成 "进入值 → 离开值", 两边都能拖动 / 输入 (一步撤销);
 /// 关键帧导航的右键菜单把游标处的关键帧转成双向 / 普通的。
 /// 轨道头宽 330: 数值区 x 190~324, 进入值 190~250, "→" 250~264, 离开值 264~324 (Vec2 每边两个 30 像素的分量)。
+/// 数值只在文字本身上可以拖动 (默认的文字测量: 每个字符 0.6 字号): 进入值靠右 (右边缘 247 / Vec2 217、247), 离开值靠左。
 /// </summary>
 [TestClass]
 public sealed class SplitKeyframeRowTests
 {
-    private const double InX = 200, OutX = 280, InX1 = 230, OutX1 = 310;
+    /// <summary>单分量: 进入值 "30°" 靠右 (约 224~247), 离开值 "10°" 靠左 (264~287); 不分开时数值靠左从 190 开始。</summary>
+    private const double InX = 240, OutX = 280, PlainX = 200;
+
+    /// <summary>Vec2 (字号 11): 进入值两个分量靠右 (右边缘 217、247), 离开值靠左 (264、294 起)。</summary>
+    private const double InVecX = 212, InVecX1 = 240, OutVecX = 270, OutVecX1 = 300;
 
     /// <summary>旋转在第 0、1、2 拍有关键帧 (0, 10, 20), 第 1 拍是双向的 (进入值 30); 游标在第 1 拍。</summary>
     private static (DocumentSession S, TimelineViewModel T, AnimatedProperty<double> Rot) Create(bool split = true)
@@ -77,7 +82,7 @@ public sealed class SplitKeyframeRowTests
         // 游标离开双向关键帧: 恢复成一整块数值
         t.Playhead.Ms = 750;
         Assert.IsNull(t.SplitKeyframeAtPlayhead(Prop(t, "rotation")));
-        Assert.AreEqual(HeaderZone.Value0, t.HitTestHeader(InX, y).Zone);
+        Assert.AreEqual(HeaderZone.Value0, t.HitTestHeader(PlainX, y).Zone);
 
         // 普通关键帧上也不分
         t.Playhead.Ms = 0;
@@ -149,12 +154,12 @@ public sealed class SplitKeyframeRowTests
         s.MarkDirty();
         var row = Prop(t, "position");
         double y = CenterY(t, row);
-        Assert.AreEqual(HeaderZone.InValue0, t.HitTestHeader(InX, y).Zone);
-        Assert.AreEqual(HeaderZone.InValue1, t.HitTestHeader(InX1, y).Zone);
-        Assert.AreEqual(HeaderZone.Value0, t.HitTestHeader(OutX, y).Zone);
-        Assert.AreEqual(HeaderZone.Value1, t.HitTestHeader(OutX1, y).Zone);
+        Assert.AreEqual(HeaderZone.InValue0, t.HitTestHeader(InVecX, y).Zone);
+        Assert.AreEqual(HeaderZone.InValue1, t.HitTestHeader(InVecX1, y).Zone);
+        Assert.AreEqual(HeaderZone.Value0, t.HitTestHeader(OutVecX, y).Zone);
+        Assert.AreEqual(HeaderZone.Value1, t.HitTestHeader(OutVecX1, y).Zone);
 
-        Drag(t, InX1, InX1 + 50, y); // 每像素 0.02: 进入值的 Y +1
+        Drag(t, InVecX1, InVecX1 + 50, y); // 每像素 0.02: 进入值的 Y +1
         var k = KeyAt(s, pos, 1);
         Assert.AreEqual(new Vec2(3, 5), k.InValue);
         Assert.AreEqual(new Vec2(1, 2), k.Value);
@@ -232,6 +237,6 @@ public sealed class SplitKeyframeRowTests
         var (s, t, rot) = Create();
         s.Execute(new SetExpressionCommand(rot, true, "value + 1"));
         Assert.IsNull(t.SplitKeyframeAtPlayhead(Prop(t, "rotation")));
-        Assert.AreEqual(HeaderZone.Value0, t.HitTestHeader(InX, CenterY(t, Prop(t, "rotation"))).Zone);
+        Assert.AreEqual(HeaderZone.Value0, t.HitTestHeader(PlainX, CenterY(t, Prop(t, "rotation"))).Zone);
     }
 }

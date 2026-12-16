@@ -19,6 +19,11 @@ public sealed record RpeExportResult(string Json, RpeChart Chart, IReadOnlyList<
 /// <para>判定线的存在区间 (开始/结束) 用不透明度 -255 表示 (Phira: 负不透明度隐藏判定线和它的 note)。
 /// 子线写 rotateWithFather = true (Axphi 的子线完整继承父线变换)。</para>
 /// <para>note 自身的动画 (位置、速度、角度、锚点、种类) RPE 无法表示, 按打击时刻的值导出并给出提示。</para>
+/// <para><b>翻转</b> (合法模式下判定线缩放 ±1): 不写 scaleX/scaleY 事件 (RPE / Phira 的线缩放不作用于 note), 而是烘焙进去:
+/// note 按打击时刻的翻转状态 (父链上翻转的乘积) 镜像 positionX (X 翻转) / 换到线的另一侧 (Y 翻转);
+/// 父线翻转时子线相对父线的位置跟着镜像, 子线的角度在父链翻转奇数次时取反 (镜像把逆时针变成顺时针)。
+/// 翻转会变化且变化时画面上有 note 时给出提示 (RPE 里 note 的位置和所在侧是固定的)。
+/// 非法模式下缩放照旧写成 scaleX/scaleY 事件。</para>
 /// </summary>
 public static class RpeChartExporter
 {
@@ -201,6 +206,8 @@ public static class RpeChartExporter
     private sealed class Context(Chart chart, RpeWarnings warnings)
     {
         private readonly ITimeResolver _time = chart.Time;
+        private readonly bool _legal = !chart.IsIllegalMode;
+        private Scene.SceneEvaluator? _ev;
         private double MsToBeat(double ms) => chart.Tempo.MsToBeat(ms);
         private double EndMs => Math.Max(_time.ToMs(chart.Duration), 1000);
 
@@ -211,32 +218,64 @@ public static class RpeChartExporter
             var layer = new RpeEventLayer();
             l.EventLayers.Add(layer);
 
+            // 翻转 (合法模式): 父链 (不含自己) 的翻转作用在本线的位置和角度上, 本线和父链的翻转一起作用在 note 上
+            var parents = _legal ? Ancestors(line) : [];
+            bool flipping = _legal && parents.Append(line).Any(a => !SignScale.IsConstant(a.Properties.Scale)
+                || SignScale.Snap(a.Properties.Scale.InitialValue) != Vec2.One);
+            bool parentConst = parents.All(a => SignScale.IsConstant(a.Properties.Scale));
+            var flipBreaks = flipping ? parents.Append(line).SelectMany(a => Times(a.Properties.Scale)).ToList() : [];
+            Vec2 ParentFlip(double ms) => FlipOf(parents, ms);
+            Vec2 OwnScale(double ms) => _legal ? SignScale.Snap(p.Scale.Evaluate(ms, _time)) : Vec2.One;
+
             // 位置: 锚点非零时 RPE 判定线中心 = 位置 + 锚点 - R(角度)·锚点, 采样
             bool anchored = p.Anchor.IsAnimated || p.Anchor.HasActiveExpression || p.Anchor.InitialValue != Vec2.Zero;
             Curve x, y;
             if (anchored)
             {
                 warnings.Add("判定线锚点不为 0: 位置按采样导出。");
-                var breaks = Times(p.Position).Concat(Times(p.Anchor)).Concat(Times(p.Rotation)).ToList();
+                var breaks = Times(p.Position).Concat(Times(p.Anchor)).Concat(Times(p.Rotation)).Concat(flipBreaks).ToList();
                 Vec2 Center(double ms)
                 {
                     var pos = p.Position.Evaluate(ms, _time);
                     var anchor = p.Anchor.Evaluate(ms, _time);
-                    var rotated = Affine2.Rotation(p.Rotation.Evaluate(ms, _time)).TransformVector(anchor);
-                    return pos + anchor - rotated;
+                    var s = OwnScale(ms);
+                    var rotated = Affine2.Rotation(p.Rotation.Evaluate(ms, _time)).TransformVector(new Vec2(anchor.X * s.X, anchor.Y * s.Y));
+                    var c = pos + anchor - rotated;
+                    if (!flipping) return c;
+                    var pf = ParentFlip(ms);
+                    return new Vec2(c.X * pf.X, c.Y * pf.Y);
                 }
                 x = Curve.Sample(ms => Center(ms).X / RpeUnits.XScale, 0, EndMs, breaks, XTolerance, MsToBeat, BeatGrid());
                 y = Curve.Sample(ms => Center(ms).Y / RpeUnits.YScale, 0, EndMs, breaks, YTolerance, MsToBeat, BeatGrid());
             }
+            else if (flipping && !parentConst)
+            {
+                // 父线的翻转在变: 相对父线的位置跟着镜像, 采样
+                var breaks = Times(p.Position).Concat(flipBreaks).ToList();
+                x = Curve.Sample(ms => ParentFlip(ms).X * p.Position.Evaluate(ms, _time).X / RpeUnits.XScale, 0, EndMs, breaks, XTolerance, MsToBeat, BeatGrid());
+                y = Curve.Sample(ms => ParentFlip(ms).Y * p.Position.Evaluate(ms, _time).Y / RpeUnits.YScale, 0, EndMs, breaks, YTolerance, MsToBeat, BeatGrid());
+            }
             else
             {
-                x = FromProperty(p.Position, v => v.X / RpeUnits.XScale, XTolerance);
-                y = FromProperty(p.Position, v => v.Y / RpeUnits.YScale, YTolerance);
+                var pf = flipping ? ParentFlip(0) : Vec2.One;
+                x = FromProperty(p.Position, v => pf.X * v.X / RpeUnits.XScale, XTolerance);
+                y = FromProperty(p.Position, v => pf.Y * v.Y / RpeUnits.YScale, YTolerance);
             }
             layer.MoveX = ToEvents(x, XTolerance, linearOnly: false);
             layer.MoveY = ToEvents(y, YTolerance, linearOnly: false);
 
-            layer.Rotate = ToEvents(FromProperty(p.Rotation, v => -v, RotationTolerance), RotationTolerance, linearOnly: false);
+            // 角度: 父链翻转奇数次 (行列式为 -1) 时取反
+            Curve rotation;
+            if (flipping && !parentConst)
+                rotation = Curve.Sample(ms => { var pf = ParentFlip(ms); return -pf.X * pf.Y * p.Rotation.Evaluate(ms, _time); },
+                    0, EndMs, Times(p.Rotation).Concat(flipBreaks), RotationTolerance, MsToBeat, BeatGrid());
+            else
+            {
+                var pf = flipping ? ParentFlip(0) : Vec2.One;
+                double det = pf.X * pf.Y;
+                rotation = FromProperty(p.Rotation, v => -det * v, RotationTolerance);
+            }
+            layer.Rotate = ToEvents(rotation, RotationTolerance, linearOnly: false);
 
             // 不透明度 + 存在区间
             var opacity = FromProperty(p.Opacity, v => Math.Clamp(v, 0, 1) * 255, AlphaTolerance);
@@ -259,8 +298,110 @@ public static class RpeChartExporter
                 l.ScaleY = ToEvents(FromProperty(p.Scale, v => v.Y, ScaleTolerance), ScaleTolerance, linearOnly: false);
             }
 
-            foreach (var n in line.Notes.Select(n => ConvertNote(n)).OrderBy(n => n.StartTime.Beats)) l.Notes.Add(n);
+            Vec2 NoteFlip(double ms)
+            {
+                if (!flipping) return Vec2.One;
+                var own = OwnScale(ms);
+                var pf = ParentFlip(ms);
+                return new Vec2(own.X * pf.X, own.Y * pf.Y);
+            }
+            if (flipping) WarnFlipsWithVisibleNotes(line, parents);
+            foreach (var n in line.Notes.Select(n => ConvertNote(n, NoteFlip(_time.ToMs(n.HitTime)))).OrderBy(n => n.StartTime.Beats)) l.Notes.Add(n);
             return l;
+        }
+
+        /// <summary>父链 (从父线到根, 不含自己)。</summary>
+        private List<JudgeLine> Ancestors(JudgeLine line)
+        {
+            var list = new List<JudgeLine>();
+            for (var pid = line.ParentId; pid is not null && list.Count < 64; pid = list[^1].ParentId)
+            {
+                if (chart.FindLine(pid) is not { } parent || parent == line || list.Contains(parent)) break;
+                list.Add(parent);
+            }
+            return list;
+        }
+
+        /// <summary>几条线的翻转 (按正负号取 ±1 的缩放) 逐分量相乘。</summary>
+        private Vec2 FlipOf(List<JudgeLine> lines, double ms)
+        {
+            double fx = 1, fy = 1;
+            foreach (var a in lines)
+            {
+                var s = SignScale.Snap(a.Properties.Scale.Evaluate(ms, _time));
+                fx *= s.X;
+                fy *= s.Y;
+            }
+            return new Vec2(fx, fy);
+        }
+
+        /// <summary>
+        /// 翻转状态 (本线和父链) 变化的时刻有 note 在画面上: RPE 里 note 的位置和所在侧固定, 按打击时刻导出, 给出提示。
+        /// 变化时刻: 缩放关键帧处 (左右极限), 以及关键帧之间插值穿过 0 的地方 (采样后二分)。
+        /// </summary>
+        private void WarnFlipsWithVisibleNotes(JudgeLine line, List<JudgeLine> parents)
+        {
+            if (line.Notes.Count == 0) return;
+            var chain = parents.Prepend(line).ToList();
+            Vec2 State(double ms) => FlipOf(chain, ms);
+            var probes = new SortedSet<double> { 0, EndMs };
+            var keyTimes = chain.SelectMany(a => Times(a.Properties.Scale)).Where(double.IsFinite).Distinct().Order().ToList();
+            foreach (double t in keyTimes)
+            {
+                probes.Add(Math.Max(0, t - 1e-3));
+                probes.Add(t);
+            }
+            for (int k = 0; k + 1 < keyTimes.Count; k++)
+                for (int q = 1; q < 8; q++) probes.Add(keyTimes[k] + (keyTimes[k + 1] - keyTimes[k]) * q / 8);
+            if (chain.Any(a => a.Properties.Scale.HasActiveExpression))
+                for (double t = 0; t < EndMs; t += 50) probes.Add(t);
+
+            var changes = new List<double>();
+            double prev = double.NaN;
+            Vec2 prevState = default;
+            foreach (double t in probes)
+            {
+                var st = State(t);
+                if (!double.IsNaN(prev) && st != prevState)
+                {
+                    double lo = prev, hi = t;
+                    for (int k = 0; k < 30 && hi - lo > 1e-3; k++)
+                    {
+                        double mid = (lo + hi) / 2;
+                        if (State(mid) == prevState) lo = mid; else hi = mid;
+                    }
+                    changes.Add(hi);
+                }
+                prev = t;
+                prevState = st;
+            }
+            if (changes.Count == 0) return;
+
+            _ev ??= new Scene.SceneEvaluator(chart);
+            int li = -1;
+            for (int i = 0; i < chart.Lines.Count; i++)
+                if (ReferenceEquals(chart.Lines[i], line)) li = i;
+            if (li < 0) return;
+            int count = 0;
+            for (int j = 0; j < line.Notes.Count; j++)
+            {
+                foreach (double t in changes)
+                {
+                    if (Visible(li, j, t - 1e-3) || Visible(li, j, t))
+                    {
+                        count++;
+                        break;
+                    }
+                }
+            }
+            if (count > 0) warnings.Add("判定线翻转时画面上有 note: RPE 里 note 的位置和所在侧是固定的, 按打击时刻的翻转状态导出", count);
+        }
+
+        private bool Visible(int line, int note, double ms)
+        {
+            if (!_ev!.TryEvaluateNote(line, note, ms, out var st)) return false;
+            var p = st.LineWorld.Transform(st.Natural);
+            return Math.Abs(p.X) <= Scene.SceneMetrics.Width / 2 + 1 && Math.Abs(p.Y) <= Scene.SceneMetrics.Height / 2 + 1;
         }
 
         private double BeatGrid() => Math.Max(10, 60000 / Math.Max(1, chart.Tempo.InitialBpm));
@@ -401,7 +542,8 @@ public static class RpeChartExporter
             }
         }
 
-        private RpeNote ConvertNote(Note note)
+        /// <param name="flip">打击时刻的翻转 (±1, ±1): X 为 -1 时 positionX 取反, Y 为 -1 时换到线的另一侧。</param>
+        private RpeNote ConvertNote(Note note, Vec2 flip)
         {
             var np = note.Properties;
             double hit = _time.ToMs(note.HitTime);
@@ -424,9 +566,9 @@ public static class RpeChartExporter
             var r = new RpeNote
             {
                 Type = kind switch { NoteKind.Hold => 2, NoteKind.Flick => 3, NoteKind.Drag => 4, _ => 1 },
-                Above = side > 0 ? 1 : 2,
+                Above = side * flip.Y > 0 ? 1 : 2,
                 StartTime = RpeTime.FromBeats(_time.ToBeat(note.HitTime)),
-                PositionX = pos.X / RpeUnits.XScale,
+                PositionX = flip.X * pos.X / RpeUnits.XScale,
                 YOffset = pos.Y / RpeUnits.YScale / side / (absSpeed > 1e-9 ? absSpeed : 1),
                 Speed = absSpeed,
                 IsFake = np.IsFake.Evaluate(hit, _time),

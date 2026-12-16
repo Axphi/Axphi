@@ -286,13 +286,51 @@ public sealed partial class LineEditorViewModel : ObservableObject
         return Math.Round(Math.Round(x / step) * step, 6);
     }
 
-    /// <summary>时间吸附到节拍细分 (编辑区网格上的线); 不吸附时取自由时间。</summary>
+    /// <summary>
+    /// 时间吸附到编辑区网格上的线: B0 的节拍细分, 以及可见且启用吸附的派生尺子 (连音) 的刻度, 取最近的 (相同时取 B0);
+    /// 不吸附时落到最小单位上。
+    /// </summary>
     public TimeRef SnapTime(double ms, bool snap)
     {
         if (!snap) return Snapper.Place(ms, Rulers);
         int div = Math.Max(1, Snapper.BeatDivision);
         double beat = Rulers.ToLocal(RulerId.Beat, ms);
-        return TimeRef.Beat(Snapper.Normalize(Math.Round(beat * div) / div));
+        var best = TimeRef.Beat(Snapper.Normalize(Math.Round(beat * div) / div));
+        double bestDist = Math.Abs(Rulers.ToMs(best) - ms);
+        foreach (var r in Rulers.Rulers)
+        {
+            if (r.IsRoot || !r.Visible || !r.SnapEnabled) continue;
+            double local = Math.Round(Rulers.ToLocal(r.Id, ms));
+            if (local < 0 || local > r.Segments) continue;
+            var candidate = new TimeRef(r.Id, local);
+            double d = Math.Abs(Rulers.ToMs(candidate) - ms);
+            if (d < bestDist)
+            {
+                bestDist = d;
+                best = candidate;
+            }
+        }
+        return best;
+    }
+
+    /// <summary>可见范围内派生尺子 (连音) 的刻度 y (含起止); 刻度间距小于 6 像素的尺子不画。</summary>
+    public List<double> DerivedRulerGrid()
+    {
+        var result = new List<double>();
+        double msBottom = YToMs(ViewportHeight + 10), msTop = YToMs(-10);
+        double lo = Math.Min(msBottom, msTop), hi = Math.Max(msBottom, msTop);
+        foreach (var r in Rulers.Rulers)
+        {
+            if (r.IsRoot || !r.Visible) continue;
+            double s = Rulers.ToMs(r.Start), e = Rulers.ToMs(r.End);
+            if (!double.IsFinite(s) || !double.IsFinite(e) || Math.Max(s, e) < lo || Math.Min(s, e) > hi) continue;
+            int n = r.Segments;
+            if (Math.Abs(MsToY(e) - MsToY(s)) / n < 6) continue;
+            double l0 = Rulers.ToLocal(r.Id, lo), l1 = Rulers.ToLocal(r.Id, hi);
+            int k0 = Math.Max(0, (int)Math.Floor(Math.Min(l0, l1))), k1 = Math.Min(n, (int)Math.Ceiling(Math.Max(l0, l1)));
+            for (int k = k0; k <= k1; k++) result.Add(MsToY(Rulers.ToMs(new TimeRef(r.Id, k))));
+        }
+        return result;
     }
 
     /// <summary>

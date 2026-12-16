@@ -12,9 +12,16 @@ public static class AxpFile
 {
     /// <summary>
     /// 当前格式版本。旧版 (7fea886 及之前, WPF) 的工程没有此字段, 时间单位是 tick, 需要单独的迁移器。
-    /// <para>同一版本内只加可省略的字段 (例如拍号表 <c>meters</c>), 没有该字段的文件读成默认值 (全曲 4/4), 所以不必提升版本。</para>
+    /// <list type="bullet">
+    /// <item>2: 第一个新格式版本。</item>
+    /// <item>3: 加入拍号表 <c>meters</c> 和双向关键帧的进入值 <c>in</c>。都是可省略的字段, 版本 2 的文件照常读
+    /// (全曲 4/4, 没有双向关键帧); 提升版本是为了让旧程序拒绝打开新文件, 而不是悄悄丢掉进入值。</item>
+    /// </list>
     /// </summary>
-    public const int CurrentFormatVersion = 2;
+    public const int CurrentFormatVersion = 3;
+
+    /// <summary>能读取的最低版本; 更低的是旧版 (WPF) 工程。</summary>
+    public const int MinSupportedFormatVersion = 2;
 
     public const string Extension = ".axp";
 
@@ -53,7 +60,7 @@ public static class AxpFile
 
         var chartDto = ReadJson(zip, ChartEntry, AxpJsonContext.Default.ChartDto)
                        ?? throw new InvalidDataException($"工程文件缺少 {ChartEntry}。");
-        if (chartDto.FormatVersion < CurrentFormatVersion)
+        if (chartDto.FormatVersion < MinSupportedFormatVersion)
             throw new InvalidDataException("这是旧版 Axphi 的工程文件, 暂不支持直接打开。");
         if (chartDto.FormatVersion > CurrentFormatVersion)
             throw new InvalidDataException($"工程文件版本 {chartDto.FormatVersion} 比当前程序支持的 {CurrentFormatVersion} 新, 请升级 Axphi。");

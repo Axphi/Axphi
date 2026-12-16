@@ -209,7 +209,16 @@ public sealed class AxpFileTests
         }
 
         Assert.ThrowsExactly<InvalidDataException>(() => AxpFile.Load(Make("{\"formatVersion\":99}")));
+        Assert.ThrowsExactly<InvalidDataException>(() => AxpFile.Load(Make("{\"formatVersion\":4}")));
         Assert.ThrowsExactly<InvalidDataException>(() => AxpFile.Load(Make("{\"judgementLines\":[]}")));
+    }
+
+    [TestMethod]
+    public void Version3_Written_Version2StillLoads()
+    {
+        StringAssert.StartsWith(ChartJson(new Chart()), "{\"formatVersion\":3");
+        var v2 = AxpFile.Load(ZipWithChart("{\"formatVersion\":2,\"lines\":[]}"));
+        Assert.IsNotNull(v2.Chart);
     }
 
     [TestMethod]

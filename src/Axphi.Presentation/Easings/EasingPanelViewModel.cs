@@ -1,7 +1,6 @@
 using System.Collections.ObjectModel;
 using Axphi.Core.Animation;
 using Axphi.Core.Editing;
-using Axphi.Core.History;
 using Axphi.Core.Mathematics;
 using Axphi.Presentation.Documents;
 using Axphi.Presentation.Services;
@@ -14,54 +13,39 @@ namespace Axphi.Presentation.Easings;
 /// <summary>
 /// 缓动面板 (与 UI 框架无关): 显示并编辑时间线上选中关键帧的缓动 (到下一个关键帧的曲线)。
 /// <para>面板里有一条"当前曲线" (<see cref="Curve"/>) 作为编辑缓冲: 选中的关键帧变化时, 若它们的缓动都相同就载入它;
-/// 拖动控制点、输入数值、点预设、选收藏都只改当前曲线, 点"应用"后才写入所有选中的关键帧 (一步撤销, 同 AE)。
-/// 打开"实时应用"后每次修改立即写入, 一次拖动合并为一步撤销。</para>
-/// <para>复制/粘贴: 复制当前曲线 (同时以 <c>cubic-bezier(...)</c> 等文本放进系统剪贴板, 可在多开的窗口间传递);
-/// 粘贴设为当前曲线, 并直接应用到选中的关键帧。</para>
+/// 拖动控制点、输入数值、点预设、选收藏都只改当前曲线, 点"应用"后才写入所有选中的关键帧 (一步撤销, 同 AE)。</para>
+/// <para>特殊缓动 (Penner 公式) 不能直接编辑: 曲线上显示它的贝塞尔近似的控制点 (暗色), 拖动或输入数值即转为贝塞尔。</para>
 /// <para>预设分三栏: 特殊缓动 (Penner 公式; 官谱用到的 12 个 / 其余 18 个)、贝塞尔预设 (线性、ease 系列、定格)、收藏。</para>
 /// <para>收藏: 存在 %APPDATA%/Axphi/easing-favorites.json, 所有工程共用; 可收藏任何类型的缓动, 可改名、删除、调整顺序。</para>
 /// </summary>
 public sealed partial class EasingPanelViewModel : ObservableObject
 {
-    private const string EditMergeKey = "easing-edit";
     private const int SampleCount = 96;
 
     /// <summary>控制点的命中半径 (像素)。</summary>
     public const double HandleHitRadius = 8;
 
-    private readonly IClipboardService _clipboard;
     private readonly EasingFavoritesStore _store;
     private Easing _curve = Easing.Linear;
-    private Easing? _copied;
     private (double X, double Y)[] _samples = [];
     private HashSet<KeyframeRef> _lastSelection = [];
     private bool _selfSelecting;
-    private bool _loadingFavorite;
 
-    // 编辑过程 (拖动控制点或数值框): 实时应用时是一个事务
+    // 编辑过程 (拖动控制点或数值框)
     private bool _editing;
-    private Transaction? _tx;
-    private List<KeyframeRef>? _selectionAtBegin;
     private Easing? _curveAtBegin;
     private int _dragHandle;
 
-    public EasingPanelViewModel(DocumentSession session, TimelineViewModel timeline, IClipboardService clipboard, EasingFavoritesStore favorites)
+    public EasingPanelViewModel(DocumentSession session, TimelineViewModel timeline, EasingFavoritesStore favorites)
     {
         Session = session;
         Timeline = timeline;
-        _clipboard = clipboard;
         _store = favorites;
         X1 = new ControlPointValue(this, 0);
         Y1 = new ControlPointValue(this, 1);
         X2 = new ControlPointValue(this, 2);
         Y2 = new ControlPointValue(this, 3);
         Favorites = new ObservableCollection<EasingFavorite>(_store.Load());
-        Favorites.CollectionChanged += (_, _) =>
-        {
-            // 增删、移动后选中项的位置可能变了
-            MoveFavoriteUpCommand.NotifyCanExecuteChanged();
-            MoveFavoriteDownCommand.NotifyCanExecuteChanged();
-        };
 
         timeline.SelectionChanged += (_, _) => OnSelectionChanged();
         session.ChartChanged += (_, _) => { if (!_selfSelecting) RefreshSelectionInfo(); };
@@ -92,10 +76,10 @@ public sealed partial class EasingPanelViewModel : ObservableObject
     /// <summary>当前曲线的显示名 (预设名或 cubic-bezier(...))。</summary>
     public string CurveName => EasingPresets.DisplayName(_curve);
 
-    /// <summary>当前曲线的文本形式 (即复制到剪贴板的内容)。</summary>
+    /// <summary>当前曲线的文本形式 (例如 cubic-bezier(...))。</summary>
     public string CurveText => EasingText.Format(_curve);
 
-    /// <summary>可直接拖动的控制点: 贝塞尔取自身, 线性取对角线三等分点; 其他曲线为 null (需先"转为贝塞尔")。</summary>
+    /// <summary>可直接拖动的控制点: 贝塞尔取自身, 线性取对角线三等分点; 其他曲线为 null (拖动 <see cref="HandlePoints"/> 时转为贝塞尔)。</summary>
     public BezierEasing? EditablePoints => _curve switch
     {
         BezierEasing b => b,
@@ -104,6 +88,10 @@ public sealed partial class EasingPanelViewModel : ObservableObject
     };
 
     public bool IsEditable => EditablePoints is not null;
+
+    /// <summary>曲线上显示并可拖动的控制点: 可编辑时为自身控制点, 特殊缓动为它的贝塞尔近似 (拖动即转为贝塞尔); 无法近似时为 null。</summary>
+    public BezierEasing? HandlePoints =>
+        EditablePoints ?? (EasingPresets.TryToBezier(_curve, out var b) ? b : null);
 
     public ControlPointValue X1 { get; }
     public ControlPointValue Y1 { get; }
@@ -119,18 +107,14 @@ public sealed partial class EasingPanelViewModel : ObservableObject
 
     public EasingGraphLayout LayoutFor(double width, double height) => new(width, height, ViewMinY, ViewMaxY);
 
-    /// <summary>实时应用: 每次修改当前曲线都立即写入选中的关键帧。</summary>
-    [ObservableProperty] private bool _liveApply;
-
-    /// <summary>提示信息 (例如剪贴板里没有缓动)。</summary>
+    /// <summary>提示信息 (例如收藏保存失败)。</summary>
     [ObservableProperty] private string _message = "";
 
-    /// <summary>设为当前曲线 (预设、收藏、粘贴、数值输入都走这里)。实时应用时同时写入选中的关键帧。</summary>
-    public void UseCurve(Easing easing, string description = "修改缓动")
+    /// <summary>设为当前曲线 (预设、收藏、数值输入都走这里)。只改编辑缓冲, 点"应用"才写入关键帧。</summary>
+    public void UseCurve(Easing easing)
     {
         if (_editing) return;
         SetCurveCore(easing);
-        if (LiveApply) ApplyCore(easing, description, null);
     }
 
     private void SetCurveCore(Easing easing)
@@ -143,8 +127,8 @@ public sealed partial class EasingPanelViewModel : ObservableObject
         OnPropertyChanged(nameof(CurveText));
         OnPropertyChanged(nameof(EditablePoints));
         OnPropertyChanged(nameof(IsEditable));
+        OnPropertyChanged(nameof(HandlePoints));
         OnPropertyChanged(nameof(HasPendingChange));
-        ConvertToBezierCommand.NotifyCanExecuteChanged();
         X1.Refresh(); Y1.Refresh(); X2.Refresh(); Y2.Refresh();
         Invalidate();
     }
@@ -165,7 +149,7 @@ public sealed partial class EasingPanelViewModel : ObservableObject
         if (Math.Abs(pts[^1].Y - 1) > 1e-9) pts.Add((1, 1));
         _samples = pts.ToArray();
 
-        if (EditablePoints is { } b)
+        if (HandlePoints is { } b)
         {
             lo = Math.Min(lo, Math.Min(b.Y1, b.Y2));
             hi = Math.Max(hi, Math.Max(b.Y1, b.Y2));
@@ -201,12 +185,6 @@ public sealed partial class EasingPanelViewModel : ObservableObject
         _ => MakeBezier(b.X1, b.Y1, b.X2, v),
     };
 
-    /// <summary>编辑过程中改控制点。实时应用时写入关键帧 (在事务里合并)。</summary>
-    private void SetDuringEdit(BezierEasing b)
-    {
-        SetCurveCore(b);
-        if (_tx is not null) ApplyCore(b, "修改缓动", EditMergeKey);
-    }
 
     /// <summary>输入数值 (一次修改)。</summary>
     internal void CommitPoint(int index, double value)
@@ -219,58 +197,35 @@ public sealed partial class EasingPanelViewModel : ObservableObject
     internal void ScrubPoint(int index, double start, double delta)
     {
         if (!_editing) return;
-        SetDuringEdit(WithComponent(BaseBezier(), index, Math.Round(start + delta, 3)));
+        SetCurveCore(WithComponent(BaseBezier(), index, Math.Round(start + delta, 3)));
     }
-
-    [RelayCommand(CanExecute = nameof(CanConvertToBezier))]
-    private void ConvertToBezier()
-    {
-        if (EasingPresets.TryToBezier(_curve, out var b)) UseCurve(b);
-    }
-
-    private bool CanConvertToBezier() => _curve is not BezierEasing && EasingPresets.TryToBezier(_curve, out _);
 
     // ================= 编辑过程 (拖动) =================
 
     public bool IsEditing => _editing;
 
-    /// <summary>开始一次连续修改 (拖动控制点或数值框)。实时应用且有选中的关键帧时开事务, 整个过程一步撤销。</summary>
+    /// <summary>开始一次连续修改 (拖动控制点或数值框)。过程中曲线编辑器的纵向范围不变。</summary>
     public void BeginEdit()
     {
         if (_editing) return;
         _editing = true;
         _curveAtBegin = _curve;
-        if (LiveApply && EligibleCount > 0)
-        {
-            _selectionAtBegin = Timeline.SelectedKeyframes.ToList();
-            _tx = Session.BeginTransaction("修改缓动");
-        }
     }
 
     public void EndEdit()
     {
         if (!_editing) return;
         _editing = false;
-        _tx?.Commit();
-        _tx = null;
-        _selectionAtBegin = null;
         UpdateSamples(); // 松开后纵向范围再收紧
         RefreshSelectionInfo();
         Invalidate();
     }
 
-    /// <summary>取消: 曲线恢复原样; 实时应用时回滚事务, 选择恢复为原来的关键帧。</summary>
+    /// <summary>取消: 曲线恢复原样。</summary>
     public void CancelEdit()
     {
         if (!_editing) return;
         _editing = false;
-        if (_tx is not null)
-        {
-            SelectSelf(_selectionAtBegin!); // 先改选择: 回滚后才清理失效的选择
-            _tx.Rollback();
-        }
-        _tx = null;
-        _selectionAtBegin = null;
         SetCurveCore(_curveAtBegin!);
         UpdateSamples();
         RefreshSelectionInfo();
@@ -285,7 +240,7 @@ public sealed partial class EasingPanelViewModel : ObservableObject
     /// <summary>指针下的控制点: 0 无, 1, 2。</summary>
     public int HitTestHandle(EasingGraphLayout layout, double px, double py)
     {
-        if (EditablePoints is not { } b) return 0;
+        if (HandlePoints is not { } b) return 0;
         double d1 = Dist(layout.ToPixelX(b.X1), layout.ToPixelY(b.Y1));
         double d2 = Dist(layout.ToPixelX(b.X2), layout.ToPixelY(b.Y2));
         if (Math.Min(d1, d2) > HandleHitRadius) return 0;
@@ -322,7 +277,7 @@ public sealed partial class EasingPanelViewModel : ObservableObject
             y = Math.Round(y, 3);
         }
         var b = BaseBezier();
-        SetDuringEdit(_dragHandle == 1 ? MakeBezier(x, y, b.X2, b.Y2) : MakeBezier(b.X1, b.Y1, x, y));
+        SetCurveCore(_dragHandle == 1 ? MakeBezier(x, y, b.X2, b.Y2) : MakeBezier(b.X1, b.Y1, x, y));
     }
 
     public void PointerReleased()
@@ -411,7 +366,7 @@ public sealed partial class EasingPanelViewModel : ObservableObject
     /// 把 <paramref name="curve"/> 写入所有选中且支持缓动的关键帧, 作为一条命令。
     /// 关键帧是不可变记录, 修改即替换: 先把选择换成新关键帧再执行 (执行后时间线会清理失效的选择)。
     /// </summary>
-    private bool ApplyCore(Easing curve, string description, string? mergeKey)
+    private bool ApplyCore(Easing curve, string description)
     {
         var changes = new List<KeyframeChange>();
         var selection = new List<KeyframeRef>();
@@ -428,7 +383,7 @@ public sealed partial class EasingPanelViewModel : ObservableObject
         }
         if (changes.Count == 0) return false;
         SelectSelf(selection);
-        Session.Execute(new KeyframesCommand(description, changes, mergeKey));
+        Session.Execute(new KeyframesCommand(description, changes));
         return true;
     }
 
@@ -437,39 +392,7 @@ public sealed partial class EasingPanelViewModel : ObservableObject
     private void Apply()
     {
         if (_editing) return;
-        ApplyCore(_curve, "应用缓动", null);
-    }
-
-    // ================= 复制 / 粘贴 =================
-
-    /// <summary>复制当前曲线: 面板内部保存一份, 同时把文本形式放进系统剪贴板。</summary>
-    [RelayCommand]
-    private async Task Copy()
-    {
-        _copied = _curve;
-        Message = await _clipboard.SetTextAsync(EasingText.Format(_curve)) ? "" : "无法写入系统剪贴板 (仅在本窗口内可粘贴)";
-    }
-
-    /// <summary>
-    /// 粘贴: 系统剪贴板里是可识别的缓动文本就用它 (与内部复制的一致时用内部那份, 保留完整精度), 否则用内部复制的。
-    /// 设为当前曲线并应用到选中的关键帧。
-    /// </summary>
-    [RelayCommand]
-    private async Task Paste()
-    {
-        var text = await _clipboard.GetTextAsync();
-        Easing? easing = _copied;
-        if (EasingText.TryParse(text, out var parsed) && (_copied is null || EasingText.Format(_copied) != text!.Trim()))
-            easing = parsed;
-        if (easing is null)
-        {
-            Message = "剪贴板里没有可识别的缓动";
-            return;
-        }
-        Message = "";
-        if (_editing) return;
-        SetCurveCore(easing);
-        ApplyCore(easing, "粘贴缓动", null);
+        ApplyCore(_curve, "应用缓动");
     }
 
     // ================= 预设 (分栏: 特殊缓动 / 贝塞尔预设 / 收藏) =================
@@ -497,38 +420,14 @@ public sealed partial class EasingPanelViewModel : ObservableObject
 
     public string FavoritesPath => _store.FilePath;
 
-    /// <summary>选中的收藏: 选中时载入它的曲线, 并把名字放进名称框 (便于重命名)。</summary>
-    [ObservableProperty]
-    [NotifyCanExecuteChangedFor(nameof(RenameFavoriteCommand))]
-    [NotifyCanExecuteChangedFor(nameof(DeleteFavoriteCommand))]
-    [NotifyCanExecuteChangedFor(nameof(MoveFavoriteUpCommand))]
-    [NotifyCanExecuteChangedFor(nameof(MoveFavoriteDownCommand))]
-    private EasingFavorite? _selectedFavorite;
-
-    /// <summary>名称框: 收藏或重命名时用的名字。</summary>
-    [ObservableProperty] private string _favoriteName = "";
-
-    partial void OnSelectedFavoriteChanged(EasingFavorite? value)
-    {
-        if (value is null || _loadingFavorite) return;
-        FavoriteName = value.Name;
-        UseCurve(value.Easing);
-    }
-
-    private bool HasSelectedFavorite() => SelectedFavorite is not null;
-
-    /// <summary>使用收藏 (再次点击已选中的收藏时也重新载入, 选择没变不会触发 <see cref="SelectedFavorite"/>)。</summary>
-    public void UseFavorite(EasingFavorite favorite)
-    {
-        if (!Favorites.Contains(favorite)) return;
-        FavoriteName = favorite.Name;
-        UseCurve(favorite.Easing);
-    }
-
-    /// <summary>把当前曲线存为收藏 (名称框为空时自动命名)。</summary>
+    /// <summary>点收藏: 载入它的曲线。</summary>
     [RelayCommand]
-    private void AddFavorite() => AddFavorite(FavoriteName);
+    private void UseFavorite(EasingFavorite? favorite)
+    {
+        if (favorite is not null && Favorites.Contains(favorite)) UseCurve(favorite.Easing);
+    }
 
+    /// <summary>把当前曲线存为收藏 (名称为空或重名时自动编号)。</summary>
     public EasingFavorite AddFavorite(string? name)
     {
         name = name?.Trim();
@@ -536,10 +435,6 @@ public sealed partial class EasingPanelViewModel : ObservableObject
         var f = new EasingFavorite(name, _curve);
         Favorites.Add(f);
         SaveFavorites();
-        _loadingFavorite = true;
-        try { SelectedFavorite = f; }
-        finally { _loadingFavorite = false; }
-        FavoriteName = f.Name;
         return f;
     }
 
@@ -552,12 +447,6 @@ public sealed partial class EasingPanelViewModel : ObservableObject
         }
     }
 
-    [RelayCommand(CanExecute = nameof(HasSelectedFavorite))]
-    private void RenameFavorite()
-    {
-        if (SelectedFavorite is { } f) RenameFavorite(f, FavoriteName);
-    }
-
     public bool RenameFavorite(EasingFavorite favorite, string? name)
     {
         name = name?.Trim();
@@ -568,51 +457,34 @@ public sealed partial class EasingPanelViewModel : ObservableObject
         return true;
     }
 
-    [RelayCommand(CanExecute = nameof(HasSelectedFavorite))]
-    private void DeleteFavorite()
+    [RelayCommand]
+    private void DeleteFavorite(EasingFavorite? favorite)
     {
-        if (SelectedFavorite is { } f) DeleteFavorite(f);
+        if (favorite is not null && Favorites.Remove(favorite)) SaveFavorites();
     }
 
-    public void DeleteFavorite(EasingFavorite favorite)
+    /// <summary>往前移一位 (右键菜单)。</summary>
+    [RelayCommand]
+    private void MoveFavoriteBack(EasingFavorite? favorite)
     {
-        if (!Favorites.Remove(favorite)) return;
-        if (ReferenceEquals(SelectedFavorite, favorite)) SelectedFavorite = null;
-        SaveFavorites();
+        if (favorite is not null) MoveFavorite(favorite, -1);
     }
 
-    [RelayCommand(CanExecute = nameof(CanMoveFavoriteUp))]
-    private void MoveFavoriteUp()
+    /// <summary>往后移一位 (右键菜单)。</summary>
+    [RelayCommand]
+    private void MoveFavoriteForward(EasingFavorite? favorite)
     {
-        if (SelectedFavorite is { } f) MoveFavorite(f, -1);
+        if (favorite is not null) MoveFavorite(favorite, +1);
     }
 
-    [RelayCommand(CanExecute = nameof(CanMoveFavoriteDown))]
-    private void MoveFavoriteDown()
-    {
-        if (SelectedFavorite is { } f) MoveFavorite(f, +1);
-    }
-
-    private bool CanMoveFavoriteUp() => SelectedFavorite is { } f && Favorites.IndexOf(f) > 0;
-
-    private bool CanMoveFavoriteDown() => SelectedFavorite is { } f && Favorites.IndexOf(f) is var i && i >= 0 && i < Favorites.Count - 1;
-
-    /// <summary>把收藏移动 <paramref name="delta"/> 位 (负数向上), 超出范围时停在两端。返回是否移动了。</summary>
+    /// <summary>把收藏移动 <paramref name="delta"/> 位 (负数向前), 超出范围时停在两端。返回是否移动了。</summary>
     public bool MoveFavorite(EasingFavorite favorite, int delta)
     {
         int from = Favorites.IndexOf(favorite);
         if (from < 0) return false;
         int to = Math.Clamp(from + delta, 0, Favorites.Count - 1);
         if (to == from) return false;
-        var selected = SelectedFavorite;
-        // 列表控件可能把 Move 当作删除 + 插入而清掉选择: 移动期间不载入曲线, 移完恢复选择
-        _loadingFavorite = true;
-        try
-        {
-            Favorites.Move(from, to);
-            SelectedFavorite = selected;
-        }
-        finally { _loadingFavorite = false; }
+        Favorites.Move(from, to);
         SaveFavorites();
         return true;
     }
@@ -625,7 +497,7 @@ public sealed partial class EasingPanelViewModel : ObservableObject
 
 /// <summary>
 /// 控制点的一个分量 (x1, y1, x2, y2) 的数值框。可拖动 (一次拖动 = 一次编辑过程), 也可输入。
-/// X 限制在 [0,1]; 当前曲线不是贝塞尔时显示 "—", 修改时先转为贝塞尔。
+/// X 限制在 [0,1]; 当前曲线不是贝塞尔时显示近似值 (≈), 修改时先转为贝塞尔。
 /// </summary>
 public sealed class ControlPointValue : ObservableObject, Inspector.IScrubValue
 {
@@ -642,19 +514,23 @@ public sealed class ControlPointValue : ObservableObject, Inspector.IScrubValue
 
     public double? Value => _owner.GetPoint(_index);
 
-    public string DisplayText => Value is { } v ? TimeFormat.Number(v) : "—";
+    /// <summary>特殊缓动显示贝塞尔近似值 (前缀 ≈), 无法近似时为 "—"。</summary>
+    public string DisplayText => Value is { } v ? TimeFormat.Number(v)
+        : _owner.HandlePoints is { } b ? "≈" + TimeFormat.Number(Math.Round(Pick(b), 3)) : "—";
+
+    private double Pick(BezierEasing b) => _index switch
+    {
+        0 => b.X1,
+        1 => b.Y1,
+        2 => b.X2,
+        _ => b.Y2,
+    };
 
     public string EditText => TimeFormat.Number(Value ?? Base);
 
     public double ScrubStep => 0.005;
 
-    private double Base => _index switch
-    {
-        0 => _owner.BaseBezier().X1,
-        1 => _owner.BaseBezier().Y1,
-        2 => _owner.BaseBezier().X2,
-        _ => _owner.BaseBezier().Y2,
-    };
+    private double Base => Pick(_owner.BaseBezier());
 
     public void BeginScrub()
     {

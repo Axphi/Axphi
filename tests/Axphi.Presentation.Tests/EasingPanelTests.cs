@@ -24,18 +24,17 @@ public sealed class EasingPanelTests
 
     private string FavPath => Path.Combine(_dir, "sub", "easing-favorites.json");
 
-    private sealed record Env(DocumentSession S, TimelineViewModel T, EasingPanelViewModel P, FakeClipboard Clip)
+    private sealed record Env(DocumentSession S, TimelineViewModel T, EasingPanelViewModel P)
     {
         public JudgeLine Line => S.Chart.Lines[0];
         public IAnimatedProperty Rotation => Line.Properties.Rotation;
     }
 
-    private Env Create(FakeClipboard? clip = null)
+    private Env Create()
     {
         var s = new DocumentSession();
         var t = Fakes.CreateTimeline(s);
-        clip ??= new FakeClipboard();
-        return new Env(s, t, new EasingPanelViewModel(s, t, clip, new EasingFavoritesStore(FavPath)), clip);
+        return new Env(s, t, new EasingPanelViewModel(s, t, new EasingFavoritesStore(FavPath)));
     }
 
     private static (Keyframe<double> A, Keyframe<double> B, Keyframe<double> C) AddThree(Env e, Easing a, Easing b, Easing c)
@@ -164,99 +163,48 @@ public sealed class EasingPanelTests
     }
 
     [TestMethod]
-    public void DragHandle_Live_MergesIntoOneUndoStep_CancelRestores()
+    public void DragHandle_CancelRestoresCurve_KeyframesUntouched()
     {
         var e = Create();
         var (a, b, _) = AddThree(e, Easing.Linear, Easing.Linear, Easing.Linear);
         Select(e, a, b);
-        e.P.LiveApply = true;
-        int before = e.S.History.UndoCount;
 
         var layout = e.P.LayoutFor(300, 300);
         var p2 = EasingPresets.LinearBezier;
         Assert.IsTrue(e.P.PointerPressed(layout, layout.ToPixelX(p2.X2), layout.ToPixelY(p2.Y2)));
-        Assert.AreEqual(2, e.P.DragHandle);
-        for (int i = 1; i <= 5; i++)
-            e.P.PointerMoved(layout, layout.ToPixelX(0.5 + i * 0.05), layout.ToPixelY(1 + i * 0.1), snap: true);
-        Assert.AreEqual(e.P.Curve, e.Rotation.KeyframeList[0].Easing, "拖动中实时写入");
-        e.P.PointerReleased();
-
-        Assert.AreEqual(before + 1, e.S.History.UndoCount, "一次拖动一步撤销");
-        var final = (BezierEasing)e.P.Curve;
-        Assert.AreEqual(0.75, final.X2, 1e-9);
-        Assert.AreEqual(1.5, final.Y2, 1e-9);
-        Assert.IsTrue(Easings(e).Take(2).All(x => x.Equals(final)));
-        Assert.HasCount(2, e.T.SelectedKeyframes);
-
-        e.S.History.Undo();
-        Assert.IsTrue(Easings(e).All(x => x.Equals(Easing.Linear)));
-
-        // 取消拖动: 回滚, 选择恢复为原来的关键帧
-        Select(e, a, b);
-        Assert.IsTrue(e.P.PointerPressed(layout, layout.ToPixelX(p2.X2), layout.ToPixelY(p2.Y2)));
         e.P.PointerMoved(layout, layout.ToPixelX(0.9), layout.ToPixelY(0.1), snap: false);
-        Assert.AreNotEqual(Easing.Linear, e.Rotation.KeyframeList[0].Easing);
+        Assert.AreNotEqual(Easing.Linear, e.P.Curve);
         e.P.CancelInteraction();
-        Assert.IsTrue(Easings(e).All(x => x.Equals(Easing.Linear)));
         Assert.AreEqual(Easing.Linear, e.P.Curve);
-        Assert.HasCount(2, e.T.SelectedKeyframes);
-        Assert.IsTrue(e.T.IsSelected(new KeyframeRef(e.Rotation, a)));
+        Assert.IsTrue(Easings(e).All(x => x.Equals(Easing.Linear)), "拖动只改编辑缓冲");
+        Assert.AreEqual(0, e.S.History.UndoCount);
     }
 
     [TestMethod]
-    public void ScrubValue_Live_OneUndoStep_TextCommit_Clamps()
+    public void ScrubValue_SpecialEasing_ShowsApproximation_ConvertsOnEdit_TextClamps()
     {
         var e = Create();
         var (a, _, _) = AddThree(e, new PresetEasing(EasingPreset.CubicOut), Easing.Linear, Easing.Linear);
         Select(e, a);
-        Assert.AreEqual("—", e.P.X1.DisplayText, "预设曲线不能直接编辑");
-        e.P.LiveApply = true;
+        Assert.AreEqual("≈0.33", e.P.X1.DisplayText, "特殊缓动显示贝塞尔近似值");
 
         e.P.Y1.BeginScrub();
         e.P.Y1.ScrubTo(0.1);
         e.P.Y1.ScrubTo(0.2);
         e.P.Y1.EndScrub();
-        Assert.AreEqual(1, e.S.History.UndoCount);
-        var b = (BezierEasing)e.Rotation.KeyframeList[0].Easing;
+        var b = (BezierEasing)e.P.Curve;
         Assert.AreEqual(0.33, b.X1, 1e-9, "从三次缓出的贝塞尔近似开始");
         Assert.AreEqual(1.2, b.Y1, 1e-9);
+        Assert.AreEqual("0.33", e.P.X1.DisplayText);
+        Assert.AreEqual(new PresetEasing(EasingPreset.CubicOut), e.Rotation.KeyframeList[0].Easing, "点应用前不写入");
 
         Assert.IsTrue(e.P.X2.TryCommitText("1.7"));
         Assert.AreEqual(1, ((BezierEasing)e.P.Curve).X2);
-        Assert.AreEqual(e.P.Curve, e.Rotation.KeyframeList[0].Easing);
-        Assert.AreEqual(2, e.S.History.UndoCount);
         Assert.IsFalse(e.P.X1.TryCommitText("abc"));
-    }
 
-    // ================= 复制 / 粘贴 =================
-
-    [TestMethod]
-    public async Task CopyPaste_ViaSystemClipboard_AppliesToSelection()
-    {
-        var clip = new FakeClipboard();
-        var e = Create(clip);
-        var (a, b, _) = AddThree(e, new BezierEasing(0.1, 0.2, 0.3, 0.4), Easing.Linear, Easing.Linear);
-        Select(e, a);
-        await e.P.CopyCommand.ExecuteAsync(null);
-        Assert.AreEqual("cubic-bezier(0.1, 0.2, 0.3, 0.4)", clip.Text);
-
-        // 另一个窗口 (进程) 粘贴
-        var other = Create(clip);
-        var (oa, _, _) = AddThree(other, Easing.Linear, Easing.Linear, Easing.Linear);
-        Select(other, oa);
-        await other.P.PasteCommand.ExecuteAsync(null);
-        Assert.AreEqual(new BezierEasing(0.1, 0.2, 0.3, 0.4), other.Rotation.KeyframeList[0].Easing);
-        Assert.AreEqual("粘贴缓动", other.S.History.UndoDescription);
-
-        // 剪贴板文本不可识别时用面板内部复制的
-        Select(e, b);
-        clip.Text = "随便什么";
-        await e.P.PasteCommand.ExecuteAsync(null);
-        Assert.AreEqual(new BezierEasing(0.1, 0.2, 0.3, 0.4), e.Rotation.KeyframeList[1].Easing);
-
-        var fresh = Create(clip);
-        await fresh.P.PasteCommand.ExecuteAsync(null);
-        Assert.AreNotEqual("", fresh.P.Message);
+        e.P.ApplyCommand.Execute(null);
+        Assert.AreEqual(e.P.Curve, e.Rotation.KeyframeList[0].Easing);
+        Assert.AreEqual(1, e.S.History.UndoCount);
     }
 
     [TestMethod]
@@ -284,11 +232,12 @@ public sealed class EasingPanelTests
         var e = Create();
         var curve = new BezierEasing(0.3, -0.4, 0.6, 1.3);
         e.P.UseCurve(curve);
-        e.P.FavoriteName = "我的回弹";
-        e.P.AddFavoriteCommand.Execute(null);
+        e.P.AddFavorite("我的回弹");
         e.P.UseCurve(new PresetEasing(EasingPreset.ExpoOut));
         var second = e.P.AddFavorite("");
         Assert.AreEqual("收藏 1", second.Name);
+        Assert.AreEqual("我的回弹 1", e.P.AddFavorite("我的回弹").Name, "重名自动编号");
+        e.P.DeleteFavoriteCommand.Execute(e.P.Favorites[2]);
         Assert.IsTrue(File.Exists(FavPath));
 
         var reloaded = Create();
@@ -297,13 +246,12 @@ public sealed class EasingPanelTests
         Assert.AreEqual(curve, reloaded.P.Favorites[0].Easing);
         Assert.AreEqual(new PresetEasing(EasingPreset.ExpoOut), reloaded.P.Favorites[1].Easing);
 
-        // 选中收藏载入曲线; 重命名、删除后持久化
-        reloaded.P.SelectedFavorite = reloaded.P.Favorites[0];
+        // 点收藏载入曲线; 重命名、删除后持久化
+        reloaded.P.UseFavoriteCommand.Execute(reloaded.P.Favorites[0]);
         Assert.AreEqual(curve, reloaded.P.Curve);
-        Assert.AreEqual("我的回弹", reloaded.P.FavoriteName);
-        reloaded.P.FavoriteName = "  改名  ";
-        reloaded.P.RenameFavoriteCommand.Execute(null);
-        reloaded.P.DeleteFavorite(reloaded.P.Favorites[1]);
+        Assert.IsTrue(reloaded.P.RenameFavorite(reloaded.P.Favorites[0], "  改名  "));
+        Assert.IsFalse(reloaded.P.RenameFavorite(reloaded.P.Favorites[0], "   "), "空名字不改");
+        reloaded.P.DeleteFavoriteCommand.Execute(reloaded.P.Favorites[1]);
 
         var third = Create();
         Assert.HasCount(1, third.P.Favorites);
@@ -325,52 +273,31 @@ public sealed class EasingPanelTests
     }
 
     [TestMethod]
-    public void Favorites_Move_ReordersAndPersists_KeepsSelection()
+    public void Favorites_Move_ReordersAndPersists()
     {
         var e = Create();
         e.P.UseCurve(new PresetEasing(EasingPreset.QuadOut));
         var a = e.P.AddFavorite("甲");
         e.P.UseCurve(new PresetEasing(EasingPreset.CubicOut));
-        var b = e.P.AddFavorite("乙");
+        e.P.AddFavorite("乙");
         e.P.UseCurve(new PresetEasing(EasingPreset.QuartOut));
         var c = e.P.AddFavorite("丙");
 
-        Assert.AreSame(c, e.P.SelectedFavorite);
-        Assert.IsFalse(e.P.MoveFavoriteDownCommand.CanExecute(null), "最后一个不能下移");
-        Assert.IsTrue(e.P.MoveFavoriteUpCommand.CanExecute(null));
-
-        e.P.MoveFavoriteUpCommand.Execute(null);
-        e.P.MoveFavoriteUpCommand.Execute(null);
+        e.P.MoveFavoriteBackCommand.Execute(c);
+        e.P.MoveFavoriteBackCommand.Execute(c);
         CollectionAssert.AreEqual(new[] { "丙", "甲", "乙" }, e.P.Favorites.Select(f => f.Name).ToArray());
-        Assert.AreSame(c, e.P.SelectedFavorite, "移动后仍选中");
-        Assert.IsFalse(e.P.MoveFavoriteUpCommand.CanExecute(null), "第一个不能上移");
         Assert.IsFalse(e.P.MoveFavorite(c, -1), "超出范围不动");
 
         // 移动不改变当前曲线
         e.P.UseCurve(Easing.Linear);
         Assert.IsTrue(e.P.MoveFavorite(a, +5));
+        e.P.MoveFavoriteForwardCommand.Execute(a); // 已在最后, 不动
         Assert.AreEqual(Easing.Linear, e.P.Curve);
         CollectionAssert.AreEqual(new[] { "丙", "乙", "甲" }, e.P.Favorites.Select(f => f.Name).ToArray());
 
         var reloaded = Create();
         CollectionAssert.AreEqual(new[] { "丙", "乙", "甲" }, reloaded.P.Favorites.Select(f => f.Name).ToArray());
         Assert.AreEqual(new PresetEasing(EasingPreset.CubicOut), reloaded.P.Favorites[1].Easing);
-        _ = b;
-    }
-
-    [TestMethod]
-    public void Favorites_UseFavorite_ReloadsEvenIfAlreadySelected()
-    {
-        var e = Create();
-        var curve = new BezierEasing(0.2, 0, 0.8, 1);
-        e.P.UseCurve(curve);
-        var f = e.P.AddFavorite("我的");
-        e.P.UseCurve(Easing.Linear);
-        Assert.AreSame(f, e.P.SelectedFavorite);
-
-        e.P.UseFavorite(f);
-        Assert.AreEqual(curve, e.P.Curve);
-        Assert.AreEqual("我的", e.P.FavoriteName);
     }
 
     [TestMethod]
@@ -475,18 +402,25 @@ public sealed class EasingPanelTests
     // ================= 其他 =================
 
     [TestMethod]
-    public void ConvertToBezier_OnlyForApproximablePresets()
+    public void SpecialEasing_DragApproximateHandle_ConvertsToBezier()
     {
         var e = Create();
         e.P.UseCurve(new PresetEasing(EasingPreset.BackOut));
         Assert.IsFalse(e.P.IsEditable);
-        Assert.IsTrue(e.P.ConvertToBezierCommand.CanExecute(null));
-        e.P.ConvertToBezierCommand.Execute(null);
-        Assert.AreEqual(new BezierEasing(0.34, 1.56, 0.64, 1), e.P.Curve);
-        Assert.IsGreaterThan(1.56, e.P.ViewMaxY, "纵向范围包含过冲");
+        Assert.AreEqual(new BezierEasing(0.34, 1.56, 0.64, 1), e.P.HandlePoints);
+        Assert.IsGreaterThan(1.56, e.P.ViewMaxY, "纵向范围包含近似控制点的过冲");
 
+        // 拖动近似控制点 (原地按下松开也算) 即转为贝塞尔
+        var layout = e.P.LayoutFor(300, 300);
+        Assert.IsTrue(e.P.PointerPressed(layout, layout.ToPixelX(0.64), layout.ToPixelY(1)));
+        e.P.PointerMoved(layout, layout.ToPixelX(0.6), layout.ToPixelY(1), snap: true);
+        e.P.PointerReleased();
+        Assert.AreEqual(new BezierEasing(0.34, 1.56, 0.6, 1), e.P.Curve);
+
+        // 无法近似的 (弹跳) 没有控制点
         e.P.UseCurve(new PresetEasing(EasingPreset.BounceOut));
-        Assert.IsFalse(e.P.ConvertToBezierCommand.CanExecute(null));
+        Assert.IsNull(e.P.HandlePoints);
+        Assert.AreEqual("—", e.P.X1.DisplayText);
         Assert.AreEqual(0, e.P.HitTestHandle(e.P.LayoutFor(100, 100), 50, 50));
     }
 

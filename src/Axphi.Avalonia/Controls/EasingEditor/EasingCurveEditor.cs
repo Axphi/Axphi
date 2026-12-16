@@ -9,7 +9,8 @@ using Axphi.Presentation.Easings;
 namespace Axphi.Controls.EasingEditor;
 
 /// <summary>
-/// 缓动曲线编辑器 (自绘): 单位方格 + 上下过冲余量, 曲线, 两个可拖动的控制点。
+/// 缓动曲线编辑器 (自绘, 方形: 高度等于宽度): 单位方格 + 上下过冲余量, 曲线, 两个可拖动的控制点
+/// (特殊缓动显示贝塞尔近似的控制点, 暗色)。
 /// 逻辑 (命中、拖动、事务) 全在 <see cref="EasingPanelViewModel"/>; 这里只负责绘制和转交指针事件。
 /// 曲线几何在 ViewModel 通知变化或尺寸变化时重建, 绘制时直接用。
 /// </summary>
@@ -22,6 +23,7 @@ public sealed class EasingCurveEditor : Control, ICustomHitTest
     private static readonly IBrush UnitFill = new ImmutableSolidColorBrush(Color.Parse("#202020"));
     private static readonly IBrush HandleFill = new ImmutableSolidColorBrush(Color.Parse("#4DA3FF"));
     private static readonly IBrush HandleHoverFill = new ImmutableSolidColorBrush(Color.Parse("#9CCBFF"));
+    private static readonly IBrush GhostHandleFill = new ImmutableSolidColorBrush(Color.Parse("#3A5A7A"));
     private static readonly IBrush EndpointFill = new ImmutableSolidColorBrush(Color.Parse("#BDBDBD"));
     private static readonly IBrush LabelBrush = new ImmutableSolidColorBrush(Color.Parse("#6A6A6A"));
     private static readonly IPen GridPen = new ImmutablePen(Color.Parse("#2A2A2A").ToUInt32(), 1);
@@ -29,6 +31,7 @@ public sealed class EasingCurveEditor : Control, ICustomHitTest
     private static readonly IPen DiagonalPen = new ImmutablePen(Color.Parse("#333333").ToUInt32(), 1, new ImmutableDashStyle([3, 3], 0));
     private static readonly IPen CurvePen = new ImmutablePen(Color.Parse("#4DA3FF").ToUInt32(), 2, lineCap: PenLineCap.Round, lineJoin: PenLineJoin.Round);
     private static readonly IPen HandleLinePen = new ImmutablePen(Color.Parse("#9A9A9A").ToUInt32(), 1);
+    private static readonly IPen GhostHandleLinePen = new ImmutablePen(Color.Parse("#555555").ToUInt32(), 1, new ImmutableDashStyle([2, 2], 0));
     private static readonly IPen HandleOutline = new ImmutablePen(Color.Parse("#101010").ToUInt32(), 1);
 
     private static readonly Cursor HandCursor = new(StandardCursorType.Hand);
@@ -48,6 +51,13 @@ public sealed class EasingCurveEditor : Control, ICustomHitTest
     {
         get => GetValue(ViewModelProperty);
         set => SetValue(ViewModelProperty, value);
+    }
+
+    /// <summary>方形: 高度跟随宽度。</summary>
+    protected override Size MeasureOverride(Size availableSize)
+    {
+        double w = double.IsFinite(availableSize.Width) ? availableSize.Width : 220;
+        return new Size(w, Math.Min(w, availableSize.Height));
     }
 
     /// <summary>整块接收指针, 不让 Avalonia 逐个测试绘制内容。</summary>
@@ -122,15 +132,19 @@ public sealed class EasingCurveEditor : Control, ICustomHitTest
         dc.DrawEllipse(EndpointFill, HandleOutline, p00, 3, 3);
         dc.DrawEllipse(EndpointFill, HandleOutline, p11, 3, 3);
 
-        if (_vm.EditablePoints is { } b)
+        if (_vm.HandlePoints is { } b)
         {
+            // 特殊缓动: 近似控制点画暗色虚线, 拖动即转为贝塞尔
+            bool ghost = !_vm.IsEditable;
             var h1 = ToPixel(b.X1, b.Y1);
             var h2 = ToPixel(b.X2, b.Y2);
-            dc.DrawLine(HandleLinePen, p00, h1);
-            dc.DrawLine(HandleLinePen, p11, h2);
+            var line = ghost ? GhostHandleLinePen : HandleLinePen;
+            dc.DrawLine(line, p00, h1);
+            dc.DrawLine(line, p11, h2);
             int active = _vm.DragHandle != 0 ? _vm.DragHandle : _hover;
-            dc.DrawEllipse(active == 1 ? HandleHoverFill : HandleFill, HandleOutline, h1, 5, 5);
-            dc.DrawEllipse(active == 2 ? HandleHoverFill : HandleFill, HandleOutline, h2, 5, 5);
+            var fill = ghost ? GhostHandleFill : HandleFill;
+            dc.DrawEllipse(active == 1 ? HandleHoverFill : fill, HandleOutline, h1, 5, 5);
+            dc.DrawEllipse(active == 2 ? HandleHoverFill : fill, HandleOutline, h2, 5, 5);
         }
     }
 

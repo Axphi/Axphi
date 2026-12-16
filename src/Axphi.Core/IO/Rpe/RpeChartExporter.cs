@@ -59,6 +59,16 @@ public static class RpeChartExporter
         return warnings;
     }
 
+    /// <summary>
+    /// RPE 的等级文本: "难度 Lv.定数", 难度用自定义文本 (有的话), 如 "IN Lv.14.5"、"SP? Lv.15"。
+    /// 自定义文本里已经带 "Lv" (比如从 RPE 导入的 "SP Lv.?") 时就是完整的等级文本, 原样写出。
+    /// </summary>
+    internal static string LevelText(ChartInfo info)
+    {
+        if (info.CustomDifficulty is { } custom && custom.Contains("Lv", StringComparison.OrdinalIgnoreCase)) return custom.Trim();
+        return $"{info.DifficultyLabel} Lv.{info.Level.ToString("0.##", CultureInfo.InvariantCulture)}";
+    }
+
     /// <summary>谱面包: info.txt + 谱面 JSON + 音乐 + 曲绘 (有的话)。</summary>
     public static IReadOnlyList<string> ExportPackage(Project project, Stream stream)
     {
@@ -129,8 +139,7 @@ public static class RpeChartExporter
             Charter = info.Charter,
             Composer = info.Composer,
             Illustration = info.Illustrator,
-            Level = info.CustomDifficulty is { Length: > 0 } custom ? custom
-                : $"{info.Difficulty} Lv.{info.Level.ToString("0.##", CultureInfo.InvariantCulture)}",
+            Level = LevelText(info),
             Duration = time.ToMs(chart.Duration) / 1000,
         };
 

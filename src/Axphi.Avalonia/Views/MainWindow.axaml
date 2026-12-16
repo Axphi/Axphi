@@ -311,9 +311,11 @@
                             <TextBlock Grid.Row="3" Classes="label" Text="画师" />
                             <TextBox Grid.Row="3" Grid.Column="1" Text="{Binding Illustrator, UpdateSourceTrigger=LostFocus}" />
                             <TextBlock Grid.Row="4" Classes="label" Text="难度" />
-                            <ComboBox Grid.Row="4" Grid.Column="1" HorizontalAlignment="Stretch"
-                                      ItemsSource="{x:Static vm:ProjectInfoViewModel.Difficulties}"
-                                      SelectedItem="{Binding Difficulty}" />
+                            <ComboBox x:Name="DifficultyCombo" Grid.Row="4" Grid.Column="1" HorizontalAlignment="Stretch" IsEditable="True"
+                                      Padding="5,2,0,2"
+                                      ItemsSource="{x:Static vm:ProjectInfoViewModel.DifficultySuggestions}"
+                                      Text="{Binding DifficultyText, UpdateSourceTrigger=LostFocus}"
+                                      ToolTip.Tip="可以从下拉里选, 也可以输入任意文本 (如 SP?)" />
                             <TextBlock Grid.Row="5" Classes="label" Text="定数" />
                             <NumericUpDown Grid.Row="5" Grid.Column="1" Value="{Binding Level}" Increment="0.1"
                                            FormatString="0.0" Minimum="0" Maximum="99" />

@@ -20,13 +20,40 @@ public sealed class ProjectInfoViewModel : ObservableObject
 
     private ChartInfo Info => _session.Chart.Info;
 
-    public static IReadOnlyList<Difficulty> Difficulties { get; } = Enum.GetValues<Difficulty>();
+    /// <summary>难度下拉里的建议 (内置难度); 也可以输入任意文本。</summary>
+    public static IReadOnlyList<string> DifficultySuggestions { get; } = Enum.GetNames<Difficulty>();
 
     public string SongName { get => Info.SongName; set => Set("修改曲名", Info.SongName, value, v => Info.SongName = v); }
     public string Composer { get => Info.Composer; set => Set("修改曲师", Info.Composer, value, v => Info.Composer = v); }
     public string Charter { get => Info.Charter; set => Set("修改谱师", Info.Charter, value, v => Info.Charter = v); }
     public string Illustrator { get => Info.Illustrator; set => Set("修改画师", Info.Illustrator, value, v => Info.Illustrator = v); }
     public Difficulty Difficulty { get => Info.Difficulty; set => Set("修改难度", Info.Difficulty, value, v => Info.Difficulty = v); }
+
+    /// <summary>
+    /// 难度文本: 内置难度名 (不区分大小写) 设为内置难度, 其他任意文本 (如 "SP?") 存为自定义难度, 清空则回到内置难度。
+    /// 内置难度和自定义文本一起改, 是一步撤销。
+    /// </summary>
+    public string DifficultyText
+    {
+        get => Info.DifficultyLabel;
+        set
+        {
+            var info = Info;
+            var next = ChartInfo.ParseDifficultyLabel(value, info.Difficulty);
+            var old = (info.Difficulty, Custom: string.IsNullOrWhiteSpace(info.CustomDifficulty) ? null : info.CustomDifficulty);
+            if (next == old)
+            {
+                OnPropertyChanged(nameof(DifficultyText)); // 还原显示 (比如输入了 "in" 显示成 "IN", 或只差空白)
+                return;
+            }
+            _session.Execute(new SetValueCommand<(Difficulty, string?)>("修改难度", info, "修改难度", v =>
+            {
+                info.Difficulty = v.Item1;
+                info.CustomDifficulty = v.Item2;
+            }, old, next));
+        }
+    }
+
     public double Level { get => Info.Level; set => Set("修改定数", Info.Level, value, v => Info.Level = v); }
 
     public double InitialBpm

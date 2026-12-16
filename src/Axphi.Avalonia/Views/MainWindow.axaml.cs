@@ -1,4 +1,5 @@
 ﻿using Avalonia.Controls;
+using Avalonia.Data;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.LogicalTree;
@@ -21,6 +22,11 @@ public partial class MainWindow : Window
         AddHandler(KeyDownEvent, OnKeyDownBubble, RoutingStrategies.Bubble);
         AddHandler(PointerWheelChangedEvent, OnWheelTunnel, RoutingStrategies.Tunnel, handledEventsToo: true);
         AddHandler(PointerPressedEvent, OnPointerPressedTunnel, RoutingStrategies.Tunnel, handledEventsToo: true);
+        // 难度 (可输入的下拉框) 平时失去焦点才提交, 回车也提交
+        DifficultyCombo.AddHandler(KeyDownEvent, (_, e) =>
+        {
+            if (e.Key == Key.Enter) BindingOperations.GetBindingExpressionBase(DifficultyCombo, ComboBox.TextProperty)?.UpdateSource();
+        }, RoutingStrategies.Bubble, handledEventsToo: true);
     }
 
     /// <summary>

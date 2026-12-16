@@ -55,6 +55,30 @@
         <Setter Property="VerticalAlignment" Value="Center" />
     </Style>
 
+    <!-- 就地输入框 (数值框单击输入、时间线的改名 / 输入数值): 紧凑, 刚好放进 22px 的行里。
+         Fluent 的 TextBox 默认最小 64×32、聚焦时 2px 边框, 放进行里会盖住上下行, 这里都压下来 -->
+    <Style Selector="TextBox.inline">
+        <Setter Property="MinWidth" Value="0" />
+        <Setter Property="MinHeight" Value="0" />
+        <Setter Property="Height" Value="18" />
+        <Setter Property="Padding" Value="3,0" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="CornerRadius" Value="2" />
+        <Setter Property="FontSize" Value="12" />
+        <Setter Property="VerticalContentAlignment" Value="Center" />
+        <Setter Property="Background" Value="#141414" />
+        <Setter Property="BorderBrush" Value="#4DA3FF" />
+        <Setter Property="Foreground" Value="#E6E6E6" />
+    </Style>
+    <Style Selector="TextBox.inline:pointerover, TextBox.inline:focus">
+        <Setter Property="Foreground" Value="#E6E6E6" />
+    </Style>
+    <Style Selector="TextBox.inline:pointerover /template/ Border#PART_BorderElement, TextBox.inline:focus /template/ Border#PART_BorderElement">
+        <Setter Property="Background" Value="#141414" />
+        <Setter Property="BorderBrush" Value="#4DA3FF" />
+        <Setter Property="BorderThickness" Value="1" />
+    </Style>
+
     <Style Selector="GridSplitter">
         <Setter Property="Background" Value="Transparent" />
     </Style>

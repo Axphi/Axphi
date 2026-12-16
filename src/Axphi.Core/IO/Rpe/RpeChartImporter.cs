@@ -238,7 +238,10 @@ public static class RpeChartImporter
         return project;
     }
 
-    /// <summary>"AT Lv.15.8" → 难度 AT, 定数 15.8; 纯数字 → 定数; 其他 → 自定义等级文本。</summary>
+    /// <summary>
+    /// "AT Lv.15.8" → 难度 AT, 定数 15.8; "SP? Lv.15" → 自定义难度 "SP?", 定数 15; 纯数字 → 定数;
+    /// 其他 (如 "SP Lv.?") → 整段作为自定义等级文本 (导出时原样写回)。
+    /// </summary>
     internal static void ApplyLevel(ChartInfo info, string? level)
     {
         if (string.IsNullOrWhiteSpace(level)) return;
@@ -251,6 +254,13 @@ public static class RpeChartImporter
             return;
         }
         if (double.TryParse(level, NumberStyles.Float, CultureInfo.InvariantCulture, out double lv)) { info.Level = lv; return; }
+        var custom = Regex.Match(level.Trim(), @"^(.+?)\s+Lv\.?\s*([0-9]+(?:\.[0-9]+)?)$", RegexOptions.IgnoreCase);
+        if (custom.Success)
+        {
+            info.CustomDifficulty = custom.Groups[1].Value;
+            info.Level = double.Parse(custom.Groups[2].Value, CultureInfo.InvariantCulture);
+            return;
+        }
         info.CustomDifficulty = level.Trim();
     }
 

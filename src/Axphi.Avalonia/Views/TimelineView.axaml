@@ -31,8 +31,7 @@
         <Panel Grid.Row="1" Grid.Column="0">
             <tl:TimelineHeaderCanvas x:Name="Header" />
             <Canvas x:Name="Overlay">
-                <TextBox x:Name="EditBox" IsVisible="False" Height="20" MinHeight="20" Padding="4,1" FontSize="12"
-                         VerticalContentAlignment="Center" />
+                <TextBox x:Name="EditBox" Classes="inline" IsVisible="False" />
             </Canvas>
             <Border Width="1" Background="#141414" HorizontalAlignment="Right" />
         </Panel>

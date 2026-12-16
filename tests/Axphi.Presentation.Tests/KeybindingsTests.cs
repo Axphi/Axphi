@@ -747,6 +747,43 @@ public sealed class KeybindingsTests
     }
 
     [TestMethod]
+    public async Task MainWindow_OpenLegacyProject_ConvertsAndOpensAsUnsaved()
+    {
+        string src = Path.Combine(_dir, "old song.axp");
+        using (var zip = System.IO.Compression.ZipFile.Open(src, System.IO.Compression.ZipArchiveMode.Create))
+        using (var w = new StreamWriter(zip.CreateEntry("chart.json").Open()))
+            w.Write("""
+                {"Duration":640,"SoneName":"旧曲","Rank":1,"InitialBpm":103,"BpmKeyFrames":[],"KeyFrameEasingDirection":1,
+                 "JudgementLines":[{"ID":"a","ParentLineId":null,"Name":"","InitialSpeed":1,"SpeedKeyFrames":[],"SpeedMode":"Realtime",
+                   "StartTick":0,"DurationTicks":7680,"Notes":[{"ID":"n","InitialKind":1,"KindKeyFrames":[],"HitTime":64,"HoldDuration":32}]}],
+                 "formatVersion":"1.0"}
+                """);
+        byte[] before = File.ReadAllBytes(src);
+        var dialogs = new NullDialogs();
+        var main = CreateMainWindow(dialogs);
+        await main.OpenPathAsync(src);
+
+        Assert.IsEmpty(dialogs.Errors, string.Join("; ", dialogs.Errors));
+        var chart = main.Session.Chart;
+        Assert.AreEqual("旧曲", chart.Info.SongName);
+        Assert.AreEqual(Axphi.Core.Model.NoteKind.Hold, chart.Lines[0].Notes[0].Properties.Kind.InitialValue);
+        Assert.IsNull(main.Session.FilePath, "转换的工程没有路径, 保存时另存为新格式");
+        Assert.IsTrue(main.Session.IsDirty);
+        Assert.AreEqual("old song", main.Session.DisplayName);
+        Assert.IsTrue(dialogs.Messages.Any(m => m.Title == "已转换旧版工程"));
+        CollectionAssert.AreEqual(before, File.ReadAllBytes(src)); // 原文件不动
+
+        // 坏的旧版工程: 提示错误
+        string bad = Path.Combine(_dir, "bad.axp");
+        using (var zip = System.IO.Compression.ZipFile.Open(bad, System.IO.Compression.ZipArchiveMode.Create))
+        using (var w = new StreamWriter(zip.CreateEntry("chart.json").Open()))
+            w.Write("{\"JudgementLines\":[{\"Notes\":5}]}");
+        await main.OpenPathAsync(bad);
+        Assert.IsTrue(dialogs.Errors.Any(e => e.Title == "无法转换旧版工程"));
+        Assert.AreEqual("旧曲", main.Session.Chart.Info.SongName);
+    }
+
+    [TestMethod]
     public async Task MainWindow_ImportOfficial_OpensAsUnsavedProject_RejectsRpe()
     {
         string src = Path.Combine(_dir, "official.json");

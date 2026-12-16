@@ -210,7 +210,10 @@ public sealed class AxpFileTests
 
         Assert.ThrowsExactly<InvalidDataException>(() => AxpFile.Load(Make("{\"formatVersion\":99}")));
         Assert.ThrowsExactly<InvalidDataException>(() => AxpFile.Load(Make("{\"formatVersion\":4}")));
-        Assert.ThrowsExactly<InvalidDataException>(() => AxpFile.Load(Make("{\"judgementLines\":[]}")));
+        // 旧版 (WPF) 工程: 交给 LegacyAxpImporter 转换
+        Assert.ThrowsExactly<LegacyAxpFormatException>(() => AxpFile.Load(Make("{\"judgementLines\":[]}")));
+        Assert.ThrowsExactly<LegacyAxpFormatException>(() => AxpFile.Load(Make("{\"Duration\":0,\"JudgementLines\":[],\"formatVersion\":\"1.0\"}")));
+        Assert.ThrowsExactly<LegacyAxpFormatException>(() => AxpFile.Load(Make("{\"formatVersion\":1}")));
     }
 
     [TestMethod]

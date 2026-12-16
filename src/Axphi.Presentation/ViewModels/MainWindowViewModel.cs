@@ -1,6 +1,7 @@
 using Axphi.Core.Editing;
 using Axphi.Core.History;
 using Axphi.Core.IO;
+using Axphi.Core.IO.Legacy;
 using Axphi.Core.IO.Official;
 using Axphi.Core.IO.Rpe;
 using Axphi.Core.Model;
@@ -194,10 +195,51 @@ public sealed partial class MainWindowViewModel : ObservableObject
         {
             Session.Open(path);
         }
+        catch (LegacyAxpFormatException)
+        {
+            await OpenLegacyPathAsync(path);
+        }
         catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or System.Text.Json.JsonException)
         {
             await _dialogs.ShowErrorAsync("无法打开工程", $"{path}\n\n{ex.Message}");
         }
+    }
+
+    /// <summary>
+    /// 旧版 Axphi (WPF) 的工程: 转换成新工程, 作为未保存的导入工程打开 (没有文件路径)。
+    /// 这样"保存"会先问保存位置, 存成新格式, 不会悄悄把旧文件覆盖成旧版打不开的格式。
+    /// </summary>
+    private async Task OpenLegacyPathAsync(string path)
+    {
+        LegacyImportResult result;
+        try
+        {
+            result = await Task.Run(() => LegacyAxpImporter.ImportFile(path));
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException
+                                       or System.Text.Json.JsonException or InvalidOperationException or ArgumentException)
+        {
+            await _dialogs.ShowErrorAsync("无法转换旧版工程", $"{path}\n\n{ex.Message}");
+            return;
+        }
+        Session.OpenImported(result.Project, Path.GetFileNameWithoutExtension(path));
+        await _dialogs.ShowMessageAsync("已转换旧版工程", DescribeLegacyImport(result));
+    }
+
+    /// <summary>旧版工程转换结果的说明 (打开后显示)。</summary>
+    internal static string DescribeLegacyImport(LegacyImportResult result)
+    {
+        var chart = result.Project.Chart;
+        var sb = new System.Text.StringBuilder();
+        sb.AppendLine("这是旧版 Axphi 的工程文件, 已转换成新格式打开。");
+        sb.AppendLine("保存时会询问保存位置并存成新格式; 原文件不会被改动 (除非保存时选择覆盖它, 覆盖后旧版 Axphi 将无法打开)。");
+        sb.AppendLine().AppendLine($"判定线 {chart.Lines.Count} 条, note {chart.Lines.Sum(l => l.Notes.Count)} 个");
+        if (result.Warnings.Count > 0)
+        {
+            sb.AppendLine().AppendLine("提示:");
+            foreach (var w in result.Warnings) sb.AppendLine("· " + w);
+        }
+        return sb.ToString().TrimEnd();
     }
 
     [RelayCommand]

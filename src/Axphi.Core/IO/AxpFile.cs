@@ -58,10 +58,12 @@ public static class AxpFile
     {
         using var zip = ZipEntryNameEncoding.OpenRead(stream);
 
-        var chartDto = ReadJson(zip, ChartEntry, AxpJsonContext.Default.ChartDto)
+        var chartBytes = ReadBytes(zip, ChartEntry) ?? throw new InvalidDataException($"工程文件缺少 {ChartEntry}。");
+        // 旧版 (WPF) 工程: 由调用方用 LegacyAxpImporter 转换 (转换结果没有文件路径, 不会被"保存"悄悄覆盖成新格式)
+        if (Legacy.LegacyAxpImporter.IsLegacyChartJson(chartBytes)) throw new LegacyAxpFormatException();
+        ReadOnlySpan<byte> chartJson = chartBytes.AsSpan().StartsWith((ReadOnlySpan<byte>)[0xEF, 0xBB, 0xBF]) ? chartBytes.AsSpan(3) : chartBytes;
+        var chartDto = JsonSerializer.Deserialize(chartJson, AxpJsonContext.Default.ChartDto)
                        ?? throw new InvalidDataException($"工程文件缺少 {ChartEntry}。");
-        if (chartDto.FormatVersion < MinSupportedFormatVersion)
-            throw new InvalidDataException("这是旧版 Axphi 的工程文件, 暂不支持直接打开。");
         if (chartDto.FormatVersion > CurrentFormatVersion)
             throw new InvalidDataException($"工程文件版本 {chartDto.FormatVersion} 比当前程序支持的 {CurrentFormatVersion} 新, 请升级 Axphi。");
 
@@ -124,3 +126,10 @@ public static class AxpFile
         return ms.ToArray();
     }
 }
+
+/// <summary>
+/// 打开的是旧版 Axphi (WPF) 的工程 (chart.json 没有 formatVersion, 或低于 <see cref="AxpFile.MinSupportedFormatVersion"/>)。
+/// 用 <see cref="Legacy.LegacyAxpImporter"/> 转换成新工程。
+/// (<see cref="InvalidDataException"/> 是密封的, 所以派生自 <see cref="IOException"/>: 没有专门处理它的地方照样当作读取失败提示。)
+/// </summary>
+public sealed class LegacyAxpFormatException() : IOException("这是旧版 Axphi 的工程文件, 需要先转换成新格式。");

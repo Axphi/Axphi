@@ -16,6 +16,8 @@ public sealed record EasingPresetItem(string Name, Easing Easing)
 /// <summary>
 /// 缓动预设: 线性、定格、CSS 的 ease 系列、标准 Penner 曲线;
 /// 以及 Penner 曲线的三次贝塞尔近似 (easings.net 给出的值), 供"转为贝塞尔"使用。
+/// <para>面板按语义分栏: 特殊缓动 (Penner 公式, 再分官谱用到的 <see cref="OfficialSpecial"/> 与其余的 <see cref="OtherSpecial"/>)、
+/// 贝塞尔预设 (<see cref="Bezier"/>, 同 AE 的线性 / 贝塞尔 / 定格插值)。</para>
 /// </summary>
 public static class EasingPresets
 {
@@ -27,22 +29,39 @@ public static class EasingPresets
     /// <summary>线性曲线转为贝塞尔时的控制点 (在对角线上三等分, 同 AE)。</summary>
     public static readonly BezierEasing LinearBezier = new(1.0 / 3, 1.0 / 3, 2.0 / 3, 2.0 / 3);
 
-    public static IReadOnlyList<EasingPresetItem> All { get; } = BuildAll();
+    /// <summary>
+    /// 官谱用到的 Penner 缓动: 二次、三次、四次、五次 × 缓入 / 缓出 / 缓入缓出, 共 12 个
+    /// (统计 41 张官谱, 官方只用了这些)。
+    /// </summary>
+    public static bool IsOfficial(EasingPreset p) => p is
+        EasingPreset.QuadIn or EasingPreset.QuadOut or EasingPreset.QuadInOut or
+        EasingPreset.CubicIn or EasingPreset.CubicOut or EasingPreset.CubicInOut or
+        EasingPreset.QuartIn or EasingPreset.QuartOut or EasingPreset.QuartInOut or
+        EasingPreset.QuintIn or EasingPreset.QuintOut or EasingPreset.QuintInOut;
 
-    private static List<EasingPresetItem> BuildAll()
-    {
-        var list = new List<EasingPresetItem>
-        {
-            new("线性", Easing.Linear),
-            new("定格", Easing.Hold),
-            new("ease", CssEase),
-            new("ease-in", CssEaseIn),
-            new("ease-out", CssEaseOut),
-            new("ease-in-out", CssEaseInOut),
-        };
-        foreach (var p in Enum.GetValues<EasingPreset>()) list.Add(new(PresetName(p), new PresetEasing(p)));
-        return list;
-    }
+    /// <summary>贝塞尔预设栏: 线性、定格、CSS 的 ease 系列 (贝塞尔的可以直接拖动控制点继续编辑)。</summary>
+    public static IReadOnlyList<EasingPresetItem> Bezier { get; } =
+    [
+        new("线性", Easing.Linear),
+        new("缓入 (ease-in)", CssEaseIn),
+        new("缓出 (ease-out)", CssEaseOut),
+        new("缓入缓出 (ease-in-out)", CssEaseInOut),
+        new("平滑 (ease)", CssEase),
+        new("定格", Easing.Hold),
+    ];
+
+    /// <summary>特殊缓动栏的上组: 官谱用到的 12 个 Penner 缓动 (按枚举顺序, 同一族的缓入/缓出/缓入缓出相邻)。</summary>
+    public static IReadOnlyList<EasingPresetItem> OfficialSpecial { get; } = Penner(official: true);
+
+    /// <summary>特殊缓动栏的下组: 其余 18 个 Penner 缓动 (正弦、指数、圆形、回拉、弹性、弹跳)。</summary>
+    public static IReadOnlyList<EasingPresetItem> OtherSpecial { get; } = Penner(official: false);
+
+    /// <summary>所有预设 (用于显示名查找)。</summary>
+    public static IReadOnlyList<EasingPresetItem> All { get; } = [.. Bezier, .. OfficialSpecial, .. OtherSpecial];
+
+    private static List<EasingPresetItem> Penner(bool official) =>
+        Enum.GetValues<EasingPreset>().Where(p => IsOfficial(p) == official)
+            .Select(p => new EasingPresetItem(PresetName(p), new PresetEasing(p))).ToList();
 
     /// <summary>Penner 预设的中文名, 例如 "三次 缓出"。</summary>
     public static string PresetName(EasingPreset p)

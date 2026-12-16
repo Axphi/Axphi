@@ -219,8 +219,8 @@ public sealed partial class TimelineViewModel
                 return [new(HeaderZone.Value0, SignatureAtPlayhead.ToString(), "", l.ValueX, l.ValueWidth, end, false, 12)];
             case PropertyRow p:
             {
-                var unit = ValueFormat.UnitOf(p.Property);
-                string sym = ValueFormat.Symbol(unit);
+                var display = DisplayOf(p);
+                string sym = ValueFormat.Symbol(display.Unit);
                 int comps = ValueFormat.ScrubComponents(p.Property.ValueType);
                 var slots = new List<HeaderValueSlot>(4);
                 if (SplitKeyframeAtPlayhead(p) is { BoxedInValue: { } inValue } split)
@@ -236,7 +236,7 @@ public sealed partial class TimelineViewModel
                         {
                             var (x, w) = l.SplitValueComponent(isIn, i, n);
                             var zone = isIn ? (i == 0 ? HeaderZone.InValue0 : HeaderZone.InValue1) : (i == 0 ? HeaderZone.Value0 : HeaderZone.Value1);
-                            slots.Add(new(zone, ValueFormat.Number(ValueFormat.Component(value, i), unit), sym, x, w, x + w - 3, isIn, size));
+                            slots.Add(new(zone, ValueFormat.Number(ValueFormat.Component(value, i), display, i), sym, x, w, x + w - 3, isIn, size));
                         }
                     }
                     return slots;
@@ -247,12 +247,12 @@ public sealed partial class TimelineViewModel
                     for (int i = 0; i < 2; i++)
                     {
                         var (x, w) = l.ValueComponent(i, 2);
-                        slots.Add(new(i == 0 ? HeaderZone.Value0 : HeaderZone.Value1, ValueFormat.Number(ValueFormat.Component(current, i), unit), sym,
+                        slots.Add(new(i == 0 ? HeaderZone.Value0 : HeaderZone.Value1, ValueFormat.Number(ValueFormat.Component(current, i), display, i), sym,
                             x, w, x + w - 4, false, 12));
                     }
                 }
                 else if (comps == 1)
-                    slots.Add(new(HeaderZone.Value0, ValueFormat.Number((double)current, unit), sym, l.ValueX, l.ValueWidth, end, false, 12));
+                    slots.Add(new(HeaderZone.Value0, ValueFormat.Number((double)current, display), sym, l.ValueX, l.ValueWidth, end, false, 12));
                 else
                     slots.Add(new(HeaderZone.Value0, ValueFormat.Format(current), "", l.ValueX, l.ValueWidth, end, false, 12));
                 return slots;
@@ -515,11 +515,14 @@ public sealed partial class TimelineViewModel
                 }
                 else
                 {
+                    // 按显示的数加减 (百分比、坐标写法换算后的数): 向右拖总是让显示的数变大, 例如 Y 向下的写法里向右拖 = 往下移
                     double step = ScrubStep(row) * (mods.HasFlag(InputModifiers.Shift) ? 10 : mods.HasFlag(InputModifiers.Ctrl) ? 0.1 : 1);
-                    scrubbed = ValueFormat.AddToComponent(_scrubStart!, _scrubComponent, (x - _pressX) * step);
-                    // 百分比按 0.01% 取整, 免得出现 24.500000001%
-                    if (ValueFormat.UnitOf(row.Property) == ValueUnit.Percent)
-                        scrubbed = ValueFormat.WithComponent(scrubbed, _scrubComponent, Math.Round(ValueFormat.Component(scrubbed, _scrubComponent), 4));
+                    var display = DisplayOf(row);
+                    double start = display.ToDisplay(ValueFormat.Component(_scrubStart!, _scrubComponent), _scrubComponent);
+                    double shown = start + (x - _pressX) * step;
+                    // 显示的数取整 (百分比到 0.01%), 免得出现 24.500000001% 或换算后的零碎小数; 没有换算时保持原样
+                    if (!display.Axis(_scrubComponent).IsIdentity) shown = Math.Round(shown, display.Unit == ValueUnit.Percent ? 2 : 4);
+                    scrubbed = ValueFormat.WithComponent(_scrubStart!, _scrubComponent, display.FromDisplay(shown, _scrubComponent));
                 }
                 if (_scrubIn) SetInValueAtPlayhead(row, scrubbed, "scrub");
                 else SetValue(row, scrubbed, "scrub");
@@ -571,13 +574,13 @@ public sealed partial class TimelineViewModel
         EndInteraction();
     }
 
-    /// <summary>拖动数值时每像素的变化量 (百分比的属性每像素 1%)。</summary>
-    private static double ScrubStep(PropertyRow row) => row.Id switch
+    /// <summary>拖动数值时每像素变化的显示值 (百分比的属性每像素 1%, 角度 1°, 像素单位的坐标 1 像素)。</summary>
+    private double ScrubStep(PropertyRow row) => row.Id switch
     {
         TimelineViewModel.BpmRowId => 0.5,
-        _ when ValueFormat.UnitOf(row.Property) == ValueUnit.Percent => 0.01,
+        _ when ValueFormat.UnitOf(row.Property) == ValueUnit.Percent => 1,
         "rotation" => 1,
-        _ => 0.02,
+        _ => Coordinates.ScrubStep(CoordinateKindOf(row), 0.02),
     };
 
     /// <summary>

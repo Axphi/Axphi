@@ -97,6 +97,21 @@
                             <CheckBox Content="判定线编辑区: 反转滚轮方向 (向下滚 = 往后)" IsChecked="{Binding ReverseLineEditorWheel}" />
                             <TextBlock Classes="hint" Margin="28,-6,0,6"
                                        Text="在判定线编辑区里滚动滚轮拖动时间时, 默认向上滚 = 往后。不影响 Ctrl / Alt + 滚轮缩放和 Shift + 滚轮横向平移。" />
+
+                            <TextBlock Classes="section" Text="坐标" />
+                            <Grid ColumnDefinitions="Auto,*" RowDefinitions="Auto,6,Auto">
+                                <TextBlock Classes="label" Text="坐标系" Margin="0,0,10,0" />
+                                <ComboBox Grid.Column="1" HorizontalAlignment="Stretch"
+                                          ItemsSource="{x:Static vm:SettingsViewModel.CoordinateConventions}"
+                                          SelectedItem="{Binding SelectedCoordinateConvention}" />
+                                <TextBlock Grid.Row="2" Classes="label" Text="单位" Margin="0,0,10,0" />
+                                <ComboBox Grid.Row="2" Grid.Column="1" HorizontalAlignment="Stretch"
+                                          ItemsSource="{x:Static vm:SettingsViewModel.CoordinateUnits}"
+                                          SelectedItem="{Binding SelectedCoordinateUnit}" />
+                            </Grid>
+                            <TextBlock Classes="hint" Text="{Binding CoordinateExample}" />
+                            <TextBlock Classes="hint"
+                                       Text="只改界面上显示和输入的数 (时间线的位置、锚点、旋转, 属性面板的 note 位置、锚点、角度): 工程里存的数据、预览、导出, 以及表达式里的值仍是 Axphi 的坐标 (画面中心为原点, Y 向上, 单位, 逆时针为正)。有父线的判定线的位置、锚点和 note 位置是局部坐标里的偏移, 只翻转 Y、换单位, 不换原点。" />
                         </StackPanel>
 
                         <!-- 媒体与缓存 -->

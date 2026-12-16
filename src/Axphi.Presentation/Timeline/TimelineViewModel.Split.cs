@@ -48,14 +48,14 @@ public sealed partial class TimelineViewModel
     {
         if (SplitKeyframeAtPlayhead(row)?.BoxedInValue is not { } current) return false;
         var type = row.Property.ValueType;
-        var unit = ValueFormat.UnitOf(row.Property);
+        var display = DisplayOf(row);
         object value;
         if (component >= 0 && ValueFormat.ScrubComponents(type) == 2)
         {
             string composed = component == 0 ? text : ", " + text;
-            if (!ValueFormat.TryParse(type, composed, current, unit, out value)) return false;
+            if (!ValueFormat.TryParse(type, composed, current, display, out value)) return false;
         }
-        else if (!ValueFormat.TryParse(type, text, current, unit, out value)) return false;
+        else if (!ValueFormat.TryParse(type, text, current, display, out value)) return false;
         SetInValueAtPlayhead(row, value);
         return true;
     }
@@ -77,9 +77,9 @@ public sealed partial class TimelineViewModel
     public static string ComponentText(object value, int component) =>
         component >= 0 && value is Core.Mathematics.Vec2 v ? TimeFormat.Number(component == 0 ? v.X : v.Y) : ValueFormat.Format(value);
 
-    /// <summary>输入框里的初始文本, 按属性的单位 (百分比显示 ×100, 不带单位符号)。</summary>
-    public static string ComponentText(PropertyRow row, object value, int component) =>
-        ValueFormat.EditText(value, component, ValueFormat.UnitOf(row.Property));
+    /// <summary>输入框里的初始文本, 按属性的显示方式 (百分比显示 ×100、坐标写法, 不带单位符号)。</summary>
+    public string ComponentText(PropertyRow row, object value, int component) =>
+        ValueFormat.EditText(value, component, DisplayOf(row));
 
     /// <summary>
     /// 游标处的关键帧转成双向 / 转回普通的 (一步撤销); 游标处没有关键帧时添加一个双向关键帧 (进入值与离开值都取当前值)。
@@ -182,11 +182,13 @@ public sealed partial class TimelineViewModel
         if (row is null) return;
         if (row.Top < ScrollY) ScrollTo(y: row.Top);
         else if (row.Bottom > ScrollY + ViewportHeight) ScrollTo(y: row.Bottom - ViewportHeight);
-        PromptRequested?.Invoke(this, new TimelinePrompt(row, ValueFormat.Format(current),
+        // 参照的属性行 (找不到时退回第一行, 那时按属性本身的单位显示)
+        ValueDisplay display = row is PropertyRow pr && ReferenceEquals(pr.Property, prop) ? DisplayOf(pr) : ValueFormat.UnitOf(prop);
+        PromptRequested?.Invoke(this, new TimelinePrompt(row, ValueFormat.EditText(current, -1, display),
             "进入值: 到达这一时刻之前的值 (这一时刻起是离开值, 即游标停在这里时显示的值)",
             text =>
             {
-                if (ValueFormat.TryParse(prop.ValueType, text, current, out var v)) SetSelectedInValue(v);
+                if (ValueFormat.TryParse(prop.ValueType, text, current, display, out var v)) SetSelectedInValue(v);
             }));
     }
 

@@ -12,8 +12,8 @@ namespace Axphi.Core.Model;
 public sealed class NoteProperties
 {
     public AnimatedProperty<NoteKind> Kind { get; } = new(NoteKind.Tap);
-    public AnimatedProperty<Vec2> Anchor { get; } = new(Vec2.Zero);
-    public AnimatedProperty<Vec2> Position { get; } = new(Vec2.Zero);
+    public AnimatedProperty<Vec2> Anchor { get; } = new(Vec2.Zero) { Role = PropertyRole.Anchor };
+    public AnimatedProperty<Vec2> Position { get; } = new(Vec2.Zero) { Role = PropertyRole.NotePosition };
     public AnimatedProperty<Vec2> Scale { get; } = new(Vec2.One) { Role = PropertyRole.NoteScale };       // 非法
     public AnimatedProperty<double> Rotation { get; } = new(0) { Role = PropertyRole.Rotation };
     public AnimatedProperty<double> Opacity { get; } = new(1) { Role = PropertyRole.Opacity };          // 非法

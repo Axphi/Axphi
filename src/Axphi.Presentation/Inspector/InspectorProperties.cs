@@ -56,8 +56,9 @@ public abstract partial class InspectorProperty : ObservableObject
 }
 
 /// <summary>
-/// 数值属性 (double 一个分量, Vec2 两个分量)。显示、输入、拖动都按属性的单位 (<see cref="Unit"/>: 不透明度、缩放为百分比, 角度为 °);
-/// <see cref="Step"/> 是每像素变化的显示单位数 (百分比的属性 1 = 1%), <see cref="Min"/> / <see cref="Max"/> 是存储值的范围。
+/// 数值属性 (double 一个分量, Vec2 两个分量)。显示、输入、拖动都按属性的显示方式 (<see cref="Display"/>: 不透明度、缩放为百分比,
+/// 角度为 °, 锚点、位置、角度按设置里的坐标写法换算); <see cref="Step"/> 是每像素变化的显示单位数 (百分比的属性 1 = 1%;
+/// 像素单位的坐标固定每像素 1 像素), <see cref="Min"/> / <see cref="Max"/> 是存储值的范围。
 /// </summary>
 public sealed class NumberProperty : InspectorProperty
 {
@@ -69,15 +70,29 @@ public sealed class NumberProperty : InspectorProperty
         Min = min;
         Max = max;
         var sample = descriptor.Get(new Note());
+        _sample = sample;
         Unit = ValueFormat.UnitOf(sample);
+        // note 的属性都在判定线的局部坐标里 (位置、锚点是偏移), 与判定线有没有父线无关
+        Kind = CoordinateDisplay.KindOf(sample.Role, parented: false);
         var type = sample.ValueType;
         Components = type == typeof(Vec2)
             ? [new NumberComponent(owner, this, 0, "X"), new NumberComponent(owner, this, 1, "Y")]
             : [new NumberComponent(owner, this, 0, "")];
     }
 
+    private readonly IAnimatedProperty _sample;
+
     public double Step { get; }
     public ValueUnit Unit { get; }
+
+    /// <summary>坐标类别 (锚点、位置为局部偏移, 角度)。</summary>
+    public CoordinateKind Kind { get; }
+
+    /// <summary>当前的显示方式 (单位 + 坐标写法)。</summary>
+    public ValueDisplay Display => Owner.Timeline.Coordinates.DisplayOf(_sample, parented: false);
+
+    /// <summary>拖动时每像素变化的显示值。</summary>
+    public double ScrubStep => Owner.Timeline.Coordinates.ScrubStep(Kind, Step);
     public double Min { get; }
     public double Max { get; }
 
@@ -150,17 +165,17 @@ public sealed class NumberComponent : ObservableObject, IScrubValue
             if (_owner.Notes.Count == 0) return "-";
             if (_owner.IsDeltaMode)
                 return _scrub is null ? "0" : (_scrubDelta >= 0 ? "+" : "") + TimeFormat.Number(Math.Round(_scrubDelta, 4));
-            return ValueFormat.Number(Value, _property.Unit);
+            return ValueFormat.Number(Value, _property.Display, _index);
         }
     }
 
     /// <summary>单位符号 (百分比 %、角度 °), 视图画成暗色。</summary>
     public string DisplayUnit => _owner.Notes.Count == 0 ? "" : ValueFormat.Symbol(_property.Unit);
 
-    public string EditText => _owner.IsDeltaMode ? "0" : ValueFormat.Number(Value, _property.Unit);
+    public string EditText => _owner.IsDeltaMode ? "0" : ValueFormat.Number(Value, _property.Display, _index);
 
-    /// <summary>每像素变化的显示单位数 (百分比的属性 1 = 1%)。</summary>
-    public double ScrubStep => _property.Step;
+    /// <summary>每像素变化的显示单位数 (百分比的属性 1 = 1%, 像素单位的坐标 1 像素)。</summary>
+    public double ScrubStep => _property.ScrubStep;
 
     public void BeginScrub()
     {
@@ -174,11 +189,12 @@ public sealed class NumberComponent : ObservableObject, IScrubValue
     {
         if (_scrub is null) return;
         _scrubDelta = delta; // 显示单位
-        double d = ValueFormat.FromDisplay(delta, _property.Unit);
+        // 按显示的数加减 (坐标写法换算后的数), 向右拖总是让显示的数变大; 显示的数取整到 4 位小数
+        var display = _property.Display;
         foreach (var (note, start) in _scrub)
         {
-            double x = Math.Round(NumberProperty.GetComponent(start, _index) + d, _property.Unit == ValueUnit.Percent ? 6 : 4);
-            Apply(note, start, x, ScrubMergeKey);
+            double shown = Math.Round(display.ToDisplay(NumberProperty.GetComponent(start, _index), _index) + delta, 4);
+            Apply(note, start, display.FromDisplay(shown, _index), ScrubMergeKey);
         }
         OnPropertyChanged(nameof(DisplayText));
     }
@@ -203,21 +219,24 @@ public sealed class NumberComponent : ObservableObject, IScrubValue
         OnPropertyChanged(string.Empty);
     }
 
-    /// <summary>单选: 输入的是新值 (支持 "+=2"); 多选: 输入的是增量。都按显示单位 (百分比 "50" 或 "50%" = 0.5)。</summary>
+    /// <summary>
+    /// 单选: 输入的是新值 (支持 "+=2"); 多选: 输入的是增量。都按显示的数 (百分比 "50" 或 "50%" = 0.5, 坐标按设置里的写法)。
+    /// </summary>
     public bool TryCommitText(string text)
     {
         var notes = _owner.Notes;
         if (notes.Count == 0) return false;
+        var display = _property.Display;
         if (_owner.IsDeltaMode)
         {
-            if (!ValueFormat.TryParse(typeof(double), text, 0.0, _property.Unit, out var d)) return false;
-            double delta = (double)d;
+            if (!ValueFormat.TryDisplayNumber(text, 0, _property.Unit, out double delta)) return false;
             if (delta == 0) return true;
             using var tx = _owner.Session.BeginTransaction("修改" + _property.Name);
             foreach (var n in notes)
             {
                 var start = _property.Get(n).EvaluateBoxed(_owner.PlayheadMs, _owner.Rulers);
-                Apply(n, start, Math.Round(NumberProperty.GetComponent(start, _index) + delta, 9), null);
+                double shown = Math.Round(display.ToDisplay(NumberProperty.GetComponent(start, _index), _index) + delta, 9);
+                Apply(n, start, display.FromDisplay(shown, _index), null);
             }
             tx.Commit();
             return true;
@@ -225,8 +244,11 @@ public sealed class NumberComponent : ObservableObject, IScrubValue
 
         var note = notes[0];
         var current = _property.Get(note).EvaluateBoxed(_owner.PlayheadMs, _owner.Rulers);
-        if (!ValueFormat.TryParse(typeof(double), text, NumberProperty.GetComponent(current, _index), _property.Unit, out var v)) return false;
-        Apply(note, current, (double)v, null);
+        double cur = display.ToDisplay(NumberProperty.GetComponent(current, _index), _index);
+        if (!ValueFormat.TryDisplayNumber(text, cur, _property.Unit, out double typed)) return false;
+        double v = display.FromDisplay(typed, _index);
+        if (!double.IsFinite(v)) return false;
+        Apply(note, current, v, null);
         return true;
     }
 

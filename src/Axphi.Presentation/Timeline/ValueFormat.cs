@@ -15,7 +15,10 @@ public enum ValueUnit
     Degrees,
 }
 
-/// <summary>属性值与文本互转 (时间线上的数值显示和输入)。</summary>
+/// <summary>
+/// 属性值与文本互转 (时间线上的数值显示和输入)。带 <see cref="ValueDisplay"/> 的方法按显示方式换算 (百分比 ×100、坐标写法);
+/// 传 <see cref="ValueUnit"/> 时只换算单位。
+/// </summary>
 public static class ValueFormat
 {
     public static string Format(object value) => value switch
@@ -45,15 +48,15 @@ public static class ValueFormat
         _ => "",
     };
 
-    /// <summary>存储值 → 显示的数 (百分比 ×100)。</summary>
-    public static double ToDisplay(double value, ValueUnit unit) =>
-        unit == ValueUnit.Percent ? Math.Round(value * 100, 9) : value;
+    /// <summary>存储值 → 显示的数 (百分比 ×100, 坐标按写法换算)。</summary>
+    public static double ToDisplay(double value, ValueDisplay display, int component = 0) => display.ToDisplay(value, component);
 
     /// <summary>显示的数 → 存储值。</summary>
-    public static double FromDisplay(double value, ValueUnit unit) => unit == ValueUnit.Percent ? value / 100 : value;
+    public static double FromDisplay(double value, ValueDisplay display, int component = 0) => display.FromDisplay(value, component);
 
     /// <summary>一个分量的数字部分 (不含单位符号), 例如不透明度 0.245 → "24.5"。</summary>
-    public static string Number(double value, ValueUnit unit) => TimeFormat.Number(ToDisplay(value, unit));
+    public static string Number(double value, ValueDisplay display, int component = 0) =>
+        TimeFormat.Number(display.ToDisplay(value, component));
 
     /// <summary>数值的第 <paramref name="component"/> 个分量 (double 只有 0)。</summary>
     public static double Component(object value, int component) => value switch
@@ -64,24 +67,23 @@ public static class ValueFormat
     };
 
     /// <summary>带单位的完整文本 (例如 "24.5%"、"100%, -100%"、"30°")。</summary>
-    public static string Format(object value, ValueUnit unit)
+    public static string Format(object value, ValueDisplay display)
     {
-        if (unit == ValueUnit.None) return Format(value);
-        string sym = Symbol(unit);
+        string sym = Symbol(display.Unit);
         return value switch
         {
-            double d => Number(d, unit) + sym,
-            Vec2 v => $"{Number(v.X, unit)}{sym}, {Number(v.Y, unit)}{sym}",
+            double d => Number(d, display) + sym,
+            Vec2 v => $"{Number(v.X, display, 0)}{sym}, {Number(v.Y, display, 1)}{sym}",
             _ => Format(value),
         };
     }
 
     /// <summary>输入框里的初始文本 (显示的数, 不带单位符号): 某个分量 (Vec2) 或整个值。</summary>
-    public static string EditText(object value, int component, ValueUnit unit) => value switch
+    public static string EditText(object value, int component, ValueDisplay display) => value switch
     {
-        Vec2 v when component >= 0 => Number(component == 0 ? v.X : v.Y, unit),
-        Vec2 v => $"{Number(v.X, unit)}, {Number(v.Y, unit)}",
-        double d => Number(d, unit),
+        Vec2 v when component >= 0 => Number(component == 0 ? v.X : v.Y, display, component),
+        Vec2 v => $"{Number(v.X, display, 0)}, {Number(v.Y, display, 1)}",
+        double d => Number(d, display),
         _ => Format(value),
     };
 
@@ -95,15 +97,16 @@ public static class ValueFormat
         TryParse(type, text, current, ValueUnit.None, out value);
 
     /// <summary>
-    /// 按单位解析输入: 数字是显示的数 (百分比 "50" 或 "50%" 都是 0.5, 角度可以带 "°"), 相对修改 "+=10" 也按显示的数算。
+    /// 按显示方式解析输入: 数字是显示的数 (百分比 "50" 或 "50%" 都是 0.5, 角度可以带 "°", 坐标按写法换算),
+    /// 相对修改 "+=10" 也按显示的数算。
     /// </summary>
-    public static bool TryParse(Type type, string text, object current, ValueUnit unit, out object value)
+    public static bool TryParse(Type type, string text, object current, ValueDisplay display, out object value)
     {
         value = current;
         text = text.Trim();
         if (type == typeof(double))
         {
-            if (!TryNumber(text, (double)current, unit, out double d)) return false;
+            if (!TryNumber(text, (double)current, display, 0, out double d)) return false;
             value = d;
             return true;
         }
@@ -115,8 +118,8 @@ public static class ValueFormat
             if (comps.Length == 1) comps = text.Split(' ', StringSplitOptions.RemoveEmptyEntries);
             if (comps.Length is 0 or > 2) return false;
             double x = cur.X, y = cur.Y;
-            if (comps[0].Trim() is { Length: > 0 } sx && !TryNumber(sx, cur.X, unit, out x)) return false;
-            if (comps.Length == 2 && comps[1].Trim() is { Length: > 0 } sy && !TryNumber(sy, cur.Y, unit, out y)) return false;
+            if (comps[0].Trim() is { Length: > 0 } sx && !TryNumber(sx, cur.X, display, 0, out x)) return false;
+            if (comps.Length == 2 && comps[1].Trim() is { Length: > 0 } sy && !TryNumber(sy, cur.Y, display, 1, out y)) return false;
             value = new Vec2(x, y);
             return true;
         }
@@ -139,22 +142,31 @@ public static class ValueFormat
         return false;
     }
 
-    /// <summary>解析一个数 (显示单位, 可带单位符号), 换回存储值。</summary>
-    private static bool TryNumber(string text, double current, ValueUnit unit, out double v)
+    /// <summary>解析一个数 (显示的数, 可带单位符号), 换回第 <paramref name="component"/> 个分量的存储值。</summary>
+    private static bool TryNumber(string text, double current, ValueDisplay display, int component, out double v)
     {
+        v = 0;
+        if (!TryDisplayNumber(text, display.ToDisplay(current, component), display.Unit, out double d)) return false;
+        v = display.FromDisplay(d, component);
+        return double.IsFinite(v);
+    }
+
+    /// <summary>
+    /// 解析一个显示的数 (可带单位符号): 普通的数, 或相对 <paramref name="currentDisplay"/> 的 "+=2" / "-=2"。结果仍是显示的数。
+    /// </summary>
+    public static bool TryDisplayNumber(string text, double currentDisplay, ValueUnit unit, out double display)
+    {
+        display = 0;
         text = text.Trim();
         // 单位符号可写可不写 (也接受全角 ％)
         if (unit != ValueUnit.None) text = text.TrimEnd('%', '％', '°', ' ');
-        double cur = ToDisplay(current, unit);
         if (text.StartsWith("+=") || text.StartsWith("-="))
         {
-            if (!double.TryParse(text[2..], NumberStyles.Float, CultureInfo.InvariantCulture, out double delta)) { v = 0; return false; }
-            v = FromDisplay(text[0] == '+' ? cur + delta : cur - delta, unit);
-            return double.IsFinite(v);
+            if (!double.TryParse(text[2..], NumberStyles.Float, CultureInfo.InvariantCulture, out double delta)) return false;
+            display = text[0] == '+' ? currentDisplay + delta : currentDisplay - delta;
+            return double.IsFinite(display);
         }
-        if (!double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out v) || !double.IsFinite(v)) return false;
-        v = FromDisplay(v, unit);
-        return true;
+        return double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out display) && double.IsFinite(display);
     }
 
     public static string KindName(NoteKind k) => k switch

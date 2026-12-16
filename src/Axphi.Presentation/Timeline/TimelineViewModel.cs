@@ -7,6 +7,7 @@ using Axphi.Presentation.Audio;
 using Axphi.Presentation.Documents;
 using Axphi.Presentation.Editing;
 using Axphi.Presentation.Preview;
+using Axphi.Presentation.Services;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 
@@ -43,8 +44,14 @@ public sealed partial class TimelineViewModel : ObservableObject
     private bool _noteRowsExpanded = true;
 
     public TimelineViewModel(DocumentSession session, Playhead playhead, AudioTrack audio, PlaybackController playback, FrameCache cache,
-        NoteSelection notes)
+        NoteSelection notes, UserPreferences? preferences = null)
     {
+        Preferences = preferences ?? new UserPreferences();
+        // 坐标写法改了: 轨道头上的数值立刻按新写法显示
+        Preferences.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(UserPreferences.Coordinates)) Invalidate();
+        };
         Cache = cache;
         cache.Changed += (_, _) => Invalidate();
         Session = session;
@@ -90,6 +97,13 @@ public sealed partial class TimelineViewModel : ObservableObject
     /// <summary>帧缓存: 时间尺底部的绿条显示已缓存的区间。</summary>
     public FrameCache Cache { get; }
     public Snapper Snapper { get; } = new();
+
+    /// <summary>本机的使用习惯设置 (坐标写法等; 判定线编辑区、属性面板共用这一份)。</summary>
+    public UserPreferences Preferences { get; }
+
+    /// <summary>界面上坐标的写法 (只影响显示和输入的数值)。</summary>
+    public CoordinateDisplay Coordinates => Preferences.Coordinates;
+
     public Chart Chart => Session.Chart;
     public RulerGraph Rulers => Chart.Rulers;
 
@@ -426,6 +440,17 @@ public sealed partial class TimelineViewModel : ObservableObject
     /// <summary>属性在游标处的值 (合法模式下判定线缩放按正负号取 ±1, 即实际生效的翻转)。</summary>
     public object CurrentValue(PropertyRow row) =>
         PropertyRules.Effective(row.Property, Chart.IsIllegalMode, row.Property.EvaluateBoxed(Playhead.Ms, Rulers));
+
+    /// <summary>
+    /// 属性行的数值在界面上的显示方式: 单位 (百分比、角度) 加上坐标写法的换算。判定线位置看所属判定线有没有父线
+    /// (有父线时在父线的局部坐标里, 只翻转 Y、换单位, 不换原点)。
+    /// </summary>
+    public ValueDisplay DisplayOf(PropertyRow row) =>
+        Coordinates.DisplayOf(row.Property, row.NoteOwner is null && CoordinateDisplay.IsParented(Chart, row.Owner));
+
+    /// <summary>属性行的坐标类别 (决定拖动步长)。</summary>
+    public CoordinateKind CoordinateKindOf(PropertyRow row) =>
+        CoordinateDisplay.KindOf(row.Property.Role, row.NoteOwner is null && CoordinateDisplay.IsParented(Chart, row.Owner));
 
     /// <summary>合法模式下的判定线缩放 (只能 100% / -100%, 单击翻转, 拖动按方向取正负)。</summary>
     public bool IsSignScale(PropertyRow row) => PropertyRules.IsSignScale(row.Property, Chart.IsIllegalMode);
@@ -919,14 +944,14 @@ public sealed partial class TimelineViewModel : ObservableObject
     {
         var type = row.Property.ValueType;
         var current = CurrentValue(row);
-        var unit = ValueFormat.UnitOf(row.Property);
+        var display = DisplayOf(row);
         object value;
         if (component >= 0 && ValueFormat.ScrubComponents(type) == 2)
         {
             string composed = component == 0 ? text : ", " + text;
-            if (!ValueFormat.TryParse(type, composed, current, unit, out value)) return false;
+            if (!ValueFormat.TryParse(type, composed, current, display, out value)) return false;
         }
-        else if (!ValueFormat.TryParse(type, text, current, unit, out value)) return false;
+        else if (!ValueFormat.TryParse(type, text, current, display, out value)) return false;
         SetValue(row, value);
         return true;
     }

@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Axphi.Presentation.Timeline;
 using CommunityToolkit.Mvvm.ComponentModel;
 
 namespace Axphi.Presentation.Services;
@@ -41,6 +42,44 @@ public sealed class UserPreferences : ObservableObject
         }
     }
 
+    /// <summary>
+    /// 界面上坐标的写法: Axphi (中心原点, Y 向上, 逆时针) 或屏幕 / AE (左上角原点, Y 向下, 顺时针)。
+    /// 只影响显示和输入的数值, 见 <see cref="Coordinates"/>。
+    /// </summary>
+    public CoordinateConvention CoordinateConvention
+    {
+        get => _data.CoordinateConvention;
+        set
+        {
+            if (_data.CoordinateConvention == value || !Enum.IsDefined(value)) return;
+            _data.CoordinateConvention = value;
+            _coordinates = null;
+            Save();
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(Coordinates));
+        }
+    }
+
+    /// <summary>界面上坐标的单位: 内部单位 (16×9) 或像素 (1920×1080)。</summary>
+    public CoordinateUnit CoordinateUnit
+    {
+        get => _data.CoordinateUnit;
+        set
+        {
+            if (_data.CoordinateUnit == value || !Enum.IsDefined(value)) return;
+            _data.CoordinateUnit = value;
+            _coordinates = null;
+            Save();
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(Coordinates));
+        }
+    }
+
+    private CoordinateDisplay? _coordinates;
+
+    /// <summary>当前的坐标写法 (显示、输入、拖动数值时的换算)。设置变化时一起通知。</summary>
+    public CoordinateDisplay Coordinates => _coordinates ??= new(CoordinateConvention, CoordinateUnit);
+
     /// <summary>读取设置。文件不存在、读不了或损坏时用默认值 (不阻止启动)。</summary>
     private void Load()
     {
@@ -48,6 +87,9 @@ public sealed class UserPreferences : ObservableObject
         try
         {
             _data = JsonSerializer.Deserialize(File.ReadAllText(FilePath), PreferencesJsonContext.Default.PreferencesDto) ?? new();
+            // 不认识的值 (例如文件被手改成数字) 回到默认
+            if (!Enum.IsDefined(_data.CoordinateConvention)) _data.CoordinateConvention = default;
+            if (!Enum.IsDefined(_data.CoordinateUnit)) _data.CoordinateUnit = default;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
         {
@@ -76,8 +118,15 @@ internal sealed class PreferencesDto
 {
     [JsonPropertyName("reverseLineEditorWheel")]
     public bool ReverseLineEditorWheel { get; set; }
+
+    [JsonPropertyName("coordinateConvention")]
+    public CoordinateConvention CoordinateConvention { get; set; }
+
+    [JsonPropertyName("coordinateUnit")]
+    public CoordinateUnit CoordinateUnit { get; set; }
 }
 
-[JsonSourceGenerationOptions(WriteIndented = true)]
+/// <remarks>枚举存成名字 ("Screen"、"Pixels"), 方便手改。</remarks>
+[JsonSourceGenerationOptions(WriteIndented = true, UseStringEnumConverter = true)]
 [JsonSerializable(typeof(PreferencesDto))]
 internal sealed partial class PreferencesJsonContext : JsonSerializerContext;

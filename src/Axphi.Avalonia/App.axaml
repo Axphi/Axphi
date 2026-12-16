@@ -9,6 +9,7 @@
                 <ColorPaletteResources x:Key="Dark" Accent="#2D8CEB" RegionColor="#1B1B1B" />
             </FluentTheme.Palettes>
         </FluentTheme>
+        <StyleInclude Source="avares://AvaloniaEdit/Themes/Fluent/AvaloniaEdit.xaml" />
         <StyleInclude Source="avares://Axphi/Themes/AxphiTheme.axaml" />
     </Application.Styles>
 </Application>

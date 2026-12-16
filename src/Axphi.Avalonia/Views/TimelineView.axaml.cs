@@ -4,6 +4,9 @@ using Avalonia.Controls.Primitives;
 using Avalonia.Controls.Primitives.PopupPositioning;
 using Avalonia.Input;
 using Avalonia.Interactivity;
+using Avalonia.Threading;
+using AvaloniaEdit.Rendering;
+using Axphi.Controls.Expressions;
 using Axphi.Presentation.Timeline;
 
 namespace Axphi.Views;
@@ -52,9 +55,7 @@ public partial class TimelineView : UserControl
                 ShowMenu(actions, radio: false, Graph);
         };
 
-        ExprBox.AddHandler(KeyDownEvent, OnExprBoxKeyDown, RoutingStrategies.Tunnel);
-        ExprBox.LostFocus += (_, _) => CommitExpressionEdit();
-        ExprBox.TextChanged += (_, _) => UpdateExpressionSyntax();
+        SetUpExpressionEditor();
 
         AddHandler(KeyDownEvent, OnKeyDownTunnel, RoutingStrategies.Tunnel);
     }
@@ -232,6 +233,46 @@ public partial class TimelineView : UserControl
 
     // ---------------- 表达式编辑框 ----------------
 
+    /// <summary>编辑框底边与时间线可见区域底边之间至少留的空白。</summary>
+    private const double ExprEditorMargin = 4;
+
+    /// <summary>代码编辑器 (AvaloniaEdit) 的外观与按键: 暗色语法高亮, 两个空格缩进。</summary>
+    private void SetUpExpressionEditor()
+    {
+        var area = ExprBox.TextArea;
+        area.TextView.LineTransformers.Add(new ExpressionColorizer());
+        area.TextView.CurrentLineBackground = ExpressionHighlighting.CurrentLine;
+        area.TextView.CurrentLineBorder = null;
+        area.SelectionBrush = ExpressionHighlighting.Selection;
+        area.SelectionForeground = null; // 选中的文字保持语法颜色
+        area.SelectionBorder = null;
+        area.Caret.CaretBrush = ExpressionHighlighting.Caret;
+        var o = ExprBox.Options;
+        o.ConvertTabsToSpaces = true;
+        o.IndentationSize = 2;
+        o.HighlightCurrentLine = true;
+        o.EnableHyperlinks = false;
+        o.EnableEmailHyperlinks = false;
+
+        ExprBox.AddHandler(KeyDownEvent, OnExprBoxKeyDown, RoutingStrategies.Tunnel);
+        ExprBox.TextChanged += (_, _) => UpdateExpressionSyntax();
+        // 焦点在编辑器内部的 TextArea 上; 等焦点真正落定再判断是否离开了编辑框
+        area.LostFocus += (_, _) => Dispatcher.UIThread.Post(() =>
+        {
+            if (_exprRow is not null && !ExprEditor.IsKeyboardFocusWithin) CommitExpressionEdit();
+        });
+        // 光标移到看不见的行 (例如在底部继续输入): 时间线跟着滚动
+        area.Caret.PositionChanged += (_, _) => Dispatcher.UIThread.Post(RevealExpressionCaret, DispatcherPriority.Background);
+        // 编辑框高度变化 (增删行、出现语法错误): 滚动范围跟着变
+        ExprEditor.SizeChanged += (_, _) => PlaceExpressionEditor();
+        // 编辑框盖住了时间线: 框里滚不动时滚轮滚动时间线
+        ExprEditor.AddHandler(PointerWheelChangedEvent, (_, e) =>
+        {
+            _vm?.ScrollBy(0, -e.Delta.Y * TimelineViewModel.RowHeight * 2);
+            e.Handled = true;
+        }, RoutingStrategies.Bubble);
+    }
+
     private void OnExpressionEditRequested(object? sender, ExpressionRow row)
     {
         if (_vm is null) return;
@@ -240,14 +281,28 @@ public partial class TimelineView : UserControl
         if (_vm.ExpressionRowOf(row.Property) is not { } current) return;
         _exprRow = current.PropertyRow;
         ExprBox.Text = current.Target.ExpressionText;
+        ExprBox.Document.UndoStack.ClearAll();
         UpdateExpressionSyntax();
         ExprEditor.IsVisible = true;
+        // 先排一次版得到编辑框实际高度 (高度上限取决于帮助文字等占的高度, 所以排两次)
+        for (int i = 0; i < 2; i++)
+        {
+            PlaceExpressionEditor();
+            ExprEditor.UpdateLayout();
+        }
         PlaceExpressionEditor();
-        ExprBox.Focus();
+        // 整个编辑框滚进可见区域 (它不会比可见区域高)
+        if (_vm.ExpressionRowOf(_exprRow.Property) is { } placed)
+            _vm.ScrollIntoView(placed.Top, placed.Top + 1 + ExprEditor.Bounds.Height + ExprEditorMargin);
+        ExprBox.TextArea.Focus();
         ExprBox.SelectAll();
     }
 
-    /// <summary>编辑框盖在表达式行上 (随滚动移动); 行消失了 (例如被撤销) 就放弃编辑。</summary>
+    /// <summary>
+    /// 编辑框盖在表达式行上 (随滚动移动); 行消失了 (例如被撤销) 就放弃编辑。
+    /// 编辑框随行数长高, 但最高到整个框 (连同语法错误、帮助) 能放进时间线可见区域, 更多的行在框里滚动;
+    /// 它伸出内容底部的部分计入时间线的滚动范围 (<see cref="TimelineViewModel.SetOverlayBottom"/>), 所以总能滚到看见整个框。
+    /// </summary>
     private void PlaceExpressionEditor()
     {
         if (_vm is null || _exprRow is null) return;
@@ -256,10 +311,32 @@ public partial class TimelineView : UserControl
             CancelExpressionEdit();
             return;
         }
+        double top = row.Top + 1;
         Canvas.SetLeft(ExprEditor, 3);
-        Canvas.SetTop(ExprEditor, row.Top - _vm.ScrollY + 1);
+        Canvas.SetTop(ExprEditor, top - _vm.ScrollY);
         ExprEditor.Width = Math.Max(120, Graph.Bounds.Width - 6);
         ExprBox.MinHeight = Math.Max(20, row.Height - 4);
+        // 编辑器以外 (边框、语法错误、帮助) 的高度: 用上一次排版的结果, 还没排过版时估计一个
+        double chrome = ExprEditor.Bounds.Height > 0 ? ExprEditor.Bounds.Height - ExprBox.Bounds.Height : 40;
+        ExprBox.MaxHeight = Math.Max(ExprBox.MinHeight, _vm.ViewportHeight - chrome - 1 - ExprEditorMargin);
+        if (ExprEditor.Bounds.Height > 0) _vm.SetOverlayBottom(top + ExprEditor.Bounds.Height + ExprEditorMargin);
+    }
+
+    /// <summary>
+    /// 让编辑框里的光标所在行在时间线上可见 (需要时滚动时间线)。
+    /// 光标行在框里滚出去了 (例如打开时全选, 光标在末尾) 时只露出框里最近的那一边, 不把时间线滚过头。
+    /// </summary>
+    private void RevealExpressionCaret()
+    {
+        if (_vm is null || _exprRow is null || !ExprEditor.IsVisible) return;
+        var view = ExprBox.TextArea.TextView;
+        var pos = ExprBox.TextArea.Caret.Position;
+        double h = view.Bounds.Height;
+        double top = Math.Clamp(view.GetVisualPosition(pos, VisualYPosition.LineTop).Y - view.ScrollOffset.Y, 0, h);
+        double bottom = Math.Clamp(view.GetVisualPosition(pos, VisualYPosition.LineBottom).Y - view.ScrollOffset.Y, 0, h);
+        if (view.TranslatePoint(new Point(0, top), GraphOverlay) is not { } a
+            || view.TranslatePoint(new Point(0, bottom), GraphOverlay) is not { } b) return;
+        _vm.ScrollIntoView(a.Y + _vm.ScrollY - 2, b.Y + _vm.ScrollY + 2);
     }
 
     private void UpdateExpressionSyntax()
@@ -274,7 +351,7 @@ public partial class TimelineView : UserControl
     {
         if (_vm is null || _exprRow is not { } row) return;
         _exprRow = null; // 先清掉: 隐藏编辑框会再次触发失去焦点, 提交引起的重绘也不再摆放编辑框
-        ExprEditor.IsVisible = false;
+        HideExpressionEditor();
         _vm.CommitExpression(row, ExprBox.Text ?? string.Empty);
         Graph.Focus();
     }
@@ -283,10 +360,17 @@ public partial class TimelineView : UserControl
     {
         if (_exprRow is null) return;
         _exprRow = null;
-        ExprEditor.IsVisible = false;
+        HideExpressionEditor();
         Graph.Focus();
     }
 
+    private void HideExpressionEditor()
+    {
+        ExprEditor.IsVisible = false;
+        _vm?.SetOverlayBottom(0);
+    }
+
+    /// <summary>Esc 取消; Ctrl+Enter 确定; Tab 也确定 (同原来的文本框: Tab 移走焦点即提交)。</summary>
     private void OnExprBoxKeyDown(object? sender, KeyEventArgs e)
     {
         if (e.Key == Key.Escape)
@@ -295,6 +379,11 @@ public partial class TimelineView : UserControl
             e.Handled = true;
         }
         else if (e.Key == Key.Enter && e.KeyModifiers.HasFlag(KeyModifiers.Control))
+        {
+            CommitExpressionEdit();
+            e.Handled = true;
+        }
+        else if (e.Key == Key.Tab && (e.KeyModifiers & ~KeyModifiers.Shift) == KeyModifiers.None)
         {
             CommitExpressionEdit();
             e.Handled = true;

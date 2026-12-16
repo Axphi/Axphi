@@ -220,9 +220,13 @@ public sealed class TimelineGraphCanvas : TimelineCanvasBase
             P.DrawTextClipped(dc, et, ex, cy, field.Right - 6);
             textRight = ex - 12;
         }
-        var brush = enabled ? P.ExpressionText : P.TextDim;
+        // 启用时语法高亮 (同编辑框), 停用时整段暗色
+        var tokens = enabled ? vm.ExpressionPreviewTokens(row) : null;
         for (int i = 0; i < row.Lines.Count; i++)
-            P.DrawTextClipped(dc, P.CodeTextOf(row.Lines[i], brush), field.X + 6, cy + i * TimelineViewModel.ExpressionLineHeight, textRight);
+        {
+            var ft = tokens is not null ? Expressions.ExpressionHighlighting.LineText(row.Lines[i], tokens[i]) : P.CodeTextOf(row.Lines[i], P.TextDim);
+            P.DrawTextClipped(dc, ft, field.X + 6, cy + i * TimelineViewModel.ExpressionLineHeight, textRight);
+        }
     }
 
     private float[] _waveMin = [], _waveMax = [];

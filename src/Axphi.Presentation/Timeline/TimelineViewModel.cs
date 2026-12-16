@@ -119,7 +119,8 @@ public sealed partial class TimelineViewModel : ObservableObject
 
     public double MinScrollMs => -2000;
     public double MaxScrollMs => Math.Max(DurationMs + 2000 - ViewportWidth / PxPerMs, MinScrollMs);
-    public double MaxScrollY => Math.Max(0, ContentHeight + RowHeight - ViewportHeight);
+    /// <summary>竖直滚动上限: 内容下面留一行空白; 浮动编辑框伸出内容底部时也要能滚到它的底边。</summary>
+    public double MaxScrollY => Math.Max(0, Math.Max(ContentHeight + RowHeight, OverlayBottom + OverlayMargin) - ViewportHeight);
 
     public string PlayheadClock => TimeFormat.Clock(Playhead.Ms);
     /// <summary>游标在第几小节第几拍 (按拍号) 和 B0 的拍。</summary>

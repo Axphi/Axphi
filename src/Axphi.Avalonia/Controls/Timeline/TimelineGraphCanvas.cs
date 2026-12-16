@@ -41,6 +41,21 @@ public sealed class TimelineGraphCanvas : TimelineCanvasBase
             dc.DrawLine(P.Grid[g.Level], new Point(x, 0), new Point(x, b.Height));
         }
 
+        // 派生尺子 (连音等) 的刻度
+        foreach (var r in vm.DerivedRulerViews())
+        {
+            foreach (double tx in r.Ticks)
+            {
+                double x = Math.Round(tx) + 0.5;
+                dc.DrawLine(P.TupletGrid, new Point(x, 0), new Point(x, b.Height));
+            }
+            foreach (double ex in new[] { r.X0, r.X1 })
+            {
+                double x = Math.Round(ex) + 0.5;
+                if (x >= 0 && x <= b.Width) dc.DrawLine(P.TupletGridEdge, new Point(x, 0), new Point(x, b.Height));
+            }
+        }
+
         foreach (var row in vm.Rows)
         {
             if (row.Bottom < top) continue;
@@ -53,6 +68,7 @@ public sealed class TimelineGraphCanvas : TimelineCanvasBase
                 case NoteRow n: DrawNotes(dc, vm, n, y, b.Width, msL, msR); break;
                 case PropertyRow p: DrawKeyframes(dc, vm, p, y + row.Height / 2, msL, msR); break;
                 case AudioRow: DrawAudio(dc, vm, row, y, b.Width); break;
+                case MeterRow: DrawMeters(dc, vm, row, y, b.Width); break;
                 case ExpressionRow e: DrawExpression(dc, vm, e, y, b.Width); break;
             }
         }
@@ -160,6 +176,27 @@ public sealed class TimelineGraphCanvas : TimelineCanvasBase
                 _ => P.Hourglass,
             };
             P.DrawAt(dc, shape, selected ? P.KeyframeSelected : P.Keyframe, P.KeyframeOutline, Math.Round(vm.MsToX(times[i])) + 0.5, Math.Round(cy) + 0.5);
+        }
+    }
+
+    /// <summary>拍号行: 每个拍号点一面小旗 + 拍号文字 (游标处的高亮); 左边看不见的点的拍号贴在左边缘。</summary>
+    private static void DrawMeters(DrawingContext dc, TimelineViewModel vm, TimelineRow row, double y, double width)
+    {
+        double cy = y + row.Height / 2;
+        var markers = vm.MeterMarkers();
+        for (int i = 0; i < markers.Count; i++)
+        {
+            var m = markers[i];
+            double x = Math.Round(m.X) + 0.5;
+            if (x >= -8)
+            {
+                dc.DrawLine(P.MeterLine, new Point(x, y + 2), new Point(x, y + row.Height - 2));
+                P.DrawAt(dc, P.MeterFlag, m.AtPlayhead ? P.MeterMarkerActive : P.MeterMarker, null, x, cy + 1);
+            }
+            var text = P.TextOf(m.Text, m.AtPlayhead ? P.Value : P.MeterText, 11);
+            double tx = Math.Max(2, x + 9);
+            double right = i + 1 < markers.Count ? markers[i + 1].X - 4 : width;
+            P.DrawTextClipped(dc, text, tx, cy, right);
         }
     }
 

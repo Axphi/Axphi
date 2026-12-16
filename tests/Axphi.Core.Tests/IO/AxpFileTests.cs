@@ -151,6 +151,50 @@ public sealed class AxpFileTests
         StringAssert.Contains(json, "\"props\":{}");
     }
 
+    private static string ChartJson(Chart chart)
+    {
+        using var ms = new MemoryStream();
+        AxpFile.Save(new Project { Chart = chart }, ms);
+        ms.Position = 0;
+        using var zip = new ZipArchive(ms);
+        using var reader = new StreamReader(zip.GetEntry("chart.json")!.Open());
+        return reader.ReadToEnd();
+    }
+
+    private static MemoryStream ZipWithChart(string chartJson)
+    {
+        var ms = new MemoryStream();
+        using (var zip = new ZipArchive(ms, ZipArchiveMode.Create, leaveOpen: true))
+        using (var w = new StreamWriter(zip.CreateEntry("chart.json").Open()))
+            w.Write(chartJson);
+        ms.Position = 0;
+        return ms;
+    }
+
+    [TestMethod]
+    public void Meters_RoundTrip_DefaultOmitted_OldFilesAreFourFour()
+    {
+        var chart = new Chart();
+        Assert.DoesNotContain("\"meters\"", ChartJson(chart), "只有默认 4/4 时不写出");
+
+        chart.Meters.SetPoints([new MeterPoint(0, new TimeSignature(3, 4)), new MeterPoint(12, new TimeSignature(7, 8))]);
+        string json = ChartJson(chart);
+        StringAssert.Contains(json, "\"meters\":[{\"beat\":0,\"num\":3,\"den\":4},{\"beat\":12,\"num\":7,\"den\":8}]");
+        var loaded = AxpFile.Load(ZipWithChart(json)).Chart;
+        CollectionAssert.AreEqual(chart.Meters.Points.ToArray(), loaded.Meters.Points.ToArray());
+        // 深拷贝也带着拍号
+        CollectionAssert.AreEqual(chart.Meters.Points.ToArray(), AxpFile.CloneChart(chart).Meters.Points.ToArray());
+
+        // 旧文件 (没有 meters 字段) 读成全曲 4/4
+        var old = AxpFile.Load(ZipWithChart("{\"formatVersion\":2}")).Chart;
+        Assert.IsFalse(old.Meters.HasChanges);
+        Assert.AreEqual(TimeSignature.Common, old.Meters.SignatureAt(100));
+
+        // 非法拍号
+        Assert.ThrowsExactly<InvalidDataException>(() =>
+            AxpFile.Load(ZipWithChart("{\"formatVersion\":2,\"meters\":[{\"beat\":0,\"num\":3,\"den\":5}]}")));
+    }
+
     [TestMethod]
     public void RejectsFutureAndLegacyVersions()
     {

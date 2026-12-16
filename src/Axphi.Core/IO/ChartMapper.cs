@@ -24,6 +24,7 @@ internal static class ChartMapper
         EasingDirection = chart.EasingDirection,
         Duration = chart.Duration,
         Tempo = ToDto(chart.Tempo),
+        Meters = ToDto(chart.Meters),
         Rulers = ToDto(chart.Rulers),
         Lines = chart.Lines.Select(ToDto).ToList(),
         Layout = chart.Layout.Children.Select(ToDto).ToList(),
@@ -34,6 +35,25 @@ internal static class ChartMapper
         InitialBpm = tempo.InitialBpm,
         Keyframes = tempo.Keyframes.Select(k => new TempoKeyframeDto { T = k.Time, Bpm = k.Bpm }).ToList(),
     };
+
+    /// <summary>只有默认的 4/4 时不写出。</summary>
+    internal static List<MeterDto>? ToDto(MeterMap meters) =>
+        meters.Points is [{ Beat: 0 } only] && only.Signature == TimeSignature.Common
+            ? null
+            : meters.Points.Select(p => new MeterDto { Beat = p.Beat, Num = p.Signature.Numerator, Den = p.Signature.Denominator }).ToList();
+
+    internal static void LoadMeters(MeterMap meters, List<MeterDto>? dtos)
+    {
+        if (dtos is null) return;
+        var points = new List<MeterPoint>();
+        foreach (var m in dtos)
+        {
+            if (!double.IsFinite(m.Beat) || !TimeSignature.IsValid(m.Num, m.Den))
+                throw new InvalidDataException($"非法的拍号点 {m.Num}/{m.Den} (第 {m.Beat} 拍)。");
+            points.Add(new MeterPoint(m.Beat, new TimeSignature(m.Num, m.Den)));
+        }
+        meters.SetPoints(points);
+    }
 
     internal static List<RulerDto> ToDto(RulerGraph rulers) => rulers.Rulers.Select(r => new RulerDto
     {
@@ -57,6 +77,7 @@ internal static class ChartMapper
         chart.Duration = dto.Duration;
 
         chart.Tempo.SetKeyframes(dto.Tempo.Keyframes.Select(k => new TempoKeyframe(k.T, k.Bpm)));
+        LoadMeters(chart.Meters, dto.Meters);
         LoadRulers(chart.Rulers, dto.Rulers);
 
         foreach (var l in dto.Lines) chart.AddLine(FromDto(l));

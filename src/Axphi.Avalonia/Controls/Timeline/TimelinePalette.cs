@@ -61,6 +61,13 @@ internal static class TimelinePalette
     public static readonly IBrush ExpressionFieldBg = Brush("#141414");
     public static readonly IBrush ExpressionText = Brush("#D8C8A8");
 
+    // 拍号点 (拍号行) 与连音等派生尺子
+    public static readonly IBrush MeterMarker = Brush("#C9A64B");
+    public static readonly IBrush MeterMarkerActive = Brush("#4DA3FF");
+    public static readonly IBrush MeterText = Brush("#E0C878");
+    public static readonly IBrush TupletBar = Brush("#99D08A3C");
+    public static readonly IBrush TupletText = Brush("#E0A060");
+
     public static readonly IPen RowSeparator = Pen("#141414", 1);
     /// <summary>网格线, 按 <c>GridLine.Level</c>: 更细 / 吸附细分 / 拍 / 小节。</summary>
     public static readonly IPen[] Grid = [Pen("#212121", 1), Pen("#262626", 1), Pen("#2D2D2D", 1), Pen("#3A3A3A", 1)];
@@ -75,6 +82,12 @@ internal static class TimelinePalette
     public static readonly IPen NoteTickPen = Pen("#E6FFFFFF", 1);
     public static readonly IPen WhipPen = Pen("#9A9A9A", 1.2);
     public static readonly IPen ExpressionFieldBorder = Pen("#3A3A3A", 1);
+    public static readonly IPen MeterLine = Pen("#80C9A64B", 1);
+    public static readonly IPen TupletTick = Pen("#B0D08A3C", 1);
+    public static readonly IPen TupletEdge = Pen("#E0D08A3C", 1);
+    /// <summary>派生尺子 (连音) 在关键帧区域的刻度线 / 起止线。</summary>
+    public static readonly IPen TupletGrid = Pen("#40D08A3C", 1);
+    public static readonly IPen TupletGridEdge = Pen("#80D08A3C", 1);
 
     /// <summary>AE 的标签色。</summary>
     public static readonly Color[] LabelColors =
@@ -107,6 +120,8 @@ internal static class TimelinePalette
     public static readonly Geometry LockOpen = Geometry.Parse("M -4,-1 L 4,-1 L 4,5 L -4,5 Z M -2.5,-1 L -2.5,-3 A 2.5,2.5 0 0 1 2.5,-3 L 2.5,-2 L 1.5,-2 L 1.5,-3 A 1.5,1.5 0 0 0 -1.5,-3 L -1.5,-1 Z");
     /// <summary>铅笔 (判定线行的"编辑判定线"按钮)。</summary>
     public static readonly Geometry Pencil = Geometry.Parse("M -5,5 L -4.2,1.6 L 2.2,-4.8 L 4.8,-2.2 L -1.6,4.2 Z M 3,-5.6 L 3.8,-6.4 L 6.4,-3.8 L 5.6,-3 Z");
+    /// <summary>拍号点标记 (向下的小旗)。</summary>
+    public static readonly Geometry MeterFlag = Geometry.Parse("M 0,-7 L 6,-7 L 6,-1 L 0,3 Z");
     public static readonly Geometry PlayheadHead = Geometry.Parse("M -6,0 L 6,0 L 6,7 L 0,12 L -6,7 Z");
 
     private static readonly Typeface UiTypeface = new(FontFamily.Default);

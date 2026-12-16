@@ -9,7 +9,7 @@ namespace Axphi.Controls.Timeline;
 /// <summary>
 /// 轨道头: 小三角、标签色、名称; 判定线行有父级关联器 (拖到另一条线上) 和父级下拉;
 /// 属性行有表达式按钮 (=)、关键帧导航 (◀ ◆ ▶) 和数值 (可拖动、可点击输入), 速度行还有流速模式开关;
-/// 表达式行有启用开关和错误标记。
+/// 表达式行有启用开关和错误标记; 拍号行有拍号点导航和游标处的拍号。
 /// </summary>
 public sealed class TimelineHeaderCanvas : TimelineCanvasBase
 {
@@ -59,7 +59,7 @@ public sealed class TimelineHeaderCanvas : TimelineCanvasBase
     {
         double cy = y + row.Height / 2;
         if (row is AudioRow && row.IsExpanded || row is ExpressionRow) cy = y + TimelineViewModel.RowHeight / 2;
-        var bg = vm.IsSelected(row) ? P.SelectedRowBg : row is PropertyRow or ExpressionRow ? P.HeaderPropertyBg : P.HeaderBg;
+        var bg = vm.IsSelected(row) ? P.SelectedRowBg : row is PropertyRow or ExpressionRow or MeterRow ? P.HeaderPropertyBg : P.HeaderBg;
         dc.DrawRectangle(bg, null, new Rect(0, y, width, row.Height));
         dc.DrawLine(P.RowSeparator, new Point(0, y + row.Height - 0.5), new Point(width, y + row.Height - 0.5));
 
@@ -159,6 +159,19 @@ public sealed class TimelineHeaderCanvas : TimelineCanvasBase
         {
             DrawAudioRow(dc, vm, layout, row, y, cy, nameX, width);
         }
+        else if (row is MeterRow)
+        {
+            // 拍号 (谱面级, 同 BPM 顶格): 拍号点导航 ◀ ◆ ▶ + 游标处的拍号 (点击输入)
+            dc.DrawText(P.TextOf("¾", P.TextDim, 13), new Point(lx + 2, cy - 9));
+            P.DrawTextClipped(dc, P.TextOf(row.Name, P.Text), nameX, cy, layout.NavX - 6);
+            bool hasChanges = vm.Meters.HasChanges;
+            bool atPlayhead = vm.MeterPointAtPlayhead() >= 0;
+            double nx = layout.NavX + HeaderLayout.NavButtonWidth / 2;
+            if (hasChanges) P.DrawAt(dc, P.NavPrev, P.TextDim, null, nx, cy);
+            P.DrawAt(dc, P.NavDiamond, atPlayhead ? P.Accent : null, atPlayhead ? null : P.RulerTick, nx + HeaderLayout.NavButtonWidth, cy);
+            if (hasChanges) P.DrawAt(dc, P.NavNext, P.TextDim, null, nx + HeaderLayout.NavButtonWidth * 2, cy);
+            P.DrawTextClipped(dc, P.TextOf(vm.SignatureAtPlayhead.ToString(), P.Value), layout.ValueX, cy, width - 4);
+        }
         else if (row is LineRow l)
         {
             P.DrawTextClipped(dc, P.TextOf(row.Name, P.Text), nameX, cy, layout.EditLineX - 4);
@@ -227,6 +240,7 @@ public sealed class TimelineHeaderCanvas : TimelineCanvasBase
         var (row, zone) = vm.HitTestHeader(p.X, p.Y);
         Cursor = zone switch
         {
+            HeaderZone.Value0 when row is MeterRow => HandCursor,
             HeaderZone.Value0 or HeaderZone.Value1 or HeaderZone.AudioOffset or HeaderZone.AudioVolume => ResizeCursor,
             HeaderZone.ParentWhip or HeaderZone.ParentMenu or HeaderZone.SpeedMode or HeaderZone.EditLine => HandCursor,
             HeaderZone.ExpressionToggle or HeaderZone.ExpressionEnable => HandCursor,
@@ -237,6 +251,9 @@ public sealed class TimelineHeaderCanvas : TimelineCanvasBase
             HeaderZone.ExpressionToggle => "表达式: 单击添加 / 启用 / 停用, Alt+单击删除",
             HeaderZone.ExpressionEnable => "启用 / 停用表达式",
             HeaderZone.EditLine => "编辑判定线: 打开判定线编辑区, 在里面放置 note (Q Tap  W Hold  E Drag  R Flick)",
+            HeaderZone.KeyframeToggle when row is MeterRow => "在游标处 (最近的小节线) 添加 / 删除拍号点",
+            HeaderZone.Value0 when row is MeterRow => "游标处的拍号: 单击输入 (例如 3/4、6/8)。右键菜单: 设置拍号、变成连音",
+            _ when row is MeterRow => "拍号: 只决定小节怎么分组, 不改变任何时间。右键菜单: 设置拍号、变成连音",
             HeaderZone.KeyframeToggle => "在当前时间添加 / 删除关键帧 (Alt+单击: 添加 / 删除表达式)",
             _ when row is ExpressionRow er => vm.ExpressionTooltip(er),
             _ when row is PropertyRow pr && vm.ExpressionErrorOf(pr) is { } err => err,

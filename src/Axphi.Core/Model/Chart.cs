@@ -41,6 +41,9 @@ public sealed class Chart
 
     public RulerGraph Rulers { get; }
 
+    /// <summary>拍号表 (挂在 B0 上): 只决定小节怎么分组, 不影响毫秒时间。</summary>
+    public MeterMap Meters { get; } = new();
+
     /// <summary>BPM 作为可动画属性的视图 (时间线的 BPM 图层)。</summary>
     public TempoProperty TempoProperty { get; }
 

@@ -6,8 +6,9 @@ using P = Axphi.Controls.Timeline.TimelinePalette;
 namespace Axphi.Controls.Timeline;
 
 /// <summary>
-/// 时间尺: 上半时间, 下半拍号 (拍尺是主要看的, 挨着轨道), 其下是工作区条 (拖两端的手柄改起止, 拖中间整体移动, 双击恢复),
-/// 最底部一条缓存指示条 (绿色为已缓存), 以及游标头。点击/拖动其他位置设置游标。
+/// 时间尺: 上半时间, 下半拍尺 (按拍号: 小节号、"小节.拍"; 拍尺是主要看的, 挨着轨道; 连音等派生尺子画成彩色的刻度条),
+/// 其下是工作区条 (拖两端的手柄改起止, 拖中间整体移动, 双击恢复), 最底部一条缓存指示条 (绿色为已缓存), 以及游标头。
+/// 点击/拖动其他位置设置游标; 右键弹出拍号 / 连音菜单 (针对指针处的小节)。
 /// </summary>
 public sealed class TimelineRulerCanvas : TimelineCanvasBase
 {
@@ -15,6 +16,9 @@ public sealed class TimelineRulerCanvas : TimelineCanvasBase
     public const double WorkBarHeight = 9;
 
     private double WorkBarTop => Bounds.Height - CacheBarHeight - WorkBarHeight;
+
+    /// <summary>右键请求菜单 (参数为指针 x; 视图负责弹出)。</summary>
+    public event EventHandler<double>? ContextMenuRequested;
 
     protected override bool IsRuler => true;
 
@@ -45,6 +49,25 @@ public sealed class TimelineRulerCanvas : TimelineCanvasBase
             double h = g.Level switch { 3 => 10, 2 => 7, 1 => 4, _ => 2 };
             dc.DrawLine(g.Level >= 2 ? P.RulerTick : P.RulerTickMinor, new Point(x, bottom - h), new Point(x, bottom));
             if (g.Label is { } label) dc.DrawText(P.TextOf(label, P.Text, 10), new Point(x + 3, mid + 1));
+        }
+        // 派生尺子 (连音等): 底边一条彩色细条, 内部刻度, 起点处写名称
+        foreach (var r in vm.DerivedRulerViews())
+        {
+            double l = Math.Max(-2, r.X0), rr = Math.Min(b.Width + 2, r.X1);
+            if (rr > l) dc.DrawRectangle(P.TupletBar, null, new Rect(l, bottom - 2, rr - l, 2));
+            foreach (double tx in r.Ticks)
+            {
+                double x = Math.Round(tx) + 0.5;
+                dc.DrawLine(P.TupletTick, new Point(x, bottom - 5), new Point(x, bottom));
+            }
+            foreach (double ex in new[] { r.X0, r.X1 })
+            {
+                double x = Math.Round(ex) + 0.5;
+                if (x >= -1 && x <= b.Width + 1) dc.DrawLine(P.TupletEdge, new Point(x, bottom - 8), new Point(x, bottom));
+            }
+            var text = P.TextOf(r.Label, P.TupletText, 9);
+            double lx = Math.Max(2, r.X0 + 3);
+            if (lx + text.Width < r.X1 - 2) dc.DrawText(text, new Point(lx, bottom - 3 - text.Height));
         }
         dc.DrawLine(P.RowSeparator, new Point(0, mid + 0.5), new Point(b.Width, mid + 0.5));
 
@@ -85,6 +108,11 @@ public sealed class TimelineRulerCanvas : TimelineCanvasBase
     {
         base.OnPointerPressed(e);
         if (ViewModel is null || TryBeginPan(e)) return;
+        if (ButtonOf(e) == Presentation.Timeline.PointerButton.Right)
+        {
+            e.Handled = true;
+            return;
+        }
         if (ButtonOf(e) != Presentation.Timeline.PointerButton.Left) return;
         e.Pointer.Capture(this);
         var p = e.GetPosition(this);
@@ -110,6 +138,11 @@ public sealed class TimelineRulerCanvas : TimelineCanvasBase
     {
         base.OnPointerReleased(e);
         if (ViewModel is null || TryEndPan(e)) return;
+        if (e.InitialPressMouseButton == MouseButton.Right)
+        {
+            ContextMenuRequested?.Invoke(this, e.GetPosition(this).X);
+            return;
+        }
         StopAutoScroll();
         ViewModel.RulerPointerReleased();
         e.Pointer.Capture(null);

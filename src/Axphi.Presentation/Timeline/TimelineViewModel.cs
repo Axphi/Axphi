@@ -12,7 +12,7 @@ using CommunityToolkit.Mvvm.Input;
 
 namespace Axphi.Presentation.Timeline;
 
-/// <summary>时间线上的一条网格线或刻度。Level: 0 细分, 1 拍, 2 小节 (4 拍)。</summary>
+/// <summary>时间线上的一条网格线或刻度。拍网格的 Level: 0 更细, 1 吸附细分, 2 拍, 3 小节 (按拍号); 时间刻度: 0 次, 1 主。</summary>
 public readonly record struct GridLine(double X, int Level, string? Label);
 
 /// <summary>
@@ -51,7 +51,13 @@ public sealed partial class TimelineViewModel : ObservableObject
         Notes = notes;
         // 只选中一个 note 时, 它的属性显示在所属判定线下
         notes.Changed += (_, _) => { _rowsDirty = true; Invalidate(); };
-        session.ChartChanged += (_, _) => { _rowsDirty = true; PruneSelection(); Invalidate(); };
+        session.ChartChanged += (_, _) =>
+        {
+            _rowsDirty = true;
+            PruneSelection();
+            OnPropertyChanged(nameof(PlayheadBeat)); // 拍号、BPM 改了
+            Invalidate();
+        };
         // note 时间改了 (拖动、撤销) 时版本号不变, 按谱面修改清掉缓存
         session.ModelChanged += (_, _) => { _noteTimes.Clear(); _noteSpans.Clear(); };
         session.DocumentReplaced += (_, _) => ResetForNewDocument();
@@ -116,7 +122,18 @@ public sealed partial class TimelineViewModel : ObservableObject
     public double MaxScrollY => Math.Max(0, ContentHeight + RowHeight - ViewportHeight);
 
     public string PlayheadClock => TimeFormat.Clock(Playhead.Ms);
-    public string PlayheadBeat => "拍 " + TimeFormat.Beat(Rulers.ToLocal(RulerId.Beat, Playhead.Ms));
+    /// <summary>游标在第几小节第几拍 (按拍号) 和 B0 的拍。</summary>
+    public string PlayheadBeat
+    {
+        get
+        {
+            double beat = Rulers.ToLocal(RulerId.Beat, Playhead.Ms);
+            if (!double.IsFinite(beat)) return "拍 " + TimeFormat.Beat(beat);
+            var bar = Chart.Meters.BarAt(beat);
+            long pulse = (long)Math.Floor((beat - bar.Start) / bar.Signature.PulseBeats + 1e-9) + 1;
+            return $"小节 {bar.Index + 1}.{pulse} · 拍 {TimeFormat.Beat(beat)}";
+        }
+    }
 
     public void SetViewport(double width, double height)
     {
@@ -250,6 +267,7 @@ public sealed partial class TimelineViewModel : ObservableObject
                 Height = Session.Metadata.AudioTrackExpanded ? AudioExpandedHeight : RowHeight,
             },
             new PropertyRow(BpmRowId, "BPM", Chart.TempoProperty),
+            new MeterRow(),
         };
         var labelIndex = new Dictionary<string, int>();
         for (int i = 0; i < Chart.Lines.Count; i++) labelIndex[Chart.Lines[i].Id] = i;
@@ -382,15 +400,16 @@ public sealed partial class TimelineViewModel : ObservableObject
     /// <summary>网格线最小间距 (像素): 再密就换粗一级 (同旧版)。</summary>
     public const double MinGridPx = 8;
 
-    /// <summary>
-    /// 时间的最小单位: 每拍分几份。4/4 拍一小节 128 份 = 每拍 32 份 (同旧版的 tick);
-    /// 吸附细分不是 2 的幂 (三连音等) 时取两者的最小公倍数, 让细分网格也落在单位上。
-    /// </summary>
+    /// <summary>标签 (小节号、"小节.拍") 的最小间距 (像素)。</summary>
+    public const double MinLabelPx = 40;
+
+    /// <summary>时间的最小单位: 每拍分几份 (固定 32, 即 128 分音符; 4/4 拍一小节 128 份, 同旧版的 tick)。</summary>
     public int UnitsPerBeat => Snapper.UnitsPerBeat;
 
     /// <summary>
-    /// 网格线 (节拍)。放大时动态加细, 最细到 <see cref="UnitsPerBeat"/> 的一份 (1/128 小节, 同旧版); 间距小于 <see cref="MinGridPx"/> 的层级不画。
-    /// <see cref="GridLine.Level"/>: 3 小节 (每 4 拍), 2 拍, 1 吸附细分, 0 更细。
+    /// 网格线 (按拍号分组, 见 <see cref="MeterGrid"/>)。放大时动态加细, 最细到 <see cref="UnitsPerBeat"/> 的一份 (1/32 拍);
+    /// 间距小于 <see cref="MinGridPx"/> 的层级不画。
+    /// <see cref="GridLine.Level"/>: 3 小节, 2 拍 (拍号的分母音符), 1 吸附细分, 0 更细。
     /// </summary>
     public IReadOnlyList<GridLine> BeatGrid()
     {
@@ -403,37 +422,13 @@ public sealed partial class TimelineViewModel : ObservableObject
         double beatPx = (MsToX(Rulers.ToMs(TimeRef.Beat(b1))) - MsToX(Rulers.ToMs(TimeRef.Beat(b0)))) / (b1 - b0);
         if (!double.IsFinite(beatPx) || beatPx <= 0) return result;
 
-        int div = Math.Max(1, Snapper.BeatDivision);
-        double step = GridStep(beatPx);
-        double labelStep = 1;
-        while (labelStep * beatPx < 48) labelStep *= 2;
-
-        double start = Math.Ceiling(b0 / step) * step;
-        int guard = 0;
-        for (double b = start; b <= b1 && guard < 4000; b = start + (++guard) * step)
+        foreach (var g in MeterGrid.Build(Chart.Meters, b0, b1, beatPx, Snapper.BeatDivision, UnitsPerBeat, MinGridPx, MinLabelPx))
         {
-            double x = MsToX(Rulers.ToMs(TimeRef.Beat(b)));
+            double x = MsToX(Rulers.ToMs(TimeRef.Beat(g.Beat)));
             if (x < -1 || x > ViewportWidth + 1) continue;
-            bool isBeat = Math.Abs(b - Math.Round(b)) < 1e-9;
-            bool onDivision = Math.Abs(b * div - Math.Round(b * div)) < 1e-6;
-            int level = isBeat ? (Math.Round(b) % 4 == 0 ? 3 : 2) : onDivision ? 1 : 0;
-            string? label = isBeat && Math.Round(b) % labelStep == 0 ? ((long)Math.Round(b)).ToString() : null;
-            result.Add(new GridLine(x, level, label));
+            result.Add(new GridLine(x, g.Level, g.Label));
         }
         return result;
-    }
-
-    /// <summary>
-    /// 网格步长 (拍): 从最小单位开始逐级加粗 (每拍 32 → 16 → 8 → 4 → 2 → 1 份, 三连音时 96 → 48 → … → 3 → 1),
-    /// 再到 1、2、4、8… 拍, 取第一个间距不小于 <see cref="MinGridPx"/> 的。
-    /// </summary>
-    private double GridStep(double beatPx)
-    {
-        for (int n = UnitsPerBeat; n > 1; n = n % 2 == 0 ? n / 2 : 1)
-            if (beatPx / n >= MinGridPx) return 1.0 / n;
-        double step = 1;
-        while (step * beatPx < MinGridPx) step *= 2;
-        return step;
     }
 
     /// <summary>时间刻度 (秒)。</summary>

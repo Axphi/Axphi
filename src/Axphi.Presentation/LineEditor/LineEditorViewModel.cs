@@ -387,7 +387,10 @@ public sealed partial class LineEditorViewModel : ObservableObject
         }
     }
 
-    /// <summary>可见时间范围内的节拍线 (细分按吸附器的节拍细分)。</summary>
+    /// <summary>
+    /// 可见时间范围内的节拍线 (按拍号分组: 小节线 2 级, 拍线 1 级, 细分 0 级; 细分最细到吸附器的节拍细分)。
+    /// 标签: 小节线是小节号, 拍线是 "小节.拍"。
+    /// </summary>
     public List<EditorGridLine> BeatGrid()
     {
         var result = new List<EditorGridLine>();
@@ -396,15 +399,10 @@ public sealed partial class LineEditorViewModel : ObservableObject
         int div = Math.Max(1, Snapper.BeatDivision);
         double beatPx = (b1 - b0) > 0 ? (MsToY(Rulers.ToMs(TimeRef.Beat(b0))) - MsToY(Rulers.ToMs(TimeRef.Beat(b1)))) / (b1 - b0) : 0;
         if (!(beatPx > 0)) return result;
-        while (div > 1 && beatPx / div < 6) div /= 2;
-        int guard = 0;
-        for (double k = b0 * div; k <= b1 * div && guard++ < 5000; k++)
+        foreach (var g in MeterGrid.Build(Session.Chart.Meters, b0, b1, beatPx, div, div, minPx: 6, labelPx: 16))
         {
-            double beat = k / div;
-            double y = MsToY(Rulers.ToMs(TimeRef.Beat(beat)));
-            bool isBeat = k % div == 0;
-            bool isBar = isBeat && Math.Abs(beat % 4) < 1e-9;
-            result.Add(new EditorGridLine(y, isBar ? 2 : isBeat ? 1 : 0, isBeat ? TimeFormat.Beat(beat) : null));
+            double y = MsToY(Rulers.ToMs(TimeRef.Beat(g.Beat)));
+            result.Add(new EditorGridLine(y, g.Level switch { 3 => 2, 2 => 1, _ => 0 }, g.Label));
         }
         return result;
     }

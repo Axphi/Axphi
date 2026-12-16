@@ -13,7 +13,8 @@ namespace Axphi.Views;
 /// </summary>
 public partial class TimelineView : UserControl
 {
-    private static readonly int[] Divisions = [1, 2, 3, 4, 6, 8, 12, 16, 24, 32];
+    /// <summary>吸附细分 (每拍几份): 只有 2 的幂。三连音等连音用拍号行 / 拍尺右键的"变成连音"生成派生尺子。</summary>
+    private static readonly int[] Divisions = [1, 2, 4, 8, 16, 32];
 
     private TimelineViewModel? _vm;
     private bool _syncingScroll;
@@ -42,6 +43,7 @@ public partial class TimelineView : UserControl
         EditBox.KeyDown += OnEditBoxKeyDown;
         EditBox.LostFocus += (_, _) => CommitEdit();
         Header.ContextMenuRequested += (_, a) => ShowContextMenu(a.Row);
+        Ruler.ContextMenuRequested += (_, x) => { if (_vm is not null) ShowMenu(_vm.RulerContextActions(x), radio: false, Ruler); };
 
         ExprBox.AddHandler(KeyDownEvent, OnExprBoxKeyDown, RoutingStrategies.Tunnel);
         ExprBox.LostFocus += (_, _) => CommitExpressionEdit();
@@ -61,6 +63,7 @@ public partial class TimelineView : UserControl
             _vm.AudioValueEditRequested -= OnAudioValueEditRequested;
             _vm.ParentMenuRequested -= OnParentMenuRequested;
             _vm.ExpressionEditRequested -= OnExpressionEditRequested;
+            _vm.PromptRequested -= OnPromptRequested;
         }
         CancelExpressionEdit();
         _vm = DataContext as TimelineViewModel;
@@ -74,6 +77,7 @@ public partial class TimelineView : UserControl
         _vm.AudioValueEditRequested += OnAudioValueEditRequested;
         _vm.ParentMenuRequested += OnParentMenuRequested;
         _vm.ExpressionEditRequested += OnExpressionEditRequested;
+        _vm.PromptRequested += OnPromptRequested;
         ExprHelp.Text = TimelineViewModel.ExpressionHelp;
         SnapToggle.IsChecked = _vm.Snapper.Enabled;
         DivisionCombo.SelectedIndex = Array.IndexOf(Divisions, _vm.Snapper.BeatDivision);
@@ -150,6 +154,16 @@ public partial class TimelineView : UserControl
             volume ? TimelineViewModel.RowHeight : 0);
     }
 
+    /// <summary>输入拍号、连音等分数: 输入框盖在拍号行的数值上, 提示文字用工具提示显示。</summary>
+    private void OnPromptRequested(object? sender, TimelinePrompt prompt)
+    {
+        if (_vm is null) return;
+        var l = _vm.Layout;
+        ShowEditBox(l.ValueX - 4, prompt.Row, l.ValueWidth, prompt.Text, prompt.Commit);
+        ToolTip.SetTip(EditBox, prompt.Hint);
+        ToolTip.SetIsOpen(EditBox, true);
+    }
+
     private void ShowEditBox(double x, TimelineRow row, double width, string text, Action<string> commit, double yOffset = 0)
     {
         if (_vm is null) return;
@@ -168,7 +182,7 @@ public partial class TimelineView : UserControl
     {
         if (_commitEdit is not { } commit) return;
         _commitEdit = null;
-        EditBox.IsVisible = false;
+        HideEditBox();
         commit(EditBox.Text ?? string.Empty);
         Header.Focus();
     }
@@ -176,8 +190,15 @@ public partial class TimelineView : UserControl
     private void CancelEdit()
     {
         _commitEdit = null;
-        EditBox.IsVisible = false;
+        HideEditBox();
         Header.Focus();
+    }
+
+    private void HideEditBox()
+    {
+        EditBox.IsVisible = false;
+        ToolTip.SetIsOpen(EditBox, false);
+        ToolTip.SetTip(EditBox, null);
     }
 
     private void OnEditBoxKeyDown(object? sender, KeyEventArgs e)
@@ -272,23 +293,33 @@ public partial class TimelineView : UserControl
         ShowMenu(_vm.ParentChoices(row.Line), radio: true);
     }
 
-    private void ShowMenu(IReadOnlyList<TimelineAction> actions, bool radio)
+    private void ShowMenu(IReadOnlyList<TimelineAction> actions, bool radio, Control? target = null) =>
+        new ContextMenu { ItemsSource = MenuItems(actions, radio) }.Open(target ?? Header);
+
+    private static List<Control> MenuItems(IReadOnlyList<TimelineAction> actions, bool radio)
     {
         var items = new List<Control>();
         foreach (var a in actions)
         {
-            if (a.Execute is null) { items.Add(new Separator()); continue; }
+            if (a.IsSeparator) { items.Add(new Separator()); continue; }
             var mi = new MenuItem { Header = a.Header, IsEnabled = a.IsEnabled };
+            if (a.Children is { } children)
+            {
+                // 子菜单: 当前项 (例如当前拍号) 打勾
+                mi.ItemsSource = MenuItems(children, radio: children.Any(c => c.IsChecked));
+                items.Add(mi);
+                continue;
+            }
             if (radio)
             {
                 mi.ToggleType = MenuItemToggleType.Radio;
                 mi.IsChecked = a.IsChecked;
             }
-            var exec = a.Execute;
+            var exec = a.Execute!;
             mi.Click += (_, _) => exec();
             items.Add(mi);
         }
-        new ContextMenu { ItemsSource = items }.Open(Header);
+        return items;
     }
 
     /// <summary>Esc 取消正在进行的拖动 (回滚)。</summary>

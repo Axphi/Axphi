@@ -17,6 +17,9 @@ internal sealed class ChartDto
     public Axphi.Core.Animation.EasingDirection EasingDirection { get; set; }
     public TimeRef Duration { get; set; }
     public TempoDto Tempo { get; set; } = new();
+
+    /// <summary>拍号点; 省略 (旧文件, 或只有默认的 4/4) 表示全曲 4/4。</summary>
+    public List<MeterDto>? Meters { get; set; }
     public List<RulerDto> Rulers { get; set; } = [];
     public List<LineDto> Lines { get; set; } = [];
     public List<LayoutNodeDto> Layout { get; set; } = [];
@@ -43,6 +46,14 @@ internal sealed class TempoKeyframeDto
 {
     public TimeRef T { get; set; }
     public double Bpm { get; set; }
+}
+
+/// <summary>拍号点: 从 B0 的第 <see cref="Beat"/> 拍起为 <see cref="Num"/>/<see cref="Den"/>。</summary>
+internal sealed class MeterDto
+{
+    public double Beat { get; set; }
+    public int Num { get; set; } = 4;
+    public int Den { get; set; } = 4;
 }
 
 internal sealed class RulerDto

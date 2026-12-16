@@ -6,8 +6,8 @@ namespace Axphi.Core.Model;
 
 public sealed class LineProperties
 {
-    public AnimatedProperty<Vec2> Anchor { get; } = new(Vec2.Zero);
-    public AnimatedProperty<Vec2> Position { get; } = new(Vec2.Zero);
+    public AnimatedProperty<Vec2> Anchor { get; } = new(Vec2.Zero) { Role = PropertyRole.Anchor };
+    public AnimatedProperty<Vec2> Position { get; } = new(Vec2.Zero) { Role = PropertyRole.LinePosition };
     /// <summary>缩放。合法模式下只能是 ±1 (翻转, 求值时按正负号取 ±1); 任意缩放属于非法属性。</summary>
     public AnimatedProperty<Vec2> Scale { get; } = new(Vec2.One) { Role = PropertyRole.LineScale };
     public AnimatedProperty<double> Rotation { get; } = new(0) { Role = PropertyRole.Rotation };

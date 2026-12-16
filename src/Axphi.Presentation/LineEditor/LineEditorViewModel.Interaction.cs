@@ -369,7 +369,9 @@ public sealed partial class LineEditorViewModel
             double gx = PendingHold?.X ?? SnapX(ScreenToX(x), snap: true); // 放置时横向总是按分割吸附 (同旧版)
             var time = SnapTime(YToMs(y), snap);
             Ghost = (gx, Rulers.ToMs(time));
-            GhostLabel = $"{FormatBeat(Rulers.ToBeat(time), snap ? Snapper.BeatDivision : 0)}  x {TimeFormat.Number(gx)}";
+            // x 是 note 位置的 X (沿线方向), 按设置里的坐标写法显示 (像素单位时 ×120; 沿线方向不随 Y 翻转变号)
+            double shownX = Preferences.Coordinates.ToDisplay(CoordinateKind.Vector, 0, gx);
+            GhostLabel = $"{FormatBeat(Rulers.ToBeat(time), snap ? Snapper.BeatDivision : 0)}  x {TimeFormat.Number(shownX)}";
         }
         Invalidate();
     }

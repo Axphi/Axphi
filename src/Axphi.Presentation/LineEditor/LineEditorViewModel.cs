@@ -48,7 +48,7 @@ public sealed partial class LineEditorViewModel : ObservableObject
         PreviewViewModel? preview = null, UserPreferences? preferences = null)
     {
         Session = session;
-        Preferences = preferences ?? new UserPreferences();
+        Preferences = preferences ?? timeline.Preferences;
         Playhead = playhead;
         Timeline = timeline;
         Selection = selection;
@@ -68,6 +68,11 @@ public sealed partial class LineEditorViewModel : ObservableObject
             if (lines.Count == 1) ActiveLine = lines[0];
         };
         timeline.EditLineRequested += (_, line) => OpenFor(line);
+        // 坐标写法改了: 放置预览旁的 x 按新写法显示
+        Preferences.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(UserPreferences.Coordinates)) RefreshGhost();
+        };
         timeline.Snapper.EnabledChanged += (_, _) => OnPropertyChanged(nameof(PlacementHint));
         ActiveLine = session.Chart.Lines.FirstOrDefault();
         session.DocumentReplaced += (_, _) =>

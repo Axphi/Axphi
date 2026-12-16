@@ -146,7 +146,7 @@ public partial class TimelineView : UserControl
         int comps = ValueFormat.ScrubComponents(row.Property.ValueType);
         var (x, w) = _vm.ValueBoxOf(row, inValue: false, comp);
         bool split = _vm.SplitKeyframeAtPlayhead(row) is not null;
-        string text = TimelineViewModel.ComponentText(row, _vm.CurrentValue(row), comps == 2 ? comp : -1);
+        string text = _vm.ComponentText(row, _vm.CurrentValue(row), comps == 2 ? comp : -1);
         ShowEditBox(x - 4, row, split ? w + 4 : comps == 2 && comp >= 0 ? w : _vm.HeaderWidth - x, text,
             t => _vm.TrySetValueFromText(row, t, comps == 2 ? comp : -1), fitText: true);
     }
@@ -158,7 +158,7 @@ public partial class TimelineView : UserControl
         var (row, comp) = e;
         int comps = ValueFormat.ScrubComponents(row.Property.ValueType);
         var (x, w) = _vm.ValueBoxOf(row, inValue: true, comp);
-        ShowEditBox(x - 4, row, w + 4, TimelineViewModel.ComponentText(row, current, comps == 2 ? comp : -1),
+        ShowEditBox(x - 4, row, w + 4, _vm.ComponentText(row, current, comps == 2 ? comp : -1),
             t => _vm.TrySetInValueFromText(row, t, comps == 2 ? comp : -1), fitText: true);
     }
 

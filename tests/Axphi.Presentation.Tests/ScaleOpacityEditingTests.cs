@@ -269,7 +269,7 @@ public sealed class ScaleOpacityEditingTests
         var slot = t.ValueSlots(row).Single();
         Assert.AreEqual("24.5", slot.Number);
         Assert.AreEqual("%", slot.Unit);
-        Assert.AreEqual("24.5", TimelineViewModel.ComponentText(row, t.CurrentValue(row), -1), "输入框里是百分数");
+        Assert.AreEqual("24.5", t.ComponentText(row, t.CurrentValue(row), -1), "输入框里是百分数");
 
         Assert.IsTrue(t.TrySetValueFromText(row, "50"));
         Assert.AreEqual(0.5, opacity.InitialValue, 1e-12);

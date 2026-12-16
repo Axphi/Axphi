@@ -46,6 +46,11 @@ public sealed class NoteInspectorViewModel : ObservableObject
         selection.Changed += (_, _) => Refresh();
         session.ModelChanged += (_, _) => Refresh();
         timeline.Playhead.PropertyChanged += (_, _) => { if (_notes.Count > 0) Refresh(); };
+        // 坐标写法改了: 数值框立刻按新写法显示
+        timeline.Preferences.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(Services.UserPreferences.Coordinates)) Refresh();
+        };
         Refresh();
     }
 

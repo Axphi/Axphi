@@ -5,6 +5,7 @@ using Axphi.Presentation.Documents;
 using Axphi.Presentation.Inspector;
 using Axphi.Presentation.Preview;
 using Axphi.Presentation.Services;
+using Axphi.Presentation.Timeline;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 
@@ -27,7 +28,20 @@ public sealed partial class SettingsViewModel : ObservableObject
         Preferences = preferences ?? new UserPreferences();
         Preferences.PropertyChanged += (_, e) =>
         {
-            if (e.PropertyName == nameof(UserPreferences.ReverseLineEditorWheel)) OnPropertyChanged(nameof(ReverseLineEditorWheel));
+            switch (e.PropertyName)
+            {
+                case nameof(UserPreferences.ReverseLineEditorWheel):
+                    OnPropertyChanged(nameof(ReverseLineEditorWheel));
+                    break;
+                case nameof(UserPreferences.CoordinateConvention):
+                    OnPropertyChanged(nameof(SelectedCoordinateConvention));
+                    OnPropertyChanged(nameof(CoordinateExample));
+                    break;
+                case nameof(UserPreferences.CoordinateUnit):
+                    OnPropertyChanged(nameof(SelectedCoordinateUnit));
+                    OnPropertyChanged(nameof(CoordinateExample));
+                    break;
+            }
         };
         _editKeybindings = editKeybindings;
         // 撤销、重做、换工程后刷新
@@ -164,6 +178,51 @@ public sealed partial class SettingsViewModel : ObservableObject
     {
         get => Preferences.ReverseLineEditorWheel;
         set => Preferences.ReverseLineEditorWheel = value;
+    }
+
+    public static IReadOnlyList<ChoiceOption<CoordinateConvention>> CoordinateConventions { get; } =
+    [
+        new(CoordinateConvention.Axphi, "Axphi: 原点在画面中心, Y 向上, 逆时针为正"),
+        new(CoordinateConvention.Screen, "AE / 屏幕: 原点在左上角, Y 向下, 顺时针为正"),
+    ];
+
+    public static IReadOnlyList<ChoiceOption<CoordinateUnit>> CoordinateUnits { get; } =
+    [
+        new(CoordinateUnit.Units, "单位 (画面 16 × 9)"),
+        new(CoordinateUnit.Pixels, "像素 (画面 1920 × 1080, 1 单位 = 120 像素)"),
+    ];
+
+    /// <summary>坐标写法 (本机; 只影响界面上显示和输入的数值)。</summary>
+    public ChoiceOption<CoordinateConvention>? SelectedCoordinateConvention
+    {
+        get => CoordinateConventions.FirstOrDefault(o => o.Value == Preferences.CoordinateConvention);
+        set
+        {
+            if (value is not null) Preferences.CoordinateConvention = value.Value;
+        }
+    }
+
+    /// <summary>坐标单位 (本机)。</summary>
+    public ChoiceOption<CoordinateUnit>? SelectedCoordinateUnit
+    {
+        get => CoordinateUnits.FirstOrDefault(o => o.Value == Preferences.CoordinateUnit);
+        set
+        {
+            if (value is not null) Preferences.CoordinateUnit = value.Value;
+        }
+    }
+
+    /// <summary>当前写法下几个参照点的数值, 例如 "画面中心 (960, 540) · 右上角 (1920, 0) · 逆时针 30° 显示为 -30°"。</summary>
+    public string CoordinateExample
+    {
+        get
+        {
+            var c = Preferences.Coordinates;
+            string P(double x, double y) =>
+                $"({TimeFormat.Number(c.ToDisplay(CoordinateKind.Point, 0, x))}, {TimeFormat.Number(c.ToDisplay(CoordinateKind.Point, 1, y))})";
+            double w = Core.Scene.SceneMetrics.Width / 2, h = Core.Scene.SceneMetrics.Height / 2;
+            return $"画面中心 {P(0, 0)} · 左上角 {P(-w, h)} · 右下角 {P(w, -h)} · 逆时针转 30° 显示为 {TimeFormat.Number(c.ToDisplay(CoordinateKind.Angle, 0, 30))}°";
+        }
     }
 
     // ================= 帧缓存 =================

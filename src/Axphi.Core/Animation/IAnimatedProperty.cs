@@ -28,7 +28,7 @@ public interface IKeyframe
 
 /// <summary>
 /// 属性在谱面里的角色: 决定数值的约束 (不透明度 0~1, 合法模式下判定线缩放只能 ±1, 见 <see cref="Model.PropertyRules"/>)
-/// 和界面上的单位 (百分比、角度)。
+/// 和界面上的单位 (百分比、角度)、坐标写法 (界面可以换成左上角原点、Y 向下的写法, 见 Presentation 的 CoordinateDisplay)。
 /// </summary>
 public enum PropertyRole
 {
@@ -39,8 +39,14 @@ public enum PropertyRole
     NoteScale,
     /// <summary>不透明度 (判定线、note), 0~1。</summary>
     Opacity,
-    /// <summary>角度 (判定线、note)。</summary>
+    /// <summary>角度 (判定线、note), 逆时针为正。</summary>
     Rotation,
+    /// <summary>判定线位置: 没有父线时是世界坐标 (画面中心为原点, Y 向上), 有父线时在父线的局部坐标里。</summary>
+    LinePosition,
+    /// <summary>锚点 (判定线、note): 自身局部坐标里的偏移。</summary>
+    Anchor,
+    /// <summary>note 位置: 相对自然下落位置的偏移, 在所属判定线的局部坐标里 (X 沿线, Y 垂直于线、指向 note 来的一侧)。</summary>
+    NotePosition,
 }
 
 /// <summary>不带泛型的可动画属性视图。关键帧以引用区分 (记录类型的值相等不代表是同一个关键帧)。</summary>

@@ -19,7 +19,12 @@ public sealed class PropertyRulesTests
         Assert.AreEqual(PropertyRole.Rotation, ((IAnimatedProperty)line.Properties.Rotation).Role);
         Assert.AreEqual(PropertyRole.NoteScale, ((IAnimatedProperty)note.Properties.Scale).Role);
         Assert.AreEqual(PropertyRole.Opacity, ((IAnimatedProperty)note.Properties.Opacity).Role);
-        Assert.AreEqual(PropertyRole.None, ((IAnimatedProperty)line.Properties.Position).Role);
+        Assert.AreEqual(PropertyRole.LinePosition, ((IAnimatedProperty)line.Properties.Position).Role);
+        Assert.AreEqual(PropertyRole.Anchor, ((IAnimatedProperty)line.Properties.Anchor).Role);
+        Assert.AreEqual(PropertyRole.NotePosition, ((IAnimatedProperty)note.Properties.Position).Role);
+        Assert.AreEqual(PropertyRole.Anchor, ((IAnimatedProperty)note.Properties.Anchor).Role);
+        Assert.AreEqual(PropertyRole.Rotation, ((IAnimatedProperty)note.Properties.Rotation).Role);
+        Assert.AreEqual(PropertyRole.None, ((IAnimatedProperty)line.Properties.Speed).Role);
         Assert.IsFalse(PropertyCatalog.Line.Single(p => p.Id == "scale").IsIllegal, "判定线缩放在合法模式下也显示");
         Assert.IsTrue(PropertyCatalog.Note.Single(p => p.Id == "scale").IsIllegal, "note 缩放仍是非法属性");
     }

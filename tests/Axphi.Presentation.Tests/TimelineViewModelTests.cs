@@ -70,8 +70,9 @@ public sealed class TimelineViewModelTests
         var (_, t) = Create();
         Assert.IsInstanceOfType<AudioRow>(t.Rows[0]);
         Assert.AreEqual(TimelineViewModel.BpmRowId, ((PropertyRow)t.Rows[1]).Id);
-        Assert.IsInstanceOfType<LineRow>(t.Rows[2]);
-        Assert.HasCount(3, t.Rows);
+        Assert.IsInstanceOfType<MeterRow>(t.Rows[2]);
+        Assert.IsInstanceOfType<LineRow>(t.Rows[3]);
+        Assert.HasCount(4, t.Rows);
 
         ExpandAndGet(t, "position");
         // 合法模式: 判定线没有缩放
@@ -274,8 +275,8 @@ public sealed class TimelineViewModelTests
     {
         var (_, t) = Create();
         var grid = t.BeatGrid();
-        Assert.IsTrue(grid.Any(g => g.Level == 3 && g.Label == "4"));   // 小节 (每 4 拍)
-        Assert.IsTrue(grid.Any(g => g.Level == 2 && g.Label == "1"));   // 拍
+        Assert.IsTrue(grid.Any(g => g.Level == 3 && g.Label == "2" && Math.Abs(g.X - 200) < 1e-6)); // 第 2 小节 (第 4 拍, 4/4)
+        Assert.IsTrue(grid.Any(g => g.Level == 2 && g.Label == "1.2" && Math.Abs(g.X - 50) < 1e-6)); // 第 1 小节第 2 拍
         Assert.IsTrue(grid.Any(g => g.Level == 1));                     // 50px/拍: 1/4 细分 12.5px, 画
         Assert.IsFalse(grid.Any(g => g.Level == 0));                    // 1/8 拍只有 6.25px, 不画
 
@@ -289,9 +290,34 @@ public sealed class TimelineViewModelTests
         double beatPx = t.PxPerMs * 500;
         Assert.AreEqual(beatPx / 32, minGap, 0.01, "放到最大时画到 1/32 拍");
 
-        // 三连音细分: 最小单位取 32 和 3 的最小公倍数
+        // 最小单位固定为 1/32 拍; 细分只有 2 的幂 (三连音靠派生尺子)
         t.Snapper.BeatDivision = 3;
-        Assert.AreEqual(96, t.UnitsPerBeat);
+        Assert.AreEqual(4, t.Snapper.BeatDivision);
+        Assert.AreEqual(32, t.UnitsPerBeat);
+        t.Snapper.BeatDivision = 64;
+        Assert.AreEqual(32, t.Snapper.BeatDivision);
+    }
+
+    [TestMethod]
+    public void BeatGrid_FollowsTimeSignatures()
+    {
+        var (s, t) = Create();
+        // 0 拍起 3/4, 第 3 小节 (第 6 拍) 起 6/8
+        s.Chart.Meters.SetPoints([new MeterPoint(0, new TimeSignature(3, 4)), new MeterPoint(6, new TimeSignature(6, 8))]);
+        s.MarkDirty();
+        var grid = t.BeatGrid();
+        double[] bars = grid.Where(g => g.Level == 3).Select(g => Math.Round(g.X / 50, 6)).ToArray(); // 以拍计
+        CollectionAssert.IsSubsetOf(new double[] { 0, 3, 6, 9, 12, 15 }, bars);
+        Assert.IsFalse(bars.Contains(4), "3/4 的小节线不在第 4 拍");
+        Assert.IsTrue(grid.Any(g => g.Level == 3 && g.Label == "3" && Math.Abs(g.X - 300) < 1e-6));
+        Assert.IsTrue(grid.Any(g => g.Level == 3 && g.Label == "4" && Math.Abs(g.X - 450) < 1e-6));
+        // 6/8: 每个八分音符 (半拍 = 25px) 一条拍线
+        Assert.IsTrue(grid.Any(g => g.Level == 2 && Math.Abs(g.X - 325) < 1e-6 && g.Label is null));
+        // 拍号不改变时间
+        Assert.AreEqual(3000, s.Chart.Rulers.ToMs(TimeRef.Beat(6)), 1e-9);
+        Assert.AreEqual("小节 1.1 · 拍 0", t.PlayheadBeat);
+        t.Playhead.Ms = 3250; // 第 6.5 拍: 第 3 小节第 2 个八分音符
+        Assert.AreEqual("小节 3.2 · 拍 6+1/2", t.PlayheadBeat);
     }
 
     [TestMethod]

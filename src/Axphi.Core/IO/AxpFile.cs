@@ -12,6 +12,7 @@ public static class AxpFile
 {
     /// <summary>
     /// 当前格式版本。旧版 (7fea886 及之前, WPF) 的工程没有此字段, 时间单位是 tick, 需要单独的迁移器。
+    /// <para>同一版本内只加可省略的字段 (例如拍号表 <c>meters</c>), 没有该字段的文件读成默认值 (全曲 4/4), 所以不必提升版本。</para>
     /// </summary>
     public const int CurrentFormatVersion = 2;
 

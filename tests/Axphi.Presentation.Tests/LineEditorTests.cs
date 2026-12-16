@@ -45,6 +45,24 @@ public sealed class LineEditorTests
     }
 
     [TestMethod]
+    public void SnapTime_AlsoSnapsToTupletRulers_AndGridFollowsMeter()
+    {
+        var (s, e, _) = Create();
+        // 第 1 小节 (0~4 拍) 变成三连音
+        Assert.IsTrue(e.Timeline.MakeTuplet(0, 1, TupletMode.PerPulse, 3));
+        var r = s.Chart.Rulers.Rulers.Single(x => !x.IsRoot);
+        Assert.AreEqual(new TimeRef(r.Id, 1), e.SnapTime(500.0 / 3 + 5, snap: true)); // 1/3 拍附近
+        Assert.AreEqual(TimeRef.Beat(0.25), e.SnapTime(125 + 3, snap: true));          // 1/4 拍更近
+        Assert.IsNotEmpty(e.DerivedRulerGrid());
+
+        // 3/4: 第 3 拍处是小节线 (2 级), 标签为小节号
+        s.Chart.Meters.SetPoints([new MeterPoint(0, new TimeSignature(3, 4))]);
+        var grid = e.BeatGrid();
+        Assert.IsTrue(grid.Any(g => g.Level == 2 && g.Label == "2" && Math.Abs(g.Y - Y(3)) < 1e-6));
+        Assert.IsTrue(grid.Any(g => g.Level == 1 && g.Label == "2.2" && Math.Abs(g.Y - Y(4)) < 1e-6));
+    }
+
+    [TestMethod]
     public void Click_PlacesSnappedTap_AndSelectsIt()
     {
         var (s, e, line) = Create();

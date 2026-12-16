@@ -36,6 +36,8 @@ public class LineEditorCanvas : Control, ICustomHitTest
     private static readonly IPen GridMinor = new ImmutablePen(Brush("#22FFFFFF"), 1);
     private static readonly IPen GridBeat = new ImmutablePen(Brush("#44FFFFFF"), 1);
     private static readonly IPen GridBar = new ImmutablePen(Brush("#88FFFFFF"), 1);
+    /// <summary>派生尺子 (连音) 的刻度。</summary>
+    private static readonly IPen GridTuplet = new ImmutablePen(Brush("#70E0A060"), 1);
     private static readonly IPen XMinor = new ImmutablePen(Brush("#1CFFFFFF"), 1);
     private static readonly IPen XMajor = new ImmutablePen(Brush("#3CFFFFFF"), 1);
     private static readonly IPen XCenter = new ImmutablePen(Brush("#66FFFFFF"), 1);
@@ -118,6 +120,13 @@ public class LineEditorCanvas : Control, ICustomHitTest
             dc.DrawLine(g.Level == 2 ? GridBar : g.Level == 1 ? GridBeat : GridMinor, new Point(0, y), new Point(w, y));
             if (g.Label is { } label)
                 dc.DrawText(TimelinePalette.TextOf(label, LabelBrush, 10), new Point(4, y - 13));
+        }
+
+        // 连音等派生尺子的刻度
+        foreach (double gy in vm.DerivedRulerGrid())
+        {
+            double y = Math.Round(gy) + 0.5;
+            dc.DrawLine(GridTuplet, new Point(0, y), new Point(w, y));
         }
 
         // 判定线

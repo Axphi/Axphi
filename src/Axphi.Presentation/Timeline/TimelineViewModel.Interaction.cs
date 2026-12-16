@@ -84,10 +84,16 @@ public readonly record struct HeaderLayout(double Width)
 /// <summary>拖放目标: 放进 <see cref="Parent"/> 的第 <see cref="Index"/> 个位置; 指示线画在 <see cref="IndicatorY"/> (内容坐标)。</summary>
 public sealed record DropTarget(LineGroup Parent, int Index, double IndicatorY, int Depth, GroupRow? IntoGroup);
 
-/// <summary>右键菜单项。<see cref="Execute"/> 为 null 表示分隔线。</summary>
-public sealed record TimelineAction(string Header, Action? Execute, bool IsEnabled = true, bool IsChecked = false)
+/// <summary>右键菜单项。<see cref="Execute"/> 和 <see cref="Children"/> 都为 null 表示分隔线; 有 <see cref="Children"/> 的是子菜单。</summary>
+public sealed record TimelineAction(string Header, Action? Execute, bool IsEnabled = true, bool IsChecked = false,
+    IReadOnlyList<TimelineAction>? Children = null)
 {
     public static TimelineAction Separator { get; } = new("-", null);
+
+    public bool IsSeparator => Execute is null && Children is null;
+
+    public static TimelineAction Submenu(string header, IReadOnlyList<TimelineAction> children, bool isEnabled = true) =>
+        new(header, null, isEnabled && children.Count > 0, Children: children);
 }
 
 public sealed partial class TimelineViewModel
@@ -167,6 +173,17 @@ public sealed partial class TimelineViewModel
             if (x >= l.ValueX && x < l.ValueX + l.ValueWidth) return new(row, HeaderZone.ParentMenu);
             return new(row, HeaderZone.Name);
         }
+        if (row is MeterRow)
+        {
+            for (int i = 0; i < 3; i++)
+            {
+                double bx = l.NavX + i * HeaderLayout.NavButtonWidth;
+                if (x >= bx && x < bx + HeaderLayout.NavButtonWidth)
+                    return new(row, i switch { 0 => HeaderZone.KeyframePrev, 1 => HeaderZone.KeyframeToggle, _ => HeaderZone.KeyframeNext });
+            }
+            if (x >= l.ValueX && x < l.ValueX + l.ValueWidth) return new(row, HeaderZone.Value0);
+            return new(row, HeaderZone.None);
+        }
         if (row is ExpressionRow)
         {
             if (x >= tx - 2 && x < tx + 14) return new(row, HeaderZone.ExpressionEnable);
@@ -216,6 +233,18 @@ public sealed partial class TimelineViewModel
             return;
         }
         if (button != PointerButton.Left) return;
+
+        if (hit.Row is MeterRow)
+        {
+            switch (hit.Zone)
+            {
+                case HeaderZone.KeyframePrev: JumpMeter(-1); break;
+                case HeaderZone.KeyframeNext: JumpMeter(1); break;
+                case HeaderZone.KeyframeToggle: ToggleMeterAtPlayhead(); break;
+                case HeaderZone.Value0: RequestMeterEdit(); break;
+            }
+            return;
+        }
 
         switch (hit.Zone)
         {
@@ -497,6 +526,13 @@ public sealed partial class TimelineViewModel
                 _audioStart = Audio.OffsetMs;
                 _drag = DragKind.PendingAudioDrag;
             }
+            return;
+        }
+        if (row is MeterRow && MeterMarkerAt(x) is >= 0 and var meterIdx)
+        {
+            // 拍号点: 单击把游标移到它上面 (轨道头的数值就改它), 双击输入拍号
+            Playhead.Ms = ClampTime(Rulers.ToMs(TimeRef.Beat(Meters.Points[meterIdx].Beat)));
+            if (clickCount >= 2) RequestMeterEdit();
             return;
         }
         if (row is ExpressionRow exprRow)
@@ -826,6 +862,12 @@ public sealed partial class TimelineViewModel
             list.Add(TimelineAction.Separator);
             list.Add(new("入点设为开头 (无限)", () => ResetLineEdge(line, start: true), line.Start is not null));
             list.Add(new("出点设为结尾 (无限)", () => ResetLineEdge(line, start: false), line.End is not null));
+        }
+        if (row is MeterRow)
+        {
+            // 拍号行: 针对游标所在的小节
+            list.Add(TimelineAction.Separator);
+            list.AddRange(MeterActions(PlayheadBeatValue));
         }
         list.AddRange(ExpressionActions(row));
         return list;

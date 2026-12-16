@@ -16,24 +16,23 @@ public sealed class Snapper
 {
     public const double DefaultThresholdPx = 8;
 
-    /// <summary>B0 每拍细分数 (1, 2, 3, 4, 6, 8, 12, 16 ...)。</summary>
-    public int BeatDivision { get; set; } = 4;
-
     /// <summary>
-    /// 时间的最小单位: 每拍分几份。4/4 拍一小节 128 份 = 每拍 32 份 (同旧版的 tick);
-    /// 吸附细分不是 2 的幂 (三连音等) 时取两者的最小公倍数, 让细分网格也落在单位上。
+    /// B0 每拍 (四分音符) 的吸附细分数: 只用 2 的幂 (1, 2, 4, 8, 16, 32), 其他值取不小于它的 2 的幂。
+    /// 三连音等连音不靠细分, 靠派生尺子 (见"变成 N 连音")。
     /// </summary>
-    public int UnitsPerBeat
+    public int BeatDivision
     {
-        get
-        {
-            int div = Math.Max(1, BeatDivision);
-            int a = 32, b = div;
-            while (b != 0) (a, b) = (b, a % b);
-            return 32 / a * div;
-        }
+        get => _beatDivision;
+        set => _beatDivision = (int)Math.Min(MeterMap.UnitsPerBeat, System.Numerics.BitOperations.RoundUpToPowerOf2((uint)Math.Max(1, value)));
     }
 
+    private int _beatDivision = 4;
+
+    /// <summary>
+    /// 时间的最小单位: 每拍分几份。固定为 32 (128 分音符; 4/4 拍一小节 128 份, 同旧版的 tick)。
+    /// 拍号的小节线、拍线和 2 的幂的吸附细分都落在这个格点上。
+    /// </summary>
+    public int UnitsPerBeat => MeterMap.UnitsPerBeat;
 
     /// <summary>
     /// 一直吸附 (时间线工具条上的"吸附"开关)。关闭时 (默认, 同旧版 / AE) 拖动不吸附, 按住 Shift 才吸附;

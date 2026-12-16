@@ -25,6 +25,15 @@ public sealed class AudioRow(bool expanded) : TimelineRow
     public override string Name => "音频";
 }
 
+/// <summary>
+/// 拍号 (谱面级, 紧跟在 BPM 图层下面): 轨道头显示游标处的拍号 (点击输入) 和拍号点导航 (◀ ◆ ▶),
+/// 关键帧区域在每个拍号点处标出拍号。右键菜单里有设置拍号、变成 N 连音等命令。
+/// </summary>
+public sealed class MeterRow : TimelineRow
+{
+    public override string Name => "拍号";
+}
+
 /// <summary>线组 (文件夹)。</summary>
 public sealed class GroupRow(LineGroup group) : TimelineRow
 {

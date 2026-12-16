@@ -18,9 +18,6 @@ public sealed partial class PlaybackController : ObservableObject
 {
     public static IReadOnlyList<double> SpeedPresets { get; } = [0.1, 0.25, 0.5, 0.75, 1, 1.5, 2];
 
-    /// <summary>节拍器每小节的拍数 (小节第一拍重音)。</summary>
-    public const int MetronomeBeatsPerBar = 4;
-
     private readonly DocumentSession _session;
     private readonly AudioTrack _audio;
     private readonly IAudioEngine _engine;
@@ -291,25 +288,31 @@ public sealed partial class PlaybackController : ObservableObject
     }
 
     /// <summary>
-    /// 节拍器: 从第 0 拍到谱面结尾的每个整拍 (音频时间, 升序), 每 <see cref="MetronomeBeatsPerBar"/> 拍一个重音。
+    /// 节拍器: 从第 0 拍到谱面结尾, 按拍号每拍 (分母音符) 一声、小节第一拍重音 (音频时间, 升序)。
     /// 跟随 BPM 变化; 冻结 (BPM 为 0) 期间拍子不走, 正好落在冻结点上的拍取冻结起点; 同一时刻只响一声。
     /// </summary>
     public static List<HitsoundEvent> BuildMetronome(Chart chart, double offsetMs)
     {
-        const int MaxBeats = 100_000;
+        const int MaxClicks = 100_000;
         var tempo = chart.Tempo;
         double endMs = chart.Rulers.ToMs(chart.Duration);
         var list = new List<HitsoundEvent>();
         if (!(endMs >= 0)) return list;
-        double lastBeat = Math.Min(Math.Floor(tempo.MsToBeat(endMs) + 1e-9), MaxBeats);
+        double lastBeat = tempo.MsToBeat(endMs) + 1e-9;
         double prevMs = double.NegativeInfinity;
-        for (int b = 0; b <= lastBeat; b++)
+        foreach (var bar in chart.Meters.Bars(0, lastBeat))
         {
-            double ms = tempo.BeatToMs(b);
-            if (!double.IsFinite(ms) || ms > endMs + 1e-6) break;
-            if (ms - prevMs < 1e-6) continue;
-            prevMs = ms;
-            list.Add(new HitsoundEvent(ms - offsetMs, b % MetronomeBeatsPerBar == 0 ? HitsoundKind.MetronomeAccent : HitsoundKind.Metronome));
+            var sig = bar.Signature;
+            for (int j = 0; j < sig.Numerator; j++)
+            {
+                double beat = bar.Start + j * sig.PulseBeats;
+                if (beat > lastBeat || list.Count >= MaxClicks) return list;
+                double ms = tempo.BeatToMs(beat);
+                if (!double.IsFinite(ms) || ms > endMs + 1e-6) return list;
+                if (ms - prevMs < 1e-6) continue;
+                prevMs = ms;
+                list.Add(new HitsoundEvent(ms - offsetMs, j == 0 ? HitsoundKind.MetronomeAccent : HitsoundKind.Metronome));
+            }
         }
         return list;
     }

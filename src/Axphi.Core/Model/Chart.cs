@@ -9,8 +9,25 @@ public sealed class ChartInfo
     public string SongName { get; set; } = string.Empty;
     public Difficulty Difficulty { get; set; } = Difficulty.IN;
 
-    /// <summary>自定义等级文本; 非空时覆盖 <see cref="Difficulty"/> 的显示。</summary>
+    /// <summary>自定义难度文本 (如 "SP?"、"XX"); 非空时覆盖 <see cref="Difficulty"/> 的显示。</summary>
     public string? CustomDifficulty { get; set; }
+
+    /// <summary>显示的难度: 自定义文本优先, 否则内置难度名。</summary>
+    public string DifficultyLabel => string.IsNullOrWhiteSpace(CustomDifficulty) ? Difficulty.ToString() : CustomDifficulty;
+
+    /// <summary>
+    /// 解析输入的难度文本: 内置难度名 (EZ / HD / IN / AT / SP / Legacy, 不区分大小写) → 内置难度, 清掉自定义;
+    /// 其他文本 → 自定义 (内置难度保持 <paramref name="current"/>, 清掉自定义时回到它); 空白 → 清掉自定义。
+    /// </summary>
+    public static (Difficulty Difficulty, string? Custom) ParseDifficultyLabel(string? text, Difficulty current)
+    {
+        string t = text?.Trim() ?? string.Empty;
+        if (t.Length == 0) return (current, null);
+        // 不用 Enum.TryParse: 它也接受 "2" 这样的数字
+        foreach (var d in Enum.GetValues<Difficulty>())
+            if (string.Equals(d.ToString(), t, StringComparison.OrdinalIgnoreCase)) return (d, null);
+        return (current, t);
+    }
 
     /// <summary>定数。</summary>
     public double Level { get; set; }

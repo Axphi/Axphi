@@ -5,6 +5,8 @@ using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Media.Immutable;
+using Axphi.Input;
+using Axphi.Presentation.Input;
 using Axphi.Presentation.Inspector;
 
 namespace Axphi.Controls;
@@ -12,6 +14,8 @@ namespace Axphi.Controls;
 /// <summary>
 /// 可拖动的数值框 (同 AE / 旧版 DraggableValueBox): 横向拖动修改, Shift ×10, Ctrl ×0.1 (同时间线轨道头);
 /// 单击 (不拖动) 进入输入, 回车提交, Esc 取消, 失去焦点提交。拖动中按 Esc 或失去捕获则回滚。
+/// <para>拖动时光标碰到屏幕边缘会瞬移到对边继续拖 (同旧版 / Blender, 左右上下都回环; 数值只跟横向位移),
+/// 见 <see cref="WrapScrubTracker"/>; 只在能移动光标的平台 (Windows) 上回环。</para>
 /// <para>本身不含逻辑: 显示、修改、撤销事务都交给 <see cref="Source"/>。一次拖动在 ViewModel 里是一个事务 (一步撤销)。</para>
 /// </summary>
 public class ValueBox : Border
@@ -25,9 +29,10 @@ public class ValueBox : Border
 
     private readonly TextBlock _text;
     private readonly TextBox _editor;
+    private readonly WrapScrubTracker _wrap = new();
     private IScrubValue? _subscribed;
     private State _state;
-    private double _pressX, _lastX, _delta;
+    private double _pressX, _delta;
 
     private enum State { Idle, Pending, Scrubbing, Editing }
 
@@ -39,14 +44,16 @@ public class ValueBox : Border
             Foreground = ValueBrush,
             TextTrimming = TextTrimming.CharacterEllipsis,
         };
+        // 紧凑的就地输入框 (样式 TextBox.inline): 行高以内, 宽度跟着文字 (最宽到整个数值框),
+        // 左移抵消边框和内边距, 让输入框里的文字和原来的数值对齐
         _editor = new TextBox
         {
             IsVisible = false,
-            MinHeight = 0,
-            MinWidth = 0,
-            Padding = new Thickness(3, 1),
-            FontSize = 12,
-            VerticalContentAlignment = VerticalAlignment.Center,
+            Classes = { "inline" },
+            HorizontalAlignment = HorizontalAlignment.Left,
+            VerticalAlignment = VerticalAlignment.Center,
+            MinWidth = 28,
+            Margin = new Thickness(-4, 0, -3, 0),
         };
         _editor.KeyDown += OnEditorKeyDown;
         _editor.LostFocus += (_, _) => { if (_state == State.Editing) CommitEdit(); };
@@ -127,8 +134,11 @@ public class ValueBox : Border
         base.OnPointerPressed(e);
         if (_state == State.Editing || Source is null || !IsEffectivelyEnabled) return;
         if (!e.GetCurrentPoint(this).Properties.IsLeftButtonPressed) return;
-        _pressX = _lastX = e.GetPosition(this).X;
+        var pos = e.GetPosition(this);
+        _pressX = pos.X;
         _delta = 0;
+        var screen = this.PointToScreen(pos);
+        _wrap.Begin(screen.X, screen.Y, WrapAreaAt(screen));
         _state = State.Pending;
         e.Pointer.Capture(this);
         e.Handled = true;
@@ -138,19 +148,36 @@ public class ValueBox : Border
     {
         base.OnPointerMoved(e);
         if (_state is not (State.Pending or State.Scrubbing) || _subscribed is not { } src) return;
-        double x = e.GetPosition(this).X;
+        var pos = e.GetPosition(this);
         if (_state == State.Pending)
         {
-            if (Math.Abs(x - _pressX) <= DragThreshold) return;
+            if (Math.Abs(pos.X - _pressX) <= DragThreshold) return;
             _state = State.Scrubbing;
-            _lastX = _pressX;
             src.BeginScrub();
         }
+        // 位移按屏幕物理像素算 (回环要用屏幕坐标), 换回逻辑像素再乘步长, 手感与缩放无关。
         // 逐段累加: 中途按下/松开修饰键只影响之后的移动
-        _delta += (x - _lastX) * src.ScrubStep * Factor(e.KeyModifiers);
-        _lastX = x;
+        var screen = this.PointToScreen(pos);
+        var move = _wrap.Move(screen.X, screen.Y);
+        double scaling = TopLevel.GetTopLevel(this)?.RenderScaling ?? 1;
+        _delta += move.DeltaX / scaling * src.ScrubStep * Factor(e.KeyModifiers);
         src.ScrubTo(_delta);
+        if (move.Warp)
+        {
+            var target = new PixelPoint((int)Math.Round(move.WarpX), (int)Math.Round(move.WarpY));
+            if (CursorWarp.TryMoveTo(target, out var landed)) _wrap.Warped(landed.X, landed.Y);
+            else _wrap.WarpFailed();
+        }
         e.Handled = true;
+    }
+
+    /// <summary>光标所在屏幕的范围 (物理像素); 不能移动光标的平台返回 null (不回环)。</summary>
+    private WrapArea? WrapAreaAt(PixelPoint screenPoint)
+    {
+        if (!CursorWarp.IsSupported) return null;
+        if (TopLevel.GetTopLevel(this)?.Screens?.ScreenFromPoint(screenPoint) is not { } screen) return null;
+        var b = screen.Bounds;
+        return new WrapArea(b.X, b.Y, b.Right, b.Bottom);
     }
 
     protected override void OnPointerReleased(PointerReleasedEventArgs e)

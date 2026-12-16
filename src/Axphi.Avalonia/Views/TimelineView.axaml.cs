@@ -144,7 +144,7 @@ public partial class TimelineView : UserControl
             ? TimeFormat.Number(comp == 0 ? v.X : v.Y)
             : ValueFormat.Format(value);
         ShowEditBox(x - 4, row, comps == 2 && comp >= 0 ? w : _vm.HeaderWidth - x, text,
-            t => _vm.TrySetValueFromText(row, t, comps == 2 ? comp : -1));
+            t => _vm.TrySetValueFromText(row, t, comps == 2 ? comp : -1), fitText: true);
     }
 
     private void OnAudioValueEditRequested(object? sender, HeaderZone zone)
@@ -155,7 +155,7 @@ public partial class TimelineView : UserControl
         bool volume = zone == HeaderZone.AudioVolume;
         string text = volume ? TimeFormat.Number(Math.Round(audio.Volume * 100, 1)) : TimeFormat.Number(audio.OffsetMs);
         ShowEditBox(l.ValueX - 4, row, l.ValueWidth, text, t => _vm.TrySetAudioValueFromText(zone, t),
-            volume ? TimelineViewModel.RowHeight : 0);
+            volume ? TimelineViewModel.RowHeight : 0, fitText: true);
     }
 
     /// <summary>输入拍号、连音等分数: 输入框盖在拍号行的数值上, 提示文字用工具提示显示。</summary>
@@ -163,18 +163,23 @@ public partial class TimelineView : UserControl
     {
         if (_vm is null) return;
         var l = _vm.Layout;
-        ShowEditBox(l.ValueX - 4, prompt.Row, l.ValueWidth, prompt.Text, prompt.Commit);
+        ShowEditBox(l.ValueX - 4, prompt.Row, l.ValueWidth, prompt.Text, prompt.Commit, fitText: true);
         ToolTip.SetTip(EditBox, prompt.Hint);
         ToolTip.SetIsOpen(EditBox, true);
     }
 
-    private void ShowEditBox(double x, TimelineRow row, double width, string text, Action<string> commit, double yOffset = 0)
+    /// <param name="fitText">输入数值: 输入框跟着文字宽 (最宽 <paramref name="width"/>), 不盖住旁边的分量; 否则 (改名) 占满 <paramref name="width"/>。</param>
+    private void ShowEditBox(double x, TimelineRow row, double width, string text, Action<string> commit, double yOffset = 0,
+        bool fitText = false)
     {
         if (_vm is null) return;
-        double y = row.Top + yOffset - _vm.ScrollY + (TimelineViewModel.RowHeight - 20) / 2;
+        // 输入框 (样式 TextBox.inline) 比行矮, 竖直居中在行里; 左移 4 抵消边框和内边距, 文字和原来的数值对齐
+        double y = row.Top + yOffset - _vm.ScrollY + (TimelineViewModel.RowHeight - EditBox.Height) / 2;
         Canvas.SetLeft(EditBox, x);
         Canvas.SetTop(EditBox, y);
-        EditBox.Width = Math.Max(40, width);
+        EditBox.Width = fitText ? double.NaN : Math.Max(40, width);
+        EditBox.MinWidth = fitText ? 28 : 0;
+        EditBox.MaxWidth = fitText ? Math.Max(40, width) : double.PositiveInfinity;
         EditBox.Text = text;
         _commitEdit = commit;
         EditBox.IsVisible = true;

@@ -5,8 +5,11 @@ using Axphi.Core.Timing;
 
 namespace Axphi.Presentation.Timeline;
 
-/// <summary>note 行上的一个 note (毫秒已换算好)。<see cref="IsHold"/> 按打击时刻的种类判断。</summary>
-public readonly record struct NoteSpan(Note Note, double HitMs, double EndMs, bool IsHold, bool IsFake);
+/// <summary>
+/// note 行上的一个 note (毫秒已换算好)。<see cref="IsHold"/> 按打击时刻的种类判断。
+/// 和别的 note 重叠时分道显示: 第 <see cref="Lane"/> 道, 共 <see cref="LaneCount"/> 道 (见 <see cref="NoteLanes"/>)。
+/// </summary>
+public readonly record struct NoteSpan(Note Note, double HitMs, double EndMs, bool IsHold, bool IsFake, int Lane = 0, int LaneCount = 1);
 
 /// <summary>note 行上命中的 note; <see cref="Tail"/> 表示命中的是 Hold 的尾巴 (拖动改长度)。</summary>
 public readonly record struct NoteHit(JudgeLine Line, Note Note, bool Tail);
@@ -14,46 +17,181 @@ public readonly record struct NoteHit(JudgeLine Line, Note Note, bool Tail);
 /// <summary>
 /// 时间线的 note 行 (同旧版): 列出判定线上的所有 note。单击选中 (Shift 加选, Ctrl 切换), 拖动改打击时间 (选中的一起移动),
 /// 拖 Hold 尾巴改长度; 按住 Shift 吸附 (同旧版; 打开"吸附"后反过来); 拖动合并为一步撤销。框选也能选 note。
+/// 重叠的 note 分道显示 (行高不变, 见 <see cref="NoteLanes"/>); 拖动 note 期间每个 note 的道保持拖动开始时的样子, 松开后再重新分道。
+/// 悬停在叠在一起的 note 上时显示个数, Alt+单击在它们之间轮流选中。
 /// </summary>
 public sealed partial class TimelineViewModel
 {
-    private readonly Dictionary<JudgeLine, NoteSpan[]> _noteSpans = new(ReferenceEqualityComparer.Instance);
+    /// <summary>一条判定线的 note 行数据: 按打击时间排序的区间 (已分道), 以及最长的 Hold (按可见范围查找时往前多看这么多)。</summary>
+    private sealed record NoteRowCache(NoteSpan[] Spans, double MaxDurationMs);
+
+    private readonly Dictionary<JudgeLine, NoteRowCache> _noteSpans = new(ReferenceEqualityComparer.Instance);
+
+    /// <summary>拖动 note 期间冻结的分道 (拖动开始时的样子); 不在拖动时为 null。</summary>
+    private Dictionary<JudgeLine, Dictionary<Note, LaneSlot>>? _frozenLanes;
     private List<(Note Note, TimeRef Hit, TimeRef? End)> _noteDrag = [];
     private NoteHit? _noteAnchor;
     private HashSet<Note> _marqueeNoteBase = new(ReferenceEqualityComparer.Instance);
     private bool _marqueeTouchedNotes;
 
-    /// <summary>判定线上所有 note 的区间, 按打击时间排序 (谱面修改时清空缓存)。</summary>
-    public NoteSpan[] NoteSpansOf(JudgeLine line)
+    /// <summary>
+    /// 判定线上所有 note 的区间, 按 (打击时间, 在判定线里的先后) 排序, 带分道 (谱面修改时清空缓存)。
+    /// 拖动 note 期间用拖动开始时的分道。
+    /// </summary>
+    public NoteSpan[] NoteSpansOf(JudgeLine line) => NoteRowOf(line).Spans;
+
+    private NoteRowCache NoteRowOf(JudgeLine line)
     {
-        if (_noteSpans.TryGetValue(line, out var c) && c.Length == line.Notes.Count) return c;
-        var spans = line.Notes.Select(n =>
+        if (_noteSpans.TryGetValue(line, out var c) && c.Spans.Length == line.Notes.Count) return c;
+        var notes = line.Notes;
+        var spans = new NoteSpan[notes.Count];
+        for (int i = 0; i < spans.Length; i++)
         {
+            var n = notes[i];
             double hit = Rulers.ToMs(n.HitTime);
             bool hold = n.HoldEnd is not null && n.JudgedKind(Rulers) == NoteKind.Hold;
             double end = hold ? Math.Max(hit, Rulers.ToMs(n.HoldEnd!.Value)) : hit;
-            return new NoteSpan(n, hit, end, hold, n.Properties.IsFake.Evaluate(hit, Rulers));
-        }).OrderBy(s => s.HitMs).ToArray();
-        _noteSpans[line] = spans;
-        return spans;
+            spans[i] = new NoteSpan(n, hit, end, hold, n.Properties.IsFake.Evaluate(hit, Rulers));
+        }
+
+        if (_frozenLanes?.GetValueOrDefault(line) is { } frozen)
+        {
+            for (int i = 0; i < spans.Length; i++)
+            {
+                var slot = frozen.GetValueOrDefault(spans[i].Note, LaneSlot.Full);
+                spans[i] = spans[i] with { Lane = slot.Lane, LaneCount = slot.Count };
+            }
+        }
+        else
+        {
+            // 同一时刻开始的按在判定线里的先后 (新加的 note 在后面, 不会把原来的挤走)
+            var lanes = NoteLanes.Layout(spans.Select((s, i) => new LaneInterval(s.HitMs, s.EndMs, i)).ToArray());
+            for (int i = 0; i < spans.Length; i++) spans[i] = spans[i] with { Lane = lanes[i].Lane, LaneCount = lanes[i].Count };
+        }
+
+        // 稳定排序: 同一时刻的保持判定线里的先后
+        var sorted = spans.Select((s, i) => (s, i)).OrderBy(x => x.s.HitMs).ThenBy(x => x.i).Select(x => x.s).ToArray();
+        double maxDuration = 0;
+        foreach (var s in sorted)
+            if (s.EndMs - s.HitMs > maxDuration) maxDuration = s.EndMs - s.HitMs;
+        c = new NoteRowCache(sorted, maxDuration);
+        _noteSpans[line] = c;
+        return c;
     }
 
+    /// <summary>可能和 [<paramref name="ms"/>, ∞) 相交的第一个 note 的下标 (往前多看最长的 Hold, 打击时刻在左边看不见的 Hold 也算)。</summary>
+    public int FirstNoteReaching(JudgeLine line, double ms)
+    {
+        var c = NoteRowOf(line);
+        return LowerBoundHit(c.Spans, ms - c.MaxDurationMs);
+    }
+
+    private static int LowerBoundHit(NoteSpan[] spans, double ms)
+    {
+        int lo = 0, hi = spans.Length;
+        while (lo < hi)
+        {
+            int mid = (lo + hi) >>> 1;
+            if (spans[mid].HitMs < ms) lo = mid + 1; else hi = mid;
+        }
+        return lo;
+    }
+
+    /// <summary>note 所在的道相对行顶的位置和高度 (绘制和命中测试共用)。</summary>
+    public static (double Offset, double Height) NoteBand(TimelineRow row, in NoteSpan s) => NoteLanes.Band(row.Height, s.Lane, s.LaneCount);
+
+    /// <summary>菱形的命中半宽 (像素)。</summary>
+    private const double NoteHitPx = 6;
+
+    /// <summary>Hold 尾巴的命中半宽 (像素)。</summary>
+    private const double TailHitPx = 4;
+
     /// <summary>
-    /// note 行上命中的 note: 菱形 ±6px, Hold 尾巴 ±4px (尾巴优先, 方便短 Hold 也能拉长)。重叠时取后画的那个。
+    /// note 行上命中的 note: 菱形 ±6px, Hold 尾巴 ±4px (尾巴优先, 方便短 Hold 也能拉长); 分道时只算指针所在那一道的 note。
+    /// 重叠时取后画的那个。
     /// </summary>
     public NoteHit? HitTestNote(double x, double y)
     {
         if (RowAtY(y) is not NoteRow row) return null;
         var spans = NoteSpansOf(row.Line);
-        for (int i = spans.Length - 1; i >= 0; i--)
+        double ly = y + ScrollY - row.Top;
+        int first = FirstNoteReaching(row.Line, XToMs(x - NoteHitPx - 1));
+        int last = LowerBoundHit(spans, XToMs(x + NoteHitPx + 1)) - 1;
+        for (int i = last; i >= first; i--)
         {
             var s = spans[i];
-            if (s.IsHold && s.EndMs > s.HitMs && Math.Abs(MsToX(s.EndMs) - x) <= 4 && MsToX(s.EndMs) - MsToX(s.HitMs) > 8)
+            if (!InBand(row, s, ly)) continue;
+            if (s.IsHold && s.EndMs > s.HitMs && Math.Abs(MsToX(s.EndMs) - x) <= TailHitPx && MsToX(s.EndMs) - MsToX(s.HitMs) > 8)
                 return new NoteHit(row.Line, s.Note, true);
         }
-        for (int i = spans.Length - 1; i >= 0; i--)
-            if (Math.Abs(MsToX(spans[i].HitMs) - x) <= 6) return new NoteHit(row.Line, spans[i].Note, false);
+        for (int i = last; i >= first; i--)
+        {
+            var s = spans[i];
+            if (InBand(row, s, ly) && Math.Abs(MsToX(s.HitMs) - x) <= NoteHitPx) return new NoteHit(row.Line, s.Note, false);
+        }
         return null;
+    }
+
+    private static bool InBand(TimelineRow row, in NoteSpan s, double ly)
+    {
+        if (s.LaneCount <= 1) return true;
+        var (off, h) = NoteBand(row, s);
+        return ly >= off && ly < off + h;
+    }
+
+    /// <summary>
+    /// 指针处叠在一起的 note (不分道, 按排序先后): 菱形 ±6px 或 Hold 的整段 (含尾巴) 盖住指针所在时刻的。
+    /// 不在 note 行上时为空。两个以上时视图显示 "×N", Alt+单击在它们之间轮流选中。
+    /// </summary>
+    public IReadOnlyList<Note> NotesStackedAt(double x, double y)
+    {
+        if (RowAtY(y) is not NoteRow row) return [];
+        var spans = NoteSpansOf(row.Line);
+        int first = FirstNoteReaching(row.Line, XToMs(x - NoteHitPx - 1));
+        int end = LowerBoundHit(spans, XToMs(x + NoteHitPx + 1));
+        List<Note>? stack = null;
+        for (int i = first; i < end; i++)
+        {
+            var s = spans[i];
+            double hx = MsToX(s.HitMs);
+            double right = s.IsHold ? Math.Max(hx, MsToX(s.EndMs)) + TailHitPx : hx + NoteHitPx;
+            if (x >= hx - NoteHitPx && x <= right) (stack ??= []).Add(s.Note);
+        }
+        return stack ?? (IReadOnlyList<Note>)[];
+    }
+
+    /// <summary>Alt+单击叠在一起的 note: 选中上次选中的那个的下一个 (都没选中时选第一个)。</summary>
+    private void CycleStackedNotes(IReadOnlyList<Note> stack)
+    {
+        int last = -1;
+        for (int i = 0; i < stack.Count; i++)
+            if (Notes.Contains(stack[i])) last = i;
+        Notes.Set([stack[(last + 1) % stack.Count]]);
+    }
+
+    /// <summary>拖动 note 开始: 冻结所有显示着的 note 行 (和被拖的 note 所在的线) 的分道, 拖动中谁都不换道。</summary>
+    private void FreezeNoteLanes()
+    {
+        var frozen = new Dictionary<JudgeLine, Dictionary<Note, LaneSlot>>(ReferenceEqualityComparer.Instance);
+        void Freeze(JudgeLine line)
+        {
+            if (frozen.ContainsKey(line)) return;
+            var map = new Dictionary<Note, LaneSlot>(ReferenceEqualityComparer.Instance);
+            foreach (var s in NoteSpansOf(line)) map[s.Note] = new LaneSlot(s.Lane, s.LaneCount);
+            frozen[line] = map;
+        }
+        foreach (var row in Rows.OfType<NoteRow>()) Freeze(row.Line);
+        foreach (var (note, _, _) in _noteDrag)
+            if (Notes.Locate(note) is { } loc) Freeze(loc.Line);
+        _frozenLanes = frozen;
+    }
+
+    /// <summary>拖动结束 (松开或取消): 重新分道。</summary>
+    private void UnfreezeNoteLanes()
+    {
+        if (_frozenLanes is null) return;
+        _frozenLanes = null;
+        _noteSpans.Clear();
     }
 
     /// <summary>按下 note: 选中 (Ctrl 切换、Shift 加选), 准备拖动。</summary>
@@ -86,6 +224,7 @@ public sealed partial class TimelineViewModel
     {
         bool tail = _drag == DragKind.PendingHoldTail;
         _drag = tail ? DragKind.HoldTail : DragKind.NoteDrag;
+        FreezeNoteLanes();
         _tx = Session.BeginInteractiveEdit(tail ? "修改 Hold 长度" : "移动 note");
         _snapTargets = CollectSnapTargets(excludeNotes: _noteDrag.Select(d => d.Note).ToHashSet<Note>(ReferenceEqualityComparer.Instance));
     }
@@ -135,7 +274,7 @@ public sealed partial class TimelineViewModel
         _marqueeTouchedNotes = false;
     }
 
-    /// <summary>框选覆盖到 note 行时选中框内的 note; 没碰到 note 行时不动 note 的选择。</summary>
+    /// <summary>框选覆盖到 note 行时选中框内的 note (分道时要碰到 note 所在的道); 没碰到 note 行时不动 note 的选择。</summary>
     private void UpdateMarqueeNotes(double msA, double msB, double top, double bottom)
     {
         var picked = new HashSet<Note>(_marqueeNoteBase, ReferenceEqualityComparer.Instance);
@@ -145,7 +284,11 @@ public sealed partial class TimelineViewModel
             if (row.Bottom < top || row.Top > bottom) continue;
             touched = true;
             foreach (var s in NoteSpansOf(row.Line))
-                if (s.HitMs >= msA && s.HitMs <= msB) picked.Add(s.Note);
+            {
+                if (s.HitMs < msA || s.HitMs > msB) continue;
+                var (off, h) = NoteBand(row, s);
+                if (row.Top + off <= bottom && row.Top + off + h >= top) picked.Add(s.Note);
+            }
         }
         if (!touched && !_marqueeTouchedNotes) return;
         _marqueeTouchedNotes = true;

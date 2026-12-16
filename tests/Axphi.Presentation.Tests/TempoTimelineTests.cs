@@ -15,6 +15,7 @@ public sealed class TempoTimelineTests
         t.SetViewport(1000, 400);
         t.PxPerMs = 0.1;
         t.ScrollTo(ms: 0, y: 0);
+        t.ExpandAudio(); // BPM 在音频行里
         var bpm = t.Rows.OfType<PropertyRow>().Single(r => r.Id == TimelineViewModel.BpmRowId);
         return (s, t, bpm);
     }
@@ -90,6 +91,31 @@ public sealed class TempoTimelineTests
         Assert.IsEmpty(s.Chart.Tempo.Keyframes);
         s.History.Undo();
         Assert.HasCount(1, s.Chart.Tempo.Keyframes);
+    }
+
+    [TestMethod]
+    public void AudioCollapsed_HidesBpmAndMeterRows_ButTheyStillSnap()
+    {
+        var (s, t, _) = Create();
+        s.Chart.Tempo.AddKeyframe(new TempoKeyframe(TimeRef.Beat(4.25), 60));
+        Assert.IsTrue(t.SetMeterAtBar(2, new TimeSignature(3, 4)));
+        t.ToggleExpand(t.Rows.OfType<AudioRow>().Single());
+        Assert.IsFalse(t.IsAudioExpanded);
+        Assert.IsFalse(t.Rows.OfType<PropertyRow>().Any(r => r.Id == TimelineViewModel.BpmRowId));
+        Assert.IsFalse(t.Rows.OfType<MeterRow>().Any());
+
+        // BPM 关键帧和拍号点是谱面级的节奏点: 折叠时照样是吸附目标
+        var targets = t.CollectSnapTargets();
+        CollectionAssert.Contains(targets, TimeRef.Beat(4.25));
+        CollectionAssert.Contains(targets, TimeRef.Beat(8));
+        Assert.HasCount(1, targets.Where(x => x == TimeRef.Beat(4.25)).ToList(), "BPM 关键帧不重复");
+
+        // 要输入拍号时自动展开
+        TimelinePrompt? prompt = null;
+        t.PromptRequested += (_, p) => prompt = p;
+        t.RequestMeterEdit();
+        Assert.IsTrue(t.IsAudioExpanded);
+        Assert.AreSame(t.Rows.OfType<MeterRow>().Single(), prompt?.Row);
     }
 
     [TestMethod]

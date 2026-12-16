@@ -104,12 +104,37 @@ public sealed class TimelineViewModelTests
     [TestMethod]
     public void Rows_AudioThenLines_PropertiesWhenExpanded()
     {
-        var (_, t) = Create();
+        var (s, t) = Create();
+        // 音频折叠: 音量、BPM、拍号都藏在里面
+        Assert.IsFalse(s.Metadata.AudioTrackExpanded);
         Assert.IsInstanceOfType<AudioRow>(t.Rows[0]);
-        Assert.AreEqual(TimelineViewModel.BpmRowId, ((PropertyRow)t.Rows[1]).Id);
-        Assert.IsInstanceOfType<MeterRow>(t.Rows[2]);
-        Assert.IsInstanceOfType<LineRow>(t.Rows[3]);
-        Assert.HasCount(4, t.Rows);
+        Assert.IsInstanceOfType<LineRow>(t.Rows[1]);
+        Assert.HasCount(2, t.Rows);
+        Assert.AreEqual(t.Rows[0].Bottom, t.Rows[1].Top, 1e-9);
+
+        // 展开: 音量 (波形)、BPM、拍号缩进一级, 判定线跟在后面; 展开状态存在工程元数据里
+        t.ToggleExpand(t.Rows[0]);
+        Assert.IsTrue(s.Metadata.AudioTrackExpanded);
+        Assert.IsTrue(t.Rows[0].IsExpanded);
+        Assert.IsInstanceOfType<AudioVolumeRow>(t.Rows[1]);
+        Assert.AreEqual(TimelineViewModel.BpmRowId, ((PropertyRow)t.Rows[2]).Id);
+        Assert.IsInstanceOfType<MeterRow>(t.Rows[3]);
+        Assert.IsInstanceOfType<LineRow>(t.Rows[4]);
+        Assert.HasCount(5, t.Rows);
+        CollectionAssert.AreEqual(new[] { 0, 1, 1, 1, 0 }, t.Rows.Select(r => r.Depth).ToArray());
+        Assert.AreEqual(TimelineViewModel.RowHeight, t.Rows[0].Height, 1e-9);
+        Assert.AreEqual(TimelineViewModel.AudioVolumeRowHeight, t.Rows[1].Height, 1e-9);
+        for (int i = 1; i < t.Rows.Count; i++) Assert.AreEqual(t.Rows[i - 1].Bottom, t.Rows[i].Top, 1e-9);
+
+        // 轨道头: 音量在音量行的第一行, 偏移在音频行
+        var l = t.Layout;
+        Assert.AreEqual(HeaderZone.AudioOffset, t.HitTestHeader(l.ValueX + 5, RowCenterY(t, t.Rows[0])).Zone);
+        Assert.AreEqual(HeaderZone.AudioVolume, t.HitTestHeader(l.ValueX + 5, t.Rows[1].Top + 5 - t.ScrollY).Zone);
+        Assert.AreEqual(HeaderZone.None, t.HitTestHeader(l.ValueX + 5, t.Rows[1].Bottom - 5 - t.ScrollY).Zone);
+
+        // 再折叠: 都藏起来
+        t.ToggleExpand(t.Rows[0]);
+        Assert.HasCount(2, t.Rows);
 
         ExpandAndGet(t, "position");
         // 合法模式: 判定线没有缩放

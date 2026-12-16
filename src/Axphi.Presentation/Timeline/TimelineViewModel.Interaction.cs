@@ -41,7 +41,7 @@ public enum HeaderZone
     AudioLock,
     /// <summary>音频行: 偏移数值。</summary>
     AudioOffset,
-    /// <summary>音频行 (展开后第二行): 音量数值。</summary>
+    /// <summary>音量行 (音频展开后): 音量数值。</summary>
     AudioVolume,
     /// <summary>判定线行: 父级关联器 (拖到另一条判定线上设为父级)。</summary>
     ParentWhip,
@@ -177,19 +177,16 @@ public sealed partial class TimelineViewModel
         if (row.CanExpand && x >= tx - 2 && x < tx + 14) return new(row, HeaderZone.Twirl);
         if (row is AudioRow)
         {
-            bool inValue = x >= l.ValueX && x < l.ValueX + l.ValueWidth;
-            double ly = y + ScrollY - row.Top;
-            if (ly < RowHeight)
-            {
-                double lockX = l.NavX + HeaderLayout.NavButtonWidth;
-                if (x >= lockX && x < lockX + HeaderLayout.NavButtonWidth) return new(row, HeaderZone.AudioLock);
-                if (inValue && !Audio.IsLocked) return new(row, HeaderZone.AudioOffset);
-            }
-            else if (ly < RowHeight * 2 && inValue)
-            {
-                return new(row, HeaderZone.AudioVolume);
-            }
+            double lockX = l.NavX + HeaderLayout.NavButtonWidth;
+            if (x >= lockX && x < lockX + HeaderLayout.NavButtonWidth) return new(row, HeaderZone.AudioLock);
+            if (x >= l.ValueX && x < l.ValueX + l.ValueWidth && !Audio.IsLocked) return new(row, HeaderZone.AudioOffset);
             return new(row, HeaderZone.None);
+        }
+        if (row is AudioVolumeRow)
+        {
+            // 音量在行的第一行 (下面是波形)
+            bool firstLine = y + ScrollY - row.Top < RowHeight;
+            return new(row, firstLine && x >= l.ValueX && x < l.ValueX + l.ValueWidth ? HeaderZone.AudioVolume : HeaderZone.None);
         }
         if (row is LineRow)
         {
@@ -458,7 +455,8 @@ public sealed partial class TimelineViewModel
         if (row is ExpressionRow xr) row = xr.PropertyRow;
         if (row is PropertyRow { Owner: { } owner }) row = rows.OfType<LineRow>().First(l => ReferenceEquals(l.Line, owner));
         else if (row is NoteRow nr) row = rows.OfType<LineRow>().First(l => ReferenceEquals(l.Line, nr.Line));
-        if (row is null or AudioRow or PropertyRow)
+        // 音频和它下面的音量、BPM、拍号: 放到最前面
+        if (row is null or AudioRow or AudioVolumeRow or MeterRow or PropertyRow)
             return Valid(new DropTarget(Chart.Layout, 0, structural[0].Top, 0, null));
 
         var node = NodeOf(row)!;
@@ -541,6 +539,13 @@ public sealed partial class TimelineViewModel
         if (button != PointerButton.Left) return;
         bool toggle = mods.HasFlag(InputModifiers.Ctrl), add = mods.HasFlag(InputModifiers.Shift);
 
+        // Alt+单击叠在一起的 note: 轮流选中
+        if (mods.HasFlag(InputModifiers.Alt) && NotesStackedAt(x, y) is { Count: >= 2 } stack)
+        {
+            CycleStackedNotes(stack);
+            return;
+        }
+
         if (HitTestNote(x, y) is { } noteHit)
         {
             BeginNotePress(noteHit, toggle, add);
@@ -579,7 +584,7 @@ public sealed partial class TimelineViewModel
         }
 
         var row = RowAtY(y);
-        if (row is AudioRow && HitTestAudioBar(x))
+        if (row is AudioRow or AudioVolumeRow && HitTestAudioBar(x))
         {
             if (!Audio.IsLocked)
             {
@@ -906,6 +911,7 @@ public sealed partial class TimelineViewModel
         _trimLine = null;
         _noteDrag = [];
         _noteAnchor = null;
+        UnfreezeNoteLanes();
         PickWhip = null;
         CurrentDrop = null;
         Marquee = null;

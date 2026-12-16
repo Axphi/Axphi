@@ -52,13 +52,6 @@ public sealed partial class LineEditorViewModel : ObservableObject
         Selection = selection;
         Preview = preview;
         playhead.PropertyChanged += (_, _) => Invalidate();
-        if (preview is not null)
-            preview.PropertyChanged += (_, e) =>
-            {
-                // 叠加模式下横向跟着预览的缩放、平移
-                if (Layout == CenterLayout.Overlay && e.PropertyName is nameof(PreviewViewModel.Zoom) or nameof(PreviewViewModel.Pan))
-                    Invalidate();
-            };
         selection.Changed += (_, _) => Invalidate();
         session.ModelChanged += (_, _) =>
         {
@@ -212,22 +205,20 @@ public sealed partial class LineEditorViewModel : ObservableObject
     /// <summary>纵向平移 (像素): 只移动视图 (判定线与 note 一起上下移动), 不改变游标时刻。</summary>
     private double _panY;
 
-    /// <summary>叠加在预览上 (横向与预览对齐)。</summary>
-    private bool FollowsPreview => Layout == CenterLayout.Overlay && Preview is not null;
-
     /// <summary>
-    /// 横向每单位多少像素: 叠加模式下等于预览的比例, 否则 ±8 撑满面板 (两边各留半个单位) 再乘以并排模式自己的缩放。
+    /// 横向每单位多少像素: ±8 撑满面板 (两边各留半个单位) 再乘以编辑区自己的缩放。
+    /// <para>叠加模式也用编辑区自己的视图: 编辑区里的缩放、平移只作用于编辑区, 不带动后面的预览。</para>
     /// </summary>
-    public double PxPerUnit => FollowsPreview ? Preview!.PixelsPerUnit : ViewportWidth / (HalfRange * 2 + 1) * _splitZoom;
+    public double PxPerUnit => ViewportWidth / (HalfRange * 2 + 1) * _viewZoom;
 
-    /// <summary>x = 0 在屏幕上的位置 (叠加模式下随预览平移, 并排模式下随自己的平移)。</summary>
-    private double OriginX => FollowsPreview ? ViewportWidth / 2 - Preview!.Pan.X * PxPerUnit : ViewportWidth / 2 - _splitPanX * PxPerUnit;
+    /// <summary>x = 0 在屏幕上的位置 (随编辑区自己的横向平移)。</summary>
+    private double OriginX => ViewportWidth / 2 - _viewPanX * PxPerUnit;
 
     public const double DefaultPxPerMs = 0.25;
     public const double MinViewZoom = 0.4, MaxViewZoom = 4;
 
-    // 并排模式的横向视图 (叠加模式下横向跟随预览)
-    private double _splitZoom = 1, _splitPanX;
+    // 编辑区自己的横向视图 (叠加、并排模式共用; 与预览无关)
+    private double _viewZoom = 1, _viewPanX;
 
     /// <summary>视图缩放 (相对默认时间密度), 显示在工具条上。</summary>
     public string ViewZoomText => $"{PxPerMs / DefaultPxPerMs * 100:0}%";
@@ -248,16 +239,9 @@ public sealed partial class LineEditorViewModel : ObservableObject
         PxPerMs = Math.Clamp(PxPerMs * factor, MinPxPerMs, MaxPxPerMs);
         factor = PxPerMs / before; // 两个方向保持同样的比例
         ZoomPanY(factor, anchorY);
-        if (FollowsPreview)
-        {
-            Preview!.ZoomAt(factor, anchorX, Preview.ViewportHeight / 2);
-        }
-        else
-        {
-            double wx = ScreenToX(anchorX);
-            _splitZoom = Math.Clamp(_splitZoom * factor, MinViewZoom, MaxViewZoom);
-            _splitPanX = wx - (anchorX - ViewportWidth / 2) / PxPerUnit;
-        }
+        double wx = ScreenToX(anchorX);
+        _viewZoom = Math.Clamp(_viewZoom * factor, MinViewZoom, MaxViewZoom);
+        _viewPanX = wx - (anchorX - ViewportWidth / 2) / PxPerUnit;
         RefreshGhost();
         Invalidate();
     }
@@ -273,8 +257,7 @@ public sealed partial class LineEditorViewModel : ObservableObject
     private void PanX(double dx)
     {
         if (dx == 0) return;
-        if (FollowsPreview) Preview!.PanByPixels(dx, 0);
-        else _splitPanX -= dx / PxPerUnit;
+        _viewPanX -= dx / PxPerUnit;
         Invalidate();
     }
 
@@ -283,10 +266,9 @@ public sealed partial class LineEditorViewModel : ObservableObject
     private void ResetView()
     {
         PxPerMs = DefaultPxPerMs;
-        _splitZoom = 1;
-        _splitPanX = 0;
+        _viewZoom = 1;
+        _viewPanX = 0;
         _panY = 0;
-        if (FollowsPreview) Preview!.ResetViewCommand.Execute(null);
         Invalidate();
     }
 
@@ -382,7 +364,7 @@ public sealed partial class LineEditorViewModel : ObservableObject
 
     /// <summary>
     /// 中键拖动 (同旧版): 平移视图, 内容跟着指针走, 与缩放无关 (1 像素对 1 像素)。
-    /// 横向平移 note 位置 (叠加模式下与预览一起), 纵向把判定线连同 note 一起上下移动; 不改变游标时刻。
+    /// 横向平移 note 位置 (只动编辑区, 不带动预览), 纵向把判定线连同 note 一起上下移动; 不改变游标时刻。
     /// </summary>
     public void PanByPixels(double dx, double dy)
     {

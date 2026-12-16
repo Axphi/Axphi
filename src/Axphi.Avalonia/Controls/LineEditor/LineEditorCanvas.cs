@@ -275,7 +275,12 @@ public class LineEditorCanvas : Control, ICustomHitTest
             return;
         }
         _vm.PointerMoved(p.X, p.Y, Mods(e.KeyModifiers));
+        // Hold 尾巴 (选中的 Hold 才能拖) 上显示上下箭头
+        if (!_vm.IsInteracting)
+            Cursor = _vm.HitTest(p.X, p.Y).Part == EditorHitPart.HoldTail ? ResizeNsCursor : Cursor.Default;
     }
+
+    private static readonly Cursor ResizeNsCursor = new(StandardCursorType.SizeNorthSouth);
 
     protected override void OnPointerReleased(PointerReleasedEventArgs e)
     {

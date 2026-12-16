@@ -128,9 +128,14 @@ public sealed class TimelineRulerCanvas : TimelineCanvasBase
         var p = e.GetPosition(this);
         ViewModel.RulerPointerMoved(p.X, Mods(e.KeyModifiers));
         if (!ViewModel.IsInteracting)
-            Cursor = IsOnWorkBar(p.Y) && ViewModel.HitTestWorkArea(p.X) is Presentation.Timeline.WorkAreaZone.Start or Presentation.Timeline.WorkAreaZone.End
-                ? ResizeCursor : Cursor.Default;
+            Cursor = IsOnWorkBar(p.Y)
+                ? ViewModel.HitTestWorkArea(p.X) is Presentation.Timeline.WorkAreaZone.Start or Presentation.Timeline.WorkAreaZone.End ? ResizeCursor : Cursor.Default
+                // 游标头上显示左右箭头 (可左右拖动)
+                : Math.Abs(p.X - ViewModel.MsToX(ViewModel.Playhead.Ms)) <= PlayheadGrabPx ? ResizeCursor : Cursor.Default;
     }
+
+    /// <summary>游标头左右多少像素内显示左右箭头。</summary>
+    private const double PlayheadGrabPx = 6;
 
     private bool IsOnWorkBar(double y) => y >= WorkBarTop && y < WorkBarTop + WorkBarHeight;
 

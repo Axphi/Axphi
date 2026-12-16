@@ -198,30 +198,34 @@ public sealed class LineEditorExtrasTests
         Assert.AreEqual(ppm, e.PxPerMs, 1e-9);
         Assert.AreEqual(Cx, e.XToScreen(0), 1e-9);
 
-        // 叠加模式: 横向缩放的是预览
+        // 叠加模式: 也只缩放编辑区自己, 后面的预览不动
         e.Layout = CenterLayout.Overlay;
         double before = p.PixelsPerUnit;
         e.Wheel(1, ctrl: true, anchorX: 300);
-        Assert.AreEqual(before * 1.1, p.PixelsPerUnit, 1e-9);
-        Assert.AreEqual(p.PixelsPerUnit, e.PxPerUnit, 1e-9);
+        Assert.AreEqual(before, p.PixelsPerUnit, 1e-9);
+        Assert.AreEqual(ppu * 1.1, e.PxPerUnit, 1e-9);
     }
 
     [TestMethod]
-    public void Overlay_MatchesPreviewScaleAndPan()
+    public void Overlay_ZoomPanAndMiddleDrag_DoNotMovePreview()
     {
         var (_, e, p, _) = Create();
-        Assert.AreEqual(Ppu, e.PxPerUnit, 1e-9);
-
         e.Layout = CenterLayout.Overlay;
-        Assert.AreEqual(p.PixelsPerUnit, e.PxPerUnit, 1e-9);
-        Assert.AreEqual(p.WorldToScreenAffine.Transform(new Core.Mathematics.Vec2(2, 0)).X, e.XToScreen(2), 1e-9);
-        Assert.AreEqual(Core.Scene.SceneMetrics.NoteWidth * p.PixelsPerUnit, e.NoteScreenWidth, 1e-9);
+        var zoom = p.Zoom;
+        var pan = p.Pan;
+        double ppu = e.PxPerUnit;
 
-        // 预览缩放、平移后仍然对齐; 编辑区里横向平移也会带动预览
-        p.ZoomAt(1.5, 300, 200);
-        e.PanByPixels(40, 0);
-        e.Wheel(1, ctrl: false, shift: true);
-        Assert.AreEqual(p.WorldToScreenAffine.Transform(new Core.Mathematics.Vec2(-3, 0)).X, e.XToScreen(-3), 1e-9);
+        e.Wheel(1, ctrl: true, anchorX: 300, anchorY: 200); // Ctrl+滚轮缩放
+        e.Wheel(1, ctrl: false, shift: true);               // Shift+滚轮横向平移
+        e.PanByPixels(40, 25);                              // 中键拖动
+        Assert.AreEqual(zoom, p.Zoom);
+        Assert.AreEqual(pan, p.Pan);
+        Assert.AreEqual(ppu * 1.1, e.PxPerUnit, 1e-9);
         Assert.AreEqual(-3, e.ScreenToX(e.XToScreen(-3)), 1e-9);
+
+        e.ResetViewCommand.Execute(null);                   // 重置也只重置编辑区
+        Assert.AreEqual(ppu, e.PxPerUnit, 1e-9);
+        Assert.AreEqual(pan, p.Pan);
     }
+
 }

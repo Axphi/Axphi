@@ -44,10 +44,27 @@ internal static class TimelinePalette
     public static readonly IBrush BarEdge = Brush("#59FFFFFF");
     public static readonly IBrush NoteSpan = Brush("#80E6E6E6");
 
-    // note 行 (颜色同旧版): 青色菱形, 选中为绿色加白边; Hold 画出持续区间和尾巴把手
+    // note 行 (颜色同旧版): Tap / Hold 青色菱形, Drag 黄色, Flick 红色 (色相同预览里的 note 贴图, 按时间线的暗色调压低一点);
+    // 假 note 半透明。选中为绿色加白边, 中间留一个本色的小菱形 (选中时也看得出种类); Hold 画出持续区间和尾巴把手
     public static readonly IBrush NoteDiamond = Brush("#1CCBE9");
     public static readonly IBrush NoteDiamondFake = Brush("#661CCBE9");
+    public static readonly IBrush NoteDrag = Brush("#EAD84E");
+    public static readonly IBrush NoteDragFake = Brush("#66EAD84E");
+    public static readonly IBrush NoteFlick = Brush("#F0506A");
+    public static readonly IBrush NoteFlickFake = Brush("#66F0506A");
     public static readonly IBrush NoteDiamondSelected = Brush("#28E857");
+
+    /// <summary>note 菱形的填充色 (按打击时刻的种类; 假 note 半透明)。</summary>
+    public static IBrush NoteFill(Core.Model.NoteKind kind, bool fake) => kind switch
+    {
+        Core.Model.NoteKind.Drag => fake ? NoteDragFake : NoteDrag,
+        Core.Model.NoteKind.Flick => fake ? NoteFlickFake : NoteFlick,
+        _ => fake ? NoteDiamondFake : NoteDiamond,
+    };
+
+    /// <summary>收起的簇上 "N" (叠在一起的 note 个数) 的底色和文字。</summary>
+    public static readonly IBrush NoteCountBg = Brush("#D0141A22");
+    public static readonly IBrush NoteCountText = Brush("#E8E8E8");
     public static readonly IBrush NoteHold = Brush("#6651B4FF");
     public static readonly IBrush NoteHoldSelected = Brush("#9951B4FF");
     public static readonly IBrush NoteHoldTail = Brush("#88FFFFFF");
@@ -85,6 +102,8 @@ internal static class TimelinePalette
     /// <summary>双向关键帧中间的竖缝。</summary>
     public static readonly IPen SplitSeam = Pen("#101010", 2);
     public static readonly IPen NoteSelectedOutline = Pen("#FFFFFF", 1.5);
+    /// <summary>选中的 note 中间本色小菱形的描边 (画的时候缩小一半, 实际约 1 像素), 把它和绿色分开。</summary>
+    public static readonly IPen NoteCoreOutline = Pen("#101010", 1.6);
     public static readonly IPen DropIndicator = Pen("#4DA3FF", 2);
     public static readonly IPen AccentPen = Pen("#4DA3FF", 1);
     public static readonly IPen DurationEnd = Pen("#80FFFFFF", 1);

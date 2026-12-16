@@ -45,6 +45,11 @@ public abstract class TimelineCanvasBase : Control, ICustomHitTest
 
     protected static readonly Cursor HandCursor = new(StandardCursorType.Hand);
     protected static readonly Cursor ResizeCursor = new(StandardCursorType.SizeWestEast);
+    /// <summary>上下拖动改高度 (note 行的下边缘)。</summary>
+    protected static readonly Cursor VResizeCursor = new(StandardCursorType.SizeNorthSouth);
+
+    /// <summary>note 行下边缘的悬停提示。</summary>
+    protected const string NoteRowEdgeTip = "拖动调整 note 行高度 (每条判定线单独保存), 双击恢复默认";
     protected static readonly Cursor TextCursor = new(StandardCursorType.Ibeam);
 
     /// <summary>按指针所在位置更换悬停提示 (自绘控件整体只有一个 ToolTip)。</summary>

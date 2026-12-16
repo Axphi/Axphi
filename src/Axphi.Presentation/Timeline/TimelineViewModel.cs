@@ -327,7 +327,7 @@ public sealed partial class TimelineViewModel : ObservableObject
                     var sel = single is { } sn && ReferenceEquals(sn.Line, line) ? sn.Note : null;
                     if (expanded && !IsRevealFiltered(line) || sel is not null || selectedLines.Contains(line))
                     {
-                        rows.Add(new NoteRow(line, sel, _noteRowsExpanded) { Depth = depth + 1 });
+                        rows.Add(new NoteRow(line, sel, _noteRowsExpanded) { Depth = depth + 1, Height = NoteRowHeightOf(line) });
                         // 恰好选中一个 note 时, 下面是它的属性
                         if (sel is not null && _noteRowsExpanded)
                             foreach (var p in noteProps) AddProperty(new PropertyRow(line, sel, p) { Depth = depth + 2 });

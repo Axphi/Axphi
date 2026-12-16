@@ -68,6 +68,7 @@ public sealed class LineRow(JudgeLine line, LineTrack track, int labelIndex, boo
 /// <summary>
 /// 判定线的 note 行 (同旧版): 关键帧区域列出这条线上的所有 note (打击时刻为菱形, Hold 画出持续区间), 可以点选、拖动改时间、拖 Hold 尾巴改长度。
 /// 判定线展开或线上有选中的 note 时显示; 恰好选中一个 note 时 (<see cref="Note"/>), 展开后下面是它的属性。
+/// 行高每条线单独设置 (拖动下边缘, 见 <see cref="TimelineViewModel.NoteRowHeightOf"/>), 轨道头的内容在第一行。
 /// </summary>
 public sealed class NoteRow(JudgeLine line, Note? note, bool expanded) : TimelineRow
 {

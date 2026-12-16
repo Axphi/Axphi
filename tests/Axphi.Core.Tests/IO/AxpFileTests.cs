@@ -224,6 +224,44 @@ public sealed class AxpFileTests
         Assert.IsNotNull(v2.Chart);
     }
 
+    private static string MetadataJson(Project project)
+    {
+        using var ms = new MemoryStream();
+        AxpFile.Save(project, ms);
+        ms.Position = 0;
+        using var zip = new ZipArchive(ms);
+        using var reader = new StreamReader(zip.GetEntry("metadata.json")!.Open());
+        return reader.ReadToEnd();
+    }
+
+    [TestMethod]
+    public void NoteRowHeights_RoundTrip_OptionalField()
+    {
+        // 都是默认高度时不写出
+        Assert.DoesNotContain("noteRowHeights", MetadataJson(new Project()));
+
+        var project = BuildProject();
+        string id = project.Chart.Lines[0].Id;
+        project.Metadata.NoteRowHeights = new() { [id] = 64 };
+        using var ms = new MemoryStream();
+        AxpFile.Save(project, ms);
+        ms.Position = 0;
+        var loaded = AxpFile.Load(ms);
+        Assert.AreEqual(64, loaded.Metadata.NoteRowHeights![id]);
+
+        // 没有这个字段的文件 (版本 2、3) 照常读入, 全部默认
+        var ms2 = new MemoryStream();
+        using (var zip = new ZipArchive(ms2, ZipArchiveMode.Create, leaveOpen: true))
+        {
+            using (var w = new StreamWriter(zip.CreateEntry("chart.json").Open())) w.Write("{\"formatVersion\":2,\"lines\":[]}");
+            using (var w = new StreamWriter(zip.CreateEntry("metadata.json").Open())) w.Write("{\"formatVersion\":2,\"editor\":{\"playheadMs\":5}}");
+        }
+        ms2.Position = 0;
+        var old = AxpFile.Load(ms2);
+        Assert.AreEqual(5, old.Metadata.PlayheadMs);
+        Assert.IsNull(old.Metadata.NoteRowHeights);
+    }
+
     [TestMethod]
     public void SaveToPath_IsAtomicReplace()
     {

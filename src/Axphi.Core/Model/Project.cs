@@ -65,6 +65,12 @@ public sealed class ProjectMetadata
 
     /// <summary>判定线编辑区波形满幅时中轴到边缘的距离 (note 的 X 单位)。</summary>
     public double LineEditorWaveformHalfWidth { get; set; } = 4;
+
+    /// <summary>
+    /// 时间线上各判定线 note 行的高度 (像素), 按判定线 Id; 没有记录的线用默认高度。null 表示都是默认 (不写出)。
+    /// 可选字段: 旧文件没有它, 旧版程序读到也会忽略。
+    /// </summary>
+    public Dictionary<string, double>? NoteRowHeights { get; set; }
 }
 
 public sealed class Project

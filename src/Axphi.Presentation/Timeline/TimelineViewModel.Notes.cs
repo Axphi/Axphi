@@ -6,10 +6,11 @@ using Axphi.Core.Timing;
 namespace Axphi.Presentation.Timeline;
 
 /// <summary>
-/// note 行上的一个 note (毫秒已换算好)。<see cref="IsHold"/> 按打击时刻的种类判断。
+/// note 行上的一个 note (毫秒已换算好)。<see cref="Kind"/> 是打击时刻的种类 (决定颜色), <see cref="IsHold"/> 还要求有结尾。
 /// 和别的 note 重叠时分道显示: 第 <see cref="Lane"/> 道, 共 <see cref="LaneCount"/> 道 (见 <see cref="NoteLanes"/>)。
 /// </summary>
-public readonly record struct NoteSpan(Note Note, double HitMs, double EndMs, bool IsHold, bool IsFake, int Lane = 0, int LaneCount = 1);
+public readonly record struct NoteSpan(Note Note, double HitMs, double EndMs, bool IsHold, bool IsFake, NoteKind Kind = NoteKind.Tap,
+    int Lane = 0, int LaneCount = 1);
 
 /// <summary>note 行上命中的 note; <see cref="Tail"/> 表示命中的是 Hold 的尾巴 (拖动改长度)。</summary>
 public readonly record struct NoteHit(JudgeLine Line, Note Note, bool Tail);
@@ -17,8 +18,9 @@ public readonly record struct NoteHit(JudgeLine Line, Note Note, bool Tail);
 /// <summary>
 /// 时间线的 note 行 (同旧版): 列出判定线上的所有 note。单击选中 (Shift 加选, Ctrl 切换), 拖动改打击时间 (选中的一起移动),
 /// 拖 Hold 尾巴改长度; 按住 Shift 吸附 (同旧版; 打开"吸附"后反过来); 拖动合并为一步撤销。框选也能选 note。
-/// 重叠的 note 分道显示 (行高不变, 见 <see cref="NoteLanes"/>); 拖动 note 期间每个 note 的道保持拖动开始时的样子, 松开后再重新分道。
+/// 重叠的 note 分道显示 (见 <see cref="NoteLanes"/>); 拖动 note 期间每个 note 的道保持拖动开始时的样子, 松开后再重新分道。
 /// 悬停在叠在一起的 note 上时显示个数, Alt+单击在它们之间轮流选中。
+/// note 行的高度每条线单独设置 (拖动行的下边缘, 双击恢复默认), 存在工程的编辑器元数据里; 道太细时整簇收起, 按整行画。
 /// </summary>
 public sealed partial class TimelineViewModel
 {
@@ -49,9 +51,10 @@ public sealed partial class TimelineViewModel
         {
             var n = notes[i];
             double hit = Rulers.ToMs(n.HitTime);
-            bool hold = n.HoldEnd is not null && n.JudgedKind(Rulers) == NoteKind.Hold;
+            var kind = n.JudgedKind(Rulers);
+            bool hold = n.HoldEnd is not null && kind == NoteKind.Hold;
             double end = hold ? Math.Max(hit, Rulers.ToMs(n.HoldEnd!.Value)) : hit;
-            spans[i] = new NoteSpan(n, hit, end, hold, n.Properties.IsFake.Evaluate(hit, Rulers));
+            spans[i] = new NoteSpan(n, hit, end, hold, n.Properties.IsFake.Evaluate(hit, Rulers), kind);
         }
 
         if (_frozenLanes?.GetValueOrDefault(line) is { } frozen)
@@ -97,8 +100,11 @@ public sealed partial class TimelineViewModel
         return lo;
     }
 
-    /// <summary>note 所在的道相对行顶的位置和高度 (绘制和命中测试共用)。</summary>
+    /// <summary>note 所在的道相对行顶的位置和高度 (绘制和命中测试共用)。收起的簇 (道太细) 和不重叠的 note 是整行。</summary>
     public static (double Offset, double Height) NoteBand(TimelineRow row, in NoteSpan s) => NoteLanes.Band(row.Height, s.Lane, s.LaneCount);
+
+    /// <summary>note 所在的簇在这一行里收起了 (道太细, 整簇按整行画, 同一位置的叠成一个图形并标出个数)。</summary>
+    public static bool IsCollapsed(TimelineRow row, in NoteSpan s) => NoteLanes.IsCollapsed(row.Height, s.LaneCount);
 
     /// <summary>菱形的命中半宽 (像素)。</summary>
     private const double NoteHitPx = 6;
@@ -108,7 +114,7 @@ public sealed partial class TimelineViewModel
 
     /// <summary>
     /// note 行上命中的 note: 菱形 ±6px, Hold 尾巴 ±4px (尾巴优先, 方便短 Hold 也能拉长); 分道时只算指针所在那一道的 note。
-    /// 重叠时取后画的那个。
+    /// 重叠时取画在最上面的那个: 选中的 (后画), 否则排在后面的。
     /// </summary>
     public NoteHit? HitTestNote(double x, double y)
     {
@@ -117,19 +123,26 @@ public sealed partial class TimelineViewModel
         double ly = y + ScrollY - row.Top;
         int first = FirstNoteReaching(row.Line, XToMs(x - NoteHitPx - 1));
         int last = LowerBoundHit(spans, XToMs(x + NoteHitPx + 1)) - 1;
+        NoteHit? hit = null;
         for (int i = last; i >= first; i--)
         {
             var s = spans[i];
             if (!InBand(row, s, ly)) continue;
             if (s.IsHold && s.EndMs > s.HitMs && Math.Abs(MsToX(s.EndMs) - x) <= TailHitPx && MsToX(s.EndMs) - MsToX(s.HitMs) > 8)
-                return new NoteHit(row.Line, s.Note, true);
+            {
+                if (Notes.Contains(s.Note)) return new NoteHit(row.Line, s.Note, true);
+                hit ??= new NoteHit(row.Line, s.Note, true);
+            }
         }
+        if (hit is not null) return hit;
         for (int i = last; i >= first; i--)
         {
             var s = spans[i];
-            if (InBand(row, s, ly) && Math.Abs(MsToX(s.HitMs) - x) <= NoteHitPx) return new NoteHit(row.Line, s.Note, false);
+            if (!InBand(row, s, ly) || Math.Abs(MsToX(s.HitMs) - x) > NoteHitPx) continue;
+            if (Notes.Contains(s.Note)) return new NoteHit(row.Line, s.Note, false);
+            hit ??= new NoteHit(row.Line, s.Note, false);
         }
-        return null;
+        return hit;
     }
 
     private static bool InBand(TimelineRow row, in NoteSpan s, double ly)
@@ -194,14 +207,24 @@ public sealed partial class TimelineViewModel
         _noteSpans.Clear();
     }
 
+    /// <summary>
+    /// 按在收起的簇上已经选中的 note 时, 指针处叠在一起的 note: 单击 (没有拖动) 时轮流选中下一个 (同 Alt+单击)。否则为 null。
+    /// </summary>
+    private IReadOnlyList<Note>? _pressCycleStack;
+
     /// <summary>按下 note: 选中 (Ctrl 切换、Shift 加选), 准备拖动。</summary>
-    private void BeginNotePress(NoteHit hit, bool toggle, bool add)
+    private void BeginNotePress(NoteHit hit, double x, double y, bool toggle, bool add)
     {
         if (toggle)
         {
             Notes.Toggle(hit.Note);
             return;
         }
+        _pressCycleStack = null;
+        if (Notes.Contains(hit.Note) && !hit.Tail && !add && RowAtY(y) is NoteRow row
+            && NoteSpansOf(row.Line).Any(s => ReferenceEquals(s.Note, hit.Note) && IsCollapsed(row, s))
+            && NotesStackedAt(x, y) is { Count: >= 2 } stack)
+            _pressCycleStack = stack;
         if (!Notes.Contains(hit.Note))
         {
             if (add) Notes.Add([hit.Note]);
@@ -261,11 +284,14 @@ public sealed partial class TimelineViewModel
             Session.Execute(new SetNoteTimesCommand([(d.Note, d.Note.HitTime, end)], "修改 Hold 长度"));
     }
 
-    /// <summary>单击 (没有拖动) 已选中的 note: 只选它 (同关键帧)。</summary>
+    /// <summary>
+    /// 单击 (没有拖动) 已选中的 note: 只选它 (同关键帧); 已经只选中它、而它在收起的簇里叠着别的 note 时, 轮流选中下一个。
+    /// </summary>
     private void ClickNoteWithoutDrag(InputModifiers mods)
     {
         if (mods.HasFlag(InputModifiers.Shift) || _noteAnchor is not { } a) return;
         if (Notes.Count > 1) Notes.Set([a.Note]);
+        else if (_pressCycleStack is { } stack) CycleStackedNotes(stack);
     }
 
     private void BeginNoteMarquee(bool keep)
@@ -274,7 +300,9 @@ public sealed partial class TimelineViewModel
         _marqueeTouchedNotes = false;
     }
 
-    /// <summary>框选覆盖到 note 行时选中框内的 note (分道时要碰到 note 所在的道); 没碰到 note 行时不动 note 的选择。</summary>
+    /// <summary>
+    /// 框选覆盖到 note 行时选中框内的 note (分道时要碰到 note 所在的道, 收起的簇按整行); 没碰到 note 行时不动 note 的选择。
+    /// </summary>
     private void UpdateMarqueeNotes(double msA, double msB, double top, double bottom)
     {
         var picked = new HashSet<Note>(_marqueeNoteBase, ReferenceEqualityComparer.Instance);
@@ -293,5 +321,77 @@ public sealed partial class TimelineViewModel
         if (!touched && !_marqueeTouchedNotes) return;
         _marqueeTouchedNotes = true;
         Notes.Set(picked);
+    }
+
+    // ================= note 行的高度 =================
+
+    /// <summary>note 行最高多少像素。最矮是 <see cref="RowHeight"/> (默认)。</summary>
+    public const double MaxNoteRowHeight = 400;
+
+    /// <summary>note 行下边缘的抓取范围: 边缘以上 (行内) 多少像素。</summary>
+    public const double NoteRowGripInside = 3;
+
+    /// <summary>note 行下边缘的抓取范围: 边缘以下 (下一行) 多少像素。</summary>
+    public const double NoteRowGripOutside = 2;
+
+    private JudgeLine? _resizeLine;
+    private double _resizeStartHeight;
+
+    /// <summary>
+    /// 判定线 note 行的高度 (像素)。存在工程的编辑器元数据里 (<see cref="ProjectMetadata.NoteRowHeights"/>, 按判定线 Id),
+    /// 同音频行的展开等界面状态: 不进撤销栈, 不单独算作修改, 随工程一起保存。没有记录时为默认的 <see cref="RowHeight"/>。
+    /// </summary>
+    public double NoteRowHeightOf(JudgeLine line) =>
+        Session.Metadata.NoteRowHeights?.TryGetValue(line.Id, out double h) == true && double.IsFinite(h)
+            ? Math.Clamp(h, RowHeight, MaxNoteRowHeight)
+            : RowHeight;
+
+    /// <summary>设置 note 行的高度 (取整, 限制在 [<see cref="RowHeight"/>, <see cref="MaxNoteRowHeight"/>]; 默认高度不记录)。</summary>
+    public void SetNoteRowHeight(JudgeLine line, double height)
+    {
+        if (!double.IsFinite(height)) return;
+        height = Math.Clamp(Math.Round(height), RowHeight, MaxNoteRowHeight);
+        if (height == NoteRowHeightOf(line)) return;
+        var meta = Session.Metadata;
+        if (height == RowHeight)
+        {
+            meta.NoteRowHeights?.Remove(line.Id);
+            if (meta.NoteRowHeights is { Count: 0 }) meta.NoteRowHeights = null;
+        }
+        else (meta.NoteRowHeights ??= [])[line.Id] = height;
+        _rowsDirty = true;
+        Invalidate();
+    }
+
+    /// <summary>正在拖动下边缘改高度的 note 行所属的判定线 (视图据此高亮那条边); 不在拖动时为 null。</summary>
+    public JudgeLine? ResizingNoteRowLine => _drag == DragKind.NoteRowResize ? _resizeLine : null;
+
+    /// <summary>视图 y 处是否是某个 note 行的下边缘 (可以上下拖动改行高, 轨道头和关键帧区域都可以)。</summary>
+    public NoteRow? HitTestNoteRowEdge(double y)
+    {
+        double cy = y + ScrollY;
+        foreach (var row in new[] { RowAtY(y), RowAtY(y - NoteRowGripOutside) })
+            if (row is NoteRow nr && cy >= nr.Bottom - NoteRowGripInside && cy < nr.Bottom + NoteRowGripOutside) return nr;
+        return null;
+    }
+
+    /// <summary>按下 note 行的下边缘: 开始拖动改高度; 双击恢复默认高度。</summary>
+    private void BeginNoteRowResize(NoteRow row, int clickCount)
+    {
+        if (clickCount >= 2)
+        {
+            SetNoteRowHeight(row.Line, RowHeight);
+            return;
+        }
+        _resizeLine = row.Line;
+        _resizeStartHeight = row.Height;
+        _drag = DragKind.NoteRowResize;
+        Invalidate();
+    }
+
+    /// <summary>拖动 note 行的下边缘: 行高跟着指针 (分道随之实时变化)。</summary>
+    private void ResizeNoteRowTo(double y)
+    {
+        if (_resizeLine is { } line) SetNoteRowHeight(line, _resizeStartHeight + y - _pressY);
     }
 }

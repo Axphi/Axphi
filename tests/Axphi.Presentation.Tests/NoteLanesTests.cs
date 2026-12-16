@@ -215,4 +215,129 @@ public sealed class NoteLanesTests
         Assert.AreEqual(2, spans.Max(x => x.LaneCount));
         Assert.IsTrue(spans.Where(x => !ReferenceEquals(x.Note, h)).All(x => x.Lane == 1));
     }
+
+    // ================= 行高、收起 =================
+
+    [TestMethod]
+    public void Band_CappedAtDefaultNoteSize_CentredInTallRow_CollapsesBelowThreshold()
+    {
+        // 行再高, 每道也只到 MaxLaneHeight, 整簇居中
+        var (o0, h0) = NoteLanes.Band(200, 0, 2);
+        var (o1, h1) = NoteLanes.Band(200, 1, 2);
+        Assert.AreEqual(NoteLanes.MaxLaneHeight, h0, 1e-9);
+        Assert.AreEqual(o0 + h0, o1, 1e-9);
+        Assert.AreEqual(200 - (o1 + h1), o0, 1e-9, "居中");
+
+        // 默认行高: 3 道还够, 4 道收起 (整行)
+        Assert.IsFalse(NoteLanes.IsCollapsed(TimelineViewModel.RowHeight, 3));
+        Assert.IsTrue(NoteLanes.IsCollapsed(TimelineViewModel.RowHeight, 4));
+        Assert.AreEqual((0.0, 22.0), NoteLanes.Band(22, 2, 4));
+        Assert.IsFalse(NoteLanes.IsCollapsed(NoteLanes.RowHeightForLanes(4), 4));
+        Assert.IsTrue(NoteLanes.IsCollapsed(NoteLanes.RowHeightForLanes(4) - 1, 4));
+        Assert.IsFalse(NoteLanes.IsCollapsed(1, 1), "单个 note 不会收起");
+    }
+
+    private static Note[] AddStack(DocumentSession s, JudgeLine line, double beat, int count)
+    {
+        var notes = Enumerable.Range(0, count).Select(_ => new Note(NoteKind.Tap, TimeRef.Beat(beat))).ToArray();
+        s.Execute(new AddNotesCommand(notes.Select(n => (line, n)).ToList()));
+        return notes;
+    }
+
+    [TestMethod]
+    public void NoteRowHeight_DragEdge_LiveRelayout_PerLine_StoredInMetadata_NotUndoable()
+    {
+        var (s, t, line) = Create();
+        var stack = AddStack(s, line, 8, 4); // x 400
+        var row = Row(t);
+        Assert.AreEqual(TimelineViewModel.RowHeight, row.Height, 1e-9);
+        Assert.IsTrue(TimelineViewModel.IsCollapsed(row, SpanOf(t, stack[0])), "默认行高下 4 个叠在一起: 收起");
+
+        // 轨道头上拖下边缘
+        double edge = row.Bottom - t.ScrollY - 1;
+        Assert.AreSame(row, t.HitTestNoteRowEdge(edge));
+        Assert.IsNull(t.HitTestNoteRowEdge(row.Top - t.ScrollY + 10));
+        bool undoable = s.History.CanUndo;
+        t.HeaderPointerPressed(50, edge, InputModifiers.None, PointerButton.Left, 1);
+        t.HeaderPointerMoved(50, edge + 10, InputModifiers.None);
+        Assert.AreEqual(32, Row(t).Height, 1e-9, "拖动中实时改变");
+        Assert.AreEqual(line, t.ResizingNoteRowLine);
+        t.HeaderPointerMoved(50, edge + 30, InputModifiers.None);
+        t.HeaderPointerReleased(50, edge + 30, InputModifiers.None);
+        Assert.AreEqual(52, Row(t).Height, 1e-9);
+        Assert.IsNull(t.ResizingNoteRowLine);
+        Assert.IsFalse(TimelineViewModel.IsCollapsed(Row(t), SpanOf(t, stack[0])), "行够高了: 恢复分道");
+        Assert.AreEqual(52, s.Metadata.NoteRowHeights![line.Id]);
+        Assert.AreEqual(undoable, s.History.CanUndo, "界面状态, 不进撤销栈");
+        Assert.AreEqual(Row(t).Bottom, t.ContentHeight, 1e-9, "后面的行 (滚动范围) 跟着变");
+
+        // 不能比默认矮; 别的线不受影响
+        t.HeaderPointerPressed(50, Row(t).Bottom - t.ScrollY - 1, InputModifiers.None, PointerButton.Left, 1);
+        t.HeaderPointerMoved(50, Row(t).Bottom - t.ScrollY - 200, InputModifiers.None);
+        Assert.AreEqual(TimelineViewModel.RowHeight, Row(t).Height, 1e-9);
+        // Esc 取消: 回到拖动前
+        t.CancelInteraction();
+        Assert.AreEqual(52, Row(t).Height, 1e-9);
+        var other = new JudgeLine();
+        s.Execute(new AddLineCommand(s.Chart, other, s.Chart.Layout, s.Chart.Layout.Children.Count));
+        Assert.AreEqual(TimelineViewModel.RowHeight, t.NoteRowHeightOf(other));
+
+        // 关键帧区域里双击下边缘: 恢复默认 (不再记录)
+        double gEdge = Row(t).Bottom - t.ScrollY - 1;
+        t.GraphPointerPressed(700, gEdge, InputModifiers.None, PointerButton.Left, 1);
+        t.GraphPointerReleased(700, gEdge, InputModifiers.None);
+        t.GraphPointerPressed(700, gEdge, InputModifiers.None, PointerButton.Left, 2);
+        t.GraphPointerReleased(700, gEdge, InputModifiers.None);
+        Assert.AreEqual(TimelineViewModel.RowHeight, Row(t).Height, 1e-9);
+        Assert.IsNull(s.Metadata.NoteRowHeights);
+    }
+
+    [TestMethod]
+    public void CollapsedStack_FullRowHit_ClickCyclesThroughNotes_MarqueePicksAll()
+    {
+        var (s, t, line) = Create();
+        var stack = AddStack(s, line, 8, 4); // x 400
+        var row = Row(t);
+        double top = row.Top - t.ScrollY;
+
+        // 收起后整行都能点中; 画在最上面的是排在最后的
+        Assert.AreEqual(new NoteHit(line, stack[3], false), t.HitTestNote(400, top + 3));
+        Assert.AreEqual(new NoteHit(line, stack[3], false), t.HitTestNote(400, top + 18));
+
+        void Click()
+        {
+            t.GraphPointerPressed(400, top + 11, InputModifiers.None, PointerButton.Left, 1);
+            t.GraphPointerReleased(400, top + 11, InputModifiers.None);
+        }
+        Click();
+        CollectionAssert.AreEquivalent(new[] { stack[3] }, t.Notes.Items.ToArray());
+        // 再单击: 轮流选中下一个 (选中的画在最上面, 也优先命中)
+        Click();
+        CollectionAssert.AreEquivalent(new[] { stack[0] }, t.Notes.Items.ToArray());
+        Assert.AreEqual(new NoteHit(line, stack[0], false), t.HitTestNote(400, top + 11));
+        Click();
+        CollectionAssert.AreEquivalent(new[] { stack[1] }, t.Notes.Items.ToArray());
+        Assert.AreEqual(TimeRef.Beat(8), stack[1].HitTime, "单击不会拖动");
+
+        // 框选碰到行的任何部分都选中整簇
+        t.GraphPointerPressed(380, top + 1, InputModifiers.None, PointerButton.Left, 1);
+        t.GraphPointerMoved(420, top + 2, InputModifiers.None);
+        t.GraphPointerReleased(420, top + 2, InputModifiers.None);
+        CollectionAssert.AreEquivalent(stack, t.Notes.Items.ToArray());
+
+        // 拉高之后分道: 每道各点各的
+        t.SetNoteRowHeight(line, 60);
+        foreach (var n in stack) Assert.AreEqual(new NoteHit(line, n, false), t.HitTestNote(400, LaneY(t, n)));
+    }
+
+    [TestMethod]
+    public void NoteSpan_CarriesKind()
+    {
+        var (s, t, line) = Create();
+        var d = new Note(NoteKind.Drag, TimeRef.Beat(1));
+        var f = new Note(NoteKind.Flick, TimeRef.Beat(2));
+        s.Execute(new AddNotesCommand([(line, d), (line, f)]));
+        Assert.AreEqual(NoteKind.Drag, SpanOf(t, d).Kind);
+        Assert.AreEqual(NoteKind.Flick, SpanOf(t, f).Kind);
+    }
 }

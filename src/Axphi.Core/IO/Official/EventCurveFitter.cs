@@ -119,6 +119,43 @@ internal sealed class EventCurveFitter
         _ => PresetSet.Out,
     }).ToArray();
 
+    /// <summary>
+    /// 官方工具能用的预设: Quad / Cubic / Quart / Quint × In / Out / InOut (对 41 张官谱的统计, 没有 Sine / Expo / Circ / Back / Elastic / Bounce)。
+    /// </summary>
+    internal static bool IsOfficialPreset(EasingPreset p) => p is
+        EasingPreset.QuadIn or EasingPreset.QuadOut or EasingPreset.QuadInOut or
+        EasingPreset.CubicIn or EasingPreset.CubicOut or EasingPreset.CubicInOut or
+        EasingPreset.QuartIn or EasingPreset.QuartOut or EasingPreset.QuartInOut or
+        EasingPreset.QuintIn or EasingPreset.QuintOut or EasingPreset.QuintInOut;
+
+    /// <summary>官方工具烘焙补间的步长 (T), 只由补间时长决定: &lt;128 T 每 1 T、&lt;256 T 每 4 T、&lt;512 T 每 8 T、更长每 16 T 一个事件。</summary>
+    internal static double OfficialStepT(double durationT) => durationT < 128 ? 1 : durationT < 256 ? 4 : durationT < 512 ? 8 : 16;
+
+    /// <summary>官方工具烘焙时的查表段数: 缓动在 u = 0, 0.01, …, 1 处取值, 中间线性插值。</summary>
+    internal const int OfficialLutSegments = 100;
+
+    /// <summary>
+    /// 官方预设的查表版本 (与 <see cref="AllPresets"/> 对齐, 非官方预设为 null)。精确拟合 (找锚点) 用它比较,
+    /// 因为官谱的值是按查表烘焙的: 精确公式与之相差可达变化量的 ~4e-4 (Quart / Quint / InOut 尤甚), 会错过锚点。
+    /// 还原出的关键帧仍用精确的预设缓动。
+    /// </summary>
+    private static readonly Func<double, double>?[] OfficialLutFns =
+        AllPresets.Select(p => IsOfficialPreset(p) ? OfficialLut(FastPreset(p)) : null).ToArray();
+
+    internal static Func<double, double> OfficialLut(Func<double, double> f)
+    {
+        var table = new double[OfficialLutSegments + 1];
+        for (int k = 0; k <= OfficialLutSegments; k++) table[k] = f((double)k / OfficialLutSegments);
+        return u =>
+        {
+            double x = u * OfficialLutSegments;
+            if (!(x > 0)) return table[0];
+            if (x >= OfficialLutSegments) return table[OfficialLutSegments];
+            int k = (int)x;
+            return table[k] + (table[k + 1] - table[k]) * (x - k);
+        };
+    }
+
     /// <summary>与 <see cref="PennerEasings"/> 相同的曲线; 多项式类用乘法代替 Math.Pow (拟合的内层循环很热)。</summary>
     private static Func<double, double> FastPreset(EasingPreset preset) => preset switch
     {
@@ -565,7 +602,8 @@ internal sealed class EventCurveFitter
 
     /// <summary>
     /// 断点 i 到 j 能否用一种缓动在容差内还原 (先线性, 再取误差最小的预设, 最后贝塞尔)。端点值精确, 只检查内部的检查点。
-    /// <paramref name="strict"/> 时断点处的容差缩小到 <see cref="StrictRatio"/> 倍, 且不用贝塞尔。
+    /// <paramref name="strict"/> 时断点处的容差缩小到 <see cref="StrictRatio"/> 倍, 不用贝塞尔,
+    /// 且只试官方预设的查表版本 (<see cref="OfficialLutFns"/>): 既能精确对上官谱, 也少了非官方曲线的巧合匹配。
     /// </summary>
     private SegmentFit TryFit(int i, int j, bool strict, PresetSet presets = PresetSet.All)
     {
@@ -593,7 +631,11 @@ internal sealed class EventCurveFitter
         for (int p = 0; p < PresetFns.Length; p++)
         {
             if ((presets & PresetShapes[p]) == 0) continue;
-            double e = MaxError(PresetFns[p], i, j, t0, span, ax, ay, dx, dy, bestErr, bpTolX, bpTolY);
+            var fn = strict ? OfficialLutFns[p] : PresetFns[p];
+            if (fn is null) continue;
+            double e = MaxError(fn, i, j, t0, span, ax, ay, dx, dy, bestErr, bpTolX, bpTolY, uncappedChords: strict);
+            // 还原出的关键帧用精确公式: 它与查表版相差最多约变化量的 5e-4, 也得在普通容差内
+            if (e <= bestErr && strict && MaxError(PresetFns[p], i, j, t0, span, ax, ay, dx, dy, 1, _tolX, _tolY, uncappedChords: true) > 1) continue;
             if (e <= bestErr) { bestErr = e; bestPreset = p; }
         }
         if (bestPreset >= 0)
@@ -644,7 +686,13 @@ internal sealed class EventCurveFitter
     /// <para>事件内部的允许误差除了检查点自带的 (数据估计的弦偏差), 还可以是候选曲线自己在这个事件上的弦偏差,
     /// 但不超过 <see cref="SelfChordAllowance"/> 倍容差: 官谱的折线是原曲线的弦, 而段首/段尾挨着折角时数据估计不出曲率。</para>
     /// </summary>
-    private double MaxError(Func<double, double> easing, int i, int j, double t0, double span, double ax, double ay, double dx, double dy, double limit, double bpTolX, double bpTolY)
+    /// <param name="uncappedChords">
+    /// 精确拟合预设时为 true: 候选段按官方规则是粗步长 (4/8/16 T, <see cref="OfficialStepT"/>) 时, 不长于该步长的事件, 候选曲线自身的弦偏差不设上限。
+    /// 断点已经精确对上, 事件内部的数据就是这条弦; 官方对长补间按 4/8/16 T 的步长烘焙, 大幅度的快速缓动 (如 1080° 的 QuartInOut)
+    /// 在 16 T 内的弦偏差可达容差的十几倍。比步长长的事件 (作者画的直线 / 停顿) 仍有上限, 免得曲线只靠两端就穿过它。
+    /// </param>
+    private double MaxError(Func<double, double> easing, int i, int j, double t0, double span, double ax, double ay, double dx, double dy, double limit, double bpTolX, double bpTolY,
+        bool uncappedChords = false)
     {
         double max = 0;
         var st = _st; var sx = _sx; var sy = _sy;
@@ -666,6 +714,9 @@ internal sealed class EventCurveFitter
         }
         var stx = _stx; var sty = _sty; var sbp = _sbp;
         double capX = SelfChordAllowance * _tolX, capY = SelfChordAllowance * _tolY;
+        // 1 T 步长 (短补间) 不放开: 那里弦偏差本来就小, 快速的短补间 (如 4 T 内摆 10°) 放开后会明显偏离游戏里画出的折线
+        double step = OfficialStepT(span / SampleStep);
+        double maxUncapped = uncappedChords && step > 1 ? step * SampleStep : -1;
         int ev = i; // 当前检查点所在的事件
         for (int s = _bpSample[i] + 1, s1 = _bpSample[j]; s < s1; s++)
         {
@@ -674,8 +725,9 @@ internal sealed class EventCurveFitter
             double e0 = st[_bpSample[ev]], e1 = st[_bpSample[ev + 1]];
             double chord = bp[ev - i] + (bp[ev + 1 - i] - bp[ev - i]) * (st[s] - e0) / (e1 - e0);
             double self = Math.Abs(p - chord);
-            double tx = Math.Max(stx[s], _tolX + Math.Min(Math.Abs(dx) * self, capX));
-            double ty = Math.Max(sty[s], _tolY + Math.Min(Math.Abs(dy) * self, capY));
+            bool uncapped = e1 - e0 <= maxUncapped;
+            double tx = Math.Max(stx[s], _tolX + (uncapped ? Math.Abs(dx) * self : Math.Min(Math.Abs(dx) * self, capX)));
+            double ty = Math.Max(sty[s], _tolY + (uncapped ? Math.Abs(dy) * self : Math.Min(Math.Abs(dy) * self, capY)));
             double e = Math.Max(Math.Abs(ax + dx * p - sx[s]) / tx, Math.Abs(ay + dy * p - sy[s]) / ty);
             if (e > max)
             {

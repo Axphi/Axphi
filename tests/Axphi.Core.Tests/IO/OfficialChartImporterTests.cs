@@ -171,6 +171,30 @@ public sealed class OfficialChartImporterTests
     }
 
     [TestMethod]
+    public void Fitting_OfficialLutBaking_CoarseStep_RecoveredAsOnePreset()
+    {
+        // 官方工具: 缓动按 100 段查表 (u = 0, 0.01, …, 1 取值再线性插值); 512 T 以上的补间每 16 T 一个事件
+        static double QuartInOut(double u) => u < 0.5 ? 8 * Math.Pow(u, 4) : 1 - Math.Pow(-2 * u + 2, 4) / 2;
+        static double Lut(double u)
+        {
+            double x = u * 100;
+            int k = Math.Min((int)x, 99);
+            return QuartInOut(k / 100.0) + (QuartInOut((k + 1) / 100.0) - QuartInOut(k / 100.0)) * (x - k);
+        }
+        // 90°: 查表与精确公式差 < 容差; 16 T 内的弦偏差 (~0.07°) 超过以前的上限 (只有 1 T 步长时才不设限)
+        const double amp = 90;
+        var evs = new List<(double, double, double, double)> { (-999999, 1024, 0, 0) };
+        for (double t = 1024; t < 2048; t += 16)
+            evs.Add((t, t + 16, (float)(amp * Lut((t - 1024) / 1024)), (float)(amp * Lut((t + 16 - 1024) / 1024))));
+        evs.Add((2048, 1e9, amp, amp));
+        var (project, report) = OfficialChartImporter.Import(Chart(0, Line(120, rotate: Scalar(evs))));
+        var kfs = project.Chart.Lines[0].Properties.Rotation.Keyframes;
+        Assert.HasCount(2, kfs, string.Join("; ", kfs.Select(k => $"{k.Time} {k.Easing}")));
+        Assert.AreEqual(new PresetEasing(EasingPreset.QuartInOut), kfs[0].Easing);
+        Assert.AreEqual(1, report.Rotate.Preset);
+    }
+
+    [TestMethod]
     public void Fitting_BakedVec2Move_SharedEasing()
     {
         var x = Bake(0, 32, 0.5, 0.8, CubicOut).ToList();
@@ -627,7 +651,12 @@ public sealed class OfficialChartImporterTests
             return 2 * ((V1(q, comp) - V0(q, comp)) / h2 - (V1(p, comp) - V0(p, comp)) / h1) / (h1 + h2);
         }
         // 上界: 数据估计的弦偏差, 或拟合曲线自身的弦偏差 (不超过 SelfChordAllowance 倍容差)
-        double data = V0(e, comp) == V1(e, comp) ? 0 : EventCurveFitter.ChordAllowance(dur, Curv(k - 1, k), Curv(k, k + 1), tol);
+        double c0 = Curv(k - 1, k), c1 = Curv(k, k + 1);
+        double data = V0(e, comp) == V1(e, comp) ? 0 : EventCurveFitter.ChordAllowance(dur, c0, c1, tol);
+        // 官方按粗步长 (4/8/16 T) 烘焙的长补间: 导入用原补间曲线 (精确匹配时不限弦偏差), 与游戏里的折线相差这段弦偏差;
+        // 用两端曲率的较大者估计 (拐点处较小者为 0)
+        if (dur > 1 && dur <= 16 && V0(e, comp) != V1(e, comp))
+            data = Math.Max(data, 2 * dur * dur / 8 * Math.Max(Math.Abs(c0), Math.Abs(c1)));
         return (value, Math.Max(data,
             EventCurveFitter.SelfChordAllowance * tol));
     }

@@ -17,12 +17,13 @@ public enum PlaybackFollowMode
 
 /// <summary>
 /// 游标的离散化 (同 AE 的帧): 游标依附在拍尺上, 默认只能停在最小单位 (1/128 小节, 见 <see cref="UnitsPerBeat"/>) 上;
-/// 打开"自由"后按毫秒移动。播放时游标连续走 (画面按毫秒渲染, 不会一卡一卡), 暂停时落到最近的单位上。
-/// 拖动关键帧、note、图层等不吸附时也一样落在最小单位上 (见 <see cref="Snapper.Place"/>)。
+/// 打开"自由"后游标按毫秒移动 (只是视觉上的, 方便查看单位之间的画面)。播放时游标连续走 (画面按毫秒渲染, 不会一卡一卡), 暂停时落到最近的单位上。
+/// 关键帧、note、图层等物体不受"自由"影响, 松开时总是落在最近的单位上 (见 <see cref="Snapper.Place"/>);
+/// 在自由游标处加关键帧也落到最近的单位上。
 /// </summary>
 public sealed partial class TimelineViewModel
 {
-    /// <summary>自由尺: 游标和拖动按毫秒移动, 不落在拍尺的最小单位上 (与 <see cref="Snapper.FreePlacement"/> 同步)。</summary>
+    /// <summary>自由游标: 游标按毫秒移动, 可以停在拍尺的最小单位之间 (只影响游标, 不影响物体的位置)。</summary>
     [ObservableProperty] private bool _freePlayhead;
 
     [ObservableProperty] private PlaybackFollowMode _followMode = PlaybackFollowMode.Page;
@@ -48,7 +49,6 @@ public sealed partial class TimelineViewModel
 
     partial void OnFreePlayheadChanged(bool value)
     {
-        Snapper.FreePlacement = value;
         if (!value && !Playback.IsPlaying) Playhead.Ms = ClampTime(QuantizeTime(Playhead.Ms));
     }
 
@@ -56,7 +56,7 @@ public sealed partial class TimelineViewModel
     /// 把时刻落到游标能停的位置: 默认取拍尺上最近的最小单位; 自由游标时取整毫秒。
     /// BPM 为 0 的冻结区间里拍子分不出时刻, 也取整毫秒。
     /// </summary>
-    public double QuantizeTime(double ms) => Snapper.PlaceMs(ms, Rulers);
+    public double QuantizeTime(double ms) => Snapper.PlaceMs(ms, Rulers, FreePlayhead);
 
     /// <summary>游标处的时刻 (加关键帧用): 游标在最小单位上时精确地取那个拍; 否则吸附到半像素内的刻度。</summary>
     public TimeRef PlayheadTimeRef()

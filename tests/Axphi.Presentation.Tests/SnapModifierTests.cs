@@ -49,13 +49,11 @@ public sealed class SnapModifierTests
         // 松开 Shift: 回到不吸附的位置
         t.ModifiersChanged(InputModifiers.None);
         Assert.AreEqual(734.375, Ms(), 1e-6);
-        // 自由尺: 按毫秒连续
+        // "自由"只影响游标: 物体仍落在最小单位上
         t.FreePlayhead = true;
         t.ModifiersChanged(InputModifiers.None);
-        Assert.AreEqual(730, Ms(), 1e-6);
-        t.FreePlayhead = false;
-        t.ModifiersChanged(InputModifiers.None);
         Assert.AreEqual(734.375, Ms(), 1e-6);
+        t.FreePlayhead = false;
         t.GraphPointerReleased(73, y, InputModifiers.None);
         Assert.AreEqual("移动关键帧", s.History.UndoDescription);
 

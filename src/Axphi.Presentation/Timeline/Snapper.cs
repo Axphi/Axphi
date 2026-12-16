@@ -3,11 +3,13 @@ using Axphi.Core.Timing;
 namespace Axphi.Presentation.Timeline;
 
 /// <summary>
-/// 把一个毫秒时刻吸附成 <see cref="TimeRef"/>。候选: B0 的细分网格、启用吸附的派生尺子刻度、T0 整毫秒 (若启用, 且是自由尺或冻结中)、
+/// 把一个毫秒时刻吸附成 <see cref="TimeRef"/>。候选: B0 的细分网格、启用吸附的派生尺子刻度、T0 整毫秒 (若启用, 且在冻结中)、
 /// 调用方给的额外目标、游标。取像素距离最近且在阈值内的; 都不在阈值内则按 <see cref="Place"/> 放置。
 /// <para>
-/// 离散 (同 AE 的帧): 不是自由尺时, 一切位置都落在 B0 的最小单位上 (每拍 <see cref="UnitsPerBeat"/> 份, 4/4 拍即 1/128 小节)。
-/// 自由尺 (<see cref="FreePlacement"/>) 时按毫秒连续放置。BPM=0 冻结期间拍子分不出时刻, 用 T0 整毫秒。
+/// 离散 (同 AE 的帧): 关键帧、note、图层等一切位置都落在尺子的离散点上 —— B0 的最小单位 (每拍 <see cref="UnitsPerBeat"/> 份,
+/// 4/4 拍即 1/128 小节)。时间线上的"自由"只影响游标 (可以停在单位之间, 视觉用), 不影响物体的位置;
+/// 想要连续的时间位置, 将来要声明一把自由尺并在其中放置 (随处自由会破坏音乐的小节性)。
+/// BPM=0 冻结期间拍子分不出时刻, 用 T0 整毫秒。
 /// </para>
 /// </summary>
 public sealed class Snapper
@@ -32,8 +34,6 @@ public sealed class Snapper
         }
     }
 
-    /// <summary>自由尺 (时间线工具条上的"自由"): 游标和拖动按毫秒连续移动, 不落在最小单位上。</summary>
-    public bool FreePlacement { get; set; }
 
     /// <summary>
     /// 一直吸附 (时间线工具条上的"吸附"开关)。关闭时 (默认, 同旧版 / AE) 拖动不吸附, 按住 Shift 才吸附;
@@ -93,7 +93,7 @@ public sealed class Snapper
             }
             else if (r.Id == RulerId.Time)
             {
-                if (FreePlacement || IsFrozen(ms, rulers)) Consider(TimeRef.Ms(Math.Round(ms)), true);
+                if (IsFrozen(ms, rulers)) Consider(TimeRef.Ms(Math.Round(ms)), true);
             }
             else if (r.Visible)
             {
@@ -122,12 +122,12 @@ public sealed class Snapper
     }
 
     /// <summary>
-    /// 不吸附时的放置: 自由尺时同 <see cref="Free"/>; 否则落到 B0 的最小单位上 (冻结中取 T0 整毫秒)。
+    /// 不吸附时的放置: 落到 B0 的最小单位上 (冻结中取 T0 整毫秒)。
     /// <paramref name="direction"/>: 0 取最近的, 负数向前取 (不晚于 ms), 正数向后取 (不早于 ms) —— 限制最短长度时用。
     /// </summary>
     public TimeRef Place(double ms, RulerGraph rulers, int direction = 0)
     {
-        if (FreePlacement || !double.IsFinite(ms)) return Free(ms, rulers);
+        if (!double.IsFinite(ms)) return Free(ms, rulers);
         double beat = rulers.ToLocal(RulerId.Beat, ms);
         Func<double, double> round = direction switch { < 0 => Math.Floor, > 0 => Math.Ceiling, _ => Math.Round };
         const double eps = 1e-6; // 恰好在单位上时不要因浮点误差跳到下一格
@@ -137,11 +137,11 @@ public sealed class Snapper
         return TimeRef.Beat(Normalize(Units(beat * units) / units));
     }
 
-    /// <summary><see cref="Place"/> 的毫秒值 (游标用): 自由尺时取整毫秒。</summary>
-    public double PlaceMs(double ms, RulerGraph rulers)
+    /// <summary><see cref="Place"/> 的毫秒值 (游标用): <paramref name="free"/> (自由游标) 时取整毫秒。</summary>
+    public double PlaceMs(double ms, RulerGraph rulers, bool free = false)
     {
         if (!double.IsFinite(ms)) return ms;
-        if (FreePlacement) return Math.Round(ms);
+        if (free) return Math.Round(ms);
         double q = rulers.ToMs(Place(ms, rulers));
         return double.IsFinite(q) ? q : Math.Round(ms);
     }

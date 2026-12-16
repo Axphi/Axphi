@@ -15,7 +15,7 @@
                 </StackPanel>
                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
                     <ToggleButton Content="自由" IsChecked="{Binding FreePlayhead}" Focusable="False" Padding="8,2" FontSize="11"
-                                  ToolTip.Tip="自由游标: 游标按毫秒移动。关闭时 (默认) 游标只停在拍尺的最小单位上 (1/128 小节, 三连音细分时取公倍数), 同 AE 的帧" />
+                                  ToolTip.Tip="自由游标: 游标可以按毫秒停在最小单位之间 (只影响游标, 方便查看)。关键帧、note 等物体总是落在拍尺的最小单位上 (1/128 小节), 同 AE 的帧" />
                     <ToggleButton x:Name="SnapToggle" Content="吸附" Focusable="False" Padding="8,2" FontSize="11"
                                   ToolTip.Tip="一直吸附。关闭时 (默认, 同旧版) 拖动关键帧、note、图层时按住 Shift 才吸附; 打开后一直吸附, 按住 Shift 临时不吸附" />
                     <ComboBox x:Name="DivisionCombo" Focusable="False" FontSize="11" MinWidth="64" Padding="6,2"

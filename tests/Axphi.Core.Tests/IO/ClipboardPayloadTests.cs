@@ -55,6 +55,23 @@ public sealed class ClipboardPayloadTests
     }
 
     [TestMethod]
+    public void Keyframes_SplitKeyframe_InValueRoundTrips()
+    {
+        var chart = new Chart(120);
+        var line = new JudgeLine();
+        chart.AddLine(line);
+        var rot = line.Properties.Rotation;
+        rot.Add(new Keyframe<double>(TimeRef.Beat(0), 0));
+        rot.Add(new Keyframe<double>(TimeRef.Beat(1), -5) { InValue = 10 });
+        var sources = rot.Keyframes.Select(k => new KeyframeSource(KeyframeOwnerKind.Line, line.Id, null, "rotation", rot, k));
+        var text = ClipboardPayload.FromKeyframes(chart, sources).Serialize();
+        var track = ClipboardPayload.TryParse(text)!.GetKeyframeTracks().Single();
+        Assert.IsNull(track.Keyframes[0].InValue);
+        Assert.AreEqual(10.0, track.Keyframes[1].InValue);
+        Assert.AreEqual(-5.0, track.Keyframes[1].Value);
+    }
+
+    [TestMethod]
     public void Layers_RoundTrip_NewIds_GroupKept_ParentsRemapped()
     {
         var (chart, parent, child, _, group) = Build();

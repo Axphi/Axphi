@@ -44,6 +44,10 @@ public partial class TimelineView : UserControl
         EditBox.LostFocus += (_, _) => CommitEdit();
         Header.ContextMenuRequested += (_, a) => ShowContextMenu(a.Row);
         Ruler.ContextMenuRequested += (_, x) => { if (_vm is not null) ShowMenu(_vm.RulerContextActions(x), radio: false, Ruler); };
+        Graph.ContextMenuRequested += (_, p) =>
+        {
+            if (_vm?.GraphContextActions(p.X, p.Y) is { Count: > 0 } actions) ShowMenu(actions, radio: false, Graph);
+        };
 
         ExprBox.AddHandler(KeyDownEvent, OnExprBoxKeyDown, RoutingStrategies.Tunnel);
         ExprBox.LostFocus += (_, _) => CommitExpressionEdit();

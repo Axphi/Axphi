@@ -86,6 +86,8 @@ internal static class ChartMapper
         foreach (var node in chart.Layout.Children.ToList()) chart.Layout.Remove(node);
         foreach (var node in dto.Layout) chart.Layout.Add(FromDto(node));
         chart.Normalize();
+        // 旧版本 (导入官谱时) 用同一时刻的两个关键帧表示跳变, 合并成双向关键帧
+        KeyframeJumps.NormalizeChart(chart);
         return chart;
     }
 
@@ -221,7 +223,7 @@ internal static class ChartMapper
         {
             Init = p.InitialValue,
             Kf = p.IsAnimated
-                ? p.Keyframes.Select(k => new KeyframeDto<T> { T = k.Time, V = k.Value, E = k.Easing is LinearEasing ? null : k.Easing }).ToList()
+                ? p.Keyframes.Select(k => new KeyframeDto<T> { T = k.Time, V = k.Value, In = k.InValue, E = k.Easing is LinearEasing ? null : k.Easing }).ToList()
                 : null,
             Expr = string.IsNullOrEmpty(p.ExpressionText) ? null : p.ExpressionText,
             ExprOn = p.ExpressionEnabled,
@@ -234,6 +236,7 @@ internal static class ChartMapper
         p.InitialValue = dto.Init;
         p.ExpressionText = dto.Expr ?? string.Empty;
         p.ExpressionEnabled = dto.ExprOn;
-        if (dto.Kf is { } kfs) p.SetAll(kfs.Select(k => new Keyframe<T>(k.T, k.V, k.E ?? Easing.Linear)));
+        if (dto.Kf is { } kfs)
+            p.SetAll(kfs.Select(k => new Keyframe<T>(k.T, k.V, k.E ?? Easing.Linear) { InValue = Interpolation.IsDiscrete<T>() ? null : k.In }));
     }
 }

@@ -29,6 +29,78 @@ public sealed class TimelineViewModelTests
 
     private static double RowCenterY(TimelineViewModel t, TimelineRow row) => row.Top + row.Height / 2 - t.ScrollY;
 
+    /// <summary>旋转: 第 0、1、2 拍各一个关键帧 (0, 10, 20)。放大 16 倍 (1 拍 = 800px), 展开旋转行。</summary>
+    private static (DocumentSession S, TimelineViewModel T, AnimatedProperty<double> Rot, double Y) ThreeRotationKeys()
+    {
+        var (s, t) = Create();
+        var rot = s.Chart.Lines[0].Properties.Rotation;
+        rot.Add(new Keyframe<double>(TimeRef.Beat(0), 0));
+        rot.Add(new Keyframe<double>(TimeRef.Beat(1), 10));
+        rot.Add(new Keyframe<double>(TimeRef.Beat(2), 20));
+        s.MarkDirty();
+        var row = ExpandAndGet(t, "rotation");
+        t.ZoomAt(16, 0);
+        return (s, t, rot, RowCenterY(t, row));
+    }
+
+    [TestMethod]
+    public void DragKeyframeOntoAnother_ReplacesIt_OneUndoStep()
+    {
+        var (s, t, rot, y) = ThreeRotationKeys();
+        double from = t.MsToX(500), to = t.MsToX(1000);
+        t.GraphPointerPressed(from, y, InputModifiers.None, PointerButton.Left, 1);
+        t.GraphPointerMoved((from + to) / 2, y, InputModifiers.None);
+        t.GraphPointerMoved(to, y, InputModifiers.None);
+        t.GraphPointerReleased(to, y, InputModifiers.None);
+
+        Assert.HasCount(2, rot.Keyframes);
+        var (sorted, times) = rot.Resolve(s.Chart.Rulers);
+        Assert.AreEqual(1000, times[1], 1e-9);
+        Assert.AreEqual(10, sorted[1].Value); // 拖过去的覆盖原来的 20
+        Assert.HasCount(1, t.SelectedKeyframes);
+
+        s.History.Undo();
+        Assert.HasCount(3, rot.Keyframes);
+        CollectionAssert.AreEqual(new[] { 0.0, 10, 20 }, rot.Resolve(s.Chart.Rulers).Keyframes.Select(k => k.Value).ToArray());
+    }
+
+    [TestMethod]
+    public void SplitKeyframe_EditInValue_Unsplit_ViaContextMenu()
+    {
+        var (s, t, rot, y) = ThreeRotationKeys();
+        double x = t.MsToX(500);
+        var actions = t.GraphContextActions(x, y); // 右键: 选中它
+        Assert.HasCount(1, t.SelectedKeyframes);
+        Assert.IsTrue(actions.Single(a => a.Header == "转为双向关键帧").IsEnabled);
+        Assert.IsFalse(actions.Single(a => a.Header == "转为普通关键帧").IsEnabled);
+        Assert.IsEmpty(t.GraphContextActions(t.MsToX(250), y)); // 空白处没有菜单
+
+        actions.Single(a => a.Header == "转为双向关键帧").Execute!();
+        var k = rot.Resolve(s.Chart.Rulers).Keyframes[1];
+        Assert.AreEqual(10.0, k.InValue); // 进入值先取原来的值, 画面不变
+
+        Assert.IsTrue(t.SetSelectedInValue(30.0));
+        var time = s.Chart.Rulers;
+        Assert.AreEqual(15, rot.Evaluate(250, time), 1e-9);   // 0 → 30 的一半
+        Assert.AreEqual(10, rot.Evaluate(500, time), 1e-9);   // 这一时刻起是离开值
+        Assert.AreEqual(15, rot.Evaluate(750, time), 1e-9);
+
+        // 游标在双向关键帧上改值: 改的是离开值, 进入值保留
+        t.Playhead.Ms = 500;
+        t.SetValueAtPlayhead(rot, "旋转", 12.0);
+        k = rot.Resolve(time).Keyframes[1];
+        Assert.AreEqual(12, k.Value);
+        Assert.AreEqual(30.0, k.InValue);
+
+        Assert.IsTrue(t.UnsplitKeyframesCommand.CanExecute(null));
+        t.UnsplitKeyframesCommand.Execute(null);
+        Assert.IsFalse(rot.Resolve(time).Keyframes[1].IsSplit);
+        Assert.AreEqual(6, rot.Evaluate(250, time), 1e-9);
+
+        s.History.Undo();
+        Assert.AreEqual(30.0, rot.Resolve(time).Keyframes[1].InValue);
+    }
+
     [TestMethod]
     public void Rows_AudioThenLines_PropertiesWhenExpanded()
     {

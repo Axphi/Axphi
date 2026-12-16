@@ -7,9 +7,23 @@ public interface IKeyframe
 {
     TimeRef Time { get; }
     Easing Easing { get; }
+    /// <summary>离开值 (这一时刻及之后的值)。</summary>
     object BoxedValue { get; }
+
+    /// <summary>双向关键帧的进入值 (到达这一时刻之前的值); 普通关键帧为 null。</summary>
+    object? BoxedInValue => null;
+
+    /// <summary>是否双向关键帧 (这一时刻瞬间跳变)。</summary>
+    bool IsSplit => BoxedInValue is not null;
+
     IKeyframe WithTime(TimeRef time);
     IKeyframe WithEasing(Easing easing);
+
+    /// <summary>换离开值 (双向关键帧保留进入值)。</summary>
+    IKeyframe WithValue(object value);
+
+    /// <summary>换进入值; null 变回普通关键帧。不支持双向的类型原样返回。</summary>
+    IKeyframe WithInValue(object? inValue) => this;
 }
 
 /// <summary>不带泛型的可动画属性视图。关键帧以引用区分 (记录类型的值相等不代表是同一个关键帧)。</summary>
@@ -39,6 +53,9 @@ public interface IAnimatedProperty
     int IndexOfKeyframe(IKeyframe keyframe);
 
     void InsertKeyframe(int index, IKeyframe keyframe);
+
+    /// <summary>关键帧能否是双向的 (离散类型和 BPM 不能)。</summary>
+    bool SupportsSplitKeyframes => false;
 
     /// <summary>把时间换成这个属性允许的形式 (BPM 只允许 B0/T0)。拖动关键帧时对目标时间调用。</summary>
     TimeRef CoerceTime(TimeRef time) => time;

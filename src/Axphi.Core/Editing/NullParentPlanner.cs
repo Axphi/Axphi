@@ -387,7 +387,10 @@ internal sealed class NullParentPlanner(Chart chart, Chart reference, SceneEvalu
 
     // ================= 关键帧 (统一按"缓动作用于到下一个关键帧"处理) =================
 
-    /// <summary>一个关键帧, 缓动作用于到下一个关键帧的那一段 (与谱面的缓动方向无关)。</summary>
+    /// <summary>
+    /// 一个关键帧, 缓动作用于到下一个关键帧的那一段 (与谱面的缓动方向无关)。
+    /// 双向关键帧展开成同一时刻的两个 (进入值, 离开值), 换回关键帧时再合并。
+    /// </summary>
     private readonly record struct Seg<T>(TimeRef Time, double Ms, T Value, Easing Easing) where T : struct;
 
     private List<Seg<T>> ToSegments<T>(AnimatedProperty<T> property) where T : struct
@@ -398,6 +401,7 @@ internal sealed class NullParentPlanner(Chart chart, Chart reference, SceneEvalu
         for (int i = 0; i < keys.Count; i++)
         {
             var easing = fromPrevious ? (i + 1 < keys.Count ? keys[i + 1].Easing : Easing.Linear) : keys[i].Easing;
+            if (keys[i].InValue is { } inValue) list.Add(new Seg<T>(keys[i].Time, times[i], inValue, Easing.Linear));
             list.Add(new Seg<T>(keys[i].Time, times[i], keys[i].Value, easing));
         }
         return list;
@@ -407,12 +411,15 @@ internal sealed class NullParentPlanner(Chart chart, Chart reference, SceneEvalu
     {
         bool fromPrevious = _time.EasingDirection == EasingDirection.FromPrevious;
         var list = new List<Keyframe<T>>(segs.Count);
+        var ms = new List<double>(segs.Count);
         for (int i = 0; i < segs.Count; i++)
         {
             var easing = fromPrevious ? (i > 0 ? segs[i - 1].Easing : Easing.Linear) : segs[i].Easing;
             list.Add(new Keyframe<T>(segs[i].Time, segs[i].Value, easing));
+            ms.Add(double.IsNaN(segs[i].Ms) ? _time.ToMs(segs[i].Time) : segs[i].Ms);
         }
-        return list;
+        // 同一时刻的两个 (跳变) 合并成双向关键帧
+        return KeyframeJumps.MergeSameTime(list, ms, _time.EasingDirection);
     }
 
     /// <summary>
@@ -479,9 +486,12 @@ internal sealed class NullParentPlanner(Chart chart, Chart reference, SceneEvalu
     {
         var (keys, times) = property.Resolve(time);
         bool fromPrevious = time.EasingDirection == EasingDirection.FromPrevious;
-        for (int i = 0; i + 1 < keys.Count; i++)
+        for (int i = 0; i < keys.Count; i++)
         {
-            if (EqualityComparer<T>.Default.Equals(keys[i].Value, keys[i + 1].Value)) continue;
+            // 双向关键帧本身就是跳变
+            if (keys[i].InValue is { } inValue && !EqualityComparer<T>.Default.Equals(inValue, keys[i].Value))
+                yield return (times[i], keys[i].Time);
+            if (i + 1 >= keys.Count || EqualityComparer<T>.Default.Equals(keys[i].Value, keys[i + 1].ValueIn)) continue;
             var easing = fromPrevious ? keys[i + 1].Easing : keys[i].Easing;
             if (times[i + 1] - times[i] <= TimeEps || easing is HoldEasing) yield return (times[i + 1], keys[i + 1].Time);
         }

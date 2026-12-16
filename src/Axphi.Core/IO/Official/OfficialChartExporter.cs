@@ -1000,7 +1000,7 @@ public static class OfficialChartExporter
             if (p.HasActiveExpression) return null;
             if (!p.IsAnimated) return p.InitialValue.X;
             double x = p.Keyframes[0].Value.X;
-            return p.Keyframes.All(k => k.Value.X == x) ? x : null;
+            return p.Keyframes.All(k => k.Value.X == x && k.ValueIn.X == x) ? x : null;
         }
 
         private static bool IsStatic(IAnimatedProperty p) =>

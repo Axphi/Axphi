@@ -69,18 +69,21 @@ internal sealed class RulerDto
     public bool Snap { get; set; } = true;
 }
 
-internal sealed class KeyframeDto<TValue>
+internal sealed class KeyframeDto<TValue> where TValue : struct
 {
     public TimeRef T { get; set; }
-    public TValue V { get; set; } = default!;
+    public TValue V { get; set; }
+
+    /// <summary>双向关键帧的进入值; 省略表示普通关键帧。</summary>
+    public TValue? In { get; set; }
 
     /// <summary>缓动; 省略表示线性。</summary>
     public Easing? E { get; set; }
 }
 
-internal sealed class PropertyDto<T>
+internal sealed class PropertyDto<T> where T : struct
 {
-    public T Init { get; set; } = default!;
+    public T Init { get; set; }
     public List<KeyframeDto<T>>? Kf { get; set; }
     public string? Expr { get; set; }
     public bool ExprOn { get; set; }

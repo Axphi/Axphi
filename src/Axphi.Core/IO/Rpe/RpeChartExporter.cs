@@ -287,15 +287,23 @@ public static class RpeChartExporter
             }
             var (kfs, times) = prop.Resolve(_time);
             int n = kfs.Count;
-            var ct = new CurveTime[n];
-            var values = new double[n];
-            var easings = new Easing[n];
+            var ct = new List<CurveTime>(n);
+            var values = new List<double>(n);
+            var easings = new List<Easing>(n);
             bool fromPrevious = _time.EasingDirection == EasingDirection.FromPrevious;
             for (int i = 0; i < n; i++)
             {
-                ct[i] = new CurveTime(_time.ToBeat(kfs[i].Time), times[i]);
-                values[i] = map(kfs[i].Value);
-                easings[i] = Interpolation.IsDiscrete<T>() ? Easing.Hold : fromPrevious ? (i + 1 < n ? kfs[i + 1].Easing : Easing.Hold) : kfs[i].Easing;
+                var t = new CurveTime(_time.ToBeat(kfs[i].Time), times[i]);
+                // 双向关键帧: 同一时刻先到进入值, 再从离开值出发 (RPE 事件首尾不相接即跳变)
+                if (kfs[i].InValue is { } inValue)
+                {
+                    ct.Add(t);
+                    values.Add(map(inValue));
+                    easings.Add(Easing.Linear);
+                }
+                ct.Add(t);
+                values.Add(map(kfs[i].Value));
+                easings.Add(Interpolation.IsDiscrete<T>() ? Easing.Hold : fromPrevious ? (i + 1 < n ? kfs[i + 1].Easing : Easing.Hold) : kfs[i].Easing);
             }
             return Curve.FromKeyframes(ct, values, easings, map(prop.InitialValue));
         }

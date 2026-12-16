@@ -514,6 +514,8 @@ public sealed partial class TimelineViewModel : ObservableObject
     {
         SelectionChanged?.Invoke(this, EventArgs.Empty);
         DeleteSelectionCommand.NotifyCanExecuteChanged();
+        SplitKeyframesCommand.NotifyCanExecuteChanged();
+        UnsplitKeyframesCommand.NotifyCanExecuteChanged();
         Invalidate();
     }
 
@@ -758,7 +760,7 @@ public sealed partial class TimelineViewModel : ObservableObject
         if (KeyframeAt(prop, Playhead.Ms) is { } existing)
         {
             if (Equals(existing.BoxedValue, value)) return;
-            var replaced = prop.CreateKeyframe(existing.Time, value, existing.Easing);
+            var replaced = existing.WithValue(value); // 双向关键帧改的是离开值 (游标处显示的就是它), 进入值保留
             ReplaceSelected(prop, existing, replaced); // 先改选择: 执行后会清理失效的选择
             Session.Execute(new KeyframesCommand(desc, [new KeyframeChange(prop, existing, replaced)], mergeKey));
         }

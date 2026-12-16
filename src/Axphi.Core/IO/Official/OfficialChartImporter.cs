@@ -504,6 +504,8 @@ public static class OfficialChartImporter
         }
 
         chart.Duration = TimeRef.Ms(Math.Max(1000, Math.Ceiling((maxMs + 2000) / 1000) * 1000));
+        // 瞬间跳变 (前一个事件结束值 ≠ 后一个事件开始值) 拟合出同一时刻的两个关键帧, 合并成双向关键帧
+        KeyframeJumps.NormalizeChart(chart);
         var project = new Project
         {
             Chart = chart,

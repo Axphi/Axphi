@@ -7,7 +7,8 @@ namespace Axphi.Core.Animation;
 /// <list type="bullet">
 /// <item>没有关键帧时, 值恒为 <see cref="InitialValue"/>。</item>
 /// <item>有关键帧时, 第一个关键帧之前取第一个关键帧的值, 最后一个之后取最后一个的值 (同 AE)。</item>
-/// <item>关键帧之间用左侧关键帧的缓动插值。</item>
+/// <item>关键帧之间用左侧关键帧的缓动插值, 从左侧关键帧的离开值到右侧关键帧的进入值 (双向关键帧见 <see cref="Keyframe{T}.InValue"/>)。</item>
+/// <item>恰好在关键帧时刻取它的离开值; 第一个关键帧之前取它的进入值。</item>
 /// </list>
 /// 关键帧的时间是 <see cref="TimeRef"/>, 排序依赖尺子解析结果, 因此按 <see cref="ITimeResolver.Version"/> 懒缓存排序后的毫秒数组。
 /// 表达式 (第 4 阶段接入) 目前只保存, 不参与求值。
@@ -109,7 +110,7 @@ public sealed class AnimatedProperty<T> : IAnimatedProperty, IExpressionTarget w
 
         var times = _times;
         int n = times.Length;
-        if (ms < times[0]) return _sorted[0].Value;
+        if (ms < times[0]) return _sorted[0].ValueIn;
         if (ms >= times[n - 1]) return _sorted[n - 1].Value;
 
         int i = UpperBound(times, ms) - 1; // 最后一个 times[i] <= ms
@@ -118,7 +119,7 @@ public sealed class AnimatedProperty<T> : IAnimatedProperty, IExpressionTarget w
         if (Interpolation.IsDiscrete<T>() || t1 <= t0) return k.Value;
         var easing = time.EasingDirection == EasingDirection.FromPrevious ? _sorted[i + 1].Easing : k.Easing;
         double p = easing.Evaluate((ms - t0) / (t1 - t0));
-        return Interpolation.Lerp(k.Value, _sorted[i + 1].Value, p);
+        return Interpolation.Lerp(k.Value, _sorted[i + 1].ValueIn, p);
     }
 
     private static int UpperBound(double[] a, double v)
@@ -157,6 +158,8 @@ public sealed class AnimatedProperty<T> : IAnimatedProperty, IExpressionTarget w
     // ---- IAnimatedProperty (按引用操作关键帧) ----
 
     Type IAnimatedProperty.ValueType => typeof(T);
+
+    bool IAnimatedProperty.SupportsSplitKeyframes => !Interpolation.IsDiscrete<T>();
 
     IReadOnlyList<IKeyframe> IAnimatedProperty.KeyframeList => _keyframes;
 

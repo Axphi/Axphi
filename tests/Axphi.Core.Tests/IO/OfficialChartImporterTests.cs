@@ -346,12 +346,19 @@ public sealed class OfficialChartImporterTests
     }
 
     [TestMethod]
-    public void Fitting_JumpAfterMotion_KeepsBothKeyframesAtSameTime()
+    public void Fitting_JumpAfterMotion_BecomesSplitKeyframe()
     {
+        // 0 → 1 线性, 第 32 T 瞬间跳回 0, 再 0 → 1: 跳变处是一个双向关键帧 (进入值 1, 离开值 0), 同一时刻没有两个关键帧
         var evs = Bake(0, 32, 0, 1, u => u).Concat(Bake(32, 64, 0, 1, u => u)).ToList();
         var (project, _) = OfficialChartImporter.Import(Chart(0, Line(120, alpha: Scalar(evs))));
         var op = project.Chart.Lines[0].Properties.Opacity;
-        Assert.HasCount(4, op.Keyframes);
+        Assert.HasCount(3, op.Keyframes);
+        var (sorted, times) = op.Resolve(project.Chart.Time);
+        Assert.AreEqual(1.0, sorted[1].InValue);
+        Assert.AreEqual(0, sorted[1].Value);
+        Assert.AreEqual(500, times[1], 1e-9);
+        Assert.IsFalse(sorted[0].IsSplit);
+        Assert.IsFalse(sorted[2].IsSplit);
         var time = project.Chart.Time;
         Assert.AreEqual(0.999, op.Evaluate(499.5, time), 1e-3);
         Assert.AreEqual(0, op.Evaluate(500, time), 1e-12);

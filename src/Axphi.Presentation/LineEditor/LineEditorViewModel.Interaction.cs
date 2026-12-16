@@ -437,7 +437,8 @@ public sealed partial class LineEditorViewModel
             var v = (Vec2)m.Original[i].BoxedValue;
             var target = new Vec2(Math.Round(v.X + dx, 6), v.Y);
             if ((Vec2)m.Current[i].BoxedValue == target) continue;
-            var nk = ((IAnimatedProperty)prop).CreateKeyframe(m.Current[i].Time, target, m.Current[i].Easing);
+            var nk = m.Current[i].WithValue(target);
+            if (m.Original[i].BoxedInValue is Vec2 vin) nk = nk.WithInValue(new Vec2(Math.Round(vin.X + dx, 6), vin.Y));
             changes.Add(new KeyframeChange(prop, m.Current[i], nk));
             m.Current[i] = nk;
         }

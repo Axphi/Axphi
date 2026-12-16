@@ -245,6 +245,7 @@ public sealed partial class ClipboardController
                     var time = prop.CoerceTime(kf.Place(anchorMs, anchorBeat));
                     double ms = Rulers.ToMs(time);
                     var nk = prop.CreateKeyframe(time, kf.Value, kf.Easing);
+                    if (kf.InValue is { } inValue && prop.SupportsSplitKeyframes) nk = nk.WithInValue(inValue);
 
                     int p = pasted.FindIndex(x => Math.Abs(x.Ms - ms) <= SameTimeToleranceMs);
                     if (p >= 0)

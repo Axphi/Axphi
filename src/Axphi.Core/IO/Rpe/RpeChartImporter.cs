@@ -232,6 +232,7 @@ public static class RpeChartImporter
                 foreach (var u in n.Unsupported) warnings.Add($"不支持 note 的 {u}, 已忽略。");
         }
 
+        KeyframeJumps.NormalizeChart(chart); // 事件首尾不相接处的跳变 → 双向关键帧
         var project = new Project { Chart = chart };
         project.Metadata.AudioOffsetMs = -rpe.Meta.Offset;
         return project;

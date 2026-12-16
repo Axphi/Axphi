@@ -13,6 +13,7 @@ public sealed class SpeedIntegrator(AnimatedProperty<double> speed)
 {
     private double[] _times = [];
     private double[] _values = [];
+    private double[] _inValues = [];
     private Easing[] _easings = [];
     private double[] _prefix = [];
     private long _resolvedVersion = -1;
@@ -31,7 +32,7 @@ public sealed class SpeedIntegrator(AnimatedProperty<double> speed)
 
         var t = _times;
         int n = t.Length;
-        if (ms <= t[0]) return _values[0] * (ms - t[0]) / 1000.0;
+        if (ms <= t[0]) return _inValues[0] * (ms - t[0]) / 1000.0;
         if (ms >= t[n - 1]) return _prefix[n - 1] + _values[n - 1] * (ms - t[n - 1]) / 1000.0;
 
         int lo = 0, hi = n - 1;
@@ -49,7 +50,7 @@ public sealed class SpeedIntegrator(AnimatedProperty<double> speed)
         double t0 = _times[i], t1 = _times[i + 1];
         double span = t1 - t0;
         if (span <= 0 || double.IsInfinity(span)) return _values[i] * (ms - t0) / 1000.0;
-        double v0 = _values[i], v1 = _values[i + 1];
+        double v0 = _values[i], v1 = _inValues[i + 1]; // 到下一个关键帧的进入值 (双向关键帧)
         double u = (ms - t0) / span;
         // ∫ (v0 + (v1 - v0) e(s)) dt = v0·Δt + (v1 - v0)·span·E(u)
         return (v0 * (ms - t0) + (v1 - v0) * span * _easings[i].Integral(u)) / 1000.0;
@@ -112,6 +113,7 @@ public sealed class SpeedIntegrator(AnimatedProperty<double> speed)
         int n = kfs.Count;
         _times = times.ToArray();
         _values = kfs.Select(k => k.Value).ToArray();
+        _inValues = kfs.Select(k => k.ValueIn).ToArray();
         // 第 i 段 (关键帧 i → i+1) 用的缓动
         bool fromPrevious = time.EasingDirection == EasingDirection.FromPrevious;
         _easings = kfs.Select((k, i) => fromPrevious && i + 1 < n ? kfs[i + 1].Easing : k.Easing).ToArray();

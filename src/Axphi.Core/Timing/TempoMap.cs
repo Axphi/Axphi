@@ -12,6 +12,7 @@ public sealed record TempoKeyframe(TimeRef Time, double Bpm) : IKeyframe
     public object BoxedValue => Bpm;
     public IKeyframe WithTime(TimeRef time) => this with { Time = time };
     public IKeyframe WithEasing(Easing easing) => new TempoKeyframe(Time, Bpm);
+    public IKeyframe WithValue(object value) => new TempoKeyframe(Time, (double)value);
 
     public bool Equals(TempoKeyframe? other) => ReferenceEquals(this, other);
     public override int GetHashCode() => System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(this);

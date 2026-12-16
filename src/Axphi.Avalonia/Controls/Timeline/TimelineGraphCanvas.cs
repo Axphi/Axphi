@@ -175,7 +175,10 @@ public sealed class TimelineGraphCanvas : TimelineCanvasBase
                 LinearEasing => P.Diamond,
                 _ => P.Hourglass,
             };
-            P.DrawAt(dc, shape, selected ? P.KeyframeSelected : P.Keyframe, P.KeyframeOutline, Math.Round(vm.MsToX(times[i])) + 0.5, Math.Round(cy) + 0.5);
+            double kx = Math.Round(vm.MsToX(times[i])) + 0.5, ky = Math.Round(cy) + 0.5;
+            P.DrawAt(dc, shape, selected ? P.KeyframeSelected : P.Keyframe, P.KeyframeOutline, kx, ky);
+            // 双向关键帧: 中间一道竖缝, 表示在这一时刻跳变 (左半边是进入, 右半边是离开)
+            if (k.IsSplit) dc.DrawLine(P.SplitSeam, new Point(kx, ky - 6), new Point(kx, ky + 6));
         }
     }
 
@@ -323,5 +326,9 @@ public sealed class TimelineGraphCanvas : TimelineCanvasBase
         StopAutoScroll();
         vm.GraphPointerReleased(p.X, p.Y, Mods(e.KeyModifiers));
         e.Pointer.Capture(null);
+        if (e.InitialPressMouseButton == MouseButton.Right) ContextMenuRequested?.Invoke(this, p);
     }
+
+    /// <summary>右键 (松开时): 关键帧的右键菜单。</summary>
+    public event EventHandler<Point>? ContextMenuRequested;
 }

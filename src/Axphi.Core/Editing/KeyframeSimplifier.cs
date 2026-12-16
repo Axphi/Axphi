@@ -24,10 +24,11 @@ public static class KeyframeSimplifier
         {
             IKeyframe p = keys[k - 1], c = keys[k], n = keys[k + 1];
             if (only is not null && !only(c)) continue;
-            if (c.Easing is not LinearEasing) continue;
+            if (c.Easing is not LinearEasing || c.IsSplit) continue;
             double len = rulers.ToBeat(n.Time) - rulers.ToBeat(c.Time);
             if (!(len > 0) || len > UnitBeats + 1e-9) continue;
-            if (!Same(p.BoxedValue, c.BoxedValue) || Same(c.BoxedValue, n.BoxedValue)) continue;
+            // p → c 不变 (c 不是双向的, 进入值就是它的值), c → n 的终点是 n 的进入值
+            if (!Same(p.BoxedValue, c.BoxedValue) || Same(c.BoxedValue, n.BoxedInValue ?? n.BoxedValue)) continue;
             // p 只可能是这一个 c 的前一帧, c 也不会是别的组合里的 p (那要求 c 与 n 同值), 所以各组合互不重叠
             changes.Add(new KeyframeChange(property, p, p.WithEasing(Easing.Hold)));
             changes.Add(new KeyframeChange(property, c, null));

@@ -75,6 +75,9 @@ internal static class TimelinePalette
     public static readonly IPen RulerTickMinor = Pen("#454545", 1);
     public static readonly IPen Playhead = Pen("#4DA3FF", 1);
     public static readonly IPen KeyframeOutline = Pen("#101010", 1);
+
+    /// <summary>双向关键帧中间的竖缝。</summary>
+    public static readonly IPen SplitSeam = Pen("#101010", 2);
     public static readonly IPen NoteSelectedOutline = Pen("#FFFFFF", 1.5);
     public static readonly IPen DropIndicator = Pen("#4DA3FF", 2);
     public static readonly IPen AccentPen = Pen("#4DA3FF", 1);

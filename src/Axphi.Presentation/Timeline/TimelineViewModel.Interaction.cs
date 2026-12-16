@@ -623,6 +623,7 @@ public sealed partial class TimelineViewModel
 
     public void GraphPointerReleased(double x, double y, InputModifiers mods)
     {
+        if (_drag == DragKind.KeyframeDrag) ResolveKeyframeCollisions();
         if (_drag is DragKind.KeyframeDrag or DragKind.AudioDrag or DragKind.LayerMove or DragKind.Trim or DragKind.NoteDrag or DragKind.HoldTail) _tx?.Commit();
         else if (_drag == DragKind.PendingNoteDrag) ClickNoteWithoutDrag(mods);
         else if (_drag == DragKind.PendingKeyframeDrag && !mods.HasFlag(InputModifiers.Shift))
@@ -699,6 +700,40 @@ public sealed partial class TimelineViewModel
             d.Current = nk;
         }
         if (changes.Count > 0) Session.Execute(new KeyframesCommand("移动关键帧", changes, "kf-drag"));
+    }
+
+    /// <summary>
+    /// 拖动结束时, 同一属性在同一时刻只能有一个关键帧: 拖过去的关键帧覆盖原来在那里的 (同 AE);
+    /// 拖动的关键帧彼此落到同一时刻时 (例如跨过 BPM 为 0 的冻结段) 保留拖动锚点那个, 否则保留后面的。
+    /// 在拖动的事务里执行, 撤销时一起恢复。
+    /// </summary>
+    private void ResolveKeyframeCollisions()
+    {
+        var removed = new List<KeyframeChange>();
+        foreach (var group in _dragItems.GroupBy(d => d.Property, ReferenceEqualityComparer.Instance))
+        {
+            var prop = (IAnimatedProperty)group.Key!;
+            var dragged = group.ToList();
+            var (kfs, times) = prop.ResolveSorted(Rulers);
+            for (int i = 0; i < kfs.Count;)
+            {
+                int j = i;
+                while (j + 1 < kfs.Count && Math.Abs(times[j + 1] - times[i]) <= KeyframeJumps.SameTimeEps) j++;
+                if (j > i)
+                {
+                    var same = Enumerable.Range(i, j - i + 1).Select(k => kfs[k]).ToList();
+                    var keep = dragged.FirstOrDefault(d => ReferenceEquals(d, _dragAnchor) && same.Contains(d.Current, ReferenceEqualityComparer.Instance))?.Current
+                               ?? same.LastOrDefault(k => dragged.Any(d => ReferenceEquals(d.Current, k)))
+                               ?? same[^1];
+                    foreach (var k in same)
+                        if (!ReferenceEquals(k, keep)) removed.Add(new KeyframeChange(prop, k, null));
+                }
+                i = j + 1;
+            }
+        }
+        if (removed.Count == 0) return;
+        foreach (var r in removed) _selectedKeyframes.Remove(new KeyframeRef(r.Property, r.Old!));
+        Session.Execute(new KeyframesCommand("覆盖同一时刻的关键帧", removed));
     }
 
     private void UpdateMarqueeSelection()

@@ -39,6 +39,9 @@ public readonly record struct KeyframeSource(
 /// </summary>
 public sealed record ClipKeyframe(double DeltaMs, double DeltaBeat, bool UseBeat, object Value, Easing Easing)
 {
+    /// <summary>双向关键帧的进入值 (见 <see cref="Keyframe{T}.InValue"/>); 普通关键帧为 null。</summary>
+    public object? InValue { get; init; }
+
     /// <summary>以 (<paramref name="anchorMs"/>, <paramref name="anchorBeat"/>) 为起点放置。</summary>
     public TimeRef Place(double anchorMs, double anchorBeat) =>
         UseBeat ? TimeRef.Beat(anchorBeat + DeltaBeat) : TimeRef.Ms(anchorMs + DeltaMs);
@@ -165,8 +168,8 @@ public sealed class ClipboardPayload
                 var e = k.Keyframe.Easing is LinearEasing ? null : k.Keyframe.Easing;
                 switch (k.Keyframe.BoxedValue)
                 {
-                    case Vec2 v: (dto.Vec2 ??= []).Add(new() { DMs = dMs, DBeat = dBeat, Beat = beat, V = v, E = e }); break;
-                    case double v: (dto.Number ??= []).Add(new() { DMs = dMs, DBeat = dBeat, Beat = beat, V = v, E = e }); break;
+                    case Vec2 v: (dto.Vec2 ??= []).Add(new() { DMs = dMs, DBeat = dBeat, Beat = beat, V = v, In = (Vec2?)k.Keyframe.BoxedInValue, E = e }); break;
+                    case double v: (dto.Number ??= []).Add(new() { DMs = dMs, DBeat = dBeat, Beat = beat, V = v, In = (double?)k.Keyframe.BoxedInValue, E = e }); break;
                     case NoteKind v: (dto.Kind ??= []).Add(new() { DMs = dMs, DBeat = dBeat, Beat = beat, V = v, E = e }); break;
                     case bool v: (dto.Bool ??= []).Add(new() { DMs = dMs, DBeat = dBeat, Beat = beat, V = v, E = e }); break;
                     default: throw new NotSupportedException($"不支持复制 {k.Keyframe.BoxedValue.GetType().Name} 类型的关键帧。");
@@ -298,7 +301,7 @@ public sealed class ClipboardPayload
         }).Where(t => t.Keyframes.Count > 0).ToList();
 
         static List<ClipKeyframe> Convert<T>(List<ClipKeyframeDto<T>> list) where T : struct =>
-            list.Select(k => new ClipKeyframe(k.DMs, k.DBeat, k.Beat, k.V, k.E ?? Easing.Linear)).ToList();
+            list.Select(k => new ClipKeyframe(k.DMs, k.DBeat, k.Beat, k.V, k.E ?? Easing.Linear) { InValue = k.In is { } i ? i : null }).ToList();
     }
 
     /// <summary>生成要粘贴的 note (新的 Id), 最早的一个落在 <paramref name="anchor"/> 上。</summary>
@@ -397,7 +400,7 @@ public sealed class ClipboardPayload
         MapTimes(p.IsFake, map);
     }
 
-    private static void MapTimes<T>(PropertyDto<T>? p, Func<TimeRef, TimeRef> map)
+    private static void MapTimes<T>(PropertyDto<T>? p, Func<TimeRef, TimeRef> map) where T : struct
     {
         if (p?.Kf is null) return;
         foreach (var k in p.Kf) k.T = map(k.T);
@@ -443,12 +446,15 @@ internal sealed class KeyframeTrackDto
 }
 
 /// <summary>相对时间的关键帧: 毫秒偏移、拍偏移, 以及粘贴时按拍 (<see cref="Beat"/>) 还是按毫秒放置。</summary>
-internal sealed class ClipKeyframeDto<T>
+internal sealed class ClipKeyframeDto<T> where T : struct
 {
     public double DMs { get; set; }
     public double DBeat { get; set; }
     public bool Beat { get; set; }
-    public T V { get; set; } = default!;
+    public T V { get; set; }
+
+    /// <summary>双向关键帧的进入值; 省略表示普通关键帧。</summary>
+    public T? In { get; set; }
 
     /// <summary>缓动; 省略表示线性。</summary>
     public Easing? E { get; set; }

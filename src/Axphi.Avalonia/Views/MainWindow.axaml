@@ -59,6 +59,8 @@
                 <MenuItem Header="解散线组" Command="{Binding Timeline.UngroupCommand}" Tag="layer.ungroup" />
                 <Separator />
                 <MenuItem Header="重命名" Command="{Binding Timeline.RenameSelectionCommand}" Tag="layer.rename" />
+                <Separator />
+                <MenuItem Header="分析父子关系..." Command="{Binding AnalyzeParentsCommand}" Tag="layer.analyzeParents" />
             </MenuItem>
             <MenuItem Header="播放(_P)">
                 <MenuItem Header="{Binding Playback.PlayPauseHeader}" Command="{Binding Playback.TogglePlayCommand}" Tag="playback.toggle" />

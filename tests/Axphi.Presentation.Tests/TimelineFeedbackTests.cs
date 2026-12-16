@@ -50,6 +50,7 @@ public sealed class TimelineFeedbackTests
         Assert.IsTrue(t.SetMeterAtBar(2, new TimeSignature(3, 4)));
         Assert.IsTrue(t.SetMeterAtBar(4, TimeSignature.Common));
         Assert.HasCount(3, s.Chart.Meters.Points);
+        t.ExpandAudio(); // 拍号行在音频行里
         return (s, t, CenterY(t, t.Rows.OfType<MeterRow>().Single()));
     }
 

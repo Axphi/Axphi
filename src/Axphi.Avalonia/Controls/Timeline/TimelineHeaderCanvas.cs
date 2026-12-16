@@ -13,7 +13,7 @@ namespace Axphi.Controls.Timeline;
 /// 轨道头: 小三角、标签色、名称; 判定线行有父级关联器 (拖到另一条线上) 和父级下拉;
 /// 属性行有表达式按钮 (=)、关键帧导航 (◀ ◆ ▶) 和数值 (可拖动、可点击输入; 游标在双向关键帧上时是 "进入值 → 离开值"),
 /// 速度行还有流速模式开关;
-/// 表达式行有启用开关和错误标记; 拍号行有拍号点导航和游标处的拍号。
+/// 表达式行有启用开关和错误标记; 音频行有锁定开关和偏移, 展开后是音量、BPM 和拍号 (拍号行有拍号点导航和游标处的拍号)。
 /// </summary>
 public sealed class TimelineHeaderCanvas : TimelineCanvasBase
 {
@@ -62,8 +62,9 @@ public sealed class TimelineHeaderCanvas : TimelineCanvasBase
     private static void DrawRow(DrawingContext dc, TimelineViewModel vm, HeaderLayout layout, TimelineRow row, double y, double width)
     {
         double cy = y + row.Height / 2;
-        if (row is AudioRow && row.IsExpanded || row is ExpressionRow) cy = y + TimelineViewModel.RowHeight / 2;
-        var bg = vm.IsSelected(row) ? P.SelectedRowBg : row is PropertyRow or ExpressionRow or MeterRow ? P.HeaderPropertyBg : P.HeaderBg;
+        if (row is AudioVolumeRow or ExpressionRow) cy = y + TimelineViewModel.RowHeight / 2;
+        var bg = vm.IsSelected(row) ? P.SelectedRowBg
+            : row is PropertyRow or ExpressionRow or MeterRow or AudioVolumeRow ? P.HeaderPropertyBg : P.HeaderBg;
         dc.DrawRectangle(bg, null, new Rect(0, y, width, row.Height));
         dc.DrawLine(P.RowSeparator, new Point(0, y + row.Height - 0.5), new Point(width, y + row.Height - 0.5));
 
@@ -92,13 +93,7 @@ public sealed class TimelineHeaderCanvas : TimelineCanvasBase
         if (row is PropertyRow p)
         {
             double nameRight = layout.NavX - 6;
-            if (p.Owner is null)
-            {
-                // 谱面级属性 (BPM): 和图层一样顶格显示
-                dc.DrawText(P.TextOf("♩", P.TextDim, 13), new Point(lx + 2, cy - 9));
-                P.DrawTextClipped(dc, P.TextOf(p.Name, P.Text), nameX, cy, nameRight);
-            }
-            else if (TimelineViewModel.IsSpeedModeRow(p))
+            if (TimelineViewModel.IsSpeedModeRow(p))
             {
                 // 流速模式开关 (点击切换)
                 double sx = layout.SpeedModeX;
@@ -169,13 +164,18 @@ public sealed class TimelineHeaderCanvas : TimelineCanvasBase
         }
         else if (row is AudioRow)
         {
-            DrawAudioRow(dc, vm, layout, row, y, cy, nameX, width);
+            DrawAudioRow(dc, vm, layout, row, cy, nameX, width);
+        }
+        else if (row is AudioVolumeRow)
+        {
+            // 音量 (音频的子行, 同属性行缩进): 下面的关键帧区域是波形
+            P.DrawTextClipped(dc, P.TextOf(row.Name, P.TextDim), nameX - 18, cy, layout.ValueX - 4);
+            P.DrawTextClipped(dc, P.TextOf(Math.Round(vm.Audio.Volume * 100) + "%", P.Value), layout.ValueX, cy, width - 4);
         }
         else if (row is MeterRow)
         {
-            // 拍号 (谱面级, 同 BPM 顶格): 拍号点导航 ◀ ◆ ▶ + 游标处的拍号 (点击输入)
-            dc.DrawText(P.TextOf("¾", P.TextDim, 13), new Point(lx + 2, cy - 9));
-            P.DrawTextClipped(dc, P.TextOf(row.Name, P.Text), nameX, cy, layout.NavX - 6);
+            // 拍号 (音频的子行, 在 BPM 下面): 拍号点导航 ◀ ◆ ▶ + 游标处的拍号 (点击输入)
+            P.DrawTextClipped(dc, P.TextOf(row.Name, P.TextDim), nameX - 18, cy, layout.NavX - 6);
             bool hasChanges = vm.Meters.HasChanges;
             bool atPlayhead = vm.MeterPointAtPlayhead() >= 0;
             double nx = layout.NavX + HeaderLayout.NavButtonWidth / 2;
@@ -249,7 +249,7 @@ public sealed class TimelineHeaderCanvas : TimelineCanvasBase
         dc.DrawText(ft, new Point(Math.Round(cx - ft.Width / 2), Math.Round(cy - ft.Height / 2)));
     }
 
-    private static void DrawAudioRow(DrawingContext dc, TimelineViewModel vm, HeaderLayout layout, TimelineRow row, double y, double cy, double nameX, double width)
+    private static void DrawAudioRow(DrawingContext dc, TimelineViewModel vm, HeaderLayout layout, TimelineRow row, double cy, double nameX, double width)
     {
         var audio = vm.Audio;
         P.DrawTextClipped(dc, P.TextOf(row.Name, P.Text), nameX, cy, layout.NavX - 4);
@@ -258,11 +258,6 @@ public sealed class TimelineHeaderCanvas : TimelineCanvasBase
             layout.NavX + HeaderLayout.NavButtonWidth * 1.5, cy);
         string offset = (audio.OffsetMs >= 0 ? "+" : "") + TimeFormat.Number(audio.OffsetMs) + " ms";
         P.DrawTextClipped(dc, P.TextOf(offset, locked ? P.TextDim : P.Value), layout.ValueX, cy, width - 4);
-        if (!row.IsExpanded) return;
-
-        double cy2 = y + TimelineViewModel.RowHeight * 1.5;
-        P.DrawTextClipped(dc, P.TextOf("音量", P.TextDim), nameX, cy2, layout.ValueX - 4);
-        P.DrawTextClipped(dc, P.TextOf(Math.Round(audio.Volume * 100) + "%", P.Value), layout.ValueX, cy2, width - 4);
     }
 
     protected override void OnPointerPressed(PointerPressedEventArgs e)

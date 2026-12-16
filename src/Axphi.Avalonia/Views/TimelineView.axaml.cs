@@ -163,13 +163,15 @@ public partial class TimelineView : UserControl
 
     private void OnAudioValueEditRequested(object? sender, HeaderZone zone)
     {
-        if (_vm is null || _vm.Rows.OfType<AudioRow>().FirstOrDefault() is not { } row) return;
+        if (_vm is null) return;
+        bool volume = zone == HeaderZone.AudioVolume;
+        // 偏移在音频行上, 音量在它展开后的音量行上
+        var row = volume ? _vm.Rows.OfType<AudioVolumeRow>().FirstOrDefault() : (TimelineRow?)_vm.Rows.OfType<AudioRow>().FirstOrDefault();
+        if (row is null) return;
         var l = _vm.Layout;
         var audio = _vm.Audio;
-        bool volume = zone == HeaderZone.AudioVolume;
         string text = volume ? TimeFormat.Number(Math.Round(audio.Volume * 100, 1)) : TimeFormat.Number(audio.OffsetMs);
-        ShowEditBox(l.ValueX - 4, row, l.ValueWidth, text, t => _vm.TrySetAudioValueFromText(zone, t),
-            volume ? TimelineViewModel.RowHeight : 0, fitText: true);
+        ShowEditBox(l.ValueX - 4, row, l.ValueWidth, text, t => _vm.TrySetAudioValueFromText(zone, t), fitText: true);
     }
 
     /// <summary>输入拍号、连音等分数: 输入框盖在拍号行的数值上, 提示文字用工具提示显示。</summary>

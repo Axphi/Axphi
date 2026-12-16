@@ -242,6 +242,8 @@ public sealed partial class TimelineViewModel
 
     private void RequestPrompt(string text, string hint, Action<string> commit)
     {
+        // 拍号行在音频行里: 折叠着时先展开 (输入框要盖在拍号行上)
+        ExpandAudio();
         if (Rows.OfType<MeterRow>().FirstOrDefault() is not { } row) return;
         if (row.Top < ScrollY) ScrollTo(y: row.Top);
         else if (row.Bottom > ScrollY + ViewportHeight) ScrollTo(y: row.Bottom - ViewportHeight);

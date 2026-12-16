@@ -36,6 +36,9 @@ internal static class TimelinePalette
     public static readonly IBrush AudioBar = Brush("#2E5E44");
     public static readonly IBrush CacheBar = Brush("#3FBF5A");
     public static readonly IBrush AudioBarLocked = Brush("#2A4236");
+    /// <summary>音量行 (波形) 的底色: 音频条的延续, 淡一些。</summary>
+    public static readonly IBrush AudioWaveBg = Brush("#99234A35");
+    public static readonly IBrush AudioWaveBgLocked = Brush("#99223428");
     public static readonly IBrush Waveform = Brush("#6FD39A");
     public static readonly IBrush ErrorText = Brush("#E07070");
     public static readonly IBrush BarEdge = Brush("#59FFFFFF");
@@ -48,6 +51,8 @@ internal static class TimelinePalette
     public static readonly IBrush NoteHold = Brush("#6651B4FF");
     public static readonly IBrush NoteHoldSelected = Brush("#9951B4FF");
     public static readonly IBrush NoteHoldTail = Brush("#88FFFFFF");
+    /// <summary>note 行上 "×N" (叠在一起的 note 个数) 的底色。</summary>
+    public static readonly IBrush StackBadgeBg = Brush("#E0202833");
     public static readonly IBrush WorkAreaBarBg = Brush("#1E1E1E");
     public static readonly IBrush WorkArea = Brush("#5C6F8F");
     public static readonly IBrush WorkAreaHandle = Brush("#9FB4D6");

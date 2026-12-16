@@ -211,6 +211,7 @@ public sealed class SplitKeyframeRowTests
     public void BpmAndDiscreteProperties_HaveNoSplit()
     {
         var (s, t, _) = Create();
+        t.ExpandAudio();
         var bpm = t.Rows.OfType<PropertyRow>().First(r => r.Id == TimelineViewModel.BpmRowId);
         Assert.IsNull(t.SplitAtPlayheadHeader(bpm));
         Assert.IsFalse(t.PlayheadKeyframeActions(bpm).Any(a => a.Header.Contains("双向")));

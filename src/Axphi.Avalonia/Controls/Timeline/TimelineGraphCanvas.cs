@@ -11,9 +11,13 @@ namespace Axphi.Controls.Timeline;
 /// <summary>
 /// 关键帧区域: 网格、图层条 (含 note 打击刻度)、关键帧 (菱形, 命中为方块)、表达式文本、游标、框选。
 /// 只画可见的行; 每行的关键帧和 note 用二分查找只取可见时间范围内的。
+/// 悬停在 note 行上叠在一起的 note 上时, 指针旁显示 "×N"。
 /// </summary>
 public sealed class TimelineGraphCanvas : TimelineCanvasBase
 {
+    /// <summary>悬停处叠在一起的 note 个数和指针位置 (视图坐标); 没有时为 null。</summary>
+    private (double X, double Y, int Count)? _stackBadge;
+
     public override void Render(DrawingContext dc)
     {
         var vm = ViewModel;
@@ -68,6 +72,7 @@ public sealed class TimelineGraphCanvas : TimelineCanvasBase
                 case NoteRow n: DrawNotes(dc, vm, n, y, b.Width, msL, msR); break;
                 case PropertyRow p: DrawKeyframes(dc, vm, p, y + row.Height / 2, msL, msR); break;
                 case AudioRow: DrawAudio(dc, vm, row, y, b.Width); break;
+                case AudioVolumeRow: DrawAudioWaveform(dc, vm, row, y, b.Width); break;
                 case MeterRow: DrawMeters(dc, vm, row, y, b.Width); break;
                 case ExpressionRow e: DrawExpression(dc, vm, e, y, b.Width); break;
             }
@@ -88,6 +93,26 @@ public sealed class TimelineGraphCanvas : TimelineCanvasBase
             var r = new Rect(new Point(x0, y0), new Point(x1, y1)).Normalize();
             dc.DrawRectangle(P.AccentFaint, P.AccentPen, r);
         }
+
+        if (_stackBadge is var (bx, by, count) && !vm.IsInteracting) DrawStackBadge(dc, bx, by, count, b.Width);
+    }
+
+    /// <summary>"×N" 小标签: 画在指针右上方 (靠右边缘时放到左边)。</summary>
+    private static void DrawStackBadge(DrawingContext dc, double x, double y, int count, double width)
+    {
+        var text = P.TextOf("×" + count, P.Text, 11);
+        double w = Math.Ceiling(text.Width) + 8, h = 15;
+        double left = x + 12 + w > width ? x - 12 - w : x + 12;
+        var rect = new Rect(Math.Round(left) + 0.5, Math.Round(y - h - 4) + 0.5, w, h);
+        dc.DrawRectangle(P.StackBadgeBg, P.AccentPen, rect, 3, 3);
+        dc.DrawText(text, new Point(Math.Round(rect.X + (w - text.Width) / 2), Math.Round(rect.Y + (h - text.Height) / 2)));
+    }
+
+    private void SetStackBadge((double X, double Y, int Count)? badge)
+    {
+        if (_stackBadge == badge) return;
+        _stackBadge = badge;
+        InvalidateVisual();
     }
 
     private static void DrawLineBar(DrawingContext dc, TimelineViewModel vm, LineRow row, double y, double width, double msL, double msR)
@@ -114,51 +139,62 @@ public sealed class TimelineGraphCanvas : TimelineCanvasBase
         }
     }
 
-    /// <summary>note 行: 判定线上的所有 note (同旧版)。打击时刻画菱形, Hold 画出持续区间和尾巴把手; 选中的高亮。</summary>
+    /// <summary>
+    /// note 行: 判定线上的所有 note (同旧版)。打击时刻画菱形, Hold 画出持续区间和尾巴把手; 选中的高亮。
+    /// 重叠的 note 分道 (行高不变): 每道变细, 菱形和 Hold 条跟着缩小。只画可见时间范围内的。
+    /// </summary>
     private static void DrawNotes(DrawingContext dc, TimelineViewModel vm, NoteRow row, double y, double width, double msL, double msR)
     {
         var spans = vm.NoteSpansOf(row.Line);
         var selection = vm.Notes;
-        double cy = Math.Round(y + row.Height / 2) + 0.5;
+        int first = vm.FirstNoteReaching(row.Line, msL);
 
         // Hold 区间 (打击时刻在左边看不见的也要画)
-        foreach (var s in spans)
+        for (int i = first; i < spans.Length && spans[i].HitMs <= msR; i++)
         {
-            if (s.HitMs > msR) break;
+            var s = spans[i];
             if (!s.IsHold || s.EndMs < msL) continue;
+            var (cy, scale) = NoteLane(row, s, y);
             double hx = vm.MsToX(s.HitMs), ex = vm.MsToX(s.EndMs);
             double x0 = Math.Max(-2, hx), x1 = Math.Min(width + 2, ex);
             bool selected = selection.Contains(s.Note);
-            if (x1 > x0) dc.DrawRectangle(selected ? P.NoteHoldSelected : P.NoteHold, null, new Rect(x0, cy - 3.5, x1 - x0, 6));
+            double barH = Math.Max(2, Math.Round(6 * scale));
+            if (x1 > x0) dc.DrawRectangle(selected ? P.NoteHoldSelected : P.NoteHold, null, new Rect(x0, cy - barH / 2 - 0.5, x1 - x0, barH));
             if (ex - hx > 8 && ex >= -4 && ex <= width + 4)
-                dc.DrawRectangle(P.NoteHoldTail, null, new Rect(Math.Round(ex) - 3, cy - 5.5, 6, 10), 1, 1);
+            {
+                double tailH = Math.Max(3, Math.Round(10 * scale));
+                dc.DrawRectangle(P.NoteHoldTail, null, new Rect(Math.Round(ex) - 3, cy - tailH / 2 - 0.5, 6, tailH), 1, 1);
+            }
         }
 
         // 菱形: 选中的后画, 压在上面
-        int first = FirstAtOrAfter(spans, msL);
+        int firstHit = first;
+        while (firstHit < spans.Length && spans[firstHit].HitMs < msL) firstHit++;
         for (int pass = 0; pass < 2; pass++)
         {
-            for (int i = first; i < spans.Length && spans[i].HitMs <= msR; i++)
+            for (int i = firstHit; i < spans.Length && spans[i].HitMs <= msR; i++)
             {
                 var s = spans[i];
                 bool selected = selection.Contains(s.Note);
                 if (selected != (pass == 1)) continue;
                 var fill = selected ? P.NoteDiamondSelected : s.IsFake ? P.NoteDiamondFake : P.NoteDiamond;
-                P.DrawAt(dc, P.Diamond, fill, selected ? P.NoteSelectedOutline : P.KeyframeOutline,
-                    Math.Round(vm.MsToX(s.HitMs)) + 0.5, cy);
+                var pen = selected ? P.NoteSelectedOutline : P.KeyframeOutline;
+                var (cy, scale) = NoteLane(row, s, y);
+                double x = Math.Round(vm.MsToX(s.HitMs)) + 0.5;
+                if (scale >= 1) P.DrawAt(dc, P.Diamond, fill, pen, x, cy);
+                else
+                    using (dc.PushTransform(Matrix.CreateScale(scale, scale) * Matrix.CreateTranslation(x, cy)))
+                        dc.DrawGeometry(fill, pen, P.Diamond);
             }
         }
     }
 
-    private static int FirstAtOrAfter(Presentation.Timeline.NoteSpan[] spans, double ms)
+    /// <summary>note 所在道的中线 (视图 y) 和图形的缩放 (整行为 1; 分道时按道高缩小)。</summary>
+    private static (double Cy, double Scale) NoteLane(NoteRow row, in Presentation.Timeline.NoteSpan s, double rowY)
     {
-        int lo = 0, hi = spans.Length;
-        while (lo < hi)
-        {
-            int mid = (lo + hi) >>> 1;
-            if (spans[mid].HitMs < ms) lo = mid + 1; else hi = mid;
-        }
-        return lo;
+        if (s.LaneCount <= 1) return (Math.Round(rowY + row.Height / 2) + 0.5, 1);
+        var (off, h) = TimelineViewModel.NoteBand(row, s);
+        return (rowY + off + h / 2, Math.Clamp(h / 11, 0.3, 1));
     }
 
     private static void DrawKeyframes(DrawingContext dc, TimelineViewModel vm, PropertyRow row, double cy, double msL, double msR)
@@ -243,10 +279,19 @@ public sealed class TimelineGraphCanvas : TimelineCanvasBase
             _ => audio.FileName ?? "",
         };
         var brush = audio.State == AudioTrackState.Failed ? P.ErrorText : P.Text;
-        P.DrawTextClipped(dc, P.TextOf(label, brush, 11), Math.Max(4, x0 + 4), y + TimelineViewModel.RowHeight / 2, width);
+        P.DrawTextClipped(dc, P.TextOf(label, brush, 11), Math.Max(4, x0 + 4), y + row.Height / 2, width);
+    }
 
-        if (!row.IsExpanded || audio.Peaks is not { } peaks) return;
-        DrawWaveform(dc, vm, peaks, x0, x1, y + TimelineViewModel.RowHeight, row.Height - TimelineViewModel.RowHeight - 4);
+    /// <summary>音量行 (音频展开后): 音频条的延续, 上面画波形 (按音量缩放)。</summary>
+    private void DrawAudioWaveform(DrawingContext dc, TimelineViewModel vm, TimelineRow row, double y, double width)
+    {
+        if (vm.AudioBarSpan() is not var (s, e)) return;
+        var audio = vm.Audio;
+        double x0 = Math.Max(-2, vm.MsToX(s)), x1 = Math.Min(width + 2, vm.MsToX(e));
+        if (x1 <= x0) return;
+        dc.DrawRectangle(audio.IsLocked ? P.AudioWaveBgLocked : P.AudioWaveBg, null, new Rect(x0, y + 1, x1 - x0, row.Height - 3), 2, 2);
+        if (audio.Peaks is not { } peaks) return;
+        DrawWaveform(dc, vm, peaks, x0, x1, y + 2, row.Height - 5);
     }
 
     /// <summary>每像素一列的波形, 画成一个填充多边形 (上包络正向、下包络反向)。</summary>
@@ -295,6 +340,7 @@ public sealed class TimelineGraphCanvas : TimelineCanvasBase
         if (vm is null || TryBeginPan(e)) return;
         Focus();
         var p = e.GetPosition(this);
+        SetStackBadge(null);
         vm.GraphPointerPressed(p.X, p.Y, Mods(e.KeyModifiers), ButtonOf(e), e.ClickCount);
         e.Pointer.Capture(this);
         StartAutoScroll();
@@ -308,9 +354,17 @@ public sealed class TimelineGraphCanvas : TimelineCanvasBase
         if (vm is null || TryPan(e)) return;
         var p = e.GetPosition(this);
         vm.GraphPointerMoved(p.X, p.Y, Mods(e.KeyModifiers));
-        if (vm.IsInteracting) return;
+        if (vm.IsInteracting)
+        {
+            SetStackBadge(null);
+            return;
+        }
         var row = vm.RowAtY(p.Y);
         string? tip = row is ExpressionRow er ? vm.ExpressionTooltip(er) : null;
+        // note 行上叠在一起的 note: 显示个数, Alt+单击轮流选中
+        int stacked = row is NoteRow ? vm.NotesStackedAt(p.X, p.Y).Count : 0;
+        SetStackBadge(stacked >= 2 ? (p.X, p.Y, stacked) : null);
+        if (stacked >= 2) tip = $"这里叠着 {stacked} 个 note: Alt+单击轮流选中";
         if (row is ExpressionRow) Cursor = TextCursor;
         else if (vm.HitTestNote(p.X, p.Y) is { } nh) Cursor = nh.Tail ? ResizeCursor : HandCursor;
         else if (vm.HitTestKeyframe(p.X, p.Y) is not null) Cursor = HandCursor;
@@ -323,6 +377,12 @@ public sealed class TimelineGraphCanvas : TimelineCanvasBase
         else if (row is LineRow l && vm.HitTestLayerBar(l, p.X) is LayerBarZone.StartEdge or LayerBarZone.EndEdge) Cursor = ResizeCursor;
         else Cursor = Cursor.Default;
         SetTip(tip);
+    }
+
+    protected override void OnPointerExited(PointerEventArgs e)
+    {
+        base.OnPointerExited(e);
+        SetStackBadge(null);
     }
 
     protected override void OnPointerReleased(PointerReleasedEventArgs e)

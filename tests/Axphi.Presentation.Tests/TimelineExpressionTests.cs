@@ -243,6 +243,7 @@ public sealed class TimelineExpressionTests
     public void BpmRow_HasNoExpression()
     {
         var (_, t, _) = Create();
+        t.ExpandAudio();
         var bpm = t.Rows.OfType<PropertyRow>().First(r => r.Id == TimelineViewModel.BpmRowId);
         Assert.IsNull(bpm.ExpressionTarget);
         Assert.AreNotEqual(HeaderZone.ExpressionToggle, t.HitTestHeader(ExprX(t, bpm), CenterY(t, bpm)).Zone);

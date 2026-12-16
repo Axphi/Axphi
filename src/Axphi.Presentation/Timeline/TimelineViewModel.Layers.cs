@@ -180,19 +180,25 @@ public sealed partial class TimelineViewModel
     // ================= 吸附目标 =================
 
     /// <summary>
-    /// 拖动时的额外吸附目标: 可见属性行上的关键帧, 可见判定线的 note (打击时间与 Hold 结束) 和入点/出点, 拍号点。
+    /// 拖动时的额外吸附目标: 可见属性行上的关键帧, 可见判定线的 note (打击时间与 Hold 结束) 和入点/出点,
+    /// 以及 BPM 关键帧和拍号点 (谱面级的节奏点, 音频行折叠、看不到这两行时也吸附, 同以前它们总是显示时一样)。
     /// 排除: <paramref name="excludeKeyframes"/> (按引用)、<paramref name="excludeLines"/> 的全部内容、<paramref name="excludeEdge"/> 指定的那一端。
     /// </summary>
-    private List<TimeRef> CollectSnapTargets(IReadOnlySet<IKeyframe>? excludeKeyframes = null,
+    internal List<TimeRef> CollectSnapTargets(IReadOnlySet<IKeyframe>? excludeKeyframes = null,
         IReadOnlySet<JudgeLine>? excludeLines = null, (JudgeLine Line, bool Start)? excludeEdge = null,
         IReadOnlySet<Note>? excludeNotes = null)
     {
         var list = new List<TimeRef>();
+        foreach (var k in Chart.TempoProperty.KeyframeList)
+            if (excludeKeyframes?.Contains(k) != true) list.Add(k.Time);
+        foreach (var m in Meters.Points) list.Add(TimeRef.Beat(m.Beat));
         foreach (var row in Rows)
         {
             switch (row)
             {
-                case PropertyRow p when p.Owner is null || excludeLines?.Contains(p.Owner) != true:
+                case PropertyRow { Owner: null }:
+                    break; // BPM: 上面已经加过
+                case PropertyRow p when excludeLines?.Contains(p.Owner!) != true:
                     foreach (var k in p.Property.KeyframeList)
                         if (excludeKeyframes?.Contains(k) != true) list.Add(k.Time);
                     break;
@@ -208,9 +214,6 @@ public sealed partial class TimelineViewModel
                         list.Add(n.HitTime);
                         if (n.HoldEnd is { } he && n.JudgedKind(Rulers) == NoteKind.Hold) list.Add(he);
                     }
-                    break;
-                case MeterRow:
-                    foreach (var m in Meters.Points) list.Add(TimeRef.Beat(m.Beat));
                     break;
             }
         }

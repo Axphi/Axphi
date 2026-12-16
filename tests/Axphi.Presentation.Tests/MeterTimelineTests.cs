@@ -76,6 +76,7 @@ public sealed class MeterTimelineTests
         var (s, t) = Create();
         TimelinePrompt? prompt = null;
         t.PromptRequested += (_, p) => prompt = p;
+        t.ExpandAudio();
         var row = t.Rows.OfType<MeterRow>().Single();
         double y = row.Top + row.Height / 2 - t.ScrollY;
         var l = t.Layout;

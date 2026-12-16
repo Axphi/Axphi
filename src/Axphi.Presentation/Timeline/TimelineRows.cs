@@ -17,7 +17,10 @@ public abstract class TimelineRow
     public abstract string Name { get; }
 }
 
-/// <summary>音频层。</summary>
+/// <summary>
+/// 音频层: 轨道头是锁定开关和偏移, 关键帧区域是音频条。展开后下面依次是 <see cref="AudioVolumeRow"/> (音量和波形)、
+/// BPM (<see cref="PropertyRow"/>, Id 为 <see cref="TimelineViewModel.BpmRowId"/>) 和 <see cref="MeterRow"/> (拍号), 都缩进一级。
+/// </summary>
 public sealed class AudioRow(bool expanded) : TimelineRow
 {
     public override bool CanExpand => true;
@@ -25,8 +28,14 @@ public sealed class AudioRow(bool expanded) : TimelineRow
     public override string Name => "音频";
 }
 
+/// <summary>音频展开后的第一行: 轨道头是音量 (可拖动、可点击输入), 关键帧区域是波形 (按音量缩放)。</summary>
+public sealed class AudioVolumeRow : TimelineRow
+{
+    public override string Name => "音量";
+}
+
 /// <summary>
-/// 拍号 (谱面级, 紧跟在 BPM 图层下面): 轨道头显示游标处的拍号 (点击输入) 和拍号点导航 (◀ ◆ ▶),
+/// 拍号 (谱面级, 在音频展开后的 BPM 下面): 轨道头显示游标处的拍号 (点击输入) 和拍号点导航 (◀ ◆ ▶),
 /// 关键帧区域在每个拍号点处标出拍号。右键菜单里有设置拍号、变成 N 连音等命令。
 /// </summary>
 public sealed class MeterRow : TimelineRow
@@ -72,7 +81,7 @@ public sealed class NoteRow(JudgeLine line, Note? note, bool expanded) : Timelin
 }
 
 /// <summary>
-/// 一个可动画属性: 判定线的属性, note 的属性 (<see cref="NoteOwner"/> 非空), 或谱面级的属性 (BPM, <see cref="Owner"/> 为 null)。
+/// 一个可动画属性: 判定线的属性, note 的属性 (<see cref="NoteOwner"/> 非空), 或谱面级的属性 (BPM, <see cref="Owner"/> 为 null, 在音频展开后显示)。
 /// </summary>
 public sealed class PropertyRow : TimelineRow
 {

@@ -22,7 +22,8 @@ public readonly record struct GridLine(double X, int Level, string? Label);
 public sealed partial class TimelineViewModel : ObservableObject
 {
     public const double RowHeight = 22;
-    public const double AudioExpandedHeight = 72;
+    /// <summary>音频展开后音量行 (波形) 的高度。</summary>
+    public const double AudioVolumeRowHeight = 50;
     public const double IndentWidth = 14;
 
     /// <summary>BPM 图层的属性 Id。</summary>
@@ -261,15 +262,15 @@ public sealed partial class TimelineViewModel : ObservableObject
 
     private void RebuildRows()
     {
-        var rows = new List<TimelineRow>
+        // 音频; 展开后下面是音量 (波形)、BPM、拍号 (谱面级的节奏都放在音频里)
+        bool audioExpanded = IsAudioExpanded;
+        var rows = new List<TimelineRow> { new AudioRow(audioExpanded) };
+        if (audioExpanded)
         {
-            new AudioRow(Session.Metadata.AudioTrackExpanded)
-            {
-                Height = Session.Metadata.AudioTrackExpanded ? AudioExpandedHeight : RowHeight,
-            },
-            new PropertyRow(BpmRowId, "BPM", Chart.TempoProperty),
-            new MeterRow(),
-        };
+            rows.Add(new AudioVolumeRow { Depth = 1, Height = AudioVolumeRowHeight });
+            rows.Add(new PropertyRow(BpmRowId, "BPM", Chart.TempoProperty) { Depth = 1 });
+            rows.Add(new MeterRow { Depth = 1 });
+        }
         var labelIndex = new Dictionary<string, int>();
         for (int i = 0; i < Chart.Lines.Count; i++) labelIndex[Chart.Lines[i].Id] = i;
         var props = PropertyCatalog.Visible(PropertyCatalog.Line, Chart.IsIllegalMode).ToList();
@@ -353,6 +354,18 @@ public sealed partial class TimelineViewModel : ObservableObject
     }
 
     public bool IsLineExpanded(JudgeLine line) => _expandedLines.Contains(line.Id);
+
+    /// <summary>音频行展开 (显示音量、BPM、拍号)。存在工程的元数据里, 同旧版。</summary>
+    public bool IsAudioExpanded => Session.Metadata.AudioTrackExpanded;
+
+    /// <summary>展开音频行 (例如要在拍号行上输入拍号时)。</summary>
+    public void ExpandAudio()
+    {
+        if (IsAudioExpanded) return;
+        Session.Metadata.AudioTrackExpanded = true;
+        _rowsDirty = true;
+        Session.NotifyViewStateChanged();
+    }
 
     /// <summary>展开某判定线的属性 (例如选中后按快捷键显示关键帧)。</summary>
     public void ExpandLine(JudgeLine line)

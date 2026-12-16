@@ -1,6 +1,7 @@
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
+using Avalonia.Controls.Primitives.PopupPositioning;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Axphi.Presentation.Timeline;
@@ -46,7 +47,9 @@ public partial class TimelineView : UserControl
         Ruler.ContextMenuRequested += (_, x) => { if (_vm is not null) ShowMenu(_vm.RulerContextActions(x), radio: false, Ruler); };
         Graph.ContextMenuRequested += (_, p) =>
         {
-            if (_vm?.GraphContextActions(p.X, p.Y) is { Count: > 0 } actions) ShowMenu(actions, radio: false, Graph);
+            if (_vm is null) return;
+            if ((_vm.MeterPointContextActions(p.X, p.Y) ?? _vm.GraphContextActions(p.X, p.Y)) is { Count: > 0 } actions)
+                ShowMenu(actions, radio: false, Graph);
         };
 
         ExprBox.AddHandler(KeyDownEvent, OnExprBoxKeyDown, RoutingStrategies.Tunnel);
@@ -290,11 +293,25 @@ public partial class TimelineView : UserControl
         ShowMenu(_vm.ContextActions(row), radio: false);
     }
 
-    /// <summary>判定线行的父级下拉: "无" + 其他判定线, 当前父级打点。</summary>
+    /// <summary>
+    /// 判定线行的父级下拉: "无" + 其他判定线, 当前父级打点。
+    /// 像下拉框一样总在父级列的正下方、左对齐弹出 (不跟着鼠标点在哪里)。
+    /// </summary>
     private void OnParentMenuRequested(object? sender, LineRow row)
     {
         if (_vm is null) return;
-        ShowMenu(_vm.ParentChoices(row.Line), radio: true);
+        var l = _vm.Layout;
+        var anchor = new Rect(l.ValueX - 4, row.Top - _vm.ScrollY, l.ValueWidth + 4, row.Height);
+        var menu = new ContextMenu
+        {
+            ItemsSource = MenuItems(_vm.ParentChoices(row.Line), radio: true),
+            Placement = PlacementMode.AnchorAndGravity,
+            PlacementRect = anchor,
+            PlacementAnchor = PopupAnchor.BottomLeft,
+            PlacementGravity = PopupGravity.BottomRight,
+            MinWidth = anchor.Width,
+        };
+        menu.Open(Header);
     }
 
     private void ShowMenu(IReadOnlyList<TimelineAction> actions, bool radio, Control? target = null) =>

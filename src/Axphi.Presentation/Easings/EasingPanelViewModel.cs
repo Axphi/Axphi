@@ -208,6 +208,7 @@ public sealed partial class EasingPanelViewModel : ObservableObject
     public void BeginEdit()
     {
         if (_editing) return;
+        Session.NotifyInteractiveEditStarted(); // 暂停播放
         _editing = true;
         _curveAtBegin = _curve;
     }

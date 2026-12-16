@@ -155,9 +155,9 @@ public sealed class NumberComponent : ObservableObject, IScrubValue
     public void BeginScrub()
     {
         if (_owner.Notes.Count == 0 || _scrub is not null) return;
+        _tx = _owner.Session.BeginInteractiveEdit("修改" + _property.Name); // 先暂停播放, 再取起始值
         _scrub = _owner.Notes.Select(n => (n, _property.Get(n).EvaluateBoxed(_owner.PlayheadMs, _owner.Rulers))).ToList();
         _scrubDelta = 0;
-        _tx = _owner.Session.BeginTransaction("修改" + _property.Name);
     }
 
     public void ScrubTo(double delta)

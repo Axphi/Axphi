@@ -1,4 +1,5 @@
 using Axphi.Core.Editing;
+using Axphi.Core.History;
 using Axphi.Core.Timing;
 using CommunityToolkit.Mvvm.Input;
 
@@ -13,11 +14,19 @@ public enum WorkAreaZone
     Body,
 }
 
-/// <summary>时间线: 工作区 (循环播放区间) 和拖动时的边缘自动滚动。</summary>
+/// <summary>时间线: 工作区 (循环播放区间)、合成结尾 (时长) 和拖动时的边缘自动滚动。</summary>
 public sealed partial class TimelineViewModel
 {
     /// <summary>工作区手柄可拖动的宽度 (像素, 单侧)。</summary>
     public const double WorkAreaHandleWidth = 6;
+
+    /// <summary>关键帧区域里合成结尾那条竖线可拖动的宽度 (像素, 单侧)。</summary>
+    public const double DurationHandleWidth = 4;
+
+    /// <summary>拖动合成结尾时至少保留的长度 (毫秒)。</summary>
+    public const double MinDurationMs = 100;
+
+    private double _durationOrigMs;
 
     /// <summary>指针离关键帧区域左右边缘多近时开始自动滚动 (像素)。</summary>
     public const double AutoScrollMargin = 24;
@@ -148,6 +157,55 @@ public sealed partial class TimelineViewModel
         SetWorkArea(start, PlayheadTimeRef(), "设置工作区终点");
     }
 
+    // ================= 合成结尾 (时长) =================
+
+    /// <summary>
+    /// 关键帧区域 (<paramref name="x"/>, <paramref name="y"/>) 是否按在合成结尾的竖线上 (可拖动修改时长)。
+    /// 表达式行不算; 拍号点、判定线行上图层条的两端 (无限的出点就画在合成结尾处) 优先。
+    /// </summary>
+    public bool HitTestDurationEnd(double x, double y)
+    {
+        if (Math.Abs(MsToX(DurationMs) - x) > DurationHandleWidth) return false;
+        return RowAtY(y) switch
+        {
+            ExpressionRow => false,
+            MeterRow => MeterMarkerAt(x) < 0,
+            LineRow l => HitTestLayerBar(l, x) is not (LayerBarZone.StartEdge or LayerBarZone.EndEdge),
+            _ => true,
+        };
+    }
+
+    /// <summary>合成结尾竖线的提示。</summary>
+    public string DurationTooltip =>
+        $"合成结尾 (时长 {TimeFormat.Clock(DurationMs)}): 拖动修改时长 (吸附同关键帧, 也吸附音频结尾), 也可在工程信息里输入。\n" +
+        "右边变暗的部分在工作区以外 (工作区没设置终点时就到合成结尾为止)。";
+
+    private void BeginDurationPress()
+    {
+        _durationOrigMs = DurationMs;
+        _drag = DragKind.PendingDurationDrag;
+    }
+
+    private void BeginDurationDrag()
+    {
+        _drag = DragKind.DurationDrag;
+        _tx = Session.BeginInteractiveEdit("修改时长");
+        _snapTargets = CollectSnapTargets();
+        if (AudioBarSpan() is var (_, audioEnd) && double.IsFinite(audioEnd)) _snapTargets.Add(TimeRef.Ms(Math.Round(audioEnd)));
+    }
+
+    /// <summary>拖动合成结尾: 吸附同关键帧 (网格、关键帧、note、音频结尾等), 时长按毫秒保存 (同工程信息)。</summary>
+    private void DragDurationTo(double x, bool snap)
+    {
+        double ms = _durationOrigMs + XToMs(x) - _pressTimeMs;
+        var to = snap ? Snapper.Snap(ms, Rulers, PxPerMs, Playhead.Ms, targets: _snapTargets) : Snapper.Place(ms, Rulers);
+        double end = Math.Round(Math.Max(Rulers.ToMs(to), MinDurationMs), 3);
+        if (!double.IsFinite(end) || Math.Abs(end - DurationMs) < 0.0005) return;
+        var chart = Chart;
+        Session.Execute(new SetValueCommand<TimeRef>("修改时长", chart, nameof(chart.Duration), v => chart.Duration = v,
+            chart.Duration, TimeRef.Ms(end)));
+    }
+
     // ================= 边缘自动滚动 =================
 
     /// <summary>
@@ -157,7 +215,7 @@ public sealed partial class TimelineViewModel
     public bool AutoScrollTick()
     {
         if (_drag is not (DragKind.Playhead or DragKind.KeyframeDrag or DragKind.LayerMove or DragKind.Trim or DragKind.WorkArea
-            or DragKind.NoteDrag or DragKind.HoldTail or DragKind.AudioDrag))
+            or DragKind.NoteDrag or DragKind.HoldTail or DragKind.AudioDrag or DragKind.DurationDrag))
             return false;
         double x = _lastX, over = 0;
         if (x < AutoScrollMargin) over = x - AutoScrollMargin;
@@ -180,7 +238,7 @@ public sealed partial class TimelineViewModel
     public void ModifiersChanged(InputModifiers mods)
     {
         if (_drag is not (DragKind.Playhead or DragKind.KeyframeDrag or DragKind.LayerMove or DragKind.Trim or DragKind.WorkArea
-            or DragKind.NoteDrag or DragKind.HoldTail or DragKind.AudioDrag))
+            or DragKind.NoteDrag or DragKind.HoldTail or DragKind.AudioDrag or DragKind.DurationDrag))
             return;
         if (_rulerDrag) RulerPointerMoved(_lastX, mods);
         else GraphPointerMoved(_lastX, _lastY, mods);

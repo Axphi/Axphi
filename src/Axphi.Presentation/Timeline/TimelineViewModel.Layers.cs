@@ -180,7 +180,7 @@ public sealed partial class TimelineViewModel
     // ================= 吸附目标 =================
 
     /// <summary>
-    /// 拖动时的额外吸附目标: 可见属性行上的关键帧, 可见判定线的 note (打击时间与 Hold 结束) 和入点/出点。
+    /// 拖动时的额外吸附目标: 可见属性行上的关键帧, 可见判定线的 note (打击时间与 Hold 结束) 和入点/出点, 拍号点。
     /// 排除: <paramref name="excludeKeyframes"/> (按引用)、<paramref name="excludeLines"/> 的全部内容、<paramref name="excludeEdge"/> 指定的那一端。
     /// </summary>
     private List<TimeRef> CollectSnapTargets(IReadOnlySet<IKeyframe>? excludeKeyframes = null,
@@ -208,6 +208,9 @@ public sealed partial class TimelineViewModel
                         list.Add(n.HitTime);
                         if (n.HoldEnd is { } he && n.JudgedKind(Rulers) == NoteKind.Hold) list.Add(he);
                     }
+                    break;
+                case MeterRow:
+                    foreach (var m in Meters.Points) list.Add(TimeRef.Beat(m.Beat));
                     break;
             }
         }

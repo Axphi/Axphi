@@ -73,7 +73,7 @@ public sealed class TimelineGraphCanvas : TimelineCanvasBase
             }
         }
 
-        // 工作区以外变暗, 合成结尾画一条线
+        // 工作区以外变暗, 合成结尾画一条线 (可拖动修改时长)
         var (ws, we) = vm.WorkAreaMs;
         P.DimOutside(dc, vm.MsToX(ws), vm.MsToX(we), b.Width, b.Height);
         double endX = vm.MsToX(vm.DurationMs);
@@ -173,7 +173,7 @@ public sealed class TimelineGraphCanvas : TimelineCanvasBase
             {
                 HoldEasing => P.HoldSquare,
                 LinearEasing => P.Diamond,
-                _ => P.Hourglass,
+                _ => k.IsSplit ? P.HourglassSplit : P.Hourglass,
             };
             double kx = Math.Round(vm.MsToX(times[i])) + 0.5, ky = Math.Round(cy) + 0.5;
             P.DrawAt(dc, shape, selected ? P.KeyframeSelected : P.Keyframe, P.KeyframeOutline, kx, ky);
@@ -182,7 +182,7 @@ public sealed class TimelineGraphCanvas : TimelineCanvasBase
         }
     }
 
-    /// <summary>拍号行: 每个拍号点一面小旗 + 拍号文字 (游标处的高亮); 左边看不见的点的拍号贴在左边缘。</summary>
+    /// <summary>拍号行: 每个拍号点一面小旗 + 拍号文字 (选中的小旗同选中的关键帧, 游标处的文字高亮); 左边看不见的点的拍号贴在左边缘。</summary>
     private static void DrawMeters(DrawingContext dc, TimelineViewModel vm, TimelineRow row, double y, double width)
     {
         double cy = y + row.Height / 2;
@@ -194,7 +194,8 @@ public sealed class TimelineGraphCanvas : TimelineCanvasBase
             if (x >= -8)
             {
                 dc.DrawLine(P.MeterLine, new Point(x, y + 2), new Point(x, y + row.Height - 2));
-                P.DrawAt(dc, P.MeterFlag, m.AtPlayhead ? P.MeterMarkerActive : P.MeterMarker, null, x, cy + 1);
+                var fill = m.Selected ? P.KeyframeSelected : m.AtPlayhead ? P.MeterMarkerActive : P.MeterMarker;
+                P.DrawAt(dc, P.MeterFlag, fill, m.Selected ? P.MeterSelectedOutline : null, x, cy + 1);
             }
             var text = P.TextOf(m.Text, m.AtPlayhead ? P.Value : P.MeterText, 11);
             double tx = Math.Max(2, x + 9);
@@ -309,12 +310,19 @@ public sealed class TimelineGraphCanvas : TimelineCanvasBase
         vm.GraphPointerMoved(p.X, p.Y, Mods(e.KeyModifiers));
         if (vm.IsInteracting) return;
         var row = vm.RowAtY(p.Y);
-        SetTip(row is ExpressionRow er ? vm.ExpressionTooltip(er) : null);
+        string? tip = row is ExpressionRow er ? vm.ExpressionTooltip(er) : null;
         if (row is ExpressionRow) Cursor = TextCursor;
         else if (vm.HitTestNote(p.X, p.Y) is { } nh) Cursor = nh.Tail ? ResizeCursor : HandCursor;
         else if (vm.HitTestKeyframe(p.X, p.Y) is not null) Cursor = HandCursor;
-        else if (vm.RowAtY(p.Y) is LineRow l && vm.HitTestLayerBar(l, p.X) is LayerBarZone.StartEdge or LayerBarZone.EndEdge) Cursor = ResizeCursor;
+        else if (row is MeterRow && vm.MeterMarkerAt(p.X) >= 0) Cursor = HandCursor;
+        else if (vm.HitTestDurationEnd(p.X, p.Y))
+        {
+            Cursor = ResizeCursor;
+            tip = vm.DurationTooltip;
+        }
+        else if (row is LineRow l && vm.HitTestLayerBar(l, p.X) is LayerBarZone.StartEdge or LayerBarZone.EndEdge) Cursor = ResizeCursor;
         else Cursor = Cursor.Default;
+        SetTip(tip);
     }
 
     protected override void OnPointerReleased(PointerReleasedEventArgs e)

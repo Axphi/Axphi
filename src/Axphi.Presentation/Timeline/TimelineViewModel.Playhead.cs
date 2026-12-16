@@ -71,6 +71,27 @@ public sealed partial class TimelineViewModel
     }
 
     /// <summary>
+    /// 按住 Shift 拖动游标时的落点: 阈值 (<see cref="Snapper.DefaultThresholdPx"/>) 内有吸附目标 (可见的关键帧、note、
+    /// 图层入点/出点、拍号点) 时停在离指针最近的那个上 (精确地停在它的时刻, 不再取到最小单位, 否则不在单位上的关键帧吸不上);
+    /// 否则吸到最近的网格线 (不限距离)。
+    /// </summary>
+    private double SnapPlayhead(double ms)
+    {
+        double best = Snapper.DefaultThresholdPx / PxPerMs, target = double.NaN;
+        foreach (var t in _snapTargets ??= CollectSnapTargets())
+        {
+            double tm = Rulers.ToMs(t), d = Math.Abs(tm - ms);
+            if (double.IsFinite(tm) && d <= best)
+            {
+                best = d;
+                target = tm;
+            }
+        }
+        if (double.IsFinite(target)) return target;
+        return QuantizeTime(Rulers.ToMs(Snapper.Snap(ms, Rulers, PxPerMs, thresholdPx: 1e9)));
+    }
+
+    /// <summary>
     /// 播放时跟着游标滚动 (正在拖动时不滚, 免得画面跳走)。
     /// 翻页: 只有上一刻游标在 (当前视图的) 可见范围里才翻, 用户缩放 / 滚动把游标移出视图后就不再跟随, 直到游标自己走回视图里。
     /// </summary>

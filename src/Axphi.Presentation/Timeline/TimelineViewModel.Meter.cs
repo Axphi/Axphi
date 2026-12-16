@@ -14,7 +14,7 @@ public enum TupletMode
 }
 
 /// <summary>拍号行里一个拍号点的绘制数据。</summary>
-public readonly record struct MeterMarker(int Index, double X, string Text, bool AtPlayhead);
+public readonly record struct MeterMarker(int Index, double X, string Text, bool AtPlayhead, bool Selected = false);
 
 /// <summary>一把可见的派生尺子在视图里的样子 (绘制用): 起止 x、名称、可见的内部刻度 x (太密时为空)。</summary>
 public sealed record DerivedRulerView(double X0, double X1, string Label, IReadOnlyList<double> Ticks);
@@ -48,6 +48,89 @@ public sealed partial class TimelineViewModel
     public TimeSignature SignatureAtPlayhead => Meters.SignatureAt(PlayheadBeatValue);
 
     // ================= 拍号点 =================
+
+    /// <summary>选中的拍号点 (按所在的拍记; 拍号点整理后总在最小单位上, 可以精确比较)。与关键帧一起选择、一起删除。</summary>
+    private readonly HashSet<double> _selectedMeterBeats = [];
+
+    private HashSet<double> _marqueeMeterBase = [];
+
+    /// <summary>选中的拍号点所在的拍。</summary>
+    public IReadOnlyCollection<double> SelectedMeterBeats => _selectedMeterBeats;
+
+    public bool IsMeterPointSelected(int index) =>
+        index >= 0 && index < Meters.Points.Count && _selectedMeterBeats.Contains(Meters.Points[index].Beat);
+
+    /// <summary>能删除的选中拍号点的下标 (第 0 拍的是全曲的基础拍号, 不能删除, 同轨道头的 ◆)。</summary>
+    private List<int> DeletableSelectedMeters()
+    {
+        var list = new List<int>();
+        var points = Meters.Points;
+        for (int i = 1; i < points.Count; i++)
+            if (_selectedMeterBeats.Contains(points[i].Beat)) list.Add(i);
+        return list;
+    }
+
+    /// <summary>删掉已不存在的拍号点的选择, 返回是否有变化。</summary>
+    private bool PruneMeterSelection() => _selectedMeterBeats.RemoveWhere(b => Meters.IndexOfPointAt(b) < 0) > 0;
+
+    /// <summary>按下拍号点: 同关键帧 (Ctrl 切换, Shift 加选, 否则只选它); 不加修饰键时游标移到它上面 (轨道头的数值就改它)。</summary>
+    private void PressMeterPoint(int index, bool toggle, bool add, int clickCount)
+    {
+        double beat = Meters.Points[index].Beat;
+        if (toggle)
+        {
+            if (!_selectedMeterBeats.Remove(beat)) _selectedMeterBeats.Add(beat);
+            RaiseSelectionChanged();
+            return;
+        }
+        if (!add && (_selectedKeyframes.Count > 0 || _selectedMeterBeats.Count != 1 || !_selectedMeterBeats.Contains(beat)))
+        {
+            _selectedKeyframes.Clear();
+            _selectedMeterBeats.Clear();
+        }
+        _selectedMeterBeats.Add(beat);
+        RaiseSelectionChanged();
+        if (add) return;
+        Playhead.Ms = ClampTime(Rulers.ToMs(TimeRef.Beat(beat)));
+        if (clickCount >= 2) RequestMeterEdit();
+    }
+
+    /// <summary>框选时把范围内的拍号点也选上 (拍号行在框选的纵向范围内时)。</summary>
+    private void UpdateMarqueeMeters(double msA, double msB, double top, double bottom)
+    {
+        _selectedMeterBeats.Clear();
+        _selectedMeterBeats.UnionWith(_marqueeMeterBase);
+        if (Rows.OfType<MeterRow>().FirstOrDefault() is not { } row || row.Bottom < top || row.Top > bottom) return;
+        foreach (var p in Meters.Points)
+        {
+            double ms = Rulers.ToMs(TimeRef.Beat(p.Beat));
+            if (ms >= msA && ms <= msB) _selectedMeterBeats.Add(p.Beat);
+        }
+    }
+
+    /// <summary>
+    /// 拍号点的右键菜单 (指针在拍号行的拍号点上时; 否则返回 null, 用 <see cref="GraphContextActions"/>):
+    /// 选中这个拍号点 (没选中时只选它), 列出删除和拍号菜单。
+    /// </summary>
+    public IReadOnlyList<TimelineAction>? MeterPointContextActions(double x, double y)
+    {
+        if (RowAtY(y) is not MeterRow || MeterMarkerAt(x) is not (>= 0 and var index)) return null;
+        double beat = Meters.Points[index].Beat;
+        if (!_selectedMeterBeats.Contains(beat))
+        {
+            _selectedKeyframes.Clear();
+            _selectedMeterBeats.Clear();
+            _selectedMeterBeats.Add(beat);
+            RaiseSelectionChanged();
+        }
+        var list = new List<TimelineAction>
+        {
+            new("删除", () => DeleteSelectionCommand.Execute(null), CanDeleteSelection()),
+            TimelineAction.Separator,
+        };
+        list.AddRange(MeterActions(beat));
+        return list;
+    }
 
     /// <summary>游标处 (容差为时间线上 1 像素) 的拍号点下标, 没有返回 -1。</summary>
     public int MeterPointAtPlayhead()
@@ -140,7 +223,7 @@ public sealed partial class TimelineViewModel
             if (!double.IsFinite(x) || x > ViewportWidth + 4) continue;
             // 左边看不见的点: 它的拍号一直到下一个点, 仍画文字 (贴在左边缘)
             if (x < -4 && i + 1 < points.Count && MsToX(Rulers.ToMs(TimeRef.Beat(points[i + 1].Beat))) < 40) continue;
-            result.Add(new MeterMarker(i, x, points[i].Signature.ToString(), i == at));
+            result.Add(new MeterMarker(i, x, points[i].Signature.ToString(), i == at, _selectedMeterBeats.Contains(points[i].Beat)));
         }
         return result;
     }

@@ -63,7 +63,8 @@ internal static class TimelinePalette
 
     // 拍号点 (拍号行) 与连音等派生尺子
     public static readonly IBrush MeterMarker = Brush("#C9A64B");
-    public static readonly IBrush MeterMarkerActive = Brush("#4DA3FF");
+    /// <summary>游标处的拍号点 (未选中时)。选中的用 <see cref="KeyframeSelected"/> 加白边。</summary>
+    public static readonly IBrush MeterMarkerActive = Brush("#E8D290");
     public static readonly IBrush MeterText = Brush("#E0C878");
     public static readonly IBrush TupletBar = Brush("#99D08A3C");
     public static readonly IBrush TupletText = Brush("#E0A060");
@@ -86,6 +87,7 @@ internal static class TimelinePalette
     public static readonly IPen WhipPen = Pen("#9A9A9A", 1.2);
     public static readonly IPen ExpressionFieldBorder = Pen("#3A3A3A", 1);
     public static readonly IPen MeterLine = Pen("#80C9A64B", 1);
+    public static readonly IPen MeterSelectedOutline = Pen("#FFFFFF", 1);
     public static readonly IPen TupletTick = Pen("#B0D08A3C", 1);
     public static readonly IPen TupletEdge = Pen("#E0D08A3C", 1);
     /// <summary>派生尺子 (连音) 在关键帧区域的刻度线 / 起止线。</summary>
@@ -111,7 +113,11 @@ internal static class TimelinePalette
     // 关键帧图形, 以 (0,0) 为中心, 绘制时平移
     public static readonly Geometry Diamond = Geometry.Parse("M 0,-5.5 L 5.5,0 L 0,5.5 L -5.5,0 Z");
     public static readonly Geometry HoldSquare = Geometry.Parse("M -4.5,-4.5 L 4.5,-4.5 L 4.5,4.5 L -4.5,4.5 Z");
-    public static readonly Geometry Hourglass = Geometry.Parse("M -4.5,-5.5 L 4.5,-5.5 L 0,0 Z M -4.5,5.5 L 4.5,5.5 L 0,0 Z");
+    /// <summary>缓动 (贝塞尔 / 特殊缓动) 关键帧: 上下两个梯形拼成的沙漏, 腰部是平的; 宽度同菱形和方块。</summary>
+    public static readonly Geometry Hourglass = Geometry.Parse("M -5,-5.5 L 5,-5.5 L 2,0 L -2,0 Z M -5,5.5 L 5,5.5 L 2,0 L -2,0 Z");
+
+    /// <summary>双向的缓动关键帧: 同一个沙漏但腰部不画分界线, 中间的竖缝把它分成左右两半 (进入 / 离开)。</summary>
+    public static readonly Geometry HourglassSplit = Geometry.Parse("M -5,-5.5 L 5,-5.5 L 2,0 L 5,5.5 L -5,5.5 L -2,0 Z");
     public static readonly Geometry TwirlCollapsed = Geometry.Parse("M 0,-4 L 5,0 L 0,4 Z");
     public static readonly Geometry TwirlExpanded = Geometry.Parse("M -4,-2 L 4,-2 L 0,3 Z");
     public static readonly Geometry NavPrev = Geometry.Parse("M 3,-4 L -3,0 L 3,4 Z");

@@ -1,3 +1,4 @@
+using Axphi.Core.IO;
 using Axphi.Presentation.Input;
 using Axphi.Presentation.ViewModels;
 
@@ -35,6 +36,18 @@ public interface IDialogService
 
     /// <summary>显示设置对话框 (修改即时生效, 关闭后返回)。</summary>
     Task ShowSettingsAsync(SettingsViewModel viewModel);
+
+    /// <summary>
+    /// 为耗时操作显示进度弹窗 (不等待, 操作期间挡住主窗口)。很快完成的操作不会闪出弹窗。
+    /// 用完 Dispose 关闭; 用户点取消或关窗时 <see cref="IProgressDialog.CancellationToken"/> 被取消。
+    /// </summary>
+    IProgressDialog ShowProgress(string title);
+}
+
+/// <summary>进度弹窗。<see cref="IProgress{T}.Report"/> 可从任意线程调用。</summary>
+public interface IProgressDialog : IProgress<ImportProgress>, IDisposable
+{
+    CancellationToken CancellationToken { get; }
 }
 
 /// <summary>启动新的 Axphi 进程 (多开)。</summary>

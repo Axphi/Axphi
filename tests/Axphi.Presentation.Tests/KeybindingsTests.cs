@@ -1,3 +1,4 @@
+using Axphi.Core.IO;
 using Axphi.Presentation.Documents;
 using Axphi.Presentation.Editing;
 using Axphi.Presentation.Input;
@@ -402,6 +403,34 @@ public sealed class KeybindingsTests
             SettingsShown++;
             return Task.CompletedTask;
         }
+
+        public List<string> ProgressTitles { get; } = [];
+        public List<ImportProgress> ProgressReports { get; } = [];
+        public bool CancelProgress { get; set; }
+
+        public IProgressDialog ShowProgress(string title)
+        {
+            ProgressTitles.Add(title);
+            return new FakeProgress(this);
+        }
+
+        private sealed class FakeProgress(NullDialogs owner) : IProgressDialog
+        {
+            private readonly CancellationTokenSource _cts = new();
+            public CancellationToken CancellationToken
+            {
+                get
+                {
+                    if (owner.CancelProgress) _cts.Cancel();
+                    return _cts.Token;
+                }
+            }
+            public void Report(ImportProgress value)
+            {
+                lock (owner.ProgressReports) owner.ProgressReports.Add(value);
+            }
+            public void Dispose() => _cts.Dispose();
+        }
     }
 
     private sealed class NullLauncher : IInstanceLauncher
@@ -541,6 +570,37 @@ public sealed class KeybindingsTests
         Assert.IsTrue(dim.TryCommitText("0.3"));
         Assert.AreEqual(0.3, main.Preview.BackgroundDim, 1e-9);
         Assert.IsFalse(main.Session.History.CanUndo); // 视图设置不进撤销栈
+    }
+
+    [TestMethod]
+    public async Task MainWindow_ImportOfficial_ShowsProgress_LoadsSiblingAssets_CancelKeepsProject()
+    {
+        string src = Path.Combine(_dir, "song.json");
+        File.WriteAllText(src, """
+            {"formatVersion":3,"offset":0,"judgeLineList":[
+              {"bpm":120,"notesAbove":[],"notesBelow":[],"speedEvents":[],"judgeLineMoveEvents":[],"judgeLineRotateEvents":[],"judgeLineDisappearEvents":[]},
+              {"bpm":120,"notesAbove":[],"notesBelow":[],"speedEvents":[],"judgeLineMoveEvents":[],"judgeLineRotateEvents":[],"judgeLineDisappearEvents":[]}]}
+            """);
+        File.WriteAllText(Path.Combine(_dir, "song.ogg"), "OggS");
+        var dialogs = new NullDialogs { ImportPath = src };
+        var main = CreateMainWindow(dialogs);
+        await main.ImportOfficialCommand.ExecuteAsync(null);
+
+        Assert.IsEmpty(dialogs.Errors, string.Join("; ", dialogs.Errors));
+        CollectionAssert.AreEqual(new[] { "导入官谱" }, dialogs.ProgressTitles);
+        lock (dialogs.ProgressReports)
+            Assert.IsTrue(dialogs.ProgressReports.Any(r => r.Stage.StartsWith("拟合判定线")));
+        Assert.HasCount(2, main.Session.Chart.Lines);
+        Assert.AreEqual("song.ogg", main.Session.Project.Audio?.FileName);
+        Assert.IsNotNull(main.Registry.Find("file.importOfficial"));
+
+        // 取消: 不报错, 保留当前工程
+        main.Session.Save(Path.Combine(_dir, "saved.axp"));
+        var before = main.Session.Project;
+        dialogs.CancelProgress = true;
+        await main.ImportOfficialCommand.ExecuteAsync(null);
+        Assert.IsEmpty(dialogs.Errors);
+        Assert.AreSame(before, main.Session.Project);
     }
 
     [TestMethod]

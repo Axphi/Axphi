@@ -3,6 +3,7 @@ using System.IO.Compression;
 using System.Text;
 using System.Text.Json;
 using Axphi.Core.Animation;
+using Axphi.Core.IO;
 using Axphi.Core.IO.Official;
 using Axphi.Core.Mathematics;
 using Axphi.Core.Model;
@@ -382,6 +383,81 @@ public sealed class OfficialChartImporterTests
         ms.Position = 0;
         var ex = Assert.ThrowsExactly<NotOfficialChartException>(() => OfficialChartImporter.ImportPackage(ms));
         Assert.AreEqual(ChartFileFormat.Rpe, ex.Format);
+    }
+
+    [TestMethod]
+    public void Package_WithSeveralCharts_TakesFirstOfficial_AndWarns_ReportsProgress()
+    {
+        using var ms = new MemoryStream();
+        using (var zip = new ZipArchive(ms, ZipArchiveMode.Create, leaveOpen: true))
+        {
+            Write(zip, "rpe.json", "{\"BPMList\":[],\"META\":{},\"judgeLineList\":[]}");
+            Write(zip, "IN.json", Chart(0, Line(120), Line(120)));
+            Write(zip, "AT.json", Chart(0, Line(120)));
+            Write(zip, "song.ogg", "OggS");
+        }
+        ms.Position = 0;
+        var reports = new List<ImportProgress>();
+        var options = OfficialImportOptions.Default with { Progress = new SyncProgress(reports.Add) };
+        var (project, report) = OfficialChartImporter.ImportPackage(ms, options);
+        Assert.HasCount(2, project.Chart.Lines);
+        Assert.IsTrue(report.Warnings.Any(w => w.Contains("IN.json") && w.Contains("AT.json")), string.Join("; ", report.Warnings));
+        Assert.Contains("song.ogg", report.LoadedFiles);
+        Assert.IsTrue(reports.Any(r => r.Stage.Contains("判定线 2 / 2") && Math.Abs(r.Fraction - 0.5) < 1e-9));
+    }
+
+    [TestMethod]
+    public void Import_Cancelled_Throws()
+    {
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+        var options = OfficialImportOptions.Default with { CancellationToken = cts.Token };
+        Assert.ThrowsExactly<OperationCanceledException>(() => OfficialChartImporter.Import(Chart(0, Line(120)), options));
+    }
+
+    [TestMethod]
+    public void JsonFile_LoadsInfoAudioAndIllustrationFromSameFolder()
+    {
+        string dir = Path.Combine(Path.GetTempPath(), $"axphi-official-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(dir);
+        try
+        {
+            // 1) info.txt 指定资源
+            File.WriteAllText(Path.Combine(dir, "info.txt"), "Name: Song A\nSong: a.ogg\nPicture: a.png\nChart: chart.json\nLevel: IN Lv.13\n");
+            File.WriteAllText(Path.Combine(dir, "chart.json"), Chart(0, Line(120)));
+            File.WriteAllText(Path.Combine(dir, "a.ogg"), "OggS");
+            File.WriteAllText(Path.Combine(dir, "a.png"), "PNG");
+            File.WriteAllText(Path.Combine(dir, "other.png"), "PNG");
+            var (project, report) = OfficialChartImporter.ImportFile(Path.Combine(dir, "chart.json"));
+            Assert.AreEqual("Song A", project.Chart.Info.SongName);
+            Assert.AreEqual(Difficulty.IN, project.Chart.Info.Difficulty);
+            Assert.AreEqual("a.ogg", project.Audio?.FileName);
+            Assert.AreEqual("a.png", project.Illustration?.FileName);
+            CollectionAssert.AreEquivalent(new[] { "info.txt", "a.ogg", "a.png" }, report.LoadedFiles);
+
+            // 2) info 描述的是别的谱面: 不用它; 同名的音频 / 图片优先, 否则目录里唯一的那个
+            File.WriteAllText(Path.Combine(dir, "b.json"), Chart(0, Line(120)));
+            File.WriteAllText(Path.Combine(dir, "b.png"), "PNG");
+            (project, _) = OfficialChartImporter.ImportFile(Path.Combine(dir, "b.json"));
+            Assert.AreEqual("b", project.Chart.Info.SongName);
+            Assert.AreEqual("a.ogg", project.Audio?.FileName); // 唯一的音频
+            Assert.AreEqual("b.png", project.Illustration?.FileName); // 同名
+
+            // 3) 多个图片都不同名: 不猜
+            File.Delete(Path.Combine(dir, "b.png"));
+            (project, _) = OfficialChartImporter.ImportFile(Path.Combine(dir, "b.json"));
+            Assert.IsNull(project.Illustration);
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    /// <summary>同步回报的 IProgress (Progress&lt;T&gt; 会投递到线程池, 测试里不好等)。</summary>
+    private sealed class SyncProgress(Action<ImportProgress> report) : IProgress<ImportProgress>
+    {
+        public void Report(ImportProgress value) => report(value);
     }
 
     private static void Write(ZipArchive zip, string name, string text)

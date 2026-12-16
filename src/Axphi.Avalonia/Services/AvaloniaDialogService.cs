@@ -94,6 +94,8 @@ public sealed class AvaloniaDialogService : IDialogService
     public Task ShowSettingsAsync(SettingsViewModel viewModel) =>
         new SettingsDialog(viewModel).ShowDialog(Owner);
 
+    public IProgressDialog ShowProgress(string title) => ProgressDialog.Show(Owner, title);
+
     private static async Task<string?> PickOne(string title, FilePickerFileType type)
     {
         var files = await Owner.StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions

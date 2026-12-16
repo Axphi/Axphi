@@ -232,12 +232,15 @@ public sealed partial class MainWindowViewModel : ObservableObject
     [RelayCommand]
     private void NewWindow() => _launcher.LaunchNewInstance();
 
-    /// <summary>导入官谱 (.json, 或含官谱的 .pez / .zip 谱面包), 作为新工程打开。烘焙的事件还原成带缓动的关键帧。</summary>
+    /// <summary>
+    /// 导入官谱, 作为新工程打开。烘焙的事件还原成带缓动的关键帧。
+    /// 可选 .zip / .pez 谱面包 (谱面 + 音频 + 曲绘 + info 一起读), 或单独的 .json (同目录的 info、音频、曲绘也会读入)。
+    /// </summary>
     [RelayCommand]
     private async Task ImportOfficial()
     {
         if (!await ConfirmDiscardChangesAsync()) return;
-        var path = await _dialogs.PickImportFileAsync("导入官谱", "官谱", ["*.json", "*.pez", "*.zip"]);
+        var path = await _dialogs.PickImportFileAsync("导入官谱", "官谱 / 谱面包", ["*.zip", "*.pez", "*.json"]);
         if (path is null) return;
         await ImportOfficialPathAsync(path);
     }
@@ -246,17 +249,27 @@ public sealed partial class MainWindowViewModel : ObservableObject
     public async Task ImportOfficialPathAsync(string path)
     {
         OfficialImportResult result;
-        try
+        using (var progress = _dialogs.ShowProgress("导入官谱"))
         {
-            result = await Task.Run(() => OfficialChartImporter.ImportFile(path));
+            try
+            {
+                var options = OfficialImportOptions.Default with { Progress = progress, CancellationToken = progress.CancellationToken };
+                result = await Task.Run(() => OfficialChartImporter.ImportFile(path, options), progress.CancellationToken);
+            }
+            catch (OperationCanceledException)
+            {
+                return;
+            }
+            catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException
+                                           or System.Text.Json.JsonException or InvalidOperationException or ArgumentException)
+            {
+                progress.Dispose();
+                await _dialogs.ShowErrorAsync("无法导入官谱", $"{path}\n\n{ex.Message}");
+                return;
+            }
+            progress.Report(new ImportProgress("打开工程"));
+            Session.OpenImported(result.Project, Path.GetFileNameWithoutExtension(path));
         }
-        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException
-                                       or System.Text.Json.JsonException or InvalidOperationException or ArgumentException)
-        {
-            await _dialogs.ShowErrorAsync("无法导入官谱", $"{path}\n\n{ex.Message}");
-            return;
-        }
-        Session.OpenImported(result.Project, Path.GetFileNameWithoutExtension(path));
         if (result.Report.Warnings.Count > 0)
             await _dialogs.ShowErrorAsync("官谱导入提示", string.Join("\n", result.Report.Warnings));
     }
@@ -341,18 +354,24 @@ public sealed partial class MainWindowViewModel : ObservableObject
     public async Task ImportRpePathAsync(string path)
     {
         RpeImportResult result;
-        try
+        using (var progress = _dialogs.ShowProgress("导入 RPE 谱面"))
         {
-            // 解析和转换只产生新对象, 放到后台线程
-            result = await Task.Run(() => RpeChartImporter.ImportFile(path));
+            try
+            {
+                progress.Report(new ImportProgress("读取并转换谱面"));
+                // 解析和转换只产生新对象, 放到后台线程 (RPE 导入不能中途取消: 取消时丢弃结果)
+                result = await Task.Run(() => RpeChartImporter.ImportFile(path));
+            }
+            catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException
+                                           or System.Text.Json.JsonException or InvalidOperationException or ArgumentException)
+            {
+                progress.Dispose();
+                await _dialogs.ShowErrorAsync("无法导入 RPE 谱面", $"{path}\n\n{ex.Message}");
+                return;
+            }
+            if (progress.CancellationToken.IsCancellationRequested) return;
+            Session.OpenImported(result.Project, Path.GetFileNameWithoutExtension(path));
         }
-        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException
-                                       or System.Text.Json.JsonException or InvalidOperationException or ArgumentException)
-        {
-            await _dialogs.ShowErrorAsync("无法导入 RPE 谱面", $"{path}\n\n{ex.Message}");
-            return;
-        }
-        Session.OpenImported(result.Project, Path.GetFileNameWithoutExtension(path));
         if (result.Warnings.Count > 0)
             await _dialogs.ShowErrorAsync("RPE 导入提示", string.Join("\n", result.Warnings));
     }

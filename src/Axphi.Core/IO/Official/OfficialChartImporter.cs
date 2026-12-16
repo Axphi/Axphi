@@ -28,6 +28,12 @@ public sealed record OfficialImportOptions
     /// <summary>不透明度容差。</summary>
     public double OpacityTolerance { get; init; } = 1 / 255.0;
 
+    /// <summary>进度回报 (可从后台线程调用)。</summary>
+    public IProgress<ImportProgress>? Progress { get; init; }
+
+    /// <summary>取消导入 (抛 <see cref="OperationCanceledException"/>)。</summary>
+    public CancellationToken CancellationToken { get; init; }
+
     public static OfficialImportOptions Default { get; } = new();
 }
 
@@ -58,6 +64,9 @@ public sealed class OfficialImportReport
     public int HoldSpeedMismatches { get; set; }
 
     public List<string> Warnings { get; } = [];
+
+    /// <summary>随谱面一起读入的文件 (info、音频、曲绘), 供界面提示。</summary>
+    public List<string> LoadedFiles { get; } = [];
 
     public CurveFitStats TotalEvents
     {
@@ -125,15 +134,92 @@ public static class OfficialChartImporter
 
     // ================= 入口 =================
 
-    /// <summary>导入文件: .json 为谱面; .zip / .pez 为谱面包 (谱面 + 音频 + 曲绘 + info)。</summary>
+    /// <summary>
+    /// 导入文件: .zip / .pez 为谱面包 (谱面 + 音频 + 曲绘 + info); 否则为谱面 json,
+    /// 同目录下的 info.txt、音频、曲绘也一并读入 (见 <see cref="LoadSiblingAssets"/>)。
+    /// </summary>
     public static OfficialImportResult ImportFile(string path, OfficialImportOptions? options = null)
     {
+        options ??= OfficialImportOptions.Default;
+        options.Progress?.Report(new ImportProgress("读取文件"));
         using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
-        if (IsZip(fs)) return ImportPackage(fs, options);
-        var result = Import(fs, options);
+        OfficialImportResult result;
+        if (IsZip(fs)) result = ImportPackage(fs, options);
+        else
+        {
+            result = Import(fs, options);
+            LoadSiblingAssets(path, result, options);
+        }
         if (string.IsNullOrEmpty(result.Project.Chart.Info.SongName))
             result.Project.Chart.Info.SongName = Path.GetFileNameWithoutExtension(path);
         return result;
+    }
+
+    /// <summary>
+    /// 谱面 json 同目录的资源: info.txt / info.yml (其中 Chart 指向别的谱面时忽略) 指定的音频和曲绘;
+    /// 没有指定时, 取和谱面同名的音频 / 图片, 再不然目录里恰好只有一个音频 / 图片时取它。
+    /// </summary>
+    public static void LoadSiblingAssets(string chartPath, OfficialImportResult result, OfficialImportOptions? options = null)
+    {
+        var dir = Path.GetDirectoryName(Path.GetFullPath(chartPath));
+        if (dir is null || !Directory.Exists(dir)) return;
+        options?.Progress?.Report(new ImportProgress("读取音频和曲绘"));
+        var project = result.Project;
+        string chartName = Path.GetFileName(chartPath);
+        string[] files;
+        try { files = Directory.GetFiles(dir); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return; }
+
+        var info = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var name in new[] { "info.txt", "info.yml", "info.yaml" })
+        {
+            var infoPath = files.FirstOrDefault(f => Path.GetFileName(f).Equals(name, StringComparison.OrdinalIgnoreCase));
+            if (infoPath is null) continue;
+            try
+            {
+                var parsed = ParseInfo(Encoding.UTF8.GetString(SkipBom(File.ReadAllBytes(infoPath))));
+                if (parsed.TryGetValue("chart", out var c) && c.Length > 0
+                    && !Path.GetFileName(c).Equals(chartName, StringComparison.OrdinalIgnoreCase))
+                    continue; // 这份 info 描述的是另一个谱面
+                info = parsed;
+                ApplyInfo(project.Chart.Info, info);
+                result.Report.LoadedFiles.Add(Path.GetFileName(infoPath));
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+            break;
+        }
+
+        string? Pick(string[] keys, string[] exts)
+        {
+            foreach (var key in keys)
+                if (info.TryGetValue(key, out var name) && name.Length > 0
+                    && files.FirstOrDefault(f => Path.GetFileName(f).Equals(Path.GetFileName(name), StringComparison.OrdinalIgnoreCase)) is { } hit)
+                    return hit;
+            var candidates = files.Where(f => HasExtension(f, exts)).ToList();
+            string stem = Path.GetFileNameWithoutExtension(chartName);
+            return candidates.FirstOrDefault(f => Path.GetFileNameWithoutExtension(f).Equals(stem, StringComparison.OrdinalIgnoreCase))
+                   ?? (candidates.Count == 1 ? candidates[0] : null);
+        }
+
+        ProjectAsset? Load(string? path)
+        {
+            if (path is null) return null;
+            try
+            {
+                var asset = new ProjectAsset(Path.GetFileName(path), File.ReadAllBytes(path));
+                result.Report.LoadedFiles.Add(asset.FileName);
+                return asset;
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                result.Report.Warnings.Add($"无法读取 {Path.GetFileName(path)}: {e.Message}");
+                return null;
+            }
+        }
+
+        options?.CancellationToken.ThrowIfCancellationRequested();
+        project.Audio ??= Load(Pick(["song", "music"], AudioExtensions));
+        project.Illustration ??= Load(Pick(["picture", "illustration", "background"], ImageExtensions));
     }
 
     public static OfficialImportResult Import(Stream json, OfficialImportOptions? options = null)
@@ -148,6 +234,8 @@ public static class OfficialChartImporter
 
     public static OfficialImportResult Import(ReadOnlySpan<byte> utf8Json, OfficialImportOptions? options = null)
     {
+        options?.Progress?.Report(new ImportProgress("解析谱面"));
+        options?.CancellationToken.ThrowIfCancellationRequested();
         utf8Json = SkipBom(utf8Json);
         var format = DetectFormat(utf8Json);
         if (format != ChartFileFormat.Official)
@@ -198,6 +286,7 @@ public static class OfficialChartImporter
     /// </summary>
     public static OfficialImportResult ImportPackage(Stream stream, OfficialImportOptions? options = null)
     {
+        options?.Progress?.Report(new ImportProgress("读取谱面包"));
         using var zip = new ZipArchive(stream, ZipArchiveMode.Read, leaveOpen: true);
         var files = zip.Entries.Where(e => !string.IsNullOrEmpty(e.Name)).ToList();
 
@@ -219,6 +308,7 @@ public static class OfficialChartImporter
         // 谱面: info 指定的, 否则包里第一个是官谱的 json
         byte[]? chartBytes = null;
         var chartFormat = ChartFileFormat.Unknown;
+        string? packageWarning = null;
         if (Find("chart") is { } chartEntry)
         {
             chartBytes = ReadBytes(chartEntry);
@@ -226,13 +316,20 @@ public static class OfficialChartImporter
         }
         else
         {
+            var officialNames = new List<string>();
             foreach (var e in files.Where(e => e.Name.EndsWith(".json", StringComparison.OrdinalIgnoreCase)))
             {
                 var bytes = ReadBytes(e);
                 var f = DetectFormat(bytes);
-                if (chartBytes is null || f == ChartFileFormat.Official) { chartBytes = bytes; chartFormat = f; }
-                if (f == ChartFileFormat.Official) break;
+                if (f == ChartFileFormat.Official) officialNames.Add(e.Name);
+                if (chartBytes is null || f == ChartFileFormat.Official && chartFormat != ChartFileFormat.Official)
+                {
+                    chartBytes = bytes;
+                    chartFormat = f;
+                }
             }
+            if (officialNames.Count > 1)
+                packageWarning = $"谱面包里有 {officialNames.Count} 个谱面 ({string.Join(", ", officialNames)}), 导入了 {officialNames[0]}。";
         }
         if (chartBytes is null) throw new InvalidDataException("谱面包里没有谱面 (json)。");
         if (chartFormat != ChartFileFormat.Official)
@@ -242,12 +339,24 @@ public static class OfficialChartImporter
 
         var result = Import(chartBytes, options);
         var project = result.Project;
+        if (packageWarning is not null) result.Report.Warnings.Add(packageWarning);
         ApplyInfo(project.Chart.Info, info);
+        if (infoEntry is not null) result.Report.LoadedFiles.Add(infoEntry.Name);
 
+        options?.Progress?.Report(new ImportProgress("读取音频和曲绘"));
+        options?.CancellationToken.ThrowIfCancellationRequested();
         var audio = Find("song", "music") ?? files.FirstOrDefault(e => HasExtension(e.Name, AudioExtensions));
-        if (audio is not null) project.Audio = new ProjectAsset(audio.Name, ReadBytes(audio));
+        if (audio is not null)
+        {
+            project.Audio = new ProjectAsset(audio.Name, ReadBytes(audio));
+            result.Report.LoadedFiles.Add(audio.Name);
+        }
         var picture = Find("picture", "illustration", "background") ?? files.FirstOrDefault(e => HasExtension(e.Name, ImageExtensions));
-        if (picture is not null) project.Illustration = new ProjectAsset(picture.Name, ReadBytes(picture));
+        if (picture is not null)
+        {
+            project.Illustration = new ProjectAsset(picture.Name, ReadBytes(picture));
+            result.Report.LoadedFiles.Add(picture.Name);
+        }
         return result;
     }
 
@@ -341,6 +450,8 @@ public static class OfficialChartImporter
         double maxMs = 0;
         for (int li = 0; li < lines.Count; li++)
         {
+            options.CancellationToken.ThrowIfCancellationRequested();
+            options.Progress?.Report(new ImportProgress($"拟合判定线 {li + 1} / {lines.Count}", (double)li / lines.Count));
             var src = lines[li];
             double lineBpm = src.Bpm > 0 && double.IsFinite(src.Bpm) ? src.Bpm : chartBpm;
             // 1 T = 1/32 拍 (线自己的 BPM) = chartBpm / (32 · lineBpm) 拍 (谱面 BPM)

@@ -1,3 +1,5 @@
+using System.Collections.ObjectModel;
+using System.Collections.Specialized;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Input;
@@ -7,15 +9,49 @@ using Axphi.Presentation.Easings;
 
 namespace Axphi.Views;
 
-/// <summary>属性面板里的缓动页。逻辑全在 <see cref="Presentation.Easings.EasingPanelViewModel"/>; 这里只有收藏的名称框和右键菜单。</summary>
+/// <summary>收藏网格的第一格 (+, 收藏当前曲线)。</summary>
+public sealed class AddFavoriteTile
+{
+    public static AddFavoriteTile Instance { get; } = new();
+
+    private AddFavoriteTile() { }
+}
+
+/// <summary>
+/// 缓动面板。逻辑全在 <see cref="Presentation.Easings.EasingPanelViewModel"/>;
+/// 这里只有收藏网格 (+ 和收藏拼成一个列表, 排在同一个居中网格里)、收藏的名称框和右键菜单。
+/// </summary>
 public partial class EasingPanelView : UserControl
 {
+    /// <summary>收藏网格的内容: <see cref="AddFavoriteTile"/> 在最前, 后面是 ViewModel 的收藏 (保持同步)。</summary>
+    private readonly ObservableCollection<object> _favoriteTiles = [AddFavoriteTile.Instance];
+    private EasingPanelViewModel? _subscribed;
+
     public EasingPanelView()
     {
         InitializeComponent();
+        FavoritesList.ItemsSource = _favoriteTiles;
     }
 
     private EasingPanelViewModel? Vm => DataContext as EasingPanelViewModel;
+
+    protected override void OnDataContextChanged(EventArgs e)
+    {
+        base.OnDataContextChanged(e);
+        if (_subscribed is not null) _subscribed.Favorites.CollectionChanged -= OnFavoritesChanged;
+        _subscribed = Vm;
+        if (_subscribed is not null) _subscribed.Favorites.CollectionChanged += OnFavoritesChanged;
+        SyncFavoriteTiles();
+    }
+
+    private void OnFavoritesChanged(object? sender, NotifyCollectionChangedEventArgs e) => SyncFavoriteTiles();
+
+    private void SyncFavoriteTiles()
+    {
+        while (_favoriteTiles.Count > 1) _favoriteTiles.RemoveAt(_favoriteTiles.Count - 1);
+        if (_subscribed is null) return;
+        foreach (var f in _subscribed.Favorites) _favoriteTiles.Add(f);
+    }
 
     private static EasingFavorite? FavoriteOf(object? sender) => (sender as Control)?.DataContext as EasingFavorite;
 

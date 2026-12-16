@@ -158,7 +158,10 @@
                             <TextBlock DockPanel.Dock="Right" Classes="label" FontSize="11" FontWeight="Normal"
                                        Text="{Binding Easing.DirectionHint}" TextTrimming="CharacterEllipsis"
                                        ToolTip.Tip="关键帧的缓动作用于哪一段。在 编辑 → 设置 里修改缓动方向" />
-                            <TextBlock Text="缓动" VerticalAlignment="Center" FontWeight="SemiBold" />
+                            <TextBlock DockPanel.Dock="Left" Text="缓动" VerticalAlignment="Center" FontWeight="SemiBold" />
+                            <!-- 当前曲线的名字: 放在标题条里, 内容滚动时也看得见 -->
+                            <TextBlock Text="{Binding Easing.CurveName}" ToolTip.Tip="{Binding Easing.CurveText}"
+                                       VerticalAlignment="Center" Margin="10,0,8,0" TextTrimming="CharacterEllipsis" />
                         </DockPanel>
                     </Border>
                     <views:EasingPanelView DataContext="{Binding Easing}" />

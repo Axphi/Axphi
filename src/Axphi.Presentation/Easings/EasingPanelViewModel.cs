@@ -11,9 +11,10 @@ using CommunityToolkit.Mvvm.Input;
 namespace Axphi.Presentation.Easings;
 
 /// <summary>
-/// 缓动面板 (与 UI 框架无关): 显示并编辑时间线上选中关键帧的缓动 (到下一个关键帧的曲线)。
-/// <para>面板里有一条"当前曲线" (<see cref="Curve"/>) 作为编辑缓冲: 选中的关键帧变化时, 若它们的缓动都相同就载入它;
-/// 拖动控制点、输入数值、点预设、选收藏都只改当前曲线, 点"应用"后才写入所有选中的关键帧 (一步撤销, 同 AE)。</para>
+/// 缓动面板 (与 UI 框架无关): 一支"刷子"。面板里有一条"当前曲线" (<see cref="Curve"/>),
+/// 拖动控制点、输入数值、点预设、选收藏都只改当前曲线, 点"应用"后才写入所有选中的关键帧 (一步撤销, 同 AE)。
+/// <para>选中关键帧不会改变当前曲线 (不载入关键帧的缓动): 先选好或调好曲线, 再选关键帧点"应用"。
+/// 选中的关键帧只用于"应用"能否点和它的提示 (<see cref="SelectionText"/>)。</para>
 /// <para>特殊缓动 (Penner 公式) 不能直接编辑: 曲线上显示它的贝塞尔近似的控制点 (暗色), 拖动或输入数值即转为贝塞尔。</para>
 /// <para>预设分三栏: 特殊缓动 (Penner 公式; 官谱用到的 12 个 / 其余 18 个)、贝塞尔预设 (线性、ease 系列、定格)、收藏。</para>
 /// <para>收藏: 存在 %APPDATA%/Axphi/easing-favorites.json, 所有工程共用; 可收藏任何类型的缓动, 可改名、删除、调整顺序。</para>
@@ -28,7 +29,6 @@ public sealed partial class EasingPanelViewModel : ObservableObject
     private readonly EasingFavoritesStore _store;
     private Easing _curve = Easing.Linear;
     private (double X, double Y)[] _samples = [];
-    private HashSet<KeyframeRef> _lastSelection = [];
     private bool _selfSelecting;
 
     // 编辑过程 (拖动控制点或数值框)
@@ -48,11 +48,11 @@ public sealed partial class EasingPanelViewModel : ObservableObject
         Favorites = new ObservableCollection<EasingFavorite>(_store.Load());
 
         timeline.SelectionChanged += (_, _) => OnSelectionChanged();
-        session.ChartChanged += (_, _) => { if (!_selfSelecting) RefreshSelectionInfo(); };
+        session.ChartChanged += (_, _) => OnSelectionChanged();
         session.DocumentReplaced += (_, _) => OnSelectionChanged();
         session.ModelChanged += (_, _) => OnPropertyChanged(nameof(DirectionHint));
         UpdateSamples();
-        OnSelectionChanged();
+        RefreshSelectionInfo();
     }
 
     public DocumentSession Session { get; }
@@ -101,9 +101,12 @@ public sealed partial class EasingPanelViewModel : ObservableObject
     /// <summary>曲线采样点 (t, 进度), 曲线变化时重新计算, 绘制时直接用。</summary>
     public IReadOnlyList<(double X, double Y)> Samples => _samples;
 
+    /// <summary>纵向显示范围在 [0,1] (或曲线、控制点的范围) 之外留的余量。上下各 0.1, 与左右留白大致相等。</summary>
+    public const double ViewMargin = 0.1;
+
     /// <summary>曲线编辑器纵向显示范围 (含过冲余量)。拖动过程中保持不变, 松开后适应曲线。</summary>
-    public double ViewMinY { get; private set; } = -0.25;
-    public double ViewMaxY { get; private set; } = 1.25;
+    public double ViewMinY { get; private set; } = -ViewMargin;
+    public double ViewMaxY { get; private set; } = 1 + ViewMargin;
 
     public EasingGraphLayout LayoutFor(double width, double height) => new(width, height, ViewMinY, ViewMaxY);
 
@@ -155,8 +158,8 @@ public sealed partial class EasingPanelViewModel : ObservableObject
             hi = Math.Max(hi, Math.Max(b.Y1, b.Y2));
         }
         if (_editing) return; // 拖动中不变, 否则控制点会在指针下乱跳; 松开后再适应
-        ViewMinY = Math.Min(-0.25, lo - 0.15);
-        ViewMaxY = Math.Max(1.25, hi + 0.15);
+        ViewMinY = lo - ViewMargin;
+        ViewMaxY = hi + ViewMargin;
     }
 
     /// <summary>控制点 <paramref name="index"/> (0..3 = x1, y1, x2, y2) 的值; 当前曲线不可编辑时为 null。</summary>
@@ -261,12 +264,17 @@ public sealed partial class EasingPanelViewModel : ObservableObject
         return true;
     }
 
-    /// <summary>拖动控制点。X 限制在 [0,1]; <paramref name="snap"/> (Shift) 时吸附到 0.05 的倍数。</summary>
-    public void PointerMoved(EasingGraphLayout layout, double px, double py, bool snap)
+    /// <summary>
+    /// 拖动控制点。X 限制在 [0,1]。
+    /// <para>Shift: 吸附到 0.05 的倍数。Ctrl: 贴到单位方格最近的一条边 (x=0、x=1、y=0、y=1) 上, 沿边滑动。
+    /// Ctrl+Shift: 贴边, 并沿边吸附到 0.05。</para>
+    /// </summary>
+    public void PointerMoved(EasingGraphLayout layout, double px, double py, InputModifiers mods)
     {
         if (_dragHandle == 0) return;
         double x = layout.ToUnitX(px), y = layout.ToUnitY(py);
-        if (snap)
+        if (mods.HasFlag(InputModifiers.Ctrl)) (x, y) = SnapToEdge(x, y);
+        if (mods.HasFlag(InputModifiers.Shift))
         {
             x = Math.Round(x * 20) / 20;
             y = Math.Round(y * 20) / 20;
@@ -278,6 +286,28 @@ public sealed partial class EasingPanelViewModel : ObservableObject
         }
         var b = BaseBezier();
         SetCurveCore(_dragHandle == 1 ? MakeBezier(x, y, b.X2, b.Y2) : MakeBezier(b.X1, b.Y1, x, y));
+    }
+
+    /// <summary>
+    /// 单位方格边上离 (<paramref name="x"/>, <paramref name="y"/>) 最近的点: 分别投影到四条边 (线段, 不是直线) 上取最近的,
+    /// 所以过冲很大时贴到上下边而不是跳到左右边。
+    /// </summary>
+    internal static (double X, double Y) SnapToEdge(double x, double y)
+    {
+        double cx = Math.Clamp(x, 0, 1), cy = Math.Clamp(y, 0, 1);
+        (double X, double Y)[] candidates = [(0, cy), (1, cy), (cx, 0), (cx, 1)];
+        var best = candidates[0];
+        double bestD = double.MaxValue;
+        foreach (var c in candidates)
+        {
+            double d = (c.X - x) * (c.X - x) + (c.Y - y) * (c.Y - y);
+            if (d < bestD)
+            {
+                bestD = d;
+                best = c;
+            }
+        }
+        return best;
     }
 
     public void PointerReleased()
@@ -325,15 +355,10 @@ public sealed partial class EasingPanelViewModel : ObservableObject
     public static bool SupportsEasing(IAnimatedProperty property) =>
         property is not TempoProperty && (property.ValueType == typeof(double) || property.ValueType == typeof(Vec2));
 
+    /// <summary>选择或谱面变化: 只更新选中信息, 不改当前曲线 (面板是刷子, 不载入关键帧的缓动)。</summary>
     private void OnSelectionChanged()
     {
-        if (_selfSelecting) return;
-        var now = Timeline.SelectedKeyframes.ToHashSet();
-        bool changed = !now.SetEquals(_lastSelection);
-        _lastSelection = now;
-        RefreshSelectionInfo();
-        // 只有关键帧选择真的变了才载入 (选图层等也会触发 SelectionChanged, 不能冲掉正在编辑的曲线)
-        if (changed && !_editing && SelectedEasing is { } e) SetCurveCore(e);
+        if (!_selfSelecting) RefreshSelectionInfo();
     }
 
     private void RefreshSelectionInfo()
@@ -359,7 +384,6 @@ public sealed partial class EasingPanelViewModel : ObservableObject
         _selfSelecting = true;
         try { Timeline.SelectKeyframes(refs); }
         finally { _selfSelecting = false; }
-        _lastSelection = Timeline.SelectedKeyframes.ToHashSet();
     }
 
     /// <summary>

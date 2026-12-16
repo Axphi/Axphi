@@ -5,12 +5,13 @@ using Avalonia.Media;
 using Avalonia.Media.Immutable;
 using Avalonia.Rendering;
 using Axphi.Presentation.Easings;
+using Axphi.Presentation.Timeline;
 
 namespace Axphi.Controls.EasingEditor;
 
 /// <summary>
-/// 缓动曲线编辑器 (自绘, 方形: 高度等于宽度): 单位方格 + 上下过冲余量, 曲线, 两个可拖动的控制点
-/// (特殊缓动显示贝塞尔近似的控制点, 暗色)。
+/// 缓动曲线编辑器 (自绘, 方形: 高度等于宽度): 正方形的单位方格居中 (上下留出过冲余量, 过冲大时方格等比缩小),
+/// 曲线, 两个可拖动的黄色控制点 (特殊缓动显示贝塞尔近似的控制点, 暗色)。坐标换算见 <see cref="EasingGraphLayout"/>。
 /// 逻辑 (命中、拖动、事务) 全在 <see cref="EasingPanelViewModel"/>; 这里只负责绘制和转交指针事件。
 /// 曲线几何在 ViewModel 通知变化或尺寸变化时重建, 绘制时直接用。
 /// </summary>
@@ -21,17 +22,17 @@ public sealed class EasingCurveEditor : Control, ICustomHitTest
 
     private static readonly IBrush Background = new ImmutableSolidColorBrush(Color.Parse("#1B1B1B"));
     private static readonly IBrush UnitFill = new ImmutableSolidColorBrush(Color.Parse("#202020"));
-    private static readonly IBrush HandleFill = new ImmutableSolidColorBrush(Color.Parse("#4DA3FF"));
-    private static readonly IBrush HandleHoverFill = new ImmutableSolidColorBrush(Color.Parse("#9CCBFF"));
-    private static readonly IBrush GhostHandleFill = new ImmutableSolidColorBrush(Color.Parse("#3A5A7A"));
+    private static readonly IBrush HandleFill = new ImmutableSolidColorBrush(Color.Parse("#E3CC0E"));
+    private static readonly IBrush HandleHoverFill = new ImmutableSolidColorBrush(Color.Parse("#FFEA6B"));
+    private static readonly IBrush GhostHandleFill = new ImmutableSolidColorBrush(Color.Parse("#7A6F2A"));
     private static readonly IBrush EndpointFill = new ImmutableSolidColorBrush(Color.Parse("#BDBDBD"));
     private static readonly IBrush LabelBrush = new ImmutableSolidColorBrush(Color.Parse("#6A6A6A"));
     private static readonly IPen GridPen = new ImmutablePen(Color.Parse("#2A2A2A").ToUInt32(), 1);
     private static readonly IPen UnitPen = new ImmutablePen(Color.Parse("#3C3C3C").ToUInt32(), 1);
     private static readonly IPen DiagonalPen = new ImmutablePen(Color.Parse("#333333").ToUInt32(), 1, new ImmutableDashStyle([3, 3], 0));
-    private static readonly IPen CurvePen = new ImmutablePen(Color.Parse("#4DA3FF").ToUInt32(), 2, lineCap: PenLineCap.Round, lineJoin: PenLineJoin.Round);
-    private static readonly IPen HandleLinePen = new ImmutablePen(Color.Parse("#9A9A9A").ToUInt32(), 1);
-    private static readonly IPen GhostHandleLinePen = new ImmutablePen(Color.Parse("#555555").ToUInt32(), 1, new ImmutableDashStyle([2, 2], 0));
+    private static readonly IPen CurvePen = new ImmutablePen(Color.Parse("#DBDBDB").ToUInt32(), 2, lineCap: PenLineCap.Round, lineJoin: PenLineJoin.Round);
+    private static readonly IPen HandleLinePen = new ImmutablePen(Color.Parse("#B3E3CC0E").ToUInt32(), 1);
+    private static readonly IPen GhostHandleLinePen = new ImmutablePen(Color.Parse("#7A6F2A").ToUInt32(), 1, new ImmutableDashStyle([2, 2], 0));
     private static readonly IPen HandleOutline = new ImmutablePen(Color.Parse("#101010").ToUInt32(), 1);
 
     private static readonly Cursor HandCursor = new(StandardCursorType.Hand);
@@ -40,6 +41,7 @@ public sealed class EasingCurveEditor : Control, ICustomHitTest
     private StreamGeometry? _curve;
     private EasingGraphLayout _layout;
     private int _hover;
+    private Point _lastPointer;
 
     public EasingCurveEditor()
     {
@@ -162,6 +164,7 @@ public sealed class EasingCurveEditor : Control, ICustomHitTest
         if (_vm is null || !e.GetCurrentPoint(this).Properties.IsLeftButtonPressed) return;
         var p = e.GetPosition(this);
         if (!_vm.PointerPressed(_layout, p.X, p.Y)) return;
+        _lastPointer = p;
         Focus();
         e.Pointer.Capture(this);
         e.Handled = true;
@@ -175,7 +178,8 @@ public sealed class EasingCurveEditor : Control, ICustomHitTest
         if (_vm.DragHandle != 0)
         {
             // 拖动中纵向范围不变 (ViewModel 冻结), 沿用当前布局
-            _vm.PointerMoved(_layout, p.X, p.Y, e.KeyModifiers.HasFlag(KeyModifiers.Shift));
+            _lastPointer = p;
+            _vm.PointerMoved(_layout, p.X, p.Y, Mods(e.KeyModifiers));
             e.Handled = true;
             return;
         }
@@ -212,13 +216,41 @@ public sealed class EasingCurveEditor : Control, ICustomHitTest
         _vm?.CancelInteraction();
     }
 
+    private static InputModifiers Mods(KeyModifiers m) =>
+        (m.HasFlag(KeyModifiers.Shift) ? InputModifiers.Shift : 0)
+        | (m.HasFlag(KeyModifiers.Control) ? InputModifiers.Ctrl : 0)
+        | (m.HasFlag(KeyModifiers.Alt) ? InputModifiers.Alt : 0);
+
     protected override void OnKeyDown(KeyEventArgs e)
     {
         base.OnKeyDown(e);
-        if (e.Key == Key.Escape && _vm is { DragHandle: not 0 })
+        if (_vm is not { DragHandle: not 0 }) return;
+        if (e.Key == Key.Escape)
         {
             _vm.CancelInteraction();
             e.Handled = true;
         }
+        else OnModifierKey(e, pressed: true);
+    }
+
+    protected override void OnKeyUp(KeyEventArgs e)
+    {
+        base.OnKeyUp(e);
+        if (_vm is { DragHandle: not 0 }) OnModifierKey(e, pressed: false);
+    }
+
+    /// <summary>拖动中按下或松开 Ctrl / Shift: 不用等指针移动, 立即按新的修饰键重新放置控制点。</summary>
+    private void OnModifierKey(KeyEventArgs e, bool pressed)
+    {
+        var key = e.Key switch
+        {
+            Key.LeftCtrl or Key.RightCtrl => KeyModifiers.Control,
+            Key.LeftShift or Key.RightShift => KeyModifiers.Shift,
+            _ => KeyModifiers.None,
+        };
+        if (key == KeyModifiers.None) return;
+        var mods = pressed ? e.KeyModifiers | key : e.KeyModifiers & ~key;
+        _vm!.PointerMoved(_layout, _lastPointer.X, _lastPointer.Y, Mods(mods));
+        e.Handled = true;
     }
 }

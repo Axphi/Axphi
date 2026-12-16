@@ -1157,6 +1157,13 @@ public sealed partial class TimelineViewModel
         FollowPointerAfterScroll();
     }
 
+    /// <summary>触摸板双指捏合: 以 <paramref name="x"/> 为中心缩放时间 (同 Ctrl+滚轮)。</summary>
+    public void Magnify(double factor, double x)
+    {
+        ZoomAt(factor, x);
+        FollowPointerAfterScroll();
+    }
+
     /// <summary>请求打开判定线编辑区编辑这条线 (判定线编辑区订阅它)。</summary>
     public event EventHandler<JudgeLine>? EditLineRequested;
 

@@ -109,7 +109,7 @@ public partial class MainWindow : Window
         if (_shortcuts is null) return;
         foreach (var item in MainMenu.GetLogicalDescendants().OfType<MenuItem>())
             if (item.Tag is string id)
-                item.InputGesture = _shortcuts.GestureOf(id);
+                item.InputGesture = PlatformInput.ForDisplay(_shortcuts.GestureOf(id));
     }
 
     private void OnKeyDownBubble(object? sender, KeyEventArgs e) =>

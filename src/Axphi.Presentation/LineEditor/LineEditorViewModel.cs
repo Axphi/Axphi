@@ -394,6 +394,12 @@ public sealed partial class LineEditorViewModel : ObservableObject
     }
 
     /// <summary>游标移动 <paramref name="px"/> 像素对应的时间 (正数 = 往后)。播放中先暂停。</summary>
+    /// <summary>横向滚动 (触摸板双指左右滑、鼠标的横向滚轮): 横向平移视图, 方向同时间轴。</summary>
+    public void HorizontalWheel(double deltaX) => PanX(deltaX * WheelStepPx);
+
+    /// <summary>触摸板双指捏合: 以指针为中心缩放 (同 Ctrl+滚轮)。</summary>
+    public void Magnify(double factor, double anchorX, double anchorY) => ZoomView(factor, anchorX, anchorY);
+
     private void ScrollTime(double px)
     {
         if (Timeline.Playback.IsPlaying) Timeline.Playback.Pause();

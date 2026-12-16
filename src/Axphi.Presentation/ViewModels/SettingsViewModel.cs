@@ -33,6 +33,9 @@ public sealed partial class SettingsViewModel : ObservableObject
                 case nameof(UserPreferences.ReverseLineEditorWheel):
                     OnPropertyChanged(nameof(ReverseLineEditorWheel));
                     break;
+                case nameof(UserPreferences.TrackpadMode):
+                    OnPropertyChanged(nameof(TrackpadMode));
+                    break;
                 case nameof(UserPreferences.CoordinateConvention):
                     OnPropertyChanged(nameof(SelectedCoordinateConvention));
                     OnPropertyChanged(nameof(CoordinateExample));
@@ -178,6 +181,13 @@ public sealed partial class SettingsViewModel : ObservableObject
     {
         get => Preferences.ReverseLineEditorWheel;
         set => Preferences.ReverseLineEditorWheel = value;
+    }
+
+    /// <summary>触摸板习惯: 预览里双指滑动平移, Ctrl / ⌘ + 滑动或捏合缩放 (macOS 上默认打开)。</summary>
+    public bool TrackpadMode
+    {
+        get => Preferences.TrackpadMode;
+        set => Preferences.TrackpadMode = value;
     }
 
     public static IReadOnlyList<ChoiceOption<CoordinateConvention>> CoordinateConventions { get; } =

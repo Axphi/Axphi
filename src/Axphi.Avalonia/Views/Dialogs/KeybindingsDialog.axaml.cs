@@ -39,7 +39,7 @@ public partial class KeybindingsDialog : Window
             vm.CancelRecording();
         else if (e.KeyModifiers == KeyModifiers.None && e.Key == Key.Back)
             vm.ClearRecording();
-        else if (GestureFormatter.Format(e.Key, e.KeyModifiers) is { } text)
+        else if (GestureFormatter.Format(e.Key, Axphi.Input.PlatformInput.Normalize(e.KeyModifiers)) is { } text)
             vm.CommitRecording(text);
         else
             return; // 单独的修饰键: 继续等

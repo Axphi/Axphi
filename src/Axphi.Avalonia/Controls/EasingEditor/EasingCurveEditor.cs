@@ -216,7 +216,10 @@ public sealed class EasingCurveEditor : Control, ICustomHitTest
         _vm?.CancelInteraction();
     }
 
-    private static InputModifiers Mods(KeyModifiers m) =>
+    /// <summary>修饰键 → <see cref="InputModifiers"/> (macOS 上 ⌘ 算 Ctrl, 见 <see cref="Axphi.Input.PlatformInput"/>)。</summary>
+    private static InputModifiers Mods(KeyModifiers raw) => ModsCore(Axphi.Input.PlatformInput.Normalize(raw));
+
+    private static InputModifiers ModsCore(KeyModifiers m) =>
         (m.HasFlag(KeyModifiers.Shift) ? InputModifiers.Shift : 0)
         | (m.HasFlag(KeyModifiers.Control) ? InputModifiers.Ctrl : 0)
         | (m.HasFlag(KeyModifiers.Alt) ? InputModifiers.Alt : 0);
@@ -242,14 +245,12 @@ public sealed class EasingCurveEditor : Control, ICustomHitTest
     /// <summary>拖动中按下或松开 Ctrl / Shift: 不用等指针移动, 立即按新的修饰键重新放置控制点。</summary>
     private void OnModifierKey(KeyEventArgs e, bool pressed)
     {
-        var key = e.Key switch
-        {
-            Key.LeftCtrl or Key.RightCtrl => KeyModifiers.Control,
-            Key.LeftShift or Key.RightShift => KeyModifiers.Shift,
-            _ => KeyModifiers.None,
-        };
+        var key = Axphi.Input.PlatformInput.IsCtrlKey(e.Key) ? KeyModifiers.Control
+            : e.Key is Key.LeftShift or Key.RightShift ? KeyModifiers.Shift
+            : KeyModifiers.None;
         if (key == KeyModifiers.None) return;
-        var mods = pressed ? e.KeyModifiers | key : e.KeyModifiers & ~key;
+        var current = Axphi.Input.PlatformInput.Normalize(e.KeyModifiers);
+        var mods = pressed ? current | key : current & ~key;
         _vm!.PointerMoved(_layout, _lastPointer.X, _lastPointer.Y, Mods(mods));
         e.Handled = true;
     }

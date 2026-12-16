@@ -380,7 +380,7 @@ public partial class TimelineView : UserControl
             CancelExpressionEdit();
             e.Handled = true;
         }
-        else if (e.Key == Key.Enter && e.KeyModifiers.HasFlag(KeyModifiers.Control))
+        else if (e.Key == Key.Enter && Axphi.Input.PlatformInput.Normalize(e.KeyModifiers).HasFlag(KeyModifiers.Control))
         {
             CommitExpressionEdit();
             e.Handled = true;

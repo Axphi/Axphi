@@ -213,6 +213,21 @@ public sealed partial class PreviewViewModel : ObservableObject
         Invalidate();
     }
 
+    /// <summary>触摸板模式下双指滑动每单位滚动量平移的像素。</summary>
+    public const double TrackpadPanPx = 40;
+
+    /// <summary>
+    /// 滚轮 / 双指滑动: 默认以指针为中心缩放; 触摸板模式 (<see cref="Services.UserPreferences.TrackpadMode"/>) 下平移,
+    /// 按住 Ctrl (macOS 上 ⌘) 时缩放。
+    /// </summary>
+    public void Wheel(double deltaX, double deltaY, bool ctrl, double x, double y)
+    {
+        if (Timeline.Preferences.TrackpadMode && !ctrl)
+            PanByPixels(deltaX * TrackpadPanPx, deltaY * TrackpadPanPx);
+        else
+            ZoomAt(Math.Pow(1.15, deltaY != 0 ? deltaY : deltaX), x, y);
+    }
+
     public void PanByPixels(double dx, double dy)
     {
         Pan += new Vec2(-dx / PixelsPerUnit, dy / PixelsPerUnit);

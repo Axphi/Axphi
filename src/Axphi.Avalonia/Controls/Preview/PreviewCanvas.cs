@@ -35,7 +35,10 @@ public class PreviewCanvas : Control, ICustomHitTest
     private static readonly IBrush MarqueeFill = new ImmutableSolidColorBrush(Color.Parse("#264DA3FF"));
     private static readonly IPen MarqueePen = new ImmutablePen(new ImmutableSolidColorBrush(Color.Parse("#4DA3FF")), 1);
 
-    private static InputModifiers Mods(KeyModifiers m) =>
+    /// <summary>修饰键 → <see cref="InputModifiers"/> (macOS 上 ⌘ 算 Ctrl, 见 <see cref="Axphi.Input.PlatformInput"/>)。</summary>
+    private static InputModifiers Mods(KeyModifiers raw) => ModsCore(Axphi.Input.PlatformInput.Normalize(raw));
+
+    private static InputModifiers ModsCore(KeyModifiers m) =>
         (m.HasFlag(KeyModifiers.Shift) ? InputModifiers.Shift : 0)
         | (m.HasFlag(KeyModifiers.Control) ? InputModifiers.Ctrl : 0)
         | (m.HasFlag(KeyModifiers.Alt) ? InputModifiers.Alt : 0);
@@ -44,6 +47,16 @@ public class PreviewCanvas : Control, ICustomHitTest
     {
         ClipToBounds = true;
         Focusable = true;
+        AddHandler(PointerTouchPadGestureMagnifyEvent, OnMagnify);
+    }
+
+    /// <summary>触摸板双指捏合: 以指针为中心缩放。</summary>
+    private void OnMagnify(object? sender, PointerDeltaEventArgs e)
+    {
+        if (_vm is null) return;
+        var p = e.GetPosition(this);
+        _vm.ZoomAt(Axphi.Input.PlatformInput.MagnifyFactor(e.Delta.X), p.X, p.Y);
+        e.Handled = true;
     }
 
     public PreviewViewModel? ViewModel
@@ -108,7 +121,7 @@ public class PreviewCanvas : Control, ICustomHitTest
         base.OnPointerWheelChanged(e);
         if (_vm is null) return;
         var p = e.GetPosition(this);
-        _vm.ZoomAt(Math.Pow(1.15, e.Delta.Y), p.X, p.Y);
+        _vm.Wheel(e.Delta.X, e.Delta.Y, Axphi.Input.PlatformInput.Normalize(e.KeyModifiers).HasFlag(KeyModifiers.Control), p.X, p.Y);
         e.Handled = true;
     }
 

@@ -25,7 +25,8 @@ public sealed class ShortcutDispatcher
     public bool TryHandle(KeyEventArgs e, IInputElement? focused)
     {
         if (e.Handled) return false;
-        var gesture = new KeyGesture(e.Key, e.KeyModifiers);
+        // macOS 上 ⌘ 当 Ctrl: 注册表里的 "Ctrl+S" 在 mac 上就是 ⌘S
+        var gesture = new KeyGesture(e.Key, PlatformInput.Normalize(e.KeyModifiers));
         if (!_map.TryGetValue(gesture, out var cmd)) return false;
         if (focused is TextBox or TextArea && !cmd.WorksInTextInput) return false;
         if (!cmd.Command.CanExecute(null)) return false;

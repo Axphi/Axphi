@@ -43,6 +43,22 @@ public sealed class UserPreferences : ObservableObject
     }
 
     /// <summary>
+    /// 触摸板习惯: 预览里双指滑动平移 (Ctrl / ⌘ + 滑动、双指捏合缩放), 而不是滚轮缩放。
+    /// 没设置过时 macOS 上默认打开, 其他系统默认关闭。双指捏合、横向滑动在各处总是可用, 不受这个开关影响。
+    /// </summary>
+    public bool TrackpadMode
+    {
+        get => _data.TrackpadMode ?? OperatingSystem.IsMacOS();
+        set
+        {
+            if (TrackpadMode == value && _data.TrackpadMode is not null) return;
+            _data.TrackpadMode = value;
+            Save();
+            OnPropertyChanged();
+        }
+    }
+
+    /// <summary>
     /// 界面上坐标的写法: Axphi (中心原点, Y 向上, 逆时针) 或屏幕 / AE (左上角原点, Y 向下, 顺时针)。
     /// 只影响显示和输入的数值, 见 <see cref="Coordinates"/>。
     /// </summary>
@@ -118,6 +134,11 @@ internal sealed class PreferencesDto
 {
     [JsonPropertyName("reverseLineEditorWheel")]
     public bool ReverseLineEditorWheel { get; set; }
+
+    /// <summary>null: 没设置过, 按系统取默认值。</summary>
+    [JsonPropertyName("trackpadMode")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? TrackpadMode { get; set; }
 
     [JsonPropertyName("coordinateConvention")]
     public CoordinateConvention CoordinateConvention { get; set; }

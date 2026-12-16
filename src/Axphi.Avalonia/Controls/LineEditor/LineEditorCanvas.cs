@@ -61,7 +61,10 @@ public class LineEditorCanvas : Control, ICustomHitTest
     private LineEditorViewModel? _vm;
     private Point? _panLast;
 
-    private static InputModifiers Mods(KeyModifiers m) =>
+    /// <summary>修饰键 → <see cref="InputModifiers"/> (macOS 上 ⌘ 算 Ctrl, 见 <see cref="Axphi.Input.PlatformInput"/>)。</summary>
+    private static InputModifiers Mods(KeyModifiers raw) => ModsCore(Axphi.Input.PlatformInput.Normalize(raw));
+
+    private static InputModifiers ModsCore(KeyModifiers m) =>
         (m.HasFlag(KeyModifiers.Shift) ? InputModifiers.Shift : 0)
         | (m.HasFlag(KeyModifiers.Control) ? InputModifiers.Ctrl : 0)
         | (m.HasFlag(KeyModifiers.Alt) ? InputModifiers.Alt : 0);
@@ -70,6 +73,16 @@ public class LineEditorCanvas : Control, ICustomHitTest
     {
         ClipToBounds = true;
         Focusable = true;
+        AddHandler(PointerTouchPadGestureMagnifyEvent, OnMagnify);
+    }
+
+    /// <summary>触摸板双指捏合: 以指针为中心缩放 (同 Ctrl+滚轮)。</summary>
+    private void OnMagnify(object? sender, PointerDeltaEventArgs e)
+    {
+        if (_vm is null) return;
+        var p = e.GetPosition(this);
+        _vm.Magnify(Axphi.Input.PlatformInput.MagnifyFactor(e.Delta.X), p.X, p.Y);
+        e.Handled = true;
     }
 
     public LineEditorViewModel? ViewModel
@@ -299,12 +312,20 @@ public class LineEditorCanvas : Control, ICustomHitTest
     protected override void OnPointerWheelChanged(PointerWheelEventArgs e)
     {
         base.OnPointerWheelChanged(e);
-        var m = e.KeyModifiers;
-        // 有的平台按住 Shift 时把纵向滚动换成横向
-        double delta = e.Delta.Y != 0 ? e.Delta.Y : e.Delta.X;
-        var p = e.GetPosition(this);
-        _vm?.Wheel(delta, m.HasFlag(KeyModifiers.Control), m.HasFlag(KeyModifiers.Shift), m.HasFlag(KeyModifiers.Alt), p.X, p.Y);
         e.Handled = true;
+        if (_vm is null) return;
+        var m = Axphi.Input.PlatformInput.Normalize(e.KeyModifiers);
+        bool ctrl = m.HasFlag(KeyModifiers.Control), shift = m.HasFlag(KeyModifiers.Shift), alt = m.HasFlag(KeyModifiers.Alt);
+        var p = e.GetPosition(this);
+        if (ctrl || shift || alt)
+        {
+            // 有的平台 (macOS) 按住 Shift 时把纵向滚动换成横向
+            _vm.Wheel(e.Delta.Y != 0 ? e.Delta.Y : e.Delta.X, ctrl, shift, alt, p.X, p.Y);
+            return;
+        }
+        // 纵向拖动时间; 横向 (触摸板双指左右滑) 平移视图
+        if (e.Delta.Y != 0) _vm.Wheel(e.Delta.Y, false, false, false, p.X, p.Y);
+        if (e.Delta.X != 0) _vm.HorizontalWheel(e.Delta.X);
     }
 
     protected override void OnPointerPressed(PointerPressedEventArgs e)

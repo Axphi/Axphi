@@ -59,7 +59,8 @@ public partial class App : Application
         s.AddSingleton<MainWindowViewModel>();
         s.AddSingleton<ProjectInfoViewModel>();
         s.AddSingleton<Playhead>();
-        s.AddSingleton<IAudioEngine, NAudioEngine>();
+        // 音频输出: macOS 用 CoreAudio, 其他 (Windows) 用 NAudio / WASAPI; 不支持的系统上引擎照常工作, 只是没有声音
+        s.AddSingleton<IAudioEngine>(_ => OperatingSystem.IsMacOS() ? new Axphi.Audio.Mac.CoreAudioEngine() : new NAudioEngine());
         s.AddSingleton<AudioTrack>();
         s.AddSingleton<PlaybackController>(sp => new PlaybackController(
             sp.GetRequiredService<DocumentSession>(), sp.GetRequiredService<Playhead>(),

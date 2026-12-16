@@ -6,7 +6,8 @@
     <Nullable>enable</Nullable>
     <LangVersion>latest</LangVersion>
     <RootNamespace>Axphi.Audio</RootNamespace>
-    <!-- IAudioEngine 的 NAudio 实现 (WASAPI 输出, 目前只支持 Windows), Avalonia 与 WPF 共用 -->
+    <!-- IAudioEngine 的实现: Windows 用 NAudio (WASAPI 输出), macOS 用 CoreAudio (P/Invoke, 不带额外的原生库) -->
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
 
   <ItemGroup>

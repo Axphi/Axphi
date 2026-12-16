@@ -172,7 +172,7 @@ public class ValueBox : Border
         var screen = this.PointToScreen(pos);
         var move = _wrap.Move(screen.X, screen.Y);
         double scaling = TopLevel.GetTopLevel(this)?.RenderScaling ?? 1;
-        _delta += move.DeltaX / scaling * src.ScrubStep * Factor(e.KeyModifiers);
+        _delta += move.DeltaX / scaling * src.ScrubStep * Factor(Axphi.Input.PlatformInput.Normalize(e.KeyModifiers));
         src.ScrubTo(_delta);
         if (move.Warp)
         {

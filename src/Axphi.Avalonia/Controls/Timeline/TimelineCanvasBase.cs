@@ -21,6 +21,15 @@ public abstract class TimelineCanvasBase : Control, ICustomHitTest
     {
         ClipToBounds = true;
         Focusable = true;
+        AddHandler(PointerTouchPadGestureMagnifyEvent, OnMagnify);
+    }
+
+    /// <summary>触摸板双指捏合: 以指针为中心缩放时间 (同 Ctrl+滚轮)。</summary>
+    private void OnMagnify(object? sender, PointerDeltaEventArgs e)
+    {
+        if (_vm is null) return;
+        _vm.Magnify(Axphi.Input.PlatformInput.MagnifyFactor(e.Delta.X), WheelX(e.GetPosition(this)));
+        e.Handled = true;
     }
 
     public TimelineViewModel? ViewModel
@@ -70,7 +79,10 @@ public abstract class TimelineCanvasBase : Control, ICustomHitTest
 
     protected void StopAutoScroll() => _autoScroll?.Stop();
 
-    protected static InputModifiers Mods(KeyModifiers m) =>
+    /// <summary>修饰键 → <see cref="InputModifiers"/> (macOS 上 ⌘ 算 Ctrl, 见 <see cref="Axphi.Input.PlatformInput"/>)。</summary>
+    protected static InputModifiers Mods(KeyModifiers raw) => ModsCore(Axphi.Input.PlatformInput.Normalize(raw));
+
+    private static InputModifiers ModsCore(KeyModifiers m) =>
         (m.HasFlag(KeyModifiers.Shift) ? InputModifiers.Shift : 0)
         | (m.HasFlag(KeyModifiers.Control) ? InputModifiers.Ctrl : 0)
         | (m.HasFlag(KeyModifiers.Alt) ? InputModifiers.Alt : 0);

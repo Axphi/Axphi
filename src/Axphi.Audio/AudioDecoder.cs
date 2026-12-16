@@ -7,11 +7,13 @@ namespace Axphi.Audio;
 
 /// <summary>
 /// 把音频文件整个解码成立体声 float 采样, 并重采样到输出采样率。
-/// ogg 用 NVorbis (Windows 自带的 Media Foundation 一般解不了), wav 直接读, 其余 (mp3、flac、m4a…) 交给 Media Foundation。
+/// ogg 用 NVorbis (Windows 自带的 Media Foundation 一般解不了), PCM wav 直接读, 都是托管代码, 各平台一样;
+/// 其余 (mp3、flac、m4a、压缩 wav…) 交给系统解码器: Windows 用 Media Foundation, macOS 用 AudioToolbox (ExtAudioFile)。
 /// </summary>
 internal static class AudioDecoder
 {
-    public static AudioClip Decode(byte[] data, int targetRate, CancellationToken ct)
+    /// <param name="fileName">原文件名 (可选): macOS 的解码器靠扩展名辅助判断格式。</param>
+    public static AudioClip Decode(byte[] data, int targetRate, CancellationToken ct, string? fileName = null)
     {
         if (StartsWith(data, "OggS"u8))
         {
@@ -27,9 +29,16 @@ internal static class AudioDecoder
             }
             catch (Exception ex) when (ex is FormatException or ArgumentException or InvalidOperationException)
             {
-                // 压缩格式的 wav (ADPCM 等): 交给 Media Foundation
+                // 压缩格式的 wav (ADPCM 等): 交给系统解码器
             }
         }
+        if (OperatingSystem.IsMacOS())
+        {
+            using var mac = Mac.MacAudioFileDecoder.Open(data, fileName);
+            return ReadAll(mac, mac.TotalFrames, targetRate, ct);
+        }
+        if (!OperatingSystem.IsWindows())
+            throw new NotSupportedException("这个系统上只支持 ogg 和 wav 音频。");
         using var mf = new StreamMediaFoundationReader(new MemoryStream(data, writable: false));
         long frames = mf.WaveFormat.BlockAlign > 0 ? mf.Length / mf.WaveFormat.BlockAlign : 0;
         return ReadAll(mf.ToSampleProvider(), frames, targetRate, ct);

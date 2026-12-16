@@ -98,6 +98,10 @@
                             <TextBlock Classes="hint" Margin="28,-6,0,6"
                                        Text="在判定线编辑区里滚动滚轮拖动时间时, 默认向上滚 = 往后。不影响 Ctrl / Alt + 滚轮缩放和 Shift + 滚轮横向平移。" />
 
+                            <CheckBox Content="触摸板: 预览里双指滑动平移" IsChecked="{Binding TrackpadMode}" />
+                            <TextBlock Classes="hint" Margin="28,-6,0,6"
+                                       Text="打开后预览里双指滑动是平移, Ctrl (mac 上 ⌘) + 滑动缩放; 关闭时滚轮缩放 (适合鼠标)。双指捏合缩放、双指左右滑动在时间轴、判定线编辑区、预览里总是可用。macOS 上默认打开。" />
+
                             <TextBlock Classes="section" Text="坐标" />
                             <Grid ColumnDefinitions="Auto,*" RowDefinitions="Auto,6,Auto">
                                 <TextBlock Classes="label" Text="坐标系" Margin="0,0,10,0" />

@@ -19,6 +19,9 @@ public sealed partial class DocumentSession : ObservableObject
     /// <summary>导入的工程: 从未保存过, 撤销回到起点也算有修改。</summary>
     private bool _neverSaved;
 
+    /// <summary>有不经撤销栈的修改 (<see cref="MarkDirty"/>、<see cref="MarkViewStateDirty"/>) 还没保存: 撤销回到保存点也仍算有修改。</summary>
+    private bool _dirtyOutsideHistory;
+
     /// <summary>没有文件路径时显示的名称 (导入的谱面用源文件名)。</summary>
     private string? _untitledName;
 
@@ -95,9 +98,20 @@ public sealed partial class DocumentSession : ObservableObject
     /// <summary>不经撤销栈、但需要保存的修改 (例如工程设置里的一些开关) 之后调用。</summary>
     public void MarkDirty()
     {
+        _dirtyOutsideHistory = true;
         IsDirty = true;
         RaiseModelChanged();
         ChartChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    /// <summary>
+    /// 不经撤销栈、只影响编辑器界面但随工程保存的状态 (例如 note 行高度) 变了之后调用:
+    /// 标记为未保存, 但不触发 <see cref="ModelChanged"/> (谱面没变, 不清空各种缓存)。
+    /// </summary>
+    public void MarkViewStateDirty()
+    {
+        _dirtyOutsideHistory = true;
+        IsDirty = true;
     }
 
     public void New()
@@ -125,6 +139,7 @@ public sealed partial class DocumentSession : ObservableObject
         FilePath = path;
         _savedTop = History.Top;
         _neverSaved = false;
+        _dirtyOutsideHistory = false;
         IsDirty = false;
     }
 
@@ -132,6 +147,7 @@ public sealed partial class DocumentSession : ObservableObject
     {
         _untitledName = untitledName;
         _neverSaved = false;
+        _dirtyOutsideHistory = false;
         OnPropertyChanged(nameof(DisplayName));
         History.Changed -= OnHistoryChanged;
         History.Applied -= OnHistoryApplied;
@@ -165,7 +181,7 @@ public sealed partial class DocumentSession : ObservableObject
 
     private void OnHistoryChanged(object? sender, EventArgs e)
     {
-        IsDirty = _neverSaved || !ReferenceEquals(History.Top, _savedTop);
+        IsDirty = _neverSaved || _dirtyOutsideHistory || !ReferenceEquals(History.Top, _savedTop);
         HistoryChanged?.Invoke(this, EventArgs.Empty);
     }
 

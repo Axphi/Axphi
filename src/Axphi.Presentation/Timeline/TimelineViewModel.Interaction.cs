@@ -1114,6 +1114,9 @@ public sealed partial class TimelineViewModel
 
     private void EndInteraction()
     {
+        // 拖动 note 行高度结束 (取消时已先恢复原高度): 高度真的变了才算修改
+        if (_drag == DragKind.NoteRowResize && _resizeLine is { } resized && NoteRowHeightOf(resized) != _resizeStartHeight)
+            Session.MarkViewStateDirty();
         _tx = null;
         _drag = DragKind.None;
         _scrubIn = false;

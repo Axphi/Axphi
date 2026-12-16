@@ -293,6 +293,55 @@ public sealed class NoteLanesTests
     }
 
     [TestMethod]
+    public void NoteRowHeight_ChangeMarksDirty_CancelDoesNot_UndoDoesNotClear()
+    {
+        var (s, t, line) = Create();
+        AddStack(s, line, 8, 2);
+        var dir = Path.Combine(Path.GetTempPath(), "axphi-pt-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            var path = Path.Combine(dir, "x.axp");
+            s.Save(path);
+            Assert.IsFalse(s.IsDirty);
+
+            // Esc 取消: 高度没变, 不算修改
+            double edge = Row(t).Bottom - t.ScrollY - 1;
+            t.HeaderPointerPressed(50, edge, InputModifiers.None, PointerButton.Left, 1);
+            t.HeaderPointerMoved(50, edge + 20, InputModifiers.None);
+            t.CancelInteraction();
+            Assert.IsFalse(s.IsDirty);
+            // 按下又原地松开: 不算修改
+            t.HeaderPointerPressed(50, edge, InputModifiers.None, PointerButton.Left, 1);
+            t.HeaderPointerReleased(50, edge, InputModifiers.None);
+            Assert.IsFalse(s.IsDirty);
+
+            // 拖动改了高度: 未保存
+            t.HeaderPointerPressed(50, edge, InputModifiers.None, PointerButton.Left, 1);
+            t.HeaderPointerMoved(50, edge + 20, InputModifiers.None);
+            t.HeaderPointerReleased(50, edge + 20, InputModifiers.None);
+            Assert.IsTrue(s.IsDirty);
+            // 别的修改撤销回保存点: 行高的修改仍未保存
+            s.Execute(new AddNotesCommand([(line, new Note(NoteKind.Tap, TimeRef.Beat(2)))]));
+            s.History.Undo();
+            Assert.IsTrue(s.IsDirty);
+
+            s.Save(path);
+            Assert.IsFalse(s.IsDirty);
+            // 双击恢复默认: 也算修改
+            double gEdge = Row(t).Bottom - t.ScrollY - 1;
+            t.GraphPointerPressed(700, gEdge, InputModifiers.None, PointerButton.Left, 2);
+            t.GraphPointerReleased(700, gEdge, InputModifiers.None);
+            Assert.AreEqual(TimelineViewModel.RowHeight, Row(t).Height, 1e-9);
+            Assert.IsTrue(s.IsDirty);
+        }
+        finally
+        {
+            Directory.Delete(dir, true);
+        }
+    }
+
+    [TestMethod]
     public void CollapsedStack_FullRowHit_ClickCyclesThroughNotes_MarqueePicksAll()
     {
         var (s, t, line) = Create();

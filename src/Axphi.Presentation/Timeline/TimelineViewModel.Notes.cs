@@ -339,7 +339,7 @@ public sealed partial class TimelineViewModel
 
     /// <summary>
     /// 判定线 note 行的高度 (像素)。存在工程的编辑器元数据里 (<see cref="ProjectMetadata.NoteRowHeights"/>, 按判定线 Id),
-    /// 同音频行的展开等界面状态: 不进撤销栈, 不单独算作修改, 随工程一起保存。没有记录时为默认的 <see cref="RowHeight"/>。
+    /// 不进撤销栈, 但改完 (拖动结束、双击恢复) 算作未保存的修改, 随工程一起保存。没有记录时为默认的 <see cref="RowHeight"/>。
     /// </summary>
     public double NoteRowHeightOf(JudgeLine line) =>
         Session.Metadata.NoteRowHeights?.TryGetValue(line.Id, out double h) == true && double.IsFinite(h)
@@ -380,6 +380,7 @@ public sealed partial class TimelineViewModel
     {
         if (clickCount >= 2)
         {
+            if (NoteRowHeightOf(row.Line) != RowHeight) Session.MarkViewStateDirty();
             SetNoteRowHeight(row.Line, RowHeight);
             return;
         }

@@ -152,6 +152,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         Registry.Register("view.zoomIn", "放大时间线", t.ZoomInCommand, "OemPlus", "Add");
         Registry.Register("view.zoomOut", "缩小时间线", t.ZoomOutCommand, "OemMinus", "Subtract");
         Registry.Register("view.zoomFit", "时间线适合窗口", t.ZoomToFitCommand, "OemSemicolon");
+        Registry.Register("view.revealAnimated", "显示有动画的属性 (UU: 改过的属性)", t.RevealAnimatedPropertiesCommand, "U");
         Registry.Register("view.resetPreview", "重置预览视图", Preview.ResetViewCommand, "Ctrl+D0");
         Registry.Register("view.clearCache", "清除帧缓存", Preview.ClearCacheCommand);
         Registry.Register("playback.hitsounds", "打击音", Playback.ToggleHitsoundsCommand);

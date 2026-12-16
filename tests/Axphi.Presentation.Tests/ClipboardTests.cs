@@ -392,4 +392,153 @@ public sealed class ClipboardTests
         await e.C.PasteCommand.ExecuteAsync(null);
         Assert.HasCount(2, line.Notes);
     }
+
+    // ================= 多个图层的关键帧 (同 AE) =================
+
+    private static double CenterY(Env e, TimelineRow row) => row.Top + row.Height / 2 - e.T.ScrollY;
+
+    private static PropertyRow PropRow(Env e, JudgeLine line, string id) =>
+        e.T.Rows.OfType<PropertyRow>().First(r => ReferenceEquals(r.Owner, line) && r.NoteOwner is null && r.Id == id);
+
+    /// <summary>A 的旋转 (第 1、2 拍) 和 B 的不透明度 (第 3 拍) 有关键帧; 两条线都展开。</summary>
+    private static (Env E, JudgeLine A, JudgeLine B) TwoAnimatedLayers(FakeClipboard clipboard)
+    {
+        var e = Create(clipboard);
+        var a = e.Chart.Lines[0];
+        var b = AddLine(e, "B");
+        a.Properties.Rotation.Add(new Keyframe<double>(TimeRef.Beat(1), 10));
+        a.Properties.Rotation.Add(new Keyframe<double>(TimeRef.Beat(2), 20));
+        b.Properties.Opacity.Add(new Keyframe<double>(TimeRef.Beat(3), 0.25));
+        e.S.MarkDirty();
+        e.T.ExpandLine(a);
+        e.T.ExpandLine(b);
+        return (e, a, b);
+    }
+
+    /// <summary>像用户一样: 单击 A 的一个关键帧, Shift+单击其余的 (选中关键帧也选中它们的图层)。</summary>
+    private static void ClickSelectAll(Env e, JudgeLine a, JudgeLine b)
+    {
+        double ya = CenterY(e, PropRow(e, a, "rotation")), yb = CenterY(e, PropRow(e, b, "opacity"));
+        var clicks = new[] { (e.T.MsToX(500), ya, InputModifiers.None), (e.T.MsToX(1000), ya, InputModifiers.Shift), (e.T.MsToX(1500), yb, InputModifiers.Shift) };
+        foreach (var (x, y, m) in clicks)
+        {
+            e.T.GraphPointerPressed(x, y, m, PointerButton.Left, 1);
+            e.T.GraphPointerReleased(x, y, m);
+        }
+        Assert.HasCount(3, e.T.SelectedKeyframes);
+    }
+
+    [TestMethod]
+    public async Task PasteKeyframes_FromTwoLayers_SameLayersSelected_EachPastesBackAtPlayhead_OneUndo()
+    {
+        var clipboard = new FakeClipboard();
+        var (e, a, b) = TwoAnimatedLayers(clipboard);
+        ClickSelectAll(e, a, b);
+        CollectionAssert.AreEquivalent(new[] { a, b }, e.T.SelectedLines.ToList(), "选中关键帧也选中了图层");
+        await e.C.CopyCommand.ExecuteAsync(null);
+        StringAssert.Contains(clipboard.Text, "\"layers\"");
+
+        e.T.Playhead.Ms = 4000; // 第 8 拍
+        int undo = e.S.History.UndoCount;
+        await e.C.PasteCommand.ExecuteAsync(null);
+
+        Assert.AreEqual(undo + 1, e.S.History.UndoCount, "一步撤销");
+        var (ra, ta) = a.Properties.Rotation.Resolve(e.Chart.Rulers);
+        CollectionAssert.AreEqual(new[] { 500.0, 1000, 4000, 4500 }, ta.ToArray(), "最早的关键帧落在游标上, 其余保持相对时间");
+        Assert.AreEqual(20.0, ra[3].Value);
+        var (rb, tb) = b.Properties.Opacity.Resolve(e.Chart.Rulers);
+        CollectionAssert.AreEqual(new[] { 1500.0, 5000 }, tb.ToArray(), "B 的关键帧粘回 B (相对 A 最早的关键帧偏移 1000ms)");
+        Assert.AreEqual(0.25, rb[1].Value);
+        Assert.IsFalse(a.Properties.Opacity.IsAnimated);
+        Assert.IsFalse(b.Properties.Rotation.IsAnimated);
+        Assert.HasCount(3, e.T.SelectedKeyframes, "粘贴的关键帧选中");
+        CollectionAssert.AreEquivalent(new[] { a, b }, e.T.SelectedLines.ToList());
+
+        e.S.History.Undo();
+        Assert.HasCount(2, a.Properties.Rotation.Keyframes);
+        Assert.HasCount(1, b.Properties.Opacity.Keyframes);
+    }
+
+    [TestMethod]
+    public async Task PasteKeyframes_FromTwoLayers_OtherLayersSelected_MappedByStackingOrder()
+    {
+        var clipboard = new FakeClipboard();
+        var (e, a, b) = TwoAnimatedLayers(clipboard);
+        var c = AddLine(e, "C");
+        var d = AddLine(e, "D");
+        ClickSelectAll(e, a, b);
+        await e.C.CopyCommand.ExecuteAsync(null);
+
+        // 选中的顺序和叠放顺序相反: 仍按叠放顺序 (从上到下) 对应 A → C, B → D
+        e.T.SelectLine(d, toggle: false);
+        e.T.SelectLine(c, toggle: true);
+        e.T.Playhead.Ms = 0;
+        await e.C.PasteCommand.ExecuteAsync(null);
+
+        CollectionAssert.AreEqual(new[] { 10.0, 20 }, c.Properties.Rotation.Keyframes.Select(k => k.Value).ToArray());
+        Assert.AreEqual(0.25, d.Properties.Opacity.Keyframes.Single().Value);
+        Assert.IsFalse(c.Properties.Opacity.IsAnimated);
+        Assert.IsFalse(d.Properties.Rotation.IsAnimated);
+        Assert.HasCount(2, a.Properties.Rotation.Keyframes, "来源不变");
+    }
+
+    [TestMethod]
+    public async Task PasteKeyframes_FromTwoLayers_FewerLayersSelected_ExtraSourcesDropped()
+    {
+        var clipboard = new FakeClipboard();
+        var (e, a, b) = TwoAnimatedLayers(clipboard);
+        var c = AddLine(e, "C");
+        ClickSelectAll(e, a, b);
+        await e.C.CopyCommand.ExecuteAsync(null);
+
+        e.T.SelectLine(c, toggle: false);
+        await e.C.PasteCommand.ExecuteAsync(null);
+        Assert.HasCount(2, c.Properties.Rotation.Keyframes, "第一个来源 (A) → C");
+        Assert.IsFalse(c.Properties.Opacity.IsAnimated, "B 的关键帧没有对应的图层, 不粘 (不会混进 C)");
+    }
+
+    [TestMethod]
+    public async Task PasteKeyframes_SelectedPropertyTakesPriority_EvenWithDifferentName()
+    {
+        var clipboard = new FakeClipboard();
+        var e = Create(clipboard);
+        var a = e.Chart.Lines[0];
+        var b = AddLine(e, "B");
+        a.Properties.Rotation.Add(new Keyframe<double>(TimeRef.Beat(1), 0.75));
+        e.S.MarkDirty();
+        e.T.ExpandLine(a);
+        e.T.ExpandLine(b);
+        e.T.SelectProperty(PropRow(e, a, "rotation"), toggle: false);
+        Assert.HasCount(1, e.T.SelectedKeyframes, "单击属性名选中它的关键帧");
+        await e.C.CopyCommand.ExecuteAsync(null);
+
+        e.T.SelectProperty(PropRow(e, b, "opacity"), toggle: false);
+        e.T.Playhead.Ms = 2000;
+        await e.C.PasteCommand.ExecuteAsync(null);
+
+        Assert.AreEqual(0.75, b.Properties.Opacity.Keyframes.Single().Value, "粘到选中的属性");
+        Assert.AreEqual(2000, e.Chart.Rulers.ToMs(b.Properties.Opacity.Keyframes.Single().Time), 1e-6);
+        Assert.IsFalse(b.Properties.Rotation.IsAnimated);
+        Assert.HasCount(1, a.Properties.Rotation.Keyframes);
+    }
+
+    [TestMethod]
+    public async Task PasteKeyframes_OldPayloadWithoutLayerOrder_StillPastes()
+    {
+        var clipboard = new FakeClipboard();
+        var (e, a, b) = TwoAnimatedLayers(clipboard);
+        ClickSelectAll(e, a, b);
+        await e.C.CopyCommand.ExecuteAsync(null);
+        var json = System.Text.Json.Nodes.JsonNode.Parse(clipboard.Text!)!.AsObject();
+        Assert.IsTrue(json.Remove("layers"));
+        clipboard.Text = json.ToJsonString();
+        var old = ClipboardPayload.TryParse(clipboard.Text);
+        Assert.IsNotNull(old);
+        CollectionAssert.AreEquivalent(new[] { a.Id, b.Id }, old.KeyframeSourceLayers.ToArray());
+
+        e.T.Playhead.Ms = 4000;
+        await e.C.PasteCommand.ExecuteAsync(null);
+        Assert.HasCount(4, a.Properties.Rotation.Keyframes);
+        Assert.HasCount(2, b.Properties.Opacity.Keyframes);
+    }
 }

@@ -177,7 +177,12 @@ public sealed class ClipboardPayload
             }
             tracks.Add(dto);
         }
-        return new ClipboardPayload(new ClipboardDto { Kind = ClipboardKind.Keyframes, Tracks = tracks });
+
+        // 来源判定线按时间线上的叠放顺序 (从上到下) 记下来: 粘贴到多个图层时按这个顺序对应
+        var lineIds = list.Where(k => k.Owner == KeyframeOwnerKind.Line && k.LineId is not null).Select(k => k.LineId!).ToHashSet();
+        var layers = chart.Layout.Descendants().OfType<LineTrack>().Select(t => t.LineId).Where(lineIds.Remove).ToList();
+        layers.AddRange(lineIds.Order(StringComparer.Ordinal)); // 不在布局里的 (不应出现) 放到最后
+        return new ClipboardPayload(new ClipboardDto { Kind = ClipboardKind.Keyframes, Tracks = tracks, Layers = layers });
     }
 
     /// <summary>复制 note。所有时间相对最早的打击时间。</summary>
@@ -281,6 +286,23 @@ public sealed class ClipboardPayload
         foreach (var (id, line) in lines)
             if (used.Add(id)) result.Add(new ClipLineNode(line)); // 布局里漏掉的放到最后
         return result;
+    }
+
+    /// <summary>
+    /// 复制关键帧时来源判定线 (判定线属性上的关键帧所在的线) 的 Id, 按复制时时间线上的叠放顺序 (从上到下)。
+    /// 旧版本的剪贴板数据没有记录顺序, 按关键帧分组出现的顺序。
+    /// </summary>
+    public IReadOnlyList<string> KeyframeSourceLayers
+    {
+        get
+        {
+            if (Kind != ClipboardKind.Keyframes) return [];
+            var fromTracks = _dto.Tracks!.Where(t => t.Owner == KeyframeOwnerKind.Line && t.Line is not null).Select(t => t.Line!).Distinct().ToList();
+            if (_dto.Layers is not { } layers) return fromTracks;
+            var ordered = layers.Where(fromTracks.Contains).Distinct().ToList();
+            ordered.AddRange(fromTracks.Where(id => !ordered.Contains(id)));
+            return ordered;
+        }
     }
 
     /// <summary>剪贴板里的关键帧, 按属性分组。</summary>
@@ -424,6 +446,9 @@ internal sealed class ClipboardDto
 
     // 关键帧
     public List<KeyframeTrackDto>? Tracks { get; set; }
+
+    /// <summary>关键帧的来源判定线 Id, 按复制时的叠放顺序 (从上到下)。可省略 (旧数据), 旧版本读取时忽略。</summary>
+    public List<string>? Layers { get; set; }
 
     // note (时间为相对值)
     public List<NoteDto>? Notes { get; set; }

@@ -48,7 +48,7 @@ public static class AxpFile
 
     public static Project Load(Stream stream)
     {
-        using var zip = new ZipArchive(stream, ZipArchiveMode.Read, leaveOpen: true);
+        using var zip = ZipEntryNameEncoding.OpenRead(stream);
 
         var chartDto = ReadJson(zip, ChartEntry, AxpJsonContext.Default.ChartDto)
                        ?? throw new InvalidDataException($"工程文件缺少 {ChartEntry}。");

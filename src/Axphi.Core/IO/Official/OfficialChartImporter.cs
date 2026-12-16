@@ -287,7 +287,7 @@ public static class OfficialChartImporter
     public static OfficialImportResult ImportPackage(Stream stream, OfficialImportOptions? options = null)
     {
         options?.Progress?.Report(new ImportProgress("读取谱面包"));
-        using var zip = new ZipArchive(stream, ZipArchiveMode.Read, leaveOpen: true);
+        using var zip = ZipEntryNameEncoding.OpenRead(stream);
         var files = zip.Entries.Where(e => !string.IsNullOrEmpty(e.Name)).ToList();
 
         var info = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);

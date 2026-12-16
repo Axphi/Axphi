@@ -454,6 +454,31 @@ public sealed class OfficialChartImporterTests
         }
     }
 
+    [TestMethod]
+    public void Package_WithGbkEntryNames_DecodesNames_AndFindsInfoAssets()
+    {
+        Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+        var gbk = Encoding.GetEncoding(936);
+        using var ms = new MemoryStream();
+        // 按 GBK 写条目名且不标 UTF-8 (中文 Windows 上的旧压缩软件就是这样)
+        using (var zip = new ZipArchive(ms, ZipArchiveMode.Create, leaveOpen: true, gbk))
+        {
+            Write(zip, "info.txt", "Name: 狂喜蘭舞\nSong: music (狂喜蘭舞).wav\nPicture: 曲绘.png\nChart: 谱面.json\n");
+            Write(zip, "谱面.json", Chart(0, Line(120)));
+            Write(zip, "music (狂喜蘭舞).wav", "RIFF");
+            Write(zip, "其他.wav", "RIFF");
+            Write(zip, "曲绘.png", "PNG");
+        }
+        ms.Position = 0;
+        var (project, _) = OfficialChartImporter.ImportPackage(ms);
+        Assert.AreEqual("music (狂喜蘭舞).wav", project.Audio?.FileName);
+        Assert.AreEqual("曲绘.png", project.Illustration?.FileName);
+
+        Assert.AreEqual("かめりあ", ZipEntryNameEncoding.Decode(Encoding.UTF8.GetBytes("かめりあ")));
+        Assert.AreEqual("狂喜蘭舞", ZipEntryNameEncoding.Decode(gbk.GetBytes("狂喜蘭舞")));
+        Assert.AreEqual("abc", ZipEntryNameEncoding.Decode("abc"u8));
+    }
+
     /// <summary>同步回报的 IProgress (Progress&lt;T&gt; 会投递到线程池, 测试里不好等)。</summary>
     private sealed class SyncProgress(Action<ImportProgress> report) : IProgress<ImportProgress>
     {

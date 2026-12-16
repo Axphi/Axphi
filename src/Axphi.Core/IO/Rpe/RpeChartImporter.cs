@@ -91,7 +91,7 @@ public static class RpeChartImporter
     /// <summary>导入谱面包 (zip)。有 info.txt 时按它找谱面、音乐、曲绘, 否则找第一个 RPE 谱面 JSON, 素材按 META 里的文件名找。</summary>
     public static RpeImportResult ImportPackage(Stream stream)
     {
-        using var zip = new ZipArchive(stream, ZipArchiveMode.Read, leaveOpen: true);
+        using var zip = ZipEntryNameEncoding.OpenRead(stream);
         var info = ReadInfo(zip);
         RpeChart? rpe = null;
         if (info.TryGetValue("Chart", out var chartName) && FindEntry(zip, chartName) is { } chartEntry)

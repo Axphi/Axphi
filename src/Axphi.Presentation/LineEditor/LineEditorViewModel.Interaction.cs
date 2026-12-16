@@ -223,7 +223,7 @@ public sealed partial class LineEditorViewModel
             case DragKind.PendingPlace when moved:
                 if (PlacementKind == NoteKind.Hold && Math.Abs(y - _pressY) >= Math.Abs(x - _pressX))
                 {
-                    _tx = Session.BeginTransaction("添加 Hold");
+                    _tx = Session.BeginInteractiveEdit("添加 Hold");
                     _placed = CreateNote(NoteKind.Hold, _placeX, _placeStart, MinimumEnd(_placeStart));
                     Session.Execute(new AddNotesCommand([(ActiveLine!, _placed)], "添加 Hold"));
                     Selection.Set([_placed]);
@@ -236,14 +236,14 @@ public sealed partial class LineEditorViewModel
                 SetHoldEnd(_placed!, _placeStart, SnapTime(YToMs(y), snap), "添加 Hold");
                 break;
             case DragKind.PendingMove when moved:
-                _tx = Session.BeginTransaction("移动 note");
+                _tx = Session.BeginInteractiveEdit("移动 note");
                 _drag = DragKind.Moving;
                 goto case DragKind.Moving;
             case DragKind.Moving:
                 MoveSelected(x, y, snap);
                 break;
             case DragKind.ResizeTail:
-                _tx ??= Session.BeginTransaction("修改 Hold 长度");
+                _tx ??= Session.BeginInteractiveEdit("修改 Hold 长度");
                 SetHoldEnd(_moving[0].Note, _moving[0].Hit, SnapTime(YToMs(y), snap), "修改 Hold 长度");
                 break;
             case DragKind.Marquee:

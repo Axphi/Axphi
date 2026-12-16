@@ -11,7 +11,8 @@ namespace Axphi.Presentation.Audio;
 /// 没有输出设备时用系统时钟。
 /// 视图在播放期间每帧调用 <see cref="Tick"/>, 由它推进游标。
 /// 播放中游标被别处移动 (拖动时间尺、跳转) 或偏移、速度改变时, 从新位置继续播放。
-/// <para>暂停: 游标停在播放到的地方; 停止 (像 AE 那样): 游标回到开始播放的位置。</para>
+/// <para>暂停: 游标停在播放到的地方; 停止 (像 AE 那样): 游标回到开始播放的位置。
+/// 用户开始拖动修改谱面时 (<see cref="DocumentSession.InteractiveEditStarted"/>) 自动暂停。</para>
 /// <para>打击音与节拍器都走引擎的打击音表 (精确到采样)。</para>
 /// </summary>
 public sealed partial class PlaybackController : ObservableObject
@@ -54,6 +55,8 @@ public sealed partial class PlaybackController : ObservableObject
         {
             if (IsPlaying && _session.Metadata.AudioOffsetMs != _offset) Restart();
         };
+        // 用户开始拖动修改 (关键帧、数值、预览里的判定线等) 时暂停, 免得改动落到不断走动的游标处
+        session.InteractiveEditStarted += (_, _) => Pause();
         session.DocumentReplaced += (_, _) =>
         {
             Halt();

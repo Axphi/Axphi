@@ -125,7 +125,7 @@ public sealed partial class TimelineViewModel
         None, PendingRowDrag, RowDrag, PendingScrub, Scrub, PendingAudioScrub, AudioScrub,
         PendingKeyframeDrag, KeyframeDrag, Marquee, Playhead, PendingAudioDrag, AudioDrag,
         PendingLayerMove, LayerMove, PendingTrim, Trim, WorkArea, PickWhip,
-        PendingNoteDrag, NoteDrag, PendingHoldTail, HoldTail,
+        PendingNoteDrag, NoteDrag, PendingHoldTail, HoldTail, PendingDurationDrag, DurationDrag,
     }
 
     private sealed class DragItem(IAnimatedProperty property, IKeyframe original)
@@ -377,7 +377,7 @@ public sealed partial class TimelineViewModel
                 }
                 else _scrubStart = CurrentValue(scrubRow);
                 _drag = DragKind.Scrub;
-                _tx = Session.BeginTransaction("修改" + scrubRow.Name + (_scrubIn ? "进入值" : ""));
+                _tx = Session.BeginInteractiveEdit("修改" + scrubRow.Name + (_scrubIn ? "进入值" : ""));
                 goto case DragKind.Scrub;
             case DragKind.Scrub:
                 var row = (PropertyRow)_pressRow!;
@@ -389,7 +389,7 @@ public sealed partial class TimelineViewModel
             case DragKind.PendingAudioScrub when Math.Abs(x - _pressX) > 2:
                 _drag = DragKind.AudioScrub;
                 _audioStart = _audioZone == HeaderZone.AudioOffset ? Audio.OffsetMs : Audio.Volume;
-                if (_audioZone == HeaderZone.AudioOffset) _tx = Session.BeginTransaction("修改音频偏移");
+                if (_audioZone == HeaderZone.AudioOffset) _tx = Session.BeginInteractiveEdit("修改音频偏移");
                 goto case DragKind.AudioScrub;
             case DragKind.AudioScrub:
                 double f = mods.HasFlag(InputModifiers.Shift) ? 10 : mods.HasFlag(InputModifiers.Ctrl) ? 0.1 : 1;
@@ -554,7 +554,11 @@ public sealed partial class TimelineViewModel
             }
             if (!_selectedKeyframes.Contains(hit))
             {
-                if (!add) _selectedKeyframes.Clear();
+                if (!add)
+                {
+                    _selectedKeyframes.Clear();
+                    _selectedMeterBeats.Clear();
+                }
                 _selectedKeyframes.Add(hit);
                 RaiseSelectionChanged();
             }
@@ -562,6 +566,12 @@ public sealed partial class TimelineViewModel
             _dragAnchor = _dragItems.First(d => ReferenceEquals(d.Original, hit.Keyframe) && ReferenceEquals(d.Property, hit.Property));
             _dragAnchorMs = Rulers.ToMs(hit.Keyframe.Time);
             _drag = DragKind.PendingKeyframeDrag;
+            return;
+        }
+
+        if (!toggle && !add && HitTestDurationEnd(x, y))
+        {
+            BeginDurationPress();
             return;
         }
 
@@ -577,9 +587,8 @@ public sealed partial class TimelineViewModel
         }
         if (row is MeterRow && MeterMarkerAt(x) is >= 0 and var meterIdx)
         {
-            // 拍号点: 单击把游标移到它上面 (轨道头的数值就改它), 双击输入拍号
-            Playhead.Ms = ClampTime(Rulers.ToMs(TimeRef.Beat(Meters.Points[meterIdx].Beat)));
-            if (clickCount >= 2) RequestMeterEdit();
+            // 拍号点: 同关键帧一样选择 (Delete / X 删除); 单击还把游标移到它上面 (轨道头的数值就改它), 双击输入拍号
+            PressMeterPoint(meterIdx, toggle, add, clickCount);
             return;
         }
         if (row is ExpressionRow exprRow)
@@ -597,6 +606,7 @@ public sealed partial class TimelineViewModel
 
         // 空白处: 开始框选
         _marqueeBase = toggle || add ? [.. _selectedKeyframes] : [];
+        _marqueeMeterBase = toggle || add ? [.. _selectedMeterBeats] : [];
         if (!toggle && !add) ClearKeyframeSelection();
         BeginNoteMarquee(keep: toggle || add);
         // 在 note 行的空白处按下: 取消选中 note
@@ -614,26 +624,32 @@ public sealed partial class TimelineViewModel
         {
             case DragKind.PendingKeyframeDrag when Math.Abs(x - _pressX) > 2:
                 _drag = DragKind.KeyframeDrag;
-                _tx = Session.BeginTransaction("移动关键帧");
+                _tx = Session.BeginInteractiveEdit("移动关键帧");
                 _snapTargets = CollectSnapTargets(
                     excludeKeyframes: _dragItems.Select(d => d.Original).ToHashSet<IKeyframe>(ReferenceEqualityComparer.Instance));
                 goto case DragKind.KeyframeDrag;
             case DragKind.PendingLayerMove when Math.Abs(x - _pressX) > 2:
                 _drag = DragKind.LayerMove;
-                _tx = Session.BeginTransaction("移动图层");
+                _tx = Session.BeginInteractiveEdit("移动图层");
                 goto case DragKind.LayerMove;
             case DragKind.LayerMove:
                 MoveLayersTo(x, snap: Snapper.ShouldSnap(mods));
                 break;
             case DragKind.PendingTrim when Math.Abs(x - _pressX) > 2:
                 _drag = DragKind.Trim;
-                _tx = Session.BeginTransaction(_trimStart ? "修改入点" : "修改出点");
+                _tx = Session.BeginInteractiveEdit(_trimStart ? "修改入点" : "修改出点");
                 goto case DragKind.Trim;
             case DragKind.Trim:
                 TrimTo(x, snap: Snapper.ShouldSnap(mods));
                 break;
             case DragKind.KeyframeDrag:
                 DragKeyframesTo(x, snap: Snapper.ShouldSnap(mods));
+                break;
+            case DragKind.PendingDurationDrag when Math.Abs(x - _pressX) > 2:
+                BeginDurationDrag();
+                goto case DragKind.DurationDrag;
+            case DragKind.DurationDrag:
+                DragDurationTo(x, snap: Snapper.ShouldSnap(mods));
                 break;
             case DragKind.PendingNoteDrag when Math.Abs(x - _pressX) > 2:
                 BeginNoteDrag();
@@ -653,7 +669,7 @@ public sealed partial class TimelineViewModel
                 break;
             case DragKind.PendingAudioDrag when Math.Abs(x - _pressX) > 2:
                 _drag = DragKind.AudioDrag;
-                _tx = Session.BeginTransaction("移动音频");
+                _tx = Session.BeginInteractiveEdit("移动音频");
                 _snapTargets = CollectSnapTargets();
                 goto case DragKind.AudioDrag;
             case DragKind.AudioDrag:
@@ -671,7 +687,8 @@ public sealed partial class TimelineViewModel
     public void GraphPointerReleased(double x, double y, InputModifiers mods)
     {
         if (_drag == DragKind.KeyframeDrag) ResolveKeyframeCollisions();
-        if (_drag is DragKind.KeyframeDrag or DragKind.AudioDrag or DragKind.LayerMove or DragKind.Trim or DragKind.NoteDrag or DragKind.HoldTail) _tx?.Commit();
+        if (_drag is DragKind.KeyframeDrag or DragKind.AudioDrag or DragKind.LayerMove or DragKind.Trim or DragKind.NoteDrag or DragKind.HoldTail
+            or DragKind.DurationDrag) _tx?.Commit();
         else if (_drag == DragKind.PendingNoteDrag) ClickNoteWithoutDrag(mods);
         else if (_drag == DragKind.PendingKeyframeDrag && !mods.HasFlag(InputModifiers.Shift))
         {
@@ -797,6 +814,7 @@ public sealed partial class TimelineViewModel
             for (int i = 0; i < times.Count; i++)
                 if (times[i] >= msA && times[i] <= msB) _selectedKeyframes.Add(new KeyframeRef(row.Property, kfs[i]));
         }
+        UpdateMarqueeMeters(msA, msB, top, bottom);
         RaiseSelectionChanged();
         UpdateMarqueeNotes(msA, msB, top, bottom);
     }
@@ -829,10 +847,11 @@ public sealed partial class TimelineViewModel
             }
         }
         _drag = DragKind.Playhead;
+        _snapTargets = CollectSnapTargets();
         RulerPointerMoved(x, mods);
     }
 
-    /// <summary>拖动游标 (按住 Shift 吸附到网格) 或工作区手柄。</summary>
+    /// <summary>拖动游标 (按住 Shift 吸附, 见 <see cref="SnapPlayhead"/>) 或工作区手柄。</summary>
     public void RulerPointerMoved(double x, InputModifiers mods)
     {
         _lastX = x;
@@ -844,8 +863,7 @@ public sealed partial class TimelineViewModel
         }
         if (_drag != DragKind.Playhead) return;
         double ms = XToMs(x);
-        if (mods.HasFlag(InputModifiers.Shift)) ms = Rulers.ToMs(Snapper.Snap(ms, Rulers, PxPerMs, thresholdPx: 1e9));
-        Playhead.Ms = ClampTime(QuantizeTime(ms));
+        Playhead.Ms = ClampTime(mods.HasFlag(InputModifiers.Shift) ? SnapPlayhead(ms) : QuantizeTime(ms));
     }
 
     public void RulerPointerReleased()

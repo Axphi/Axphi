@@ -70,6 +70,25 @@ public sealed partial class DocumentSession : ObservableObject
 
     public Transaction BeginTransaction(string description) => History.BeginTransaction(description);
 
+    /// <summary>
+    /// 用户开始一次交互式编辑 (拖动关键帧、图层条、note, 拖动数值, 在预览 / 判定线编辑区里拖动, 拖动缓动曲线等)。
+    /// 播放据此暂停: 边播边拖时游标在走, 改动会落到不断变化的时刻上。程序里一次性执行的命令不触发它。
+    /// </summary>
+    public event EventHandler? InteractiveEditStarted;
+
+    /// <summary>
+    /// 开始一次交互式编辑 (拖动) 的事务: 先发出 <see cref="InteractiveEditStarted"/> (暂停播放), 再开事务。
+    /// 一次性的批量修改 (删除、编组等) 用 <see cref="BeginTransaction"/>, 不影响播放。
+    /// </summary>
+    public Transaction BeginInteractiveEdit(string description)
+    {
+        NotifyInteractiveEditStarted();
+        return BeginTransaction(description);
+    }
+
+    /// <summary>不经事务的交互式编辑开始时调用 (例如缓动曲线的拖动), 见 <see cref="InteractiveEditStarted"/>。</summary>
+    public void NotifyInteractiveEditStarted() => InteractiveEditStarted?.Invoke(this, EventArgs.Empty);
+
     /// <summary>不经撤销栈的修改 (例如展开/折叠线组) 之后调用, 让界面刷新但不算作修改。</summary>
     public void NotifyViewStateChanged() => ChartChanged?.Invoke(this, EventArgs.Empty);
 

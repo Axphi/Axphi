@@ -234,6 +234,7 @@ public sealed partial class TimelineViewModel : ObservableObject
     {
         _expandedLines.Clear();
         _selectedKeyframes.Clear();
+        _selectedMeterBeats.Clear();
         _selectedNodes.Clear();
         _noteTimes.Clear();
         _noteSpans.Clear();
@@ -503,10 +504,12 @@ public sealed partial class TimelineViewModel : ObservableObject
         RaiseSelectionChanged();
     }
 
+    /// <summary>取消选中所有关键帧 (连同拍号点, 它们和关键帧一起选择)。</summary>
     public void ClearKeyframeSelection()
     {
-        if (_selectedKeyframes.Count == 0) return;
+        if (_selectedKeyframes.Count == 0 && _selectedMeterBeats.Count == 0) return;
         _selectedKeyframes.Clear();
+        _selectedMeterBeats.Clear();
         RaiseSelectionChanged();
     }
 
@@ -558,6 +561,7 @@ public sealed partial class TimelineViewModel : ObservableObject
     private void PruneSelection()
     {
         bool changed = _selectedKeyframes.RemoveWhere(k => k.Property.IndexOfKeyframe(k.Keyframe) < 0) > 0;
+        changed |= PruneMeterSelection();
         var alive = Chart.Layout.Descendants().ToHashSet(ReferenceEqualityComparer.Instance);
         changed |= _selectedNodes.RemoveWhere(n => !alive.Contains(n)) > 0;
         if (changed) RaiseSelectionChanged();
@@ -580,6 +584,7 @@ public sealed partial class TimelineViewModel : ObservableObject
     public void SelectKeyframes(IEnumerable<KeyframeRef> keyframes)
     {
         _selectedKeyframes.Clear();
+        _selectedMeterBeats.Clear();
         _selectedKeyframes.UnionWith(keyframes);
         RaiseSelectionChanged();
     }
@@ -661,15 +666,25 @@ public sealed partial class TimelineViewModel : ObservableObject
         tx.Commit();
     }
 
-    /// <summary>Delete: 选中了关键帧就删关键帧, 否则删选中的图层/线组 (线组连同里面的判定线)。</summary>
+    /// <summary>
+    /// Delete: 选中了关键帧或拍号点就删掉它们 (一步撤销), 否则删选中的图层/线组 (线组连同里面的判定线)。
+    /// 第 0 拍的拍号点是全曲的基础拍号, 不会被删除。
+    /// </summary>
     [RelayCommand(CanExecute = nameof(CanDeleteSelection))]
     private void DeleteSelection()
     {
-        if (_selectedKeyframes.Count > 0)
+        var meters = DeletableSelectedMeters();
+        if (_selectedKeyframes.Count > 0 || meters.Count > 0)
         {
-            Session.Execute(new KeyframesCommand("删除关键帧",
-                _selectedKeyframes.Select(k => new KeyframeChange(k.Property, k.Keyframe, null))));
+            using var del = Session.BeginTransaction(_selectedKeyframes.Count > 0 ? "删除关键帧" : "删除拍号点");
+            if (_selectedKeyframes.Count > 0)
+                Session.Execute(new KeyframesCommand("删除关键帧",
+                    _selectedKeyframes.Select(k => new KeyframeChange(k.Property, k.Keyframe, null))));
+            if (meters.Count > 0)
+                Session.Execute(new SetMetersCommand(Meters, Meters.Points.Where((_, i) => !meters.Contains(i)).ToList(), "删除拍号点"));
+            del.Commit();
             _selectedKeyframes.Clear();
+            _selectedMeterBeats.Clear();
             RaiseSelectionChanged();
             return;
         }
@@ -683,7 +698,7 @@ public sealed partial class TimelineViewModel : ObservableObject
         RaiseSelectionChanged();
     }
 
-    private bool CanDeleteSelection() => _selectedKeyframes.Count > 0 || _selectedNodes.Count > 0;
+    private bool CanDeleteSelection() => _selectedKeyframes.Count > 0 || DeletableSelectedMeters().Count > 0 || _selectedNodes.Count > 0;
 
     private void DeleteNode(TrackNode node)
     {

@@ -86,7 +86,7 @@ public sealed partial class TimelineViewModel
     {
         bool tail = _drag == DragKind.PendingHoldTail;
         _drag = tail ? DragKind.HoldTail : DragKind.NoteDrag;
-        _tx = Session.BeginTransaction(tail ? "修改 Hold 长度" : "移动 note");
+        _tx = Session.BeginInteractiveEdit(tail ? "修改 Hold 长度" : "移动 note");
         _snapTargets = CollectSnapTargets(excludeNotes: _noteDrag.Select(d => d.Note).ToHashSet<Note>(ReferenceEqualityComparer.Instance));
     }
 

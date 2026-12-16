@@ -143,7 +143,7 @@ public sealed partial class PreviewViewModel
         {
             case DragKind.Pending when Math.Abs(x - _pressX) > DragThresholdPx || Math.Abs(y - _pressY) > DragThresholdPx:
                 _drag = DragKind.Moving;
-                _tx = Session.BeginTransaction("移动");
+                _tx = Session.BeginInteractiveEdit("移动");
                 goto case DragKind.Moving;
             case DragKind.Moving:
                 MoveTo(x, y, constrain: mods.HasFlag(InputModifiers.Shift));

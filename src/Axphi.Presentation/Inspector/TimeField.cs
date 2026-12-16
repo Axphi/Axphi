@@ -59,7 +59,7 @@ public sealed class TimeField : ObservableObject, IScrubValue
         if (_scrub is not null || !Targets.Any()) return;
         _scrub = Targets.Select(n => (n, n.HitTime, n.HoldEnd)).ToList();
         _scrubDelta = 0;
-        _tx = _owner.Session.BeginTransaction(Description);
+        _tx = _owner.Session.BeginInteractiveEdit(Description);
     }
 
     public void ScrubTo(double delta)

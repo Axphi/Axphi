@@ -63,10 +63,8 @@ public sealed partial class TimelineViewModel
     {
         if (!FreePlayhead)
         {
-            double beat = Rulers.ToLocal(RulerId.Beat, Playhead.Ms);
-            int units = UnitsPerBeat;
-            double k = Math.Round(beat * units);
-            var t = TimeRef.Beat(Snapper.Normalize(k / units));
+            // 游标停在生效尺子 (母尺单位或连音尺) 的刻度上时, 精确地取那个刻度
+            var t = Snapper.Place(Playhead.Ms, Rulers);
             if (Math.Abs(Rulers.ToMs(t) - Playhead.Ms) < 0.01) return t;
         }
         return Snapper.Snap(Playhead.Ms, Rulers, PxPerMs, thresholdPx: 0.5);

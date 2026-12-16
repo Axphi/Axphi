@@ -121,16 +121,43 @@ public sealed class Snapper
     }
 
     /// <summary>
-    /// 不吸附时的放置: 落到 B0 的最小单位上 (冻结中取 T0 整毫秒)。
+    /// 时刻 <paramref name="ms"/> 处生效的派生尺子: 在覆盖这一时刻的可见尺子里, 没有被 (同样覆盖这一时刻的) 别的尺子依赖的那把
+    /// (这一时刻尺子 DAG 的终点, 即嵌套最深的); 有多把时越后创建的越优先。没有时返回 null, 用母尺 B0。
+    /// <para>例: 三连音尺上嵌套了一把只覆盖其中一段的五连音尺, 那一段用五连音尺, 三连音尺的其余部分仍用三连音尺。</para>
+    /// </summary>
+    public static Ruler? ActiveRulerAt(double ms, RulerGraph rulers)
+    {
+        var covering = new List<Ruler>();
+        foreach (var r in rulers.Rulers)
+        {
+            if (r.IsRoot || !r.Visible || r.Segments <= 0) continue;
+            double a = rulers.ToMs(r.Start), b = rulers.ToMs(r.End);
+            if (ms < Math.Min(a, b) - 1e-6 || ms > Math.Max(a, b) + 1e-6) continue;
+            covering.Add(r);
+        }
+        Ruler? active = null;
+        foreach (var r in covering) // 按创建顺序, 后面的覆盖前面的
+            if (!covering.Any(o => o.Id != r.Id && rulers.DependsOn(o.Id, r.Id))) active = r;
+        return active;
+    }
+
+    /// <summary>
+    /// 不吸附时的放置: 落到这一时刻生效的尺子 (<see cref="ActiveRulerAt"/>, 例如连音尺) 最近的刻度上;
+    /// 没有派生尺子时落到 B0 的最小单位上 (冻结中取 T0 整毫秒)。
     /// <paramref name="direction"/>: 0 取最近的, 负数向前取 (不晚于 ms), 正数向后取 (不早于 ms) —— 限制最短长度时用。
     /// </summary>
     public TimeRef Place(double ms, RulerGraph rulers, int direction = 0)
     {
         if (!double.IsFinite(ms)) return Free(ms, rulers);
-        double beat = rulers.ToLocal(RulerId.Beat, ms);
         Func<double, double> round = direction switch { < 0 => Math.Floor, > 0 => Math.Ceiling, _ => Math.Round };
-        const double eps = 1e-6; // 恰好在单位上时不要因浮点误差跳到下一格
+        const double eps = 1e-6; // 恰好在刻度上时不要因浮点误差跳到下一格
         double Units(double v) => direction == 0 ? round(v) : round(v - Math.Sign(direction) * eps);
+        if (ActiveRulerAt(ms, rulers) is { } ruler)
+        {
+            double k = Math.Clamp(Units(rulers.ToLocal(ruler.Id, ms)), 0, ruler.Segments);
+            return new TimeRef(ruler.Id, k);
+        }
+        double beat = rulers.ToLocal(RulerId.Beat, ms);
         if (IsFrozen(ms, rulers, beat)) return TimeRef.Ms(Units(ms));
         int units = UnitsPerBeat;
         return TimeRef.Beat(Normalize(Units(beat * units) / units));

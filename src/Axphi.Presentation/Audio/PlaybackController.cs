@@ -197,8 +197,12 @@ public sealed partial class PlaybackController : ObservableObject
         if (!IsPlaying) return;
         double pos = CurrentMs();
         Halt();
-        MovePlayhead(Math.Min(pos, DurationMs));
+        pos = Math.Min(pos, DurationMs);
+        MovePlayhead(QuantizeOnPause?.Invoke(pos) ?? pos);
     }
+
+    /// <summary>暂停时游标落到哪里 (时间线据此落到拍尺的最小单位上; 播放时游标连续走)。</summary>
+    public Func<double, double>? QuantizeOnPause { get; set; }
 
     /// <summary>停止: 暂停, 游标回到这次开始播放的位置 (没在播放时什么也不做)。</summary>
     [RelayCommand]

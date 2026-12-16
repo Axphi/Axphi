@@ -7,6 +7,7 @@
         xmlns:preview="using:Axphi.Controls.Preview"
         xmlns:lineEditor="using:Axphi.Controls.LineEditor"
         xmlns:c="using:Axphi.Controls"
+        xmlns:tlvm="using:Axphi.Presentation.Timeline"
         mc:Ignorable="d" d:DesignWidth="1600" d:DesignHeight="900"
         x:Class="Axphi.Views.MainWindow"
         x:DataType="vm:MainWindowViewModel"
@@ -269,7 +270,17 @@
             <Border Grid.Row="2" Grid.Column="0" Grid.ColumnSpan="3" Classes="panel">
                 <DockPanel>
                     <Border Classes="panelHeader" DockPanel.Dock="Top">
-                        <TextBlock Text="时间轴" />
+                        <DockPanel>
+                            <!-- 播放时时间轴怎么滚动 (同 FL Studio 的自动滚动) -->
+                            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                <TextBlock Classes="label" Text="播放时滚动" FontSize="11" FontWeight="Normal" />
+                                <ComboBox ItemsSource="{x:Static tlvm:TimelineViewModel.FollowModes}"
+                                          SelectedItem="{Binding Timeline.SelectedFollowMode}"
+                                          Focusable="False" FontSize="11" Height="20" MinHeight="20" Padding="6,0" MinWidth="64"
+                                          ToolTip.Tip="翻页: 游标走出视图时翻页; 平滑: 游标固定在左侧三分之一处, 内容跟着滚; 关闭: 不滚动" />
+                            </StackPanel>
+                            <TextBlock Text="时间轴" VerticalAlignment="Center" FontWeight="SemiBold" />
+                        </DockPanel>
                     </Border>
                     <views:TimelineView DataContext="{Binding Timeline}" />
                 </DockPanel>

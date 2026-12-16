@@ -65,6 +65,8 @@ public sealed partial class TimelineViewModel : ObservableObject
             Invalidate();
         };
         audio.PropertyChanged += (_, _) => Invalidate();
+        // 暂停时游标落到最近的最小单位上 (播放时连续走)
+        playback.QuantizeOnPause = ms => ClampTime(QuantizeTime(ms));
         ResetForNewDocument();
     }
 
@@ -201,20 +203,6 @@ public sealed partial class TimelineViewModel : ObservableObject
 
     /// <summary>游标限制在合成范围内。</summary>
     public double ClampTime(double ms) => Math.Clamp(ms, 0, Math.Max(0, DurationMs));
-
-    /// <summary>
-    /// 播放时游标从可见范围里走出去就翻页 (正在拖动时不翻, 免得画面跳走)。
-    /// 只有上一刻游标在 (当前视图的) 可见范围里才翻: 用户缩放 / 滚动把游标移出视图后就不再跟随,
-    /// 直到游标自己走回视图里。
-    /// </summary>
-    private void FollowPlayhead()
-    {
-        double prev = _lastFollowMs, now = Playhead.Ms;
-        _lastFollowMs = now;
-        if (IsInteracting) return;
-        if (IsVisibleX(MsToX(now)) || !IsVisibleX(MsToX(prev))) return;
-        ScrollTo(ms: now - ViewportWidth * 0.02 / PxPerMs);
-    }
 
     private bool IsVisibleX(double x) => x >= 0 && x <= ViewportWidth - 4;
 
@@ -391,7 +379,28 @@ public sealed partial class TimelineViewModel : ObservableObject
         return null;
     }
 
-    /// <summary>网格线 (节拍)。按缩放自动选择密度, 太密的层级不画。</summary>
+    /// <summary>网格线最小间距 (像素): 再密就换粗一级 (同旧版)。</summary>
+    public const double MinGridPx = 8;
+
+    /// <summary>
+    /// 时间的最小单位: 每拍分几份。4/4 拍一小节 128 份 = 每拍 32 份 (同旧版的 tick);
+    /// 吸附细分不是 2 的幂 (三连音等) 时取两者的最小公倍数, 让细分网格也落在单位上。
+    /// </summary>
+    public int UnitsPerBeat
+    {
+        get
+        {
+            int div = Math.Max(1, Snapper.BeatDivision);
+            int a = 32, b = div;
+            while (b != 0) (a, b) = (b, a % b);
+            return 32 / a * div;
+        }
+    }
+
+    /// <summary>
+    /// 网格线 (节拍)。放大时动态加细, 最细到 <see cref="UnitsPerBeat"/> 的一份 (1/128 小节, 同旧版); 间距小于 <see cref="MinGridPx"/> 的层级不画。
+    /// <see cref="GridLine.Level"/>: 3 小节 (每 4 拍), 2 拍, 1 吸附细分, 0 更细。
+    /// </summary>
     public IReadOnlyList<GridLine> BeatGrid()
     {
         var result = new List<GridLine>();
@@ -404,8 +413,7 @@ public sealed partial class TimelineViewModel : ObservableObject
         if (!double.IsFinite(beatPx) || beatPx <= 0) return result;
 
         int div = Math.Max(1, Snapper.BeatDivision);
-        double step = beatPx / div >= 6 ? 1.0 / div : beatPx >= 6 ? 1 : 4;
-        while (step * beatPx < 6) step *= 2;
+        double step = GridStep(beatPx);
         double labelStep = 1;
         while (labelStep * beatPx < 48) labelStep *= 2;
 
@@ -416,11 +424,25 @@ public sealed partial class TimelineViewModel : ObservableObject
             double x = MsToX(Rulers.ToMs(TimeRef.Beat(b)));
             if (x < -1 || x > ViewportWidth + 1) continue;
             bool isBeat = Math.Abs(b - Math.Round(b)) < 1e-9;
-            int level = !isBeat ? 0 : Math.Round(b) % 4 == 0 ? 2 : 1;
+            bool onDivision = Math.Abs(b * div - Math.Round(b * div)) < 1e-6;
+            int level = isBeat ? (Math.Round(b) % 4 == 0 ? 3 : 2) : onDivision ? 1 : 0;
             string? label = isBeat && Math.Round(b) % labelStep == 0 ? ((long)Math.Round(b)).ToString() : null;
             result.Add(new GridLine(x, level, label));
         }
         return result;
+    }
+
+    /// <summary>
+    /// 网格步长 (拍): 从最小单位开始逐级加粗 (每拍 32 → 16 → 8 → 4 → 2 → 1 份, 三连音时 96 → 48 → … → 3 → 1),
+    /// 再到 1、2、4、8… 拍, 取第一个间距不小于 <see cref="MinGridPx"/> 的。
+    /// </summary>
+    private double GridStep(double beatPx)
+    {
+        for (int n = UnitsPerBeat; n > 1; n = n % 2 == 0 ? n / 2 : 1)
+            if (beatPx / n >= MinGridPx) return 1.0 / n;
+        double step = 1;
+        while (step * beatPx < MinGridPx) step *= 2;
+        return step;
     }
 
     /// <summary>时间刻度 (秒)。</summary>
@@ -793,7 +815,6 @@ public sealed partial class TimelineViewModel : ObservableObject
     }
 
     /// <summary>游标落在网格上时用网格时间, 否则自由时间。</summary>
-    public TimeRef PlayheadTimeRef() => Snapper.Snap(Playhead.Ms, Rulers, PxPerMs, thresholdPx: 0.5);
 
     private void ReplaceSelected(IAnimatedProperty prop, IKeyframe oldK, IKeyframe newK)
     {

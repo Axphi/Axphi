@@ -6,7 +6,7 @@ using P = Axphi.Controls.Timeline.TimelinePalette;
 namespace Axphi.Controls.Timeline;
 
 /// <summary>
-/// 时间尺: 上半拍号, 下半时间, 其下是工作区条 (拖两端的手柄改起止, 拖中间整体移动, 双击恢复),
+/// 时间尺: 上半时间, 下半拍号 (拍尺是主要看的, 挨着轨道), 其下是工作区条 (拖两端的手柄改起止, 拖中间整体移动, 双击恢复),
 /// 最底部一条缓存指示条 (绿色为已缓存), 以及游标头。点击/拖动其他位置设置游标。
 /// </summary>
 public sealed class TimelineRulerCanvas : TimelineCanvasBase
@@ -29,22 +29,22 @@ public sealed class TimelineRulerCanvas : TimelineCanvasBase
         double mid = Math.Round(barTop / 2);
         double bottom = barTop;
 
-        // 上半: 拍
-        foreach (var g in vm.BeatGrid())
-        {
-            double x = Math.Round(g.X) + 0.5;
-            double h = g.Level switch { 2 => 9, 1 => 6, _ => 3 };
-            dc.DrawLine(g.Level == 2 ? P.RulerTick : P.RulerTickMinor, new Point(x, mid - h), new Point(x, mid));
-            if (g.Label is { } label) dc.DrawText(P.TextOf(label, P.TextDim, 10), new Point(x + 3, 1));
-        }
-
-        // 下半: 时间
+        // 上半: 时间
         foreach (var g in vm.TimeTicks())
         {
             double x = Math.Round(g.X) + 0.5;
             double h = g.Level == 1 ? 7 : 3;
-            dc.DrawLine(g.Level == 1 ? P.RulerTick : P.RulerTickMinor, new Point(x, bottom - h), new Point(x, bottom));
-            if (g.Label is { } label) dc.DrawText(P.TextOf(label, P.TextDim, 10), new Point(x + 3, mid + 1));
+            dc.DrawLine(g.Level == 1 ? P.RulerTick : P.RulerTickMinor, new Point(x, mid - h), new Point(x, mid));
+            if (g.Label is { } label) dc.DrawText(P.TextOf(label, P.TextDim, 10), new Point(x + 3, 1));
+        }
+
+        // 下半: 拍 (放大时动态加细到 1/128 小节)
+        foreach (var g in vm.BeatGrid())
+        {
+            double x = Math.Round(g.X) + 0.5;
+            double h = g.Level switch { 3 => 10, 2 => 7, 1 => 4, _ => 2 };
+            dc.DrawLine(g.Level >= 2 ? P.RulerTick : P.RulerTickMinor, new Point(x, bottom - h), new Point(x, bottom));
+            if (g.Label is { } label) dc.DrawText(P.TextOf(label, P.Text, 10), new Point(x + 3, mid + 1));
         }
         dc.DrawLine(P.RowSeparator, new Point(0, mid + 0.5), new Point(b.Width, mid + 0.5));
 

@@ -727,7 +727,7 @@ public sealed partial class TimelineViewModel
         if (_drag != DragKind.Playhead) return;
         double ms = XToMs(x);
         if (mods.HasFlag(InputModifiers.Shift)) ms = Rulers.ToMs(Snapper.Snap(ms, Rulers, PxPerMs, thresholdPx: 1e9));
-        Playhead.Ms = ClampTime(ms);
+        Playhead.Ms = ClampTime(QuantizeTime(ms));
     }
 
     public void RulerPointerReleased()

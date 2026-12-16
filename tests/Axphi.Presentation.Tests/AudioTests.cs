@@ -204,7 +204,7 @@ public sealed class AudioTests
 
         t.Playback.TogglePlayCommand.Execute(null);
         Assert.IsFalse(e.IsPlaying);
-        Assert.AreEqual(3100, t.Playhead.Ms, 1e-9);
+        Assert.AreEqual(3093.75, t.Playhead.Ms, 1e-9); // 暂停时落到最近的 1/32 拍 (3100 → 3093.75)
     }
 
     [TestMethod]
@@ -239,6 +239,35 @@ public sealed class AudioTests
         Assert.IsGreaterThan(10_000, t.ScrollMs);
         double x = t.MsToX(t.Playhead.Ms);
         Assert.IsTrue(x >= 0 && x < t.ViewportWidth);
+    }
+
+    [TestMethod]
+    public void Playback_FollowModes_Smooth_Off_AndPauseQuantizes()
+    {
+        var (_, t, e, _) = Create(withAudio: true);
+        Assert.AreEqual(PlaybackFollowMode.Page, t.FollowMode);
+
+        // 平滑: 游标固定在视图左侧三分之一处
+        t.SelectedFollowMode = TimelineViewModel.FollowModes.Single(o => o.Value == PlaybackFollowMode.Smooth);
+        Assert.AreEqual(PlaybackFollowMode.Smooth, t.FollowMode);
+        t.Playback.Play();
+        e.PositionMs = 4_000.3;
+        t.Playback.Tick();
+        Assert.AreEqual(t.ViewportWidth / 3, t.MsToX(t.Playhead.Ms), 1e-6);
+        Assert.AreEqual(4_000.3, t.Playhead.Ms, 1e-6, "播放时游标连续走");
+
+        // 关闭: 不滚动
+        t.FollowMode = PlaybackFollowMode.Off;
+        double scroll = t.ScrollMs;
+        e.PositionMs = 15_000;
+        t.Playback.Tick();
+        Assert.AreEqual(scroll, t.ScrollMs);
+
+        // 暂停: 游标落到最近的 1/32 拍 (15.625ms) 上
+        e.PositionMs = 15_007;
+        t.Playback.Tick();
+        t.Playback.Pause();
+        Assert.AreEqual(15_000, t.Playhead.Ms, 1e-9);
     }
 
     // ================= 时间线上的音频行 =================

@@ -62,7 +62,8 @@ internal static class TimelinePalette
     public static readonly IBrush ExpressionText = Brush("#D8C8A8");
 
     public static readonly IPen RowSeparator = Pen("#141414", 1);
-    public static readonly IPen[] Grid = [Pen("#242424", 1), Pen("#2D2D2D", 1), Pen("#3A3A3A", 1)];
+    /// <summary>网格线, 按 <c>GridLine.Level</c>: 更细 / 吸附细分 / 拍 / 小节。</summary>
+    public static readonly IPen[] Grid = [Pen("#212121", 1), Pen("#262626", 1), Pen("#2D2D2D", 1), Pen("#3A3A3A", 1)];
     public static readonly IPen RulerTick = Pen("#6A6A6A", 1);
     public static readonly IPen RulerTickMinor = Pen("#454545", 1);
     public static readonly IPen Playhead = Pen("#4DA3FF", 1);

@@ -239,8 +239,50 @@ public sealed class TimelineViewModelTests
     {
         var (_, t) = Create();
         var grid = t.BeatGrid();
-        Assert.IsTrue(grid.Any(g => g.Level == 2 && g.Label == "4"));
-        Assert.IsTrue(grid.Any(g => g.Level == 0)); // 50px/拍, 1/4 细分 12.5px, 应该画
+        Assert.IsTrue(grid.Any(g => g.Level == 3 && g.Label == "4"));   // 小节 (每 4 拍)
+        Assert.IsTrue(grid.Any(g => g.Level == 2 && g.Label == "1"));   // 拍
+        Assert.IsTrue(grid.Any(g => g.Level == 1));                     // 50px/拍: 1/4 细分 12.5px, 画
+        Assert.IsFalse(grid.Any(g => g.Level == 0));                    // 1/8 拍只有 6.25px, 不画
+
+        // 放大: 动态加细, 最细到 1/128 小节 (1/32 拍)
+        t.ZoomAt(64, 0); // 放到最大 (2 px/ms: 1/32 拍 = 31px)
+        Assert.AreEqual(32, t.UnitsPerBeat);
+        var fine = t.BeatGrid();
+        Assert.IsTrue(fine.Any(g => g.Level == 0));
+        double minGap = fine.Zip(fine.Skip(1), (a, b) => b.X - a.X).Min();
+        Assert.IsGreaterThanOrEqualTo(TimelineViewModel.MinGridPx - 1e-6, minGap);
+        double beatPx = t.PxPerMs * 500;
+        Assert.AreEqual(beatPx / 32, minGap, 0.01, "放到最大时画到 1/32 拍");
+
+        // 三连音细分: 最小单位取 32 和 3 的最小公倍数
+        t.Snapper.BeatDivision = 3;
+        Assert.AreEqual(96, t.UnitsPerBeat);
+    }
+
+    [TestMethod]
+    public void Playhead_IsDiscrete_UnlessFree_PlaybackContinuous_QuantizedOnPause()
+    {
+        var (s, t) = Create();
+        // 拖动时间尺: 落在 1/32 拍 (15.625ms) 上
+        t.RulerPointerPressed(73.3, InputModifiers.None);
+        t.RulerPointerReleased();
+        Assert.AreEqual(734.375, t.Playhead.Ms, 1e-9);
+        Assert.AreEqual(TimeRef.Beat(1.46875), t.PlayheadTimeRef());
+
+        // 自由游标: 按毫秒
+        t.FreePlayhead = true;
+        t.RulerPointerPressed(73.3, InputModifiers.None);
+        t.RulerPointerReleased();
+        Assert.AreEqual(733, t.Playhead.Ms, 1e-9);
+        // 关掉自由游标: 落回最近的单位
+        t.FreePlayhead = false;
+        Assert.AreEqual(734.375, t.Playhead.Ms, 1e-9);
+
+        // 冻结 (BPM=0) 区间里拍子分不出时刻: 按毫秒
+        s.Chart.Tempo.AddKeyframe(new TempoKeyframe(TimeRef.Ms(5000), 0));
+        s.Chart.Tempo.AddKeyframe(new TempoKeyframe(TimeRef.Ms(10000), 120));
+        s.MarkDirty();
+        Assert.AreEqual(7001, t.QuantizeTime(7000.6), 1e-9);
     }
 
     [TestMethod]

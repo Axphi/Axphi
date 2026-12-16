@@ -433,7 +433,7 @@ public sealed class TimelineLayerTests
         double before = t.ScrollMs;
         Assert.IsTrue(t.AutoScrollTick());
         Assert.IsGreaterThan(before, t.ScrollMs);
-        Assert.AreEqual(t.XToMs(995), t.Playhead.Ms, 1e-6);
+        Assert.AreEqual(t.QuantizeTime(t.XToMs(995)), t.Playhead.Ms, 1e-6);
         t.RulerPointerReleased();
         Assert.IsFalse(t.AutoScrollTick());
     }

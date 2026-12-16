@@ -331,9 +331,14 @@ public sealed partial class LineEditorViewModel : ObservableObject
     private void ScrollTime(double px)
     {
         if (Timeline.Playback.IsPlaying) Timeline.Playback.Pause();
-        Playhead.Ms = Timeline.ClampTime(Playhead.Ms + px / PxPerMs);
+        // 游标是离散的 (最小单位): 连续的小步滚动先累积在未取整的时刻上, 否则每步都被取整回原处
+        double basis = !double.IsNaN(_scrollRawMs) && Playhead.Ms == _scrollQuantizedMs ? _scrollRawMs : Playhead.Ms;
+        _scrollRawMs = Timeline.ClampTime(basis + px / PxPerMs);
+        Playhead.Ms = _scrollQuantizedMs = Timeline.ClampTime(Timeline.QuantizeTime(_scrollRawMs));
         RefreshGhost();
     }
+
+    private double _scrollRawMs = double.NaN, _scrollQuantizedMs;
 
     // ================= 绘制数据 =================
 

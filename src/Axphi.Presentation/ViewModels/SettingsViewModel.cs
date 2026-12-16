@@ -4,13 +4,14 @@ using Axphi.Core.Model;
 using Axphi.Presentation.Documents;
 using Axphi.Presentation.Inspector;
 using Axphi.Presentation.Preview;
+using Axphi.Presentation.Services;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 
 namespace Axphi.Presentation.ViewModels;
 
 /// <summary>
-/// 设置对话框 (编辑 → 设置...): 工程设置 (非法模式、缓动方向)、帧缓存、快捷键入口。
+/// 设置对话框 (编辑 → 设置...): 工程设置 (非法模式、缓动方向)、编辑器习惯 (存在本机)、帧缓存、快捷键入口。
 /// <para>修改即时生效: 工程设置是对谱面的修改, 每次修改都是一步可撤销的操作 (撤销栈本身就是"取消"),
 /// 预览也立刻反映出来, 所以对话框只有"关闭"按钮。</para>
 /// </summary>
@@ -18,10 +19,16 @@ public sealed partial class SettingsViewModel : ObservableObject
 {
     private readonly Func<Task>? _editKeybindings;
 
-    public SettingsViewModel(DocumentSession session, PreviewViewModel preview, Func<Task>? editKeybindings = null)
+    public SettingsViewModel(DocumentSession session, PreviewViewModel preview, Func<Task>? editKeybindings = null,
+        UserPreferences? preferences = null)
     {
         Session = session;
         Preview = preview;
+        Preferences = preferences ?? new UserPreferences();
+        Preferences.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(UserPreferences.ReverseLineEditorWheel)) OnPropertyChanged(nameof(ReverseLineEditorWheel));
+        };
         _editKeybindings = editKeybindings;
         // 撤销、重做、换工程后刷新
         session.ChartChanged += (_, _) =>
@@ -41,12 +48,14 @@ public sealed partial class SettingsViewModel : ObservableObject
     // ================= 导航 (同 AE 首选项: 左侧分类, 右侧显示该分类的设置) =================
 
     public const string PageProject = "project";
+    public const string PageEditor = "editor";
     public const string PageCache = "cache";
     public const string PageKeybindings = "keybindings";
 
     public static IReadOnlyList<SettingsPage> Pages { get; } =
     [
         new(PageProject, "工程", "保存在工程文件里, 修改可以撤销。"),
+        new(PageEditor, "编辑器", "使用习惯, 保存在本机, 对所有工程生效。"),
         new(PageCache, "媒体与缓存", "预览的帧缓存。"),
         new(PageKeybindings, "快捷键", "所有命令的快捷键都可以自定义。"),
     ];
@@ -64,12 +73,14 @@ public sealed partial class SettingsViewModel : ObservableObject
             _selectedPage = value;
             OnPropertyChanged();
             OnPropertyChanged(nameof(IsProjectPage));
+            OnPropertyChanged(nameof(IsEditorPage));
             OnPropertyChanged(nameof(IsCachePage));
             OnPropertyChanged(nameof(IsKeybindingsPage));
         }
     }
 
     public bool IsProjectPage => SelectedPage.Key == PageProject;
+    public bool IsEditorPage => SelectedPage.Key == PageEditor;
     public bool IsCachePage => SelectedPage.Key == PageCache;
     public bool IsKeybindingsPage => SelectedPage.Key == PageKeybindings;
 
@@ -123,6 +134,17 @@ public sealed partial class SettingsViewModel : ObservableObject
         {
             if (value is not null) EasingDirection = value.Value;
         }
+    }
+
+    // ================= 编辑器 (本机) =================
+
+    public UserPreferences Preferences { get; }
+
+    /// <summary>判定线编辑区: 反转滚轮拖动时间的方向 (向下滚 = 往后)。</summary>
+    public bool ReverseLineEditorWheel
+    {
+        get => Preferences.ReverseLineEditorWheel;
+        set => Preferences.ReverseLineEditorWheel = value;
     }
 
     // ================= 帧缓存 =================

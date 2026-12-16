@@ -116,6 +116,7 @@
                 <Separator />
                 <MenuItem Header="叠加判定线编辑区" Command="{Binding LineEditor.ToggleOverlayCommand}" Tag="view.editorOverlay" />
                 <MenuItem Header="并排判定线编辑区" Command="{Binding LineEditor.ToggleSplitCommand}" Tag="view.editorSplit" />
+                <MenuItem Header="判定线编辑区显示波形" ToggleType="CheckBox" IsChecked="{Binding LineEditor.WaveformVisible}" Tag="view.editorWaveform" />
             </MenuItem>
         </Menu>
 
@@ -206,6 +207,8 @@
                                 <TextBlock Classes="label" Text="{Binding LineEditor.ViewZoomText}" VerticalAlignment="Center" Margin="10,0,0,0"
                                            ToolTip.Tip="Ctrl+滚轮整体缩放 · Alt+滚轮只缩放时间 · Shift+滚轮横向平移 · 中键拖动平移" />
                                 <Button Content="重置视图" Command="{Binding LineEditor.ResetViewCommand}" Focusable="False" Padding="6,0" FontSize="11" Height="20" />
+                                <ToggleButton Content="波形" IsChecked="{Binding LineEditor.WaveformVisible}" Focusable="False" Padding="6,0" FontSize="11" Height="20"
+                                              ToolTip.Tip="在 note 下面显示音频波形 (Ctrl+Shift+W) · 左右拖动波形中轴移动它, 拖动边缘调节宽度" />
                             </StackPanel>
                         </DockPanel>
                     </Border>

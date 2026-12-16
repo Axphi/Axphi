@@ -101,4 +101,34 @@ public sealed class WaveformPeaks
             max[i] = hi;
         }
     }
+
+    /// <summary>
+    /// 取第 i 列 [startMs + i·msPerPx, startMs + (i+1)·msPerPx) 的平均响度 (0~1, 音频时间), 范围外为 0:
+    /// 每列分成至少 <paramref name="detail"/> 个细格, 取各细格峰值 (正负取大) 的平均。
+    /// 压缩得很响的歌峰值几乎处处满幅, 平均值更能看出鼓点、段落的起伏。
+    /// </summary>
+    public void SampleAverage(double startMs, double msPerPx, Span<float> average, int detail = 8)
+    {
+        if (!(msPerPx > 0)) throw new ArgumentOutOfRangeException(nameof(msPerPx));
+        detail = Math.Max(1, detail);
+
+        int level = 0;
+        while (level + 1 < LevelCount && BucketMs(level + 1) * detail <= msPerPx) level++;
+        var mn = _min[level];
+        var mx = _max[level];
+        double bucketMs = BucketMs(level);
+        int count = mn.Length;
+
+        for (int i = 0; i < average.Length; i++)
+        {
+            double a = (startMs + i * msPerPx) / bucketMs, b = (startMs + (i + 1) * msPerPx) / bucketMs;
+            long ia = (long)Math.Floor(a), ib = Math.Max((long)Math.Ceiling(b), ia + 1);
+            long n = ib - ia; // 范围外的格子算作静音
+            ia = Math.Max(ia, 0);
+            ib = Math.Min(ib, count);
+            double sum = 0;
+            for (long k = ia; k < ib; k++) sum += Math.Max(mx[k], -mn[k]);
+            average[i] = n > 0 ? (float)Math.Clamp(sum / n, 0, 1) : 0;
+        }
+    }
 }

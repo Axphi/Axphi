@@ -26,6 +26,7 @@ public readonly record struct EditorHit(EditorHitPart Part, EditorNote Note);
 /// Hold: 单击起点再单击终点, 或按住向上拖出长度。</item>
 /// <item>空白处拖动: 框选 (Shift 追加, Ctrl 切换)。</item>
 /// <item>点 note 选中 (Ctrl 切换, Shift 追加), 拖动移动选中的 note (横向 + 时间, 按住 Shift 吸附); 选中 Hold 的尾部可拖动改长度。</item>
+/// <item>显示波形时, 从波形的中轴 / 边缘手柄上横向拖动: 移动波形 / 调节宽度 (见 Waveform 部分)。</item>
 /// <item>Esc 取消拖动 (回滚); 没在拖动时关闭编辑区。Delete / X 删除选中的 note。</item>
 /// </list>
 /// 横向移动对有位置动画的 note 是整体平移 (初始值和所有关键帧), 看到的落点就是移动的东西。
@@ -35,7 +36,7 @@ public sealed partial class LineEditorViewModel
     private const double HitTolerancePx = 7;
     private const double DragThresholdPx = 4;
 
-    private enum DragKind { None, PendingPlace, PlacingHold, PendingMove, Moving, ResizeTail, Marquee }
+    private enum DragKind { None, PendingPlace, PlacingHold, PendingMove, Moving, ResizeTail, Marquee, WaveformMove, WaveformResize }
 
     private sealed class MoveItem(Note note)
     {
@@ -76,6 +77,10 @@ public sealed partial class LineEditorViewModel
     /// <summary>编辑区工具条下方的操作提示。</summary>
     public string PlacementHint => PendingHold is not null
         ? "Hold: 单击结束位置完成放置 · 可滚动时间 · Esc 取消"
+        : ActiveWaveformHandle == WaveformHandle.Axis
+        ? "波形中轴: 左右拖动移动波形 · 单击仍然放置 note · Esc 取消拖动"
+        : ActiveWaveformHandle == WaveformHandle.Edge
+        ? "波形边缘: 左右拖动调节波形宽度 · 单击仍然放置 note · Esc 取消拖动"
         : PlacementKind == NoteKind.Hold
             ? "Hold: 先单击起点, 再单击终点 (也可按住向上拖出长度) · 拖动 note 移动 · " + SnapHint + " · Delete 删除 · Esc 关闭"
             : "单击空白处放置当前种类 · 拖动空白处框选 · 拖动 note 移动 · " + SnapHint + " · Delete 删除 · Esc 关闭";
@@ -152,6 +157,7 @@ public sealed partial class LineEditorViewModel
         _pressY = y;
         _lastX = x;
         _lastY = y;
+        _waveformPress = WaveformHandle.None;
         bool toggle = mods.HasFlag(InputModifiers.Ctrl), add = mods.HasFlag(InputModifiers.Shift);
         bool snap = Snapper.ShouldSnap(mods);
         if (PendingHold is var (hx, hStart))
@@ -202,7 +208,8 @@ public sealed partial class LineEditorViewModel
             StartMarquee(x, y, keep: true);
             return;
         }
-        // 放置 (Shift+单击: 时间吸附, 同旧版); 拖动则框选 (Shift 追加)
+        // 放置 (Shift+单击: 时间吸附, 同旧版); 拖动则框选 (Shift 追加); 从波形手柄上横向拖动则调节波形
+        PrepareWaveformPress(x, y);
         _marqueeKeep = add;
         _placeX = SnapX(ScreenToX(x), snap: true);
         _placeStart = SnapTime(YToMs(y), snap);
@@ -218,9 +225,15 @@ public sealed partial class LineEditorViewModel
         switch (_drag)
         {
             case DragKind.None:
+                SetWaveformHover(PendingHold is null && HitTest(x, y).Part == EditorHitPart.None ? WaveformHitTest(x, y) : WaveformHandle.None);
                 UpdateGhost(x, y, snap);
                 break;
             case DragKind.PendingPlace when moved:
+                if (TryStartWaveformDrag(x, y))
+                {
+                    DragWaveform(x);
+                    break;
+                }
                 if (PlacementKind == NoteKind.Hold && Math.Abs(y - _pressY) >= Math.Abs(x - _pressX))
                 {
                     _tx = Session.BeginInteractiveEdit("添加 Hold");
@@ -251,6 +264,9 @@ public sealed partial class LineEditorViewModel
                 UpdateMarquee();
                 Invalidate();
                 break;
+            case DragKind.WaveformMove or DragKind.WaveformResize:
+                DragWaveform(x);
+                break;
         }
     }
 
@@ -279,6 +295,7 @@ public sealed partial class LineEditorViewModel
     public void PointerExited()
     {
         _hoverX = double.NaN;
+        SetWaveformHover(WaveformHandle.None);
         if (Ghost is null) return;
         Ghost = null;
         GhostLabel = null;
@@ -287,6 +304,7 @@ public sealed partial class LineEditorViewModel
 
     public void CancelInteraction()
     {
+        if (_drag is DragKind.WaveformMove or DragKind.WaveformResize) RestoreWaveformDrag();
         _tx?.Rollback();
         EndInteraction();
     }
@@ -364,8 +382,11 @@ public sealed partial class LineEditorViewModel
 
     private void EndInteraction()
     {
+        bool waveform = _drag is DragKind.WaveformMove or DragKind.WaveformResize;
         _tx = null;
         _drag = DragKind.None;
+        _waveformPress = WaveformHandle.None;
+        if (waveform) OnPropertyChanged(nameof(ActiveWaveformHandle));
         _moving = [];
         _placed = null;
         Marquee = null;

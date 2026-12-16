@@ -57,7 +57,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
             RedoCommand.NotifyCanExecuteChanged();
         };
         DisplayOptions = new DisplayOptionsViewModel(preview, Playback);
-        Settings = new SettingsViewModel(session, preview, () => EditKeybindingsCommand.ExecuteAsync(null));
+        Settings = new SettingsViewModel(session, preview, () => EditKeybindingsCommand.ExecuteAsync(null), lineEditor.Preferences);
 
         // 选中 note 时右侧面板切到 Note 页 (从没有选中变成有选中时)
         int lastNoteCount = timeline.Notes.Count;
@@ -158,6 +158,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         var le = LineEditor;
         Registry.Register("view.editorOverlay", "叠加判定线编辑区", le.ToggleOverlayCommand, "Ctrl+E");
         Registry.Register("view.editorSplit", "并排判定线编辑区", le.ToggleSplitCommand, "Ctrl+Shift+E");
+        Registry.Register("view.editorWaveform", "判定线编辑区显示波形", le.ToggleWaveformCommand, "Ctrl+Shift+W");
         Registry.Register("note.tap", "放置 Tap", le.PlaceTapCommand, "Q");
         Registry.Register("note.hold", "放置 Hold", le.PlaceHoldCommand, "W");
         Registry.Register("note.drag", "放置 Drag", le.PlaceDragCommand, "E");

@@ -3,6 +3,7 @@ using Axphi.Core.Timing;
 using Axphi.Presentation.Documents;
 using Axphi.Presentation.Editing;
 using Axphi.Presentation.Preview;
+using Axphi.Presentation.Services;
 using Axphi.Presentation.Timeline;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
@@ -44,9 +45,10 @@ public sealed partial class LineEditorViewModel : ObservableObject
     private List<EditorNote>? _notes;
 
     public LineEditorViewModel(DocumentSession session, Playhead playhead, TimelineViewModel timeline, NoteSelection selection,
-        PreviewViewModel? preview = null)
+        PreviewViewModel? preview = null, UserPreferences? preferences = null)
     {
         Session = session;
+        Preferences = preferences ?? new UserPreferences();
         Playhead = playhead;
         Timeline = timeline;
         Selection = selection;
@@ -68,7 +70,15 @@ public sealed partial class LineEditorViewModel : ObservableObject
         timeline.EditLineRequested += (_, line) => OpenFor(line);
         timeline.Snapper.EnabledChanged += (_, _) => OnPropertyChanged(nameof(PlacementHint));
         ActiveLine = session.Chart.Lines.FirstOrDefault();
-        session.DocumentReplaced += (_, _) => ActiveLine = session.Chart.Lines.FirstOrDefault();
+        session.DocumentReplaced += (_, _) =>
+        {
+            ActiveLine = session.Chart.Lines.FirstOrDefault();
+            OnWaveformSettingsReplaced();
+        };
+        timeline.Audio.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName is nameof(Audio.AudioTrack.Peaks)) OnWaveformDataChanged();
+        };
     }
 
     public DocumentSession Session { get; }
@@ -78,6 +88,9 @@ public sealed partial class LineEditorViewModel : ObservableObject
 
     /// <summary>预览 (叠加模式下共用它的横向缩放与平移); 可以为 null。</summary>
     public PreviewViewModel? Preview { get; }
+
+    /// <summary>本机的使用习惯设置 (滚轮方向等)。</summary>
+    public UserPreferences Preferences { get; }
 
     public RulerGraph Rulers => Session.Chart.Rulers;
 
@@ -336,7 +349,8 @@ public sealed partial class LineEditorViewModel : ObservableObject
 
     /// <summary>
     /// 滚轮 (同旧版, 每格 <see cref="WheelStepPx"/> 像素): Ctrl 以指针为中心整体缩放 (横向与时间一起),
-    /// Alt 以指针为中心只缩放时间密度, Shift 横向平移, 否则拖动时间 (移动游标, 向上滚 = 往后)。
+    /// Alt 以指针为中心只缩放时间密度, Shift 横向平移, 否则拖动时间 (移动游标, 向上滚 = 往后;
+    /// 设置里打开 <see cref="UserPreferences.ReverseLineEditorWheel"/> 后反过来)。
     /// </summary>
     public void Wheel(double deltaY, bool ctrl, bool shift = false, bool alt = false, double? anchorX = null, double? anchorY = null)
     {
@@ -359,7 +373,7 @@ public sealed partial class LineEditorViewModel : ObservableObject
             PanX(deltaY * WheelStepPx);
             return;
         }
-        ScrollTime(deltaY * WheelStepPx);
+        ScrollTime((Preferences.ReverseLineEditorWheel ? -deltaY : deltaY) * WheelStepPx);
     }
 
     /// <summary>

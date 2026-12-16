@@ -23,7 +23,7 @@ public sealed class SettingsTests
     public void Navigation_SwitchesPage_IgnoresNull()
     {
         var (_, vm, _) = Create();
-        Assert.HasCount(3, SettingsViewModel.Pages);
+        Assert.HasCount(4, SettingsViewModel.Pages);
         Assert.IsTrue(vm.IsProjectPage);
         Assert.IsFalse(vm.IsCachePage);
 
@@ -39,7 +39,7 @@ public sealed class SettingsTests
         Assert.IsTrue(vm.IsCachePage);
         vm.ShowPage("nope");
         Assert.IsTrue(vm.IsCachePage);
-        vm.SelectedPage = SettingsViewModel.Pages[2];
+        vm.SelectedPage = SettingsViewModel.Pages[3];
         Assert.IsTrue(vm.IsKeybindingsPage);
     }
 

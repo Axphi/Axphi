@@ -90,6 +90,13 @@
                                        Text="关键帧上的缓动曲线作用于哪一段: 向后 = 从这个关键帧到下一个关键帧 (默认); 向前 = 从上一个关键帧到这个关键帧。" />
                         </StackPanel>
 
+                        <!-- 编辑器 (本机) -->
+                        <StackPanel Spacing="8" IsVisible="{Binding IsEditorPage}">
+                            <CheckBox Content="判定线编辑区: 反转滚轮方向 (向下滚 = 往后)" IsChecked="{Binding ReverseLineEditorWheel}" />
+                            <TextBlock Classes="hint" Margin="28,-6,0,6"
+                                       Text="在判定线编辑区里滚动滚轮拖动时间时, 默认向上滚 = 往后。不影响 Ctrl / Alt + 滚轮缩放和 Shift + 滚轮横向平移。" />
+                        </StackPanel>
+
                         <!-- 媒体与缓存 -->
                         <StackPanel Spacing="8" IsVisible="{Binding IsCachePage}">
                             <TextBlock Classes="section" Text="帧缓存" />

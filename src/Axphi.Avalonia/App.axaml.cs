@@ -52,6 +52,7 @@ public partial class App : Application
         var s = new ServiceCollection();
         s.AddSingleton<DocumentSession>();
         s.AddSingleton<CommandRegistry>(_ => new CommandRegistry());
+        s.AddSingleton<UserPreferences>(_ => UserPreferences.ForCurrentUser());
         s.AddSingleton<IDialogService, AvaloniaDialogService>();
         s.AddSingleton<IClipboardService, AvaloniaClipboardService>();
         s.AddSingleton<IInstanceLauncher, ProcessInstanceLauncher>();

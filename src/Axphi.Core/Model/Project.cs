@@ -53,6 +53,15 @@ public sealed class ProjectMetadata
 
     /// <summary>背景 (曲绘) 变暗程度, 0~1。</summary>
     public double BackgroundDim { get; set; } = 0.6;
+
+    /// <summary>判定线编辑区显示音频波形。</summary>
+    public bool LineEditorWaveform { get; set; }
+
+    /// <summary>判定线编辑区波形中轴的横向位置 (note 的 X 单位, 与编辑区的缩放、平移一起移动)。</summary>
+    public double LineEditorWaveformX { get; set; }
+
+    /// <summary>判定线编辑区波形满幅时中轴到边缘的距离 (note 的 X 单位)。</summary>
+    public double LineEditorWaveformHalfWidth { get; set; } = 4;
 }
 
 public sealed class Project

@@ -19,6 +19,7 @@ namespace Axphi.Controls.LineEditor;
 
 /// <summary>
 /// 判定线编辑区: 自绘 (网格、判定线、note、放置预览、框选)。叠加模式下背景半透明, 透出下面的预览。
+/// 可以在 note 下面垫一层音频波形 (拖动中轴 / 边缘调节位置与宽度, 逻辑在 ViewModel)。
 /// 左键交给 ViewModel; 滚轮拖动时间 (Ctrl / Alt 以指针为中心缩放, Shift 横向平移), 中键拖动平移视图 (同旧版, 不动游标);
 /// Esc 取消拖动, 没在拖动时关闭编辑区; Delete / X 删除选中的 note。
 /// </summary>
@@ -50,6 +51,11 @@ public class LineEditorCanvas : Control, ICustomHitTest
     private static readonly IBrush TitleBrush = Brush("#CCFFFFFF");
     private static readonly IBrush GhostLabelBack = Brush("#C0101C2C");
     private static readonly IBrush GhostLabelText = Brush("#F0F5FF");
+    /// <summary>波形: 与时间线音频轨同色, 淡淡的一层, 不和 note 抢眼。</summary>
+    private static readonly IBrush WaveFill = Brush("#1A6FD39A");
+    private static readonly IBrush WaveCoreFill = Brush("#306FD39A");
+    private static readonly IPen WaveAxisPen = new ImmutablePen(Brush("#A06FD39A"), 1);
+    private static readonly IPen WaveEdgePen = new ImmutablePen(Brush("#906FD39A"), 1, new ImmutableDashStyle([3, 3], 0));
 
 
     private LineEditorViewModel? _vm;
@@ -105,6 +111,8 @@ public class LineEditorCanvas : Control, ICustomHitTest
             dc.DrawText(t, new Point((w - t.Width) / 2, (h - t.Height) / 2));
             return;
         }
+
+        DrawWaveform(dc, vm);
 
         // 横向分割
         foreach (var (x, major, value) in vm.VerticalGrid())
@@ -195,6 +203,63 @@ public class LineEditorCanvas : Control, ICustomHitTest
 
     }
 
+    private float[] _waveMin = [], _waveMax = [], _waveAvg = [];
+
+    /// <summary>
+    /// 波形: 每行一个振幅, 以中轴左右对称, 画成填充多边形 (右边从下往上, 左边从上往下)。
+    /// 外层淡的是峰值, 里层稍深的是平均响度 (看得出鼓点); 悬停 / 拖动手柄时再画中轴线或满幅边缘线。
+    /// </summary>
+    private void DrawWaveform(DrawingContext dc, LineEditorViewModel vm)
+    {
+        if (vm.WaveformSampling() is not { } r || vm.WaveformPeaks is not { } peaks) return;
+        int n = r.Rows;
+        if (_waveMin.Length < n)
+        {
+            _waveMin = new float[n];
+            _waveMax = new float[n];
+            _waveAvg = new float[n];
+        }
+        var min = _waveMin.AsSpan(0, n);
+        var max = _waveMax.AsSpan(0, n);
+        var avg = _waveAvg.AsSpan(0, n);
+        peaks.Sample(r.StartMs, r.MsPerRow, min, max);
+        peaks.SampleAverage(r.StartMs, r.MsPerRow, avg);
+        for (int i = 0; i < n; i++) max[i] = (float)LineEditorViewModel.Amplitude(min[i], max[i]);
+
+        double axis = vm.WaveformAxisScreenX, half = vm.WaveformHalfWidthPx;
+        dc.DrawGeometry(WaveFill, null, Envelope(max, r, axis, half));
+        dc.DrawGeometry(WaveCoreFill, null, Envelope(avg, r, axis, half));
+
+        if (vm.WaveformSpan() is not var (top, bottom)) return;
+        switch (vm.ActiveWaveformHandle)
+        {
+            case WaveformHandle.Axis:
+                double ax = Math.Round(axis) + 0.5;
+                dc.DrawLine(WaveAxisPen, new Point(ax, top), new Point(ax, bottom));
+                break;
+            case WaveformHandle.Edge:
+                foreach (double ex in new[] { axis - half, axis + half })
+                {
+                    double sx = Math.Round(ex) + 0.5;
+                    dc.DrawLine(WaveEdgePen, new Point(sx, top), new Point(sx, bottom));
+                }
+                break;
+        }
+    }
+
+    /// <summary>以中轴对称的包络多边形: 第 i 行半宽 = amp[i] × half (至少半个像素, 静音处留一条细线)。</summary>
+    private static StreamGeometry Envelope(ReadOnlySpan<float> amp, WaveformRows r, double axis, double half)
+    {
+        var geo = new StreamGeometry();
+        using var ctx = geo.Open();
+        double y0 = r.BottomY - r.RowPx / 2;
+        ctx.BeginFigure(new Point(axis + Math.Max(amp[0] * half, 0.5), y0), true);
+        for (int i = 1; i < amp.Length; i++) ctx.LineTo(new Point(axis + Math.Max(amp[i] * half, 0.5), y0 - i * r.RowPx));
+        for (int i = amp.Length - 1; i >= 0; i--) ctx.LineTo(new Point(axis - Math.Max(amp[i] * half, 0.5), y0 - i * r.RowPx));
+        ctx.EndFigure(true);
+        return geo;
+    }
+
     /// <summary>编辑区里要画的一个 note (屏幕坐标的打击点, Hold 长度为世界单位)。</summary>
     private readonly record struct NoteItem(float X, float Y, NoteKind Kind, bool Hold, bool Multi, float HoldLength, float Opacity);
 
@@ -275,12 +340,20 @@ public class LineEditorCanvas : Control, ICustomHitTest
             return;
         }
         _vm.PointerMoved(p.X, p.Y, Mods(e.KeyModifiers));
-        // Hold 尾巴 (选中的 Hold 才能拖) 上显示上下箭头
+        // Hold 尾巴 (选中的 Hold 才能拖) 上显示上下箭头; 波形中轴上显示移动, 边缘上显示左右箭头
         if (!_vm.IsInteracting)
-            Cursor = _vm.HitTest(p.X, p.Y).Part == EditorHitPart.HoldTail ? ResizeNsCursor : Cursor.Default;
+            Cursor = _vm.HitTest(p.X, p.Y).Part == EditorHitPart.HoldTail ? ResizeNsCursor
+                : _vm.ActiveWaveformHandle switch
+                {
+                    WaveformHandle.Axis => MoveCursor,
+                    WaveformHandle.Edge => ResizeWeCursor,
+                    _ => Cursor.Default,
+                };
     }
 
     private static readonly Cursor ResizeNsCursor = new(StandardCursorType.SizeNorthSouth);
+    private static readonly Cursor ResizeWeCursor = new(StandardCursorType.SizeWestEast);
+    private static readonly Cursor MoveCursor = new(StandardCursorType.SizeAll);
 
     protected override void OnPointerReleased(PointerReleasedEventArgs e)
     {

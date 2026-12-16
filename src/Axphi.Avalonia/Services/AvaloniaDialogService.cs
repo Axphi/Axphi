@@ -94,8 +94,11 @@ public sealed class AvaloniaDialogService : IDialogService
     public Task ShowSettingsAsync(SettingsViewModel viewModel) =>
         new SettingsDialog(viewModel).ShowDialog(Owner);
 
-    public Task<bool> ShowNullParentAnalysisAsync(NullParentAnalysisViewModel viewModel) =>
-        new NullParentDialog(viewModel).ShowDialog<bool>(Owner);
+    public Task ShowMessageAsync(string title, string message) =>
+        MessageDialog.ShowAsync(Owner, title, message, ["确定"]);
+
+    public Task<bool> ShowOfficialImportOptionsAsync(OfficialImportOptionsViewModel viewModel) =>
+        new OfficialImportDialog(viewModel).ShowDialog<bool>(Owner);
 
     public IProgressDialog ShowProgress(string title) => ProgressDialog.Show(Owner, title);
 

@@ -3,6 +3,7 @@ using System.IO.Compression;
 using System.Text;
 using System.Text.Json;
 using Axphi.Core.Animation;
+using Axphi.Core.Editing;
 using Axphi.Core.Mathematics;
 using Axphi.Core.Model;
 using Axphi.Core.Scene;
@@ -27,6 +28,19 @@ public sealed record OfficialImportOptions
 
     /// <summary>不透明度容差。</summary>
     public double OpacityTolerance { get; init; } = 1 / 255.0;
+
+    /// <summary>
+    /// 分析父子关系: 找出一起运动的判定线组, 各建一条"空对象线" (透明度 0 的普通判定线) 作为父级,
+    /// 组内的线换算到它的局部坐标 (见 <see cref="NullParentAnalyzer"/>)。检测和换算用官谱事件的原始折线, 画面误差在上面的容差内。
+    /// 需要 <see cref="FitCurves"/>。
+    /// </summary>
+    public bool AnalyzeParents { get; init; }
+
+    /// <summary>
+    /// 把官谱烘焙出的"1 T 线性斜坡" (前一帧与斜坡起点同值, 1 T 内变到下一个值) 合并成定格 + 跳变 (见 <see cref="KeyframeSimplifier.MergeUnitRamps"/>)。
+    /// 整 T 时刻的值不变。
+    /// </summary>
+    public bool MergeUnitRamps { get; init; }
 
     /// <summary>进度回报 (可从后台线程调用)。</summary>
     public IProgress<ImportProgress>? Progress { get; init; }
@@ -68,6 +82,12 @@ public sealed class OfficialImportReport
     /// <summary>随谱面一起读入的文件 (info、音频、曲绘), 供界面提示。</summary>
     public List<string> LoadedFiles { get; } = [];
 
+    /// <summary>分析父子关系后应用的线组 (每组一条空对象线), 按时间排序。</summary>
+    public List<NullParentCandidate> ParentGroups { get; } = [];
+
+    /// <summary>合并成定格的 1 T 斜坡数。</summary>
+    public int MergedRamps { get; set; }
+
     public CurveFitStats TotalEvents
     {
         get
@@ -88,6 +108,9 @@ public sealed class OfficialImportReport
         sb.AppendLine(CultureInfo.InvariantCulture, $"速度: 事件 {SpeedEventsIn} → 关键帧 {SpeedKeyframesOut}");
         sb.AppendLine(CultureInfo.InvariantCulture, $"floorPosition: 检查 {FloorPositionChecked}, 不符 {FloorPositionMismatches}, 最大偏差 {MaxFloorPositionError:G4}");
         if (HoldSpeedMismatches > 0) sb.AppendLine(CultureInfo.InvariantCulture, $"Hold 速度与线速不同: {HoldSpeedMismatches}");
+        if (ParentGroups.Count > 0)
+            sb.AppendLine(CultureInfo.InvariantCulture, $"空对象线: {ParentGroups.Count} 条, 省下 {ParentGroups.Sum(g => g.SavedKeyframes)} 个关键帧");
+        if (MergedRamps > 0) sb.AppendLine(CultureInfo.InvariantCulture, $"1 T 斜坡合并为定格: {MergedRamps}");
         foreach (var w in Warnings) sb.AppendLine(w);
         return sb.ToString();
     }
@@ -131,6 +154,15 @@ public static class OfficialChartImporter
 
     /// <summary>大于它的时间视为"永远" (官谱常用 1e9 / -999999 作哨兵), 不参与谱面时长。</summary>
     private const double SentinelTicks = 1e7;
+
+    /// <summary>
+    /// 分析父子关系时判断"一起动"的相对位置偏差 (世界单位)。用的是官谱事件的原始折线 (精确到浮点),
+    /// 真正一起动的线偏差在 1e-4 以下, 所以可以很严, 避免把碰巧平行的线当成一组。
+    /// </summary>
+    public const double ParentRigidTolerance = 0.005;
+
+    /// <summary>开启父子关系分析时, 拟合判定线占进度条的比例 (其余是分析)。</summary>
+    private const double FitProgressShareWithParents = 0.35;
 
     // ================= 入口 =================
 
@@ -447,11 +479,13 @@ public static class OfficialChartImporter
             report.Warnings.Add($"各判定线 BPM 不同, 统一换算到 {chartBpm.ToString(CultureInfo.InvariantCulture)} BPM。");
 
         var chart = new Chart(chartBpm) { EasingDirection = EasingDirection.ToNext };
+        bool analyzeParents = options.AnalyzeParents && options.FitCurves;
+        double fitShare = analyzeParents ? FitProgressShareWithParents : 1;
         double maxMs = 0;
         for (int li = 0; li < lines.Count; li++)
         {
             options.CancellationToken.ThrowIfCancellationRequested();
-            options.Progress?.Report(new ImportProgress($"拟合判定线 {li + 1} / {lines.Count}", (double)li / lines.Count));
+            options.Progress?.Report(new ImportProgress($"拟合判定线 {li + 1} / {lines.Count}", fitShare * li / lines.Count));
             var src = lines[li];
             double lineBpm = src.Bpm > 0 && double.IsFinite(src.Bpm) ? src.Bpm : chartBpm;
             // 1 T = 1/32 拍 (线自己的 BPM) = chartBpm / (32 · lineBpm) 拍 (谱面 BPM)
@@ -475,7 +509,59 @@ public static class OfficialChartImporter
             Chart = chart,
             Metadata = { AudioOffsetMs = -dto.Offset * 1000 },
         };
+        if (analyzeParents) ApplyParents(dto, chart, options, report, fitShare);
+        if (options.MergeUnitRamps) MergeRamps(chart, report);
         return new OfficialImportResult(project, report);
+    }
+
+    /// <summary>
+    /// 分析父子关系并应用: 候选按省下的关键帧从多到少, 取互不冲突的 (一条线只能有一个父级)。
+    /// 检测和窗口内的换算用原始折线 (不拟合地再转换一遍), 关键帧结构用拟合结果。
+    /// </summary>
+    private static void ApplyParents(OfficialChart dto, Chart chart, OfficialImportOptions options, OfficialImportReport report, double progressFrom)
+    {
+        options.Progress?.Report(new ImportProgress("父子关系: 读取原始事件", progressFrom));
+        var raw = Convert(dto, options with { FitCurves = false, AnalyzeParents = false, MergeUnitRamps = false, Progress = null }).Project.Chart;
+        var parentOptions = NullParentOptions.Default with
+        {
+            PositionTolerance = options.PositionTolerance,
+            RotationTolerance = options.RotationTolerance,
+            RigidTolerance = ParentRigidTolerance,
+            Progress = options.Progress is { } p ? new ScaledProgress(p, progressFrom, 1, "父子关系: ") : null,
+            CancellationToken = options.CancellationToken,
+        };
+        var candidates = NullParentAnalyzer.Analyze(chart, parentOptions, raw);
+        var chosen = new List<NullParentCandidate>();
+        foreach (var c in candidates.OrderByDescending(c => c.SavedKeyframes).ThenBy(c => c.StartMs))
+            if (!chosen.Any(x => x.ConflictsWith(c))) chosen.Add(c);
+        if (chosen.Count == 0) return;
+        chosen.Sort((a, b) => a.StartMs.CompareTo(b.StartMs));
+        options.CancellationToken.ThrowIfCancellationRequested();
+        new ApplyNullParentsCommand(chart, chosen).Execute();
+        report.ParentGroups.AddRange(chosen);
+    }
+
+    /// <summary>把所有判定线位置、旋转、不透明度里的 1 T 线性斜坡合并成定格。</summary>
+    private static void MergeRamps(Chart chart, OfficialImportReport report)
+    {
+        var changes = new List<KeyframeChange>();
+        foreach (var line in chart.Lines)
+        {
+            var p = line.Properties;
+            changes.AddRange(KeyframeSimplifier.MergeUnitRamps(p.Position, chart.Rulers));
+            changes.AddRange(KeyframeSimplifier.MergeUnitRamps(p.Rotation, chart.Rulers));
+            changes.AddRange(KeyframeSimplifier.MergeUnitRamps(p.Opacity, chart.Rulers));
+        }
+        if (changes.Count == 0) return;
+        new KeyframesCommand("合并 1 T 斜坡", changes).Execute();
+        report.MergedRamps = changes.Count / 2;
+    }
+
+    /// <summary>把子步骤的进度 (0..1) 映射到总进度的 [from, to], 阶段名加前缀。</summary>
+    private sealed class ScaledProgress(IProgress<ImportProgress> inner, double from, double to, string prefix) : IProgress<ImportProgress>
+    {
+        public void Report(ImportProgress value) =>
+            inner.Report(new ImportProgress(prefix + value.Stage, value.Fraction < 0 ? -1 : from + (to - from) * Math.Clamp(value.Fraction, 0, 1)));
     }
 
     /// <summary>T → 谱面拍 / 毫秒。</summary>

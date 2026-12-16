@@ -31,14 +31,17 @@ public interface IDialogService
     Task<UnsavedChangesChoice> AskSaveChangesAsync(string documentName);
     Task ShowErrorAsync(string title, string message);
 
+    /// <summary>普通提示 (例如导入结果)。</summary>
+    Task ShowMessageAsync(string title, string message);
+
     /// <summary>显示快捷键设置对话框 (在 <paramref name="viewModel"/> 的草稿上编辑)。点确定返回 true, 取消或关闭返回 false。</summary>
     Task<bool> ShowKeybindingsAsync(KeybindingsViewModel viewModel);
 
     /// <summary>显示设置对话框 (修改即时生效, 关闭后返回)。</summary>
     Task ShowSettingsAsync(SettingsViewModel viewModel);
 
-    /// <summary>显示"分析父子关系"的候选列表。点应用返回 true (勾选结果在 <paramref name="viewModel"/> 里), 取消或关闭返回 false。</summary>
-    Task<bool> ShowNullParentAnalysisAsync(NullParentAnalysisViewModel viewModel);
+    /// <summary>导入官谱前的选项 (父子关系、误差、合并斜坡)。点导入返回 true (选择在 <paramref name="viewModel"/> 里), 取消或关闭返回 false。</summary>
+    Task<bool> ShowOfficialImportOptionsAsync(OfficialImportOptionsViewModel viewModel);
 
     /// <summary>
     /// 为耗时操作显示进度弹窗 (不等待, 操作期间挡住主窗口)。很快完成的操作不会闪出弹窗。

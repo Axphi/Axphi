@@ -133,13 +133,11 @@ public sealed partial class MainWindowViewModel : ObservableObject
         var t = Timeline;
         Registry.Register("edit.delete", "删除", DeleteCommand, "Delete", "X");
         Registry.Register("edit.selectAll", "全选图层", t.SelectAllLayersCommand, "Ctrl+A");
-        Registry.Register("edit.mergeUnitRamps", "合并 1 单位斜坡为定格", MergeUnitRampsCommand);
         Registry.Register("layer.new", "新建判定线", t.NewLineCommand, "Ctrl+Y");
         Registry.Register("layer.newGroup", "新建线组", t.NewGroupCommand, "Ctrl+Shift+Y");
         Registry.Register("layer.group", "编组", t.GroupSelectionCommand, "Ctrl+G");
         Registry.Register("layer.ungroup", "解散线组", t.UngroupCommand, "Ctrl+Shift+G");
         Registry.Register("layer.rename", "重命名", t.RenameSelectionCommand, "Enter");
-        Registry.Register("layer.analyzeParents", "分析父子关系", AnalyzeParentsCommand);
         Registry.Register("playback.toggle", "播放/暂停", Playback.TogglePlayCommand, "Space");
         Registry.Register("time.start", "跳到开头", t.GoToStartCommand, "Home");
         Registry.Register("time.end", "跳到结尾", t.GoToEndCommand, "End");
@@ -235,8 +233,11 @@ public sealed partial class MainWindowViewModel : ObservableObject
     [RelayCommand]
     private void NewWindow() => _launcher.LaunchNewInstance();
 
+    /// <summary>导入官谱的选项 (同一次运行里记住上次的选择)。</summary>
+    public OfficialImportOptionsViewModel ImportOptions { get; } = new();
+
     /// <summary>
-    /// 导入官谱, 作为新工程打开。烘焙的事件还原成带缓动的关键帧。
+    /// 导入官谱, 作为新工程打开: 选文件 → 导入选项 (误差、父子关系、合并斜坡) → 导入 (进度条) → 导入结果。
     /// 可选 .zip / .pez 谱面包 (谱面 + 音频 + 曲绘 + info 一起读), 或单独的 .json (同目录的 info、音频、曲绘也会读入)。
     /// </summary>
     [RelayCommand]
@@ -245,19 +246,21 @@ public sealed partial class MainWindowViewModel : ObservableObject
         if (!await ConfirmDiscardChangesAsync()) return;
         var path = await _dialogs.PickImportFileAsync("导入官谱", "官谱 / 谱面包", ["*.zip", "*.pez", "*.json"]);
         if (path is null) return;
-        await ImportOfficialPathAsync(path);
+        ImportOptions.FileName = Path.GetFileName(path);
+        if (!await _dialogs.ShowOfficialImportOptionsAsync(ImportOptions)) return;
+        await ImportOfficialPathAsync(path, ImportOptions.ToOptions());
     }
 
-    /// <summary>导入指定的官谱。失败时提示并保留当前工程。</summary>
-    public async Task ImportOfficialPathAsync(string path)
+    /// <summary>导入指定的官谱, 完成后显示导入结果。失败或取消时保留当前工程。</summary>
+    public async Task ImportOfficialPathAsync(string path, OfficialImportOptions? options = null)
     {
         OfficialImportResult result;
         using (var progress = _dialogs.ShowProgress("导入官谱"))
         {
             try
             {
-                var options = OfficialImportOptions.Default with { Progress = progress, CancellationToken = progress.CancellationToken };
-                result = await Task.Run(() => OfficialChartImporter.ImportFile(path, options), progress.CancellationToken);
+                var o = (options ?? OfficialImportOptions.Default) with { Progress = progress, CancellationToken = progress.CancellationToken };
+                result = await Task.Run(() => OfficialChartImporter.ImportFile(path, o), progress.CancellationToken);
             }
             catch (OperationCanceledException)
             {
@@ -273,8 +276,40 @@ public sealed partial class MainWindowViewModel : ObservableObject
             progress.Report(new ImportProgress("打开工程"));
             Session.OpenImported(result.Project, Path.GetFileNameWithoutExtension(path));
         }
-        if (result.Report.Warnings.Count > 0)
-            await _dialogs.ShowErrorAsync("官谱导入提示", string.Join("\n", result.Report.Warnings));
+        await _dialogs.ShowMessageAsync("导入成功", DescribeImport(result, options ?? OfficialImportOptions.Default));
+    }
+
+    /// <summary>导入结果的摘要 (导入成功后显示)。</summary>
+    internal static string DescribeImport(OfficialImportResult result, OfficialImportOptions options)
+    {
+        var chart = result.Project.Chart;
+        var report = result.Report;
+        var sb = new System.Text.StringBuilder();
+        if (!string.IsNullOrEmpty(chart.Info.SongName)) sb.AppendLine(chart.Info.SongName).AppendLine();
+        int nulls = report.ParentGroups.Count;
+        sb.Append($"判定线 {chart.Lines.Count - nulls} 条");
+        if (nulls > 0) sb.Append($" + 空对象线 {nulls} 条");
+        sb.AppendLine($", note {report.NoteCount} 个");
+        int keys = chart.Lines.Sum(l => l.Properties.Position.Keyframes.Count + l.Properties.Rotation.Keyframes.Count + l.Properties.Opacity.Keyframes.Count);
+        sb.AppendLine($"官谱事件 {report.TotalEvents.EventsIn} 个 → 关键帧 {keys} 个 (位置、旋转、不透明度)");
+        if (options.AnalyzeParents)
+        {
+            if (nulls == 0) sb.AppendLine("父子关系: 没有找到一起运动的判定线组");
+            else
+            {
+                int rotation = report.ParentGroups.Count(g => g.Kind == RigidGroupKind.Rotation);
+                string kinds = rotation == 0 ? "平移" : rotation == nulls ? "旋转" : $"{nulls - rotation} 组平移, {rotation} 组旋转";
+                sb.AppendLine($"父子关系: {nulls} 组 ({kinds}), 省下 {report.ParentGroups.Sum(g => g.SavedKeyframes)} 个关键帧");
+            }
+        }
+        if (options.MergeUnitRamps) sb.AppendLine($"1 T 斜坡合并为定格: {report.MergedRamps} 处");
+        if (report.LoadedFiles.Count > 0) sb.AppendLine($"一并读入: {string.Join(", ", report.LoadedFiles)}");
+        if (report.Warnings.Count > 0)
+        {
+            sb.AppendLine().AppendLine("提示:");
+            foreach (var w in report.Warnings) sb.AppendLine("· " + w);
+        }
+        return sb.ToString().TrimEnd();
     }
 
     /// <summary>
@@ -436,70 +471,6 @@ public sealed partial class MainWindowViewModel : ObservableObject
             return;
         }
         if (Timeline.DeleteSelectionCommand.CanExecute(null)) Timeline.DeleteSelectionCommand.Execute(null);
-    }
-
-    /// <summary>把选中关键帧 (或选中判定线) 里 1 个单位长的线性斜坡合并成定格; 没有可合并的时提示。</summary>
-    [RelayCommand]
-    private async Task MergeUnitRamps()
-    {
-        var cmd = Timeline.MergeUnitRampsCommand;
-        if (!cmd.CanExecute(null))
-        {
-            await _dialogs.ShowErrorAsync("合并斜坡", "请先选中关键帧或判定线。");
-            return;
-        }
-        cmd.Execute(null);
-        if (Timeline.LastMergedRamps == 0)
-            await _dialogs.ShowErrorAsync("合并斜坡",
-                "选中的范围里没有可合并的斜坡。\n可合并的是: 前一帧与斜坡起点同值, 斜坡是线性的且不超过 1/32 拍 (官谱的 1 T)。");
-    }
-
-    // ---------------- 图层 ----------------
-
-    /// <summary>
-    /// 分析父子关系: 找出一起运动的判定线, 列出候选; 用户勾选后各建一条空对象线 (透明度 0 的普通判定线) 作为它们的父级,
-    /// 动画换算到父级的局部坐标里。整个应用是一步撤销。
-    /// </summary>
-    [RelayCommand]
-    private async Task AnalyzeParents()
-    {
-        var candidates = await AnalyzeParentsAsync(1);
-        if (candidates is null) return;
-        var vm = new NullParentAnalysisViewModel(candidates, AnalyzeParentsAsync);
-        if (!await _dialogs.ShowNullParentAnalysisAsync(vm)) return;
-        var selected = vm.SelectedCandidates;
-        if (selected.Count == 0) return;
-        try
-        {
-            Session.Execute(new ApplyNullParentsCommand(Session.Chart, selected));
-        }
-        catch (InvalidOperationException ex)
-        {
-            await _dialogs.ShowErrorAsync("无法应用", ex.Message);
-        }
-    }
-
-    /// <summary>在谱面的副本上后台分析 (允许误差为导入容差的 <paramref name="toleranceScale"/> 倍)。取消时返回 null。</summary>
-    private async Task<IReadOnlyList<NullParentCandidate>?> AnalyzeParentsAsync(double toleranceScale)
-    {
-        using var progress = _dialogs.ShowProgress("分析父子关系");
-        var chart = AxpFile.CloneChart(Session.Chart);
-        var defaults = NullParentOptions.Default;
-        var options = defaults with
-        {
-            PositionTolerance = defaults.PositionTolerance * toleranceScale,
-            RotationTolerance = defaults.RotationTolerance * toleranceScale,
-            Progress = progress,
-            CancellationToken = progress.CancellationToken,
-        };
-        try
-        {
-            return await Task.Run(() => NullParentAnalyzer.Analyze(chart, options), progress.CancellationToken);
-        }
-        catch (OperationCanceledException)
-        {
-            return null;
-        }
     }
 
     // ---------------- 撤销 ----------------

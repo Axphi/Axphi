@@ -4,7 +4,7 @@ using Axphi.Core.Timing;
 
 namespace Axphi.Core.Editing;
 
-/// <summary>关键帧简化 (用户显式执行的编辑操作, 导入时不做, 以保留官谱的原始结构)。</summary>
+/// <summary>关键帧简化。导入官谱时由用户在导入选项里决定是否执行 (见 <see cref="IO.Official.OfficialImportOptions.MergeUnitRamps"/>)。</summary>
 public static class KeyframeSimplifier
 {
     /// <summary>最小时间单位 (拍): 128 分音符 = 1/32 拍, 即官谱的 1 T。</summary>

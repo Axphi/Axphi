@@ -30,41 +30,6 @@ public sealed class TimelineViewModelTests
     private static double RowCenterY(TimelineViewModel t, TimelineRow row) => row.Top + row.Height / 2 - t.ScrollY;
 
     [TestMethod]
-    public void MergeUnitRamps_OnSelectedLine_OneUndoStep_SelectionFollows()
-    {
-        var (s, t) = Create();
-        var line = s.Chart.Lines[0];
-        var rot = line.Properties.Rotation;
-        rot.Add(new Keyframe<double>(TimeRef.Beat(0), 0));
-        rot.Add(new Keyframe<double>(TimeRef.Beat(1), 0));
-        rot.Add(new Keyframe<double>(TimeRef.Beat(1 + 1.0 / 32), 10));
-        s.MarkDirty();
-        Assert.IsFalse(t.MergeUnitRampsCommand.CanExecute(null));
-
-        t.SelectLine(line, toggle: false);
-        Assert.IsTrue(t.MergeUnitRampsCommand.CanExecute(null));
-        t.MergeUnitRampsCommand.Execute(null);
-        Assert.AreEqual(1, t.LastMergedRamps);
-        Assert.HasCount(2, rot.Keyframes);
-        Assert.AreEqual(Easing.Hold, rot.Keyframes[0].Easing);
-        StringAssert.Contains(s.History.UndoDescription, "合并 1 处");
-        s.History.Undo();
-        Assert.HasCount(3, rot.Keyframes);
-
-        // 选中了关键帧: 只处理选中的 (放大 16 倍, 1 拍 = 800px, 斜坡两端相隔 25px)
-        var row = ExpandAndGet(t, "rotation");
-        double y = RowCenterY(t, row);
-        t.ZoomAt(16, 0);
-        double x = t.MsToX(500); // 1 拍处的斜坡起点
-        t.GraphPointerPressed(x, y, InputModifiers.None, PointerButton.Left, 1);
-        t.GraphPointerReleased(x, y, InputModifiers.None);
-        Assert.HasCount(1, t.SelectedKeyframes);
-        t.MergeUnitRampsCommand.Execute(null);
-        Assert.AreEqual(1, t.LastMergedRamps);
-        Assert.IsEmpty(t.SelectedKeyframes); // 斜坡起点被删掉了
-    }
-
-    [TestMethod]
     public void Rows_AudioThenLines_PropertiesWhenExpanded()
     {
         var (_, t) = Create();

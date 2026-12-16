@@ -170,6 +170,113 @@ public sealed class OfficialChartImporterTests
         Assert.AreEqual(34, report.Rotate.EventsIn);
     }
 
+    // ================= 父子关系 / 合并斜坡 (导入选项) =================
+
+    /// <summary>
+    /// 三条线绕屏幕中心 (半径 3) 公转并自转 (切线方向), 转角 QuadInOut 0 → 720°, 按 1 T 烘焙;
+    /// 之后保持。第四条线自己动, 不属于这一组。
+    /// </summary>
+    private static string OrbitChart()
+    {
+        static double Quad(double u) => u < 0.5 ? 2 * u * u : 1 - 2 * (1 - u) * (1 - u);
+        const double T = 512, R = 3;
+        var lines = new List<string>();
+        for (int k = 0; k < 3; k++)
+        {
+            double Angle(double t) => 720 * Quad(Math.Clamp(t / T, 0, 1)) + 120 * k;
+            double X(double t) => 0.5 + R * Math.Cos(Angle(t) * Math.PI / 180) / SceneMetrics.Width;
+            double Y(double t) => 0.5 + R * Math.Sin(Angle(t) * Math.PI / 180) / SceneMetrics.Height;
+            var move = new List<string>();
+            var rot = new List<string>();
+            for (double t = 0; t < T; t++)
+            {
+                move.Add(MoveEv(t, t + 1, X(t), X(t + 1), Y(t), Y(t + 1)));
+                rot.Add(Ev(t, t + 1, Angle(t) + 90, Angle(t + 1) + 90));
+            }
+            move.Add(MoveEv(T, 1e9, X(T), X(T), Y(T), Y(T)));
+            rot.Add(Ev(T, 1e9, Angle(T) + 90, Angle(T) + 90));
+            lines.Add(Line(120, string.Join(",", move), string.Join(",", rot)));
+        }
+        lines.Add(Line(120, MoveEv(0, 256, 0.2, 0.8, 0.3, 0.3) + "," + MoveEv(256, 1e9, 0.8, 0.8, 0.3, 0.3)));
+        return Chart(0, [.. lines]);
+    }
+
+    [TestMethod]
+    public void Import_AnalyzeParents_RotatingGroupGetsNullLine_WorldUnchanged()
+    {
+        var json = OrbitChart();
+        var plain = OfficialChartImporter.Import(json).Project.Chart;
+        var raw = OfficialChartImporter.Import(json, new OfficialImportOptions { FitCurves = false }).Project.Chart;
+        var (project, report) = OfficialChartImporter.Import(json, new OfficialImportOptions { AnalyzeParents = true });
+        var chart = project.Chart;
+
+        Assert.HasCount(1, report.ParentGroups);
+        var group = report.ParentGroups[0];
+        Assert.AreEqual(Axphi.Core.Editing.RigidGroupKind.Rotation, group.Kind);
+        CollectionAssert.AreEqual(new[] { "判定线 0", "判定线 1", "判定线 2" }, group.LineNames.ToArray());
+        Assert.HasCount(5, chart.Lines);
+        var nullLine = chart.Lines.Single(l => l.Name == "空对象线 1");
+        Assert.AreEqual(0, nullLine.Properties.Opacity.InitialValue);
+        Assert.IsEmpty(nullLine.Notes);
+        foreach (var name in group.LineNames) Assert.AreEqual(nullLine.Id, chart.Lines.Single(l => l.Name == name).ParentId);
+        Assert.IsNull(chart.Lines.Single(l => l.Name == "判定线 3").ParentId);
+
+        // 组内各线的位置、旋转 (加上空对象线) 比各自拟合少得多
+        static int Keys(Chart c, Func<JudgeLine, bool> which) =>
+            c.Lines.Where(which).Sum(l => l.Properties.Position.Keyframes.Count + l.Properties.Rotation.Keyframes.Count);
+        int before = Keys(plain, l => l.Name != "判定线 3"), after = Keys(chart, l => l.Name != "判定线 3");
+        Assert.IsLessThan(before / 3, after, $"{before} -> {after}");
+
+        // 画面与原始事件的偏差在导入容差内
+        var o = OfficialImportOptions.Default;
+        var evRaw = new SceneEvaluator(raw);
+        var ev = new SceneEvaluator(chart);
+        for (int i = 0; i < raw.Lines.Count; i++)
+        {
+            int j = chart.Lines.ToList().FindIndex(l => l.Name == raw.Lines[i].Name);
+            for (double t = 0; t <= 600; t += 0.5)
+            {
+                double ms = raw.Rulers.ToMs(TimeRef.Beat(t / 32));
+                var a = evRaw.LineWorldAt(i, ms);
+                var b = ev.LineWorldAt(j, ms);
+                Assert.IsLessThanOrEqualTo(o.PositionTolerance * SceneMetrics.Width + 1e-9, Math.Abs(a.M31 - b.M31), $"line {i} T {t} x");
+                Assert.IsLessThanOrEqualTo(o.PositionTolerance * SceneMetrics.Height + 1e-9, Math.Abs(a.M32 - b.M32), $"line {i} T {t} y");
+                double ra = Math.Atan2(a.M12, a.M11) * 180 / Math.PI, rb = Math.Atan2(b.M12, b.M11) * 180 / Math.PI;
+                Assert.IsLessThanOrEqualTo(o.RotationTolerance + 1e-9, Math.Abs(Math.IEEERemainder(ra - rb, 360)), $"line {i} T {t} rot");
+            }
+        }
+    }
+
+    [TestMethod]
+    public void Import_AnalyzeParents_NothingTogether_NoNullLines()
+    {
+        var json = Chart(0,
+            Line(120, MoveEv(0, 64, 0.2, 0.8, 0.5, 0.5) + "," + MoveEv(64, 1e9, 0.8, 0.8, 0.5, 0.5)),
+            Line(120, MoveEv(0, 64, 0.5, 0.5, 0.2, 0.8) + "," + MoveEv(64, 1e9, 0.5, 0.5, 0.8, 0.8)));
+        var (project, report) = OfficialChartImporter.Import(json, new OfficialImportOptions { AnalyzeParents = true });
+        Assert.IsEmpty(report.ParentGroups);
+        Assert.HasCount(2, project.Chart.Lines);
+    }
+
+    [TestMethod]
+    public void Import_MergeUnitRamps_Option()
+    {
+        // 5 → 0 (线性), 保持 0, 第 100 T 起 1 T 内线性变到 10, 保持
+        var json = Chart(0, Line(120, rotate: Ev(0, 50, 5, 0) + "," + Ev(50, 100, 0, 0) + "," + Ev(100, 101, 0, 10) + "," + Ev(101, 1e9, 10, 10)));
+        var off = OfficialChartImporter.Import(json);
+        Assert.AreEqual(0, off.Report.MergedRamps);
+        Assert.HasCount(4, off.Project.Chart.Lines[0].Properties.Rotation.Keyframes);
+
+        var (project, report) = OfficialChartImporter.Import(json, new OfficialImportOptions { MergeUnitRamps = true });
+        Assert.AreEqual(1, report.MergedRamps);
+        var rot = project.Chart.Lines[0].Properties.Rotation;
+        Assert.HasCount(3, rot.Keyframes);
+        Assert.AreEqual(Easing.Hold, rot.Keyframes[1].Easing);
+        var time = project.Chart.Rulers;
+        Assert.AreEqual(0, rot.Evaluate(time.ToMs(TimeRef.Beat(100 / 32.0)), time), 1e-9);
+        Assert.AreEqual(10, rot.Evaluate(time.ToMs(TimeRef.Beat(101 / 32.0)), time), 1e-9);
+    }
+
     [TestMethod]
     public void Fitting_OfficialLutBaking_CoarseStep_RecoveredAsOnePreset()
     {

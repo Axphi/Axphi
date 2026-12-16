@@ -21,11 +21,22 @@ namespace Axphi.Core.Editing;
 /// 同一条线在重叠的时间里只属于一个候选 (先到先得); 不重叠的时间里可以出现在多个候选里, 但只能应用其中一个。</item>
 /// </list>
 /// <para>只考虑没有父级、位置 / 旋转 / 锚点没有表达式、锚点和缩放没有动画的线。</para>
+/// <para>导入官谱时由 <see cref="IO.Official.OfficialChartImporter"/> 调用: 检测和换算用官谱原始事件 (参考谱面, 精确的折线),
+/// 关键帧结构用拟合后的谱面, 不在工程里单独提供。</para>
 /// </summary>
 public static class NullParentAnalyzer
 {
-    public static IReadOnlyList<NullParentCandidate> Analyze(Chart chart, NullParentOptions? options = null) =>
-        new Search(chart, options ?? NullParentOptions.Default).Run();
+    /// <param name="chart">要分析的谱面 (候选的关键帧结构以它为准)。</param>
+    /// <param name="reference">
+    /// 同样的判定线 (顺序一致) 的精确运动, 例如官谱事件的原始折线; 检测、组的运动和窗口内的局部动画都对它采样。
+    /// null 时用 <paramref name="chart"/> 自己。
+    /// </param>
+    public static IReadOnlyList<NullParentCandidate> Analyze(Chart chart, NullParentOptions? options = null, Chart? reference = null)
+    {
+        if (reference is not null && reference.Lines.Count != chart.Lines.Count)
+            throw new ArgumentException("参考谱面的判定线与谱面不一致。", nameof(reference));
+        return new Search(chart, reference ?? chart, options ?? NullParentOptions.Default).Run();
+    }
 
     /// <summary>能否参与分析 (应用时它的动画要能精确换算)。</summary>
     public static bool IsEligible(JudgeLine line)
@@ -38,7 +49,7 @@ public static class NullParentAnalyzer
                && !p.Scale.IsAnimated && p.Scale.InitialValue == Vec2.One;
     }
 
-    private sealed class Search(Chart chart, NullParentOptions o)
+    private sealed class Search(Chart chart, Chart reference, NullParentOptions o)
     {
         /// <summary>每个采样间隔里位置变化超过它才算"在动" (世界单位)。</summary>
         private const double MoveEps = 1e-6;
@@ -50,7 +61,7 @@ public static class NullParentAnalyzer
         private const long MaxEvaluations = 4_000_000;
 
         private readonly ITimeResolver _time = chart.Rulers;
-        private readonly SceneEvaluator _eval = new(chart);
+        private readonly SceneEvaluator _eval = new(reference);
         private readonly List<int> _lines = [];       // 参与分析的线 (谱面下标)
         private double[] _ms = [];                    // 采样时刻
         private double _beat0, _samplesPerBeat;
@@ -78,7 +89,7 @@ public static class NullParentAnalyzer
             var seeds = FindSeeds();
             seeds.Sort((x, y) => x.Score != y.Score ? y.Score.CompareTo(x.Score) : x.S.CompareTo(y.S));
 
-            var planner = new NullParentPlanner(chart, _eval, o);
+            var planner = new NullParentPlanner(chart, reference, _eval, o);
             var result = new List<NullParentCandidate>();
             for (int i = 0; i < seeds.Count; i++)
             {
@@ -106,6 +117,9 @@ public static class NullParentAnalyzer
                     max = Math.Max(max, t);
                 }
             }
+            // 只看谱面时长以内 (官谱常把最后一个事件延伸到 1e9 T 之类的哨兵时间, 导入的关键帧也会落在那里)
+            min = Math.Max(min, Math.Min(0, _time.ToMs(chart.Duration)));
+            max = Math.Min(max, _time.ToMs(chart.Duration));
             if (!(max > min) || !double.IsFinite(min) || !double.IsFinite(max)) return false;
 
             double b0 = _time.ToBeat(TimeRef.Ms(min)), b1 = _time.ToBeat(TimeRef.Ms(max));
@@ -363,7 +377,7 @@ public static class NullParentAnalyzer
         /// <summary>线自己的旋转是否跟着组的转角走 (1° 内)。</summary>
         private bool RotatesWith(int c, int s, double[] phi)
         {
-            var rot = chart.Lines[_lines[c]].Properties.Rotation;
+            var rot = reference.Lines[_lines[c]].Properties.Rotation;
             double r0 = rot.Evaluate(_ms[s], _time);
             bool any = false;
             for (int k = 0; k < phi.Length; k++)

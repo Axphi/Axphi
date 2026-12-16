@@ -22,8 +22,11 @@ internal sealed record PlanInfo(Vec2 Center, bool FixedCenter, double RotationDe
 /// <para>组内的线: 局部变换 = 空对象线世界变换的逆 ∘ 原世界变换。空对象线不动时这是仿射变换, 关键帧值直接换算 (精确);
 /// 只有跨过窗口的那一段 (窗口前最后一个关键帧到窗口后第一个关键帧) 重新采样拟合。
 /// 窗口内相对位置几乎不变时 (容差的一半内) 直接取常值。</para>
+/// <para>世界运动 (组的刚体运动、重新拟合区间里的采样) 取自参考谱面 <paramref name="reference"/> (导入时是官谱事件的原始折线),
+/// 关键帧结构 (复制、换算、计数) 取自 <paramref name="chart"/>。</para>
 /// </summary>
-internal sealed class NullParentPlanner(Chart chart, SceneEvaluator eval, NullParentOptions options)
+/// <param name="eval">参考谱面的求值器。</param>
+internal sealed class NullParentPlanner(Chart chart, Chart reference, SceneEvaluator eval, NullParentOptions options)
 {
     /// <summary>拟合的时间单位: 每拍多少个 (与官谱 T 一致, 采样间隔 1)。</summary>
     public const double TicksPerBeat = 32;
@@ -60,17 +63,23 @@ internal sealed class NullParentPlanner(Chart chart, SceneEvaluator eval, NullPa
     /// </summary>
     private const double NullFitRatio = 0.25;
 
+    /// <summary>
+    /// 重新拟合的区间最多多少 T。区间的一端是窗口外最近的关键帧, 可能远在哨兵时间 (1e9 T) 上; 太长时放弃这个候选。
+    /// </summary>
+    private const double MaxRefitSpanT = 32 * 4096;
+
     public (NullParentPlan Plan, PlanInfo Info)? Plan(IReadOnlyList<int> members, RigidGroupKind kind, PlanWindow w)
     {
         // 省不下 MinSavedKeyframes 个关键帧的规划没有用, 关键帧数超过这个上限就提前放弃
         int before = members.Sum(i => chart.Lines[i].Properties.Position.Keyframes.Count + chart.Lines[i].Properties.Rotation.Keyframes.Count);
         int limit = before - options.MinSavedKeyframes;
         if (kind == RigidGroupKind.Translation) return PlanCore(members, kind, w, memberRotation: false, limit);
-        // 旋转组: 空对象线的转角优先取组内某条线自己的旋转 (缓动精确, 各线的局部旋转常是常值, 但位置偏差可能大一些);
-        // 省不下来时再试由位置求出的转角 (位置偏差小)
+        // 旋转组: 空对象线的转角可以取组内某条线自己的旋转 (缓动精确, 各线的局部旋转常是常值),
+        // 也可以由位置求出 (公转; 线的自转与公转有偏差时, 局部旋转带上这点偏差, 位置保持常值)。两种都试, 取关键帧少的
         var byMember = PlanCore(members, kind, w, memberRotation: true, limit);
-        if (byMember is not null) return byMember;
-        return PlanCore(members, kind, w, memberRotation: false, limit);
+        var byOrbit = PlanCore(members, kind, w, memberRotation: false,
+            byMember is { } bm ? Math.Min(limit, bm.Info.KeyframesAfter - 1) : limit);
+        return byOrbit ?? byMember;
     }
 
     /// <param name="maxAfter">应用后关键帧数的上限, 超过时返回 null。</param>
@@ -214,10 +223,11 @@ internal sealed class NullParentPlanner(Chart chart, SceneEvaluator eval, NullPa
         {
             var line = chart.Lines[members[j]];
             var p = line.Properties;
+            var rp = reference.Lines[members[j]].Properties;
             var anchor = p.Anchor.InitialValue;
             before += p.Position.Keyframes.Count + p.Rotation.Keyframes.Count;
 
-            var (posInit, posKeys) = Rewrite(p.Position, w, nullJumps,
+            if (Rewrite(p.Position, rp.Position, w, nullJumps,
                 (v, ms) => { var pose = PoseAt(ms); return (anchor + v - pose.Position).Rotate(-pose.Rotation) - anchor; },
                 static v => (v.X, v.Y), static (x, y) => new Vec2(x, y),
                 rotates ? TolIso : TolX, rotates ? TolIso : TolY, scalar: false, rotates ? Math.Min(TolX, TolY) : 0,
@@ -226,14 +236,17 @@ internal sealed class NullParentPlanner(Chart chart, SceneEvaluator eval, NullPa
                     // 局部偏差转回世界方向, 按各分量的允许误差判断
                     var e = new Vec2(d.X, d.Y).Rotate(PoseAt(ms).Rotation);
                     return Math.Abs(e.X) <= ConstTolX && Math.Abs(e.Y) <= ConstTolY;
-                });
+                }) is not var (posInit, posKeys))
+                return null;
             double rotInit;
             List<Keyframe<double>> rotKeys;
             if (rotates)
             {
-                (rotInit, rotKeys) = Rewrite(p.Rotation, w, nullJumps, (v, ms) => v - PoseAt(ms).Rotation,
-                    static v => (v, 0), static (x, _) => x, TolRot, 1, scalar: true, 0,
-                    (d, _) => Math.Abs(d.X) <= ConstTolRot);
+                if (Rewrite(p.Rotation, rp.Rotation, w, nullJumps, (v, ms) => v - PoseAt(ms).Rotation,
+                        static v => (v, 0), static (x, _) => x, TolRot, 1, scalar: true, 0,
+                        (d, _) => Math.Abs(d.X) <= ConstTolRot) is not var (ri, rk))
+                    return null;
+                (rotInit, rotKeys) = (ri, rk);
             }
             else
             {
@@ -548,9 +561,10 @@ internal sealed class NullParentPlanner(Chart chart, SceneEvaluator eval, NullPa
     /// <summary>
     /// 把属性换算到空对象线的局部坐标。<paramref name="toLocal"/> (值, 毫秒) 用该时刻空对象线的位姿换算。
     /// <para>重新拟合的区间 [a, b]: a = 窗口开始前 (含) 最后一个关键帧, b = 窗口结束后 (含) 第一个关键帧 (没有就是窗口端点)。
-    /// 区间外空对象线不动, 关键帧值直接换算; 区间内采样拟合。</para>
+    /// 区间外空对象线不动, 关键帧值直接换算; 区间内对 <paramref name="source"/> (参考谱面里同一个属性) 采样拟合,
+    /// 两端取 <paramref name="property"/> 的关键帧值, 与区间外的关键帧相接。</para>
     /// </summary>
-    private (T Initial, List<Keyframe<T>> Keys) Rewrite<T>(AnimatedProperty<T> property, PlanWindow w,
+    private (T Initial, List<Keyframe<T>> Keys)? Rewrite<T>(AnimatedProperty<T> property, AnimatedProperty<T> source, PlanWindow w,
         IReadOnlyList<(double Ms, TimeRef Time)> nullJumps, Func<T, double, T> toLocal,
         Func<T, (double X, double Y)> split, Func<double, double, T> join, double tolX, double tolY, bool scalar, double relaxedTol,
         Func<(double X, double Y), double, bool> errorOk) where T : struct
@@ -561,6 +575,7 @@ internal sealed class NullParentPlanner(Chart chart, SceneEvaluator eval, NullPa
         double aMs = ia >= 0 ? segs[ia].Ms : w.StartMs, bMs = ib >= 0 ? segs[ib].Ms : w.EndMs;
         var aRef = ia >= 0 ? segs[ia].Time : w.Start;
         var bRef = ib >= 0 ? segs[ib].Time : w.End;
+        if ((_time.ToBeat(bRef) - _time.ToBeat(aRef)) * TicksPerBeat > MaxRefitSpanT) return null;
 
         // 区间前的关键帧 (同一时刻 a 的最后一个由拟合结果的第一个代替), 区间后的关键帧 (b 处全部保留)
         var pre = new List<Seg<T>>();
@@ -583,7 +598,7 @@ internal sealed class NullParentPlanner(Chart chart, SceneEvaluator eval, NullPa
             T v;
             if (k == 0 && ia >= 0) v = segs[ia].Value;
             else if (k == n - 1 && ib >= 0) v = ib > 0 && segs[ib - 1].Easing is HoldEasing ? segs[ib - 1].Value : segs[ib].Value;
-            else v = property.Evaluate(g[k].EvalMs, _time);
+            else v = source.Evaluate(g[k].EvalMs, _time);
             samples[k] = split(toLocal(v, k == n - 1 ? g[k].Ms : g[k].EvalMs));
         }
 

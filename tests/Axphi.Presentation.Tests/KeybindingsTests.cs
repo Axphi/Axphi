@@ -387,6 +387,24 @@ public sealed class KeybindingsTests
             return Task.CompletedTask;
         }
 
+        public List<(string Title, string Message)> Messages { get; } = [];
+
+        public Task ShowMessageAsync(string title, string message)
+        {
+            Messages.Add((title, message));
+            return Task.CompletedTask;
+        }
+
+        /// <summary>导入官谱的选项对话框: 返回值 (false 相当于取消)。</summary>
+        public bool ImportOptionsResult { get; set; }
+        public OfficialImportOptionsViewModel? LastImportOptions { get; private set; }
+
+        public Task<bool> ShowOfficialImportOptionsAsync(OfficialImportOptionsViewModel viewModel)
+        {
+            LastImportOptions = viewModel;
+            return Task.FromResult(ImportOptionsResult);
+        }
+
         public bool KeybindingsResult { get; set; }
         public Func<KeybindingsViewModel, Task>? OnKeybindings { get; set; }
 
@@ -397,16 +415,6 @@ public sealed class KeybindingsTests
         }
 
         public int SettingsShown { get; private set; }
-
-        /// <summary>"分析父子关系"对话框: 返回 true 表示点了应用 (没设置时相当于取消)。</summary>
-        public Func<NullParentAnalysisViewModel, bool>? OnNullParents { get; set; }
-        public NullParentAnalysisViewModel? LastNullParents { get; private set; }
-
-        public Task<bool> ShowNullParentAnalysisAsync(NullParentAnalysisViewModel viewModel)
-        {
-            LastNullParents = viewModel;
-            return Task.FromResult(OnNullParents?.Invoke(viewModel) ?? false);
-        }
 
         public Task ShowSettingsAsync(SettingsViewModel viewModel)
         {
@@ -538,38 +546,87 @@ public sealed class KeybindingsTests
         Assert.AreEqual(1, shown);
     }
 
-    [TestMethod]
-    public async Task MainWindow_AnalyzeParents_AppliesSelectedAsOneUndoStep()
+    /// <summary>三条线在第 0~64 T 一起向右平移 (两段不同速度; 官谱 json)。</summary>
+    private static string TogetherChartJson()
     {
-        var dialogs = new NullDialogs();
-        var main = CreateMainWindow(dialogs);
-        var chart = main.Session.Chart;
-        NullParentCharts.AddGroups(chart);
-        int lines = chart.Lines.Count;
-        Assert.IsNotNull(main.Registry.Find("layer.analyzeParents"));
+        static string Line(double y) =>
+            "{\"bpm\":120,\"notesAbove\":[],\"notesBelow\":[],\"speedEvents\":[],\"judgeLineRotateEvents\":[],\"judgeLineDisappearEvents\":[]," +
+            $"\"judgeLineMoveEvents\":[{{\"startTime\":0,\"endTime\":32,\"start\":0.2,\"end\":0.6,\"start2\":{y},\"end2\":{y}}}," +
+            $"{{\"startTime\":32,\"endTime\":64,\"start\":0.6,\"end\":0.8,\"start2\":{y},\"end2\":{y}}}," +
+            $"{{\"startTime\":64,\"endTime\":1000000000,\"start\":0.8,\"end\":0.8,\"start2\":{y},\"end2\":{y}}}]}}";
+        return "{\"formatVersion\":3,\"offset\":0,\"judgeLineList\":[" + string.Join(",", Line(0.3), Line(0.5), Line(0.7)) + "]}";
+    }
 
-        // 取消: 不改谱面
-        await main.AnalyzeParentsCommand.ExecuteAsync(null);
-        CollectionAssert.AreEqual(new[] { "分析父子关系" }, dialogs.ProgressTitles);
-        Assert.IsNotNull(dialogs.LastNullParents);
-        Assert.HasCount(3, dialogs.LastNullParents.Items);
-        Assert.HasCount(lines, chart.Lines);
-        Assert.IsFalse(main.Session.History.CanUndo);
+    [TestMethod]
+    public async Task MainWindow_ImportOfficial_AsksOptions_ThenImportsWithProgressAndShowsResult()
+    {
+        var dir = Directory.CreateTempSubdirectory("axphi-import-");
+        try
+        {
+            var path = Path.Combine(dir.FullName, "together.json");
+            await File.WriteAllTextAsync(path, TogetherChartJson());
+            var dialogs = new NullDialogs { ImportPath = path };
+            var main = CreateMainWindow(dialogs);
+            int linesBefore = main.Session.Chart.Lines.Count;
+            Assert.IsNull(main.Registry.Find("layer.analyzeParents"));
+            Assert.IsNull(main.Registry.Find("edit.mergeUnitRamps"));
 
-        // 应用默认选中的两组: 新建两条空对象线, 一步撤销
-        dialogs.OnNullParents = _ => true;
-        await main.AnalyzeParentsCommand.ExecuteAsync(null);
-        Assert.IsEmpty(dialogs.Errors, string.Join("; ", dialogs.Errors));
-        Assert.HasCount(lines + 2, chart.Lines);
-        var nulls = chart.Lines.Where(l => l.Name.StartsWith("空对象线 ")).ToList();
-        Assert.HasCount(2, nulls);
-        Assert.IsTrue(chart.Lines.Where(l => l.Name is "C" or "D").All(l => nulls.Any(n => n.Id == l.ParentId)));
-        Assert.AreEqual(1, main.Session.History.UndoCount);
-        Assert.AreEqual("分析父子关系", main.Session.History.UndoDescription);
+            // 选项对话框里取消: 不导入
+            await main.ImportOfficialCommand.ExecuteAsync(null);
+            Assert.AreEqual("together.json", dialogs.LastImportOptions?.FileName);
+            Assert.IsEmpty(dialogs.ProgressTitles);
+            Assert.IsEmpty(dialogs.Messages);
+            Assert.HasCount(linesBefore, main.Session.Chart.Lines);
 
-        main.Session.History.Undo();
-        Assert.HasCount(lines, chart.Lines);
-        Assert.IsTrue(chart.Lines.All(l => l.ParentId is null));
+            // 导入: 进度弹窗, 完成后显示结果; 三条线挂到一条空对象线下
+            dialogs.ImportOptionsResult = true;
+            main.ImportOptions.AnalyzeParents = true;
+            main.ImportOptions.MergeUnitRamps = true;
+            await main.ImportOfficialCommand.ExecuteAsync(null);
+            Assert.IsEmpty(dialogs.Errors, string.Join("; ", dialogs.Errors));
+            CollectionAssert.AreEqual(new[] { "导入官谱" }, dialogs.ProgressTitles);
+            Assert.HasCount(1, dialogs.Messages);
+            Assert.AreEqual("导入成功", dialogs.Messages[0].Title);
+            StringAssert.Contains(dialogs.Messages[0].Message, "判定线 3 条 + 空对象线 1 条");
+            StringAssert.Contains(dialogs.Messages[0].Message, "父子关系: 1 组 (平移)");
+            StringAssert.Contains(dialogs.Messages[0].Message, "1 T 斜坡合并为定格: 0 处");
+            var chart = main.Session.Chart;
+            Assert.HasCount(4, chart.Lines);
+            var nullLine = chart.Lines.Single(l => l.Name == "空对象线 1");
+            Assert.IsTrue(chart.Lines.Where(l => l != nullLine).All(l => l.ParentId == nullLine.Id));
+            Assert.IsFalse(main.Session.History.CanUndo); // 导入是打开新工程, 不在撤销栈里
+
+            // 不分析父子关系: 没有空对象线, 结果里也不提
+            dialogs.Messages.Clear();
+            main.ImportOptions.AnalyzeParents = false;
+            main.ImportOptions.MergeUnitRamps = false;
+            await main.ImportOfficialPathAsync(path, main.ImportOptions.ToOptions()); // 当前工程未保存, 菜单命令会先问是否保存
+            Assert.HasCount(3, main.Session.Chart.Lines);
+            Assert.DoesNotContain("父子关系", dialogs.Messages[0].Message);
+        }
+        finally
+        {
+            dir.Delete(recursive: true);
+        }
+    }
+
+    [TestMethod]
+    public void ImportOptions_ToOptions_ClampsTolerances()
+    {
+        var vm = new OfficialImportOptionsViewModel { PositionTolerancePercent = 0.5, RotationTolerance = 0.1, MergeUnitRamps = true };
+        var o = vm.ToOptions();
+        Assert.AreEqual(0.005, o.PositionTolerance, 1e-12);
+        Assert.AreEqual(0.1, o.RotationTolerance, 1e-12);
+        Assert.IsTrue(o.AnalyzeParents);
+        Assert.IsTrue(o.MergeUnitRamps);
+        vm.PositionTolerancePercent = 100;
+        vm.RotationTolerance = double.NaN;
+        o = vm.ToOptions();
+        Assert.AreEqual(OfficialImportOptionsViewModel.MaxPositionTolerancePercent / 100, o.PositionTolerance, 1e-12);
+        Assert.AreEqual(OfficialImportOptionsViewModel.DefaultRotationTolerance, o.RotationTolerance, 1e-12);
+        vm.ResetTolerancesCommand.Execute(null);
+        Assert.AreEqual(OfficialImportOptionsViewModel.DefaultPositionTolerancePercent, vm.PositionTolerancePercent, 1e-12);
+        StringAssert.Contains(vm.PositionToleranceHint, "3.84 像素");
     }
 
     [TestMethod]
@@ -626,7 +683,7 @@ public sealed class KeybindingsTests
               {"bpm":120,"notesAbove":[],"notesBelow":[],"speedEvents":[],"judgeLineMoveEvents":[],"judgeLineRotateEvents":[],"judgeLineDisappearEvents":[]}]}
             """);
         File.WriteAllText(Path.Combine(_dir, "song.ogg"), "OggS");
-        var dialogs = new NullDialogs { ImportPath = src };
+        var dialogs = new NullDialogs { ImportPath = src, ImportOptionsResult = true };
         var main = CreateMainWindow(dialogs);
         await main.ImportOfficialCommand.ExecuteAsync(null);
 
@@ -658,7 +715,7 @@ public sealed class KeybindingsTests
                "notes":[{"type":1,"startTime":[1,0,1],"endTime":[1,0,1],"positionX":0,"above":1,"isFake":0,"speed":1,"size":1,"alpha":255,"yOffset":0,"visibleTime":999999}]},
               {"Name":"B","father":0,"eventLayers":[]}]}
             """);
-        var dialogs = new NullDialogs { ImportPath = src };
+        var dialogs = new NullDialogs { ImportPath = src, ImportOptionsResult = true };
         var main = CreateMainWindow(dialogs);
         await main.ImportRpeCommand.ExecuteAsync(null);
 
@@ -700,7 +757,7 @@ public sealed class KeybindingsTests
              "judgeLineRotateEvents":[{"startTime":-999999,"endTime":1e9,"start":0,"end":0}],
              "judgeLineDisappearEvents":[{"startTime":-999999,"endTime":1e9,"start":1,"end":1}]}]}
             """);
-        var dialogs = new NullDialogs { ImportPath = src };
+        var dialogs = new NullDialogs { ImportPath = src, ImportOptionsResult = true };
         var main = CreateMainWindow(dialogs);
         await main.ImportOfficialCommand.ExecuteAsync(null);
 

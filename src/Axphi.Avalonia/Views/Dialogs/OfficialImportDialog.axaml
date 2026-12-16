@@ -1,0 +1,80 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:Axphi.Presentation.ViewModels"
+        x:Class="Axphi.Views.Dialogs.OfficialImportDialog"
+        x:DataType="vm:OfficialImportOptionsViewModel"
+        Title="导入官谱"
+        Width="520" SizeToContent="Height"
+        CanResize="False"
+        ShowInTaskbar="False"
+        WindowStartupLocation="CenterOwner">
+
+    <!-- 导入官谱前的选项。点"导入"后开始导入 (进度条), 完成后显示导入结果。逻辑都在 OfficialImportOptionsViewModel -->
+    <Window.Styles>
+        <Style Selector="TextBlock.hint">
+            <Setter Property="Foreground" Value="{StaticResource AxTextDimBrush}" />
+            <Setter Property="FontSize" Value="11" />
+            <Setter Property="TextWrapping" Value="Wrap" />
+        </Style>
+        <Style Selector="TextBlock.section">
+            <Setter Property="FontWeight" Value="SemiBold" />
+        </Style>
+        <Style Selector="TextBlock.label">
+            <Setter Property="VerticalAlignment" Value="Center" />
+            <Setter Property="Margin" Value="0,0,10,0" />
+        </Style>
+        <Style Selector="Button.small">
+            <Setter Property="Padding" Value="8,2" />
+            <Setter Property="MinHeight" Value="0" />
+        </Style>
+    </Window.Styles>
+
+    <StackPanel Margin="18" Spacing="14">
+        <TextBlock Text="{Binding FileName}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+
+        <!-- 误差 -->
+        <StackPanel Spacing="6">
+            <Grid ColumnDefinitions="*,Auto">
+                <TextBlock Classes="section" Text="允许误差" VerticalAlignment="Center" />
+                <Button Grid.Column="1" Classes="small" Content="恢复默认" Command="{Binding ResetTolerancesCommand}" />
+            </Grid>
+            <Grid ColumnDefinitions="Auto,140,*" RowDefinitions="Auto,Auto,Auto" RowSpacing="6">
+                <TextBlock Classes="label" Text="位置 (%)" />
+                <NumericUpDown Grid.Column="1" Value="{Binding PositionTolerancePercent}" Increment="0.05" FormatString="0.###"
+                               Minimum="0.01"
+                               Maximum="2"
+                               ToolTip.Tip="屏幕宽 / 高的百分比, 横向和纵向分别算" />
+                <TextBlock Grid.Row="1" Grid.Column="1" Grid.ColumnSpan="2" Classes="hint" Text="{Binding PositionToleranceHint}" />
+                <TextBlock Grid.Row="2" Classes="label" Text="角度 (°)" />
+                <NumericUpDown Grid.Row="2" Grid.Column="1" Value="{Binding RotationTolerance}" Increment="0.01" FormatString="0.###"
+                               Minimum="0.001"
+                               Maximum="2" />
+            </Grid>
+            <TextBlock Classes="hint"
+                       Text="把官谱烘焙的事件还原成带缓动的关键帧时, 画面与原谱的最大偏差。放宽后关键帧更少, 收紧后更贴近原谱。" />
+        </StackPanel>
+
+        <!-- 父子关系 -->
+        <StackPanel Spacing="4">
+            <CheckBox IsChecked="{Binding AnalyzeParents}">
+                <TextBlock Classes="section" Text="分析父子关系" />
+            </CheckBox>
+            <TextBlock Classes="hint" Margin="28,0,0,0"
+                       Text="找出一起平移或一起旋转的判定线, 每组新建一条 “空对象线 n” (不透明度 0 的普通判定线) 作为父级, 组里的线绑定到它上面。画面不变, 关键帧更少, 也更接近谱师当初的做法。大谱面要多花几秒。" />
+        </StackPanel>
+
+        <!-- 合并斜坡 -->
+        <StackPanel Spacing="4">
+            <CheckBox IsChecked="{Binding MergeUnitRamps}">
+                <TextBlock Classes="section" Text="合并 1 T 斜坡为定格" />
+            </CheckBox>
+            <TextBlock Classes="hint" Margin="28,0,0,0"
+                       Text="官谱里常见 “保持 → 1 T 内线性变到新值” 的写法 (1 T = 1/32 拍), 合并成定格关键帧, 在新值处直接跳变。整 T 时刻的值不变, 每处少一个关键帧。" />
+        </StackPanel>
+
+        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8" Margin="0,4,0,0">
+            <Button Content="导入" MinWidth="80" HorizontalContentAlignment="Center" Classes="accent" IsDefault="True" Click="OnImportClick" />
+            <Button Content="取消" MinWidth="80" HorizontalContentAlignment="Center" IsCancel="True" Click="OnCancelClick" />
+        </StackPanel>
+    </StackPanel>
+</Window>

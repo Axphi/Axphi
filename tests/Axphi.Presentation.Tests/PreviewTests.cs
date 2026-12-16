@@ -125,4 +125,54 @@ public sealed class PreviewTests
         p.PointerReleased();
         Assert.AreEqual(0, p.Notes.Count);
     }
+
+    // ================= 游戏界面 (HUD) =================
+
+    [TestMethod]
+    public void GameHud_AllPerfectScoreAndCombo_AtPlayhead()
+    {
+        var (s, p, line) = Create();
+        s.Chart.Duration = TimeRef.Ms(10_000);
+        s.Chart.Info.SongName = "测试曲";
+        s.Chart.Info.Difficulty = Difficulty.IN;
+        s.Chart.Info.Level = 15.8;
+        for (int i = 0; i < 8; i++) line.AddNote(new Note(NoteKind.Tap, TimeRef.Ms(1000 + i * 500)));
+        s.MarkDirty();
+
+        Assert.IsTrue(p.ShowGameHud); // 默认开
+        p.Playhead.Ms = 2500;         // 1000、1500、2000、2500 已打击
+        var hud = p.HudFor(p.Frame);
+        Assert.IsNotNull(hud);
+        Assert.AreEqual(0.25, hud.Progress, 1e-9);
+        Assert.AreEqual(4, hud.Combo);
+        Assert.AreEqual(500_000, hud.Score);
+        Assert.AreEqual("测试曲", hud.SongName);
+        Assert.AreEqual("IN Lv.15", hud.LevelText);
+
+        p.Playhead.Ms = 9000;
+        hud = p.HudFor(p.Frame)!;
+        Assert.AreEqual(8, hud.Combo);
+        Assert.AreEqual(1_000_000, hud.Score);
+        Assert.AreEqual(0.9, hud.Progress, 1e-9);
+    }
+
+    [TestMethod]
+    public void GameHud_Toggle_StoredInMetadata_NotUndoable()
+    {
+        var (s, p, _) = Create();
+        int redraws = 0;
+        p.Invalidated += (_, _) => redraws++;
+        p.ToggleGameHudCommand.Execute(null);
+        Assert.IsFalse(p.ShowGameHud);
+        Assert.IsFalse(s.Metadata.ShowGameHud);
+        Assert.IsNull(p.HudFor(p.Frame));
+        Assert.IsGreaterThan(0, redraws);
+        Assert.IsFalse(s.History.CanUndo);
+
+        var changed = new List<string?>();
+        p.PropertyChanged += (_, e) => changed.Add(e.PropertyName);
+        s.New();
+        Assert.IsTrue(p.ShowGameHud);
+        CollectionAssert.Contains(changed, nameof(p.ShowGameHud));
+    }
 }

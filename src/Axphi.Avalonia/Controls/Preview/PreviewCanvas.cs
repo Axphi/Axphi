@@ -95,6 +95,7 @@ public class PreviewCanvas : Control, ICustomHitTest
             ShowLineNames = vm.ShowLineNames,
             ShowNoteCenters = vm.ShowNoteCenters,
             LineNames = vm.ShowLineNames ? vm.LineNames : null,
+            Hud = vm.HudFor(frame),
         };
         context.Custom(new SceneDrawOperation(new Rect(Bounds.Size), frame, options));
 

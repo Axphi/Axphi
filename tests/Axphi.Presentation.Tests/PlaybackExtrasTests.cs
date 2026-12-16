@@ -163,6 +163,7 @@ public sealed class PlaybackExtrasTests
             preview.ToggleAuxiliaryUiCommand.Execute(null);
             preview.ShowNoteCenters = true;
             preview.ShowLineNames = true;
+            preview.ShowGameHud = false;
             Assert.IsGreaterThan(0, redraws);
             Assert.IsFalse(s.Metadata.ShowAuxiliaryUi);
             Assert.IsTrue(s.Metadata.ShowNoteCenters);
@@ -174,12 +175,14 @@ public sealed class PlaybackExtrasTests
             preview.PropertyChanged += (_, e) => changed.Add(e.PropertyName);
             s.New();
             Assert.IsTrue(preview.ShowAuxiliaryUi);
+            Assert.IsTrue(preview.ShowGameHud);
             CollectionAssert.Contains(changed, nameof(preview.ShowNoteCenters));
 
             s.Open(path);
             Assert.IsFalse(preview.ShowAuxiliaryUi);
             Assert.IsTrue(preview.ShowNoteCenters);
             Assert.IsTrue(preview.ShowLineNames);
+            Assert.IsFalse(preview.ShowGameHud);
             CollectionAssert.AreEqual(s.Chart.Lines.Select(l => l.Name).ToArray(), preview.LineNames.ToArray());
         }
         finally

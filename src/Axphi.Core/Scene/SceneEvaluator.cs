@@ -24,6 +24,7 @@ public sealed class SceneEvaluator(Chart chart)
     private LinePrep[] _lines = [];
     private HitRef[] _hits = [];       // 非 Hold 的真 note, 按打击时间排序
     private HitRef[] _holds = [];      // Hold 真 note
+    private double[] _judgeMs = [];    // 真 note 的判定时间 (Hold 取尾), 升序; 用于 HUD 的连击与分数
 
     // 每次求值复用的缓冲
     private Affine2[] _world = [];
@@ -73,7 +74,7 @@ public sealed class SceneEvaluator(Chart chart)
         _effectBuffer.Clear();
         CollectHitEffects(ms, illegal);
 
-        return new SceneFrame(ms, lines, [.. _noteBuffer], [.. _effectBuffer]);
+        return new SceneFrame(ms, lines, [.. _noteBuffer], [.. _effectBuffer], JudgedCount(ms), _judgeMs.Length);
     }
 
     /// <summary>判定线在任意时刻的世界变换 (不使用本帧缓存, 给打击特效、命中测试等用)。</summary>
@@ -346,10 +347,39 @@ public sealed class SceneEvaluator(Chart chart)
                 prep[i].IsMultiHit[j] = !prep[i].IsFake[j] && hitCount.GetValueOrDefault((long)Math.Round(prep[i].HitMs[j] * 2)) > 1;
 
         hits.Sort((a, b) => a.HitMs.CompareTo(b.HitMs));
+        // 游戏里 Hold 按到尾部才结算 (计入连击), 其他 note 在打击时刻
+        var judge = new double[hits.Count + holds.Count];
+        for (int k = 0; k < hits.Count; k++) judge[k] = hits[k].HitMs;
+        for (int k = 0; k < holds.Count; k++) judge[hits.Count + k] = holds[k].EndMs;
+        Array.Sort(judge);
+        _judgeMs = judge;
         _lines = prep;
         _hits = [.. hits];
         _holds = [.. holds];
         _prepared = true;
+    }
+
+    /// <summary>到 <paramref name="ms"/> 为止 (含) 已判定的真 note 数。</summary>
+    public int JudgedCount(double ms)
+    {
+        Prepare();
+        int lo = 0, hi = _judgeMs.Length;
+        while (lo < hi)
+        {
+            int mid = (lo + hi) >>> 1;
+            if (_judgeMs[mid] <= ms) lo = mid + 1; else hi = mid;
+        }
+        return lo;
+    }
+
+    /// <summary>真 note 总数。</summary>
+    public int TotalNoteCount
+    {
+        get
+        {
+            Prepare();
+            return _judgeMs.Length;
+        }
     }
 
     /// <summary>第一个 ≥ v 的下标。</summary>

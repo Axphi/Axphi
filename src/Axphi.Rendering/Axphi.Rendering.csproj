@@ -15,6 +15,12 @@
 
   <ItemGroup>
     <EmbeddedResource Include="Assets\*.png" LogicalName="Axphi.Rendering.Assets.%(Filename)%(Extension)" />
+    <!-- 游戏界面 (HUD) 字体: Saira Regular (Omnibus-Type, SIL Open Font License 1.1),
+         来自 https://github.com/Omnibus-Type/Saira (Saira/fonts/ttf/Saira-Regular.ttf), 许可证 OFL.txt 随字体一起分发 -->
+    <EmbeddedResource Include="Assets\Fonts\Saira-Regular.ttf" LogicalName="Axphi.Rendering.Assets.Fonts.Saira-Regular.ttf" />
+    <EmbeddedResource Include="Assets\Fonts\OFL.txt" LogicalName="Axphi.Rendering.Assets.Fonts.Saira-OFL.txt" />
+    <None Remove="Assets\Fonts\OFL.txt" />
+    <None Include="Assets\Fonts\OFL.txt" Link="Licenses\Saira-OFL.txt" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>

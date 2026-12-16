@@ -51,6 +51,9 @@ public sealed class ProjectMetadata
     /// <summary>预览显示 note 中心点。</summary>
     public bool ShowNoteCenters { get; set; }
 
+    /// <summary>预览叠加游戏界面 (进度条、暂停按钮、分数、连击、曲名、难度)。</summary>
+    public bool ShowGameHud { get; set; } = true;
+
     /// <summary>背景 (曲绘) 变暗程度, 0~1。</summary>
     public double BackgroundDim { get; set; } = 0.6;
 

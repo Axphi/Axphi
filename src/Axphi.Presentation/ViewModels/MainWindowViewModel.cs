@@ -168,6 +168,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         Registry.Register("view.auxUi", "显示辅助 UI", Preview.ToggleAuxiliaryUiCommand);
         Registry.Register("view.lineNames", "显示判定线名称", Preview.ToggleLineNamesCommand);
         Registry.Register("view.noteCenters", "显示 note 中心", Preview.ToggleNoteCentersCommand);
+        Registry.Register("view.gameHud", "显示游戏界面", Preview.ToggleGameHudCommand);
         Registry.Register("edit.keybindings", "快捷键设置", EditKeybindingsCommand, "Ctrl+Shift+Alt+K");
         Registry.Register("edit.settings", "设置", OpenSettingsCommand, "Ctrl+Alt+OemSemicolon");
     }

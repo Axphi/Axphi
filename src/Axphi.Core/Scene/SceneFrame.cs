@@ -95,9 +95,15 @@ public struct HitEffectVisual
 /// <summary>
 /// 某一时刻求出的整个场景 (帧缓存存的就是它, 不是位图)。数组按绘制顺序排列。
 /// </summary>
-public sealed class SceneFrame(double timeMs, LineVisual[] lines, NoteVisual[] notes, HitEffectVisual[] effects)
+public sealed class SceneFrame(double timeMs, LineVisual[] lines, NoteVisual[] notes, HitEffectVisual[] effects, int judgedNotes = 0, int totalNotes = 0)
 {
     public double TimeMs { get; } = timeMs;
+
+    /// <summary>到这一时刻已判定的真 note 数 (Hold 在尾部判定), 即全 Perfect 时的连击数。</summary>
+    public int JudgedNotes { get; } = judgedNotes;
+
+    /// <summary>真 note 总数 (假 note 不计)。</summary>
+    public int TotalNotes { get; } = totalNotes;
 
     /// <summary>按判定线序号排列 (下标 = <see cref="LineVisual.LineIndex"/>)。</summary>
     public LineVisual[] Lines { get; } = lines;

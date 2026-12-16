@@ -41,6 +41,7 @@ public sealed partial class PreviewViewModel : ObservableObject
             OnPropertyChanged(nameof(ShowAuxiliaryUi));
             OnPropertyChanged(nameof(ShowLineNames));
             OnPropertyChanged(nameof(ShowNoteCenters));
+            OnPropertyChanged(nameof(ShowGameHud));
         };
         cache.Changed += (_, _) => OnPropertyChanged(nameof(CacheInfo));
     }
@@ -103,8 +104,18 @@ public sealed partial class PreviewViewModel : ObservableObject
         set => SetDisplayOption(Session.Metadata.ShowNoteCenters, value, v => Session.Metadata.ShowNoteCenters = v);
     }
 
+    /// <summary>叠加游戏界面: 进度条、暂停按钮、分数、连击、曲名、难度 (像游戏里那样)。</summary>
+    public bool ShowGameHud
+    {
+        get => Session.Metadata.ShowGameHud;
+        set => SetDisplayOption(Session.Metadata.ShowGameHud, value, v => Session.Metadata.ShowGameHud = v);
+    }
+
     [RelayCommand]
     private void ToggleAuxiliaryUi() => ShowAuxiliaryUi = !ShowAuxiliaryUi;
+
+    [RelayCommand]
+    private void ToggleGameHud() => ShowGameHud = !ShowGameHud;
 
     [RelayCommand]
     private void ToggleLineNames() => ShowLineNames = !ShowLineNames;
@@ -118,6 +129,30 @@ public sealed partial class PreviewViewModel : ObservableObject
         set(value);
         Session.NotifyViewStateChanged();
         OnPropertyChanged(name);
+    }
+
+    private (string? Label, double Level, string Text) _levelText;
+
+    /// <summary>
+    /// 某一帧的游戏界面内容 (关闭时为 null): 进度 = 帧时间 / 合成总长度; 分数与连击按"已判定的 note 全部 Perfect"计算。
+    /// 曲名、难度与等级取自谱面信息。
+    /// </summary>
+    public GameHudState? HudFor(SceneFrame frame)
+    {
+        if (!ShowGameHud) return null;
+        var chart = Session.Chart;
+        var info = chart.Info;
+        string label = info.DifficultyLabel;
+        if (_levelText.Text is null || _levelText.Label != label || !_levelText.Level.Equals(info.Level))
+            _levelText = (label, info.Level, GameHud.LevelText(label, info.Level));
+        double durationMs = chart.Time.ToMs(chart.Duration);
+        int judged = frame.JudgedNotes;
+        return new GameHudState(
+            GameHud.Progress(frame.TimeMs, durationMs),
+            GameHud.AllPerfectScore(judged, frame.TotalNotes),
+            judged,
+            info.SongName ?? string.Empty,
+            _levelText.Text);
     }
 
     /// <summary>判定线名称 (下标 = 判定线下标), 谱面修改后重建。</summary>

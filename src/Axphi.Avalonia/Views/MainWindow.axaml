@@ -113,6 +113,7 @@
                 <MenuItem Header="显示辅助 UI" ToggleType="CheckBox" IsChecked="{Binding Preview.ShowAuxiliaryUi}" Tag="view.auxUi" />
                 <MenuItem Header="显示判定线名称" ToggleType="CheckBox" IsChecked="{Binding Preview.ShowLineNames}" Tag="view.lineNames" />
                 <MenuItem Header="显示 note 中心" ToggleType="CheckBox" IsChecked="{Binding Preview.ShowNoteCenters}" Tag="view.noteCenters" />
+                <MenuItem Header="显示游戏界面" ToggleType="CheckBox" IsChecked="{Binding Preview.ShowGameHud}" Tag="view.gameHud" />
                 <Separator />
                 <MenuItem Header="叠加判定线编辑区" Command="{Binding LineEditor.ToggleOverlayCommand}" Tag="view.editorOverlay" />
                 <MenuItem Header="并排判定线编辑区" Command="{Binding LineEditor.ToggleSplitCommand}" Tag="view.editorSplit" />
@@ -249,6 +250,8 @@
                                           ToolTip.Tip="判定线锚点、选中判定线的坐标轴" />
                                 <CheckBox Content="显示判定线名称" IsChecked="{Binding Preview.ShowLineNames}" Focusable="False" />
                                 <CheckBox Content="显示 note 中心" IsChecked="{Binding Preview.ShowNoteCenters}" Focusable="False" />
+                                <CheckBox Content="显示游戏界面 (进度条、分数、曲名)" IsChecked="{Binding Preview.ShowGameHud}" Focusable="False"
+                                          ToolTip.Tip="像游戏里那样叠加进度条、暂停按钮、分数、连击、曲名与难度; 分数与连击按全 Perfect 计算" />
                                 <Grid ColumnDefinitions="Auto,72,*">
                                     <TextBlock Classes="label" Text="背景暗度" Margin="0,0,8,0" />
                                     <c:ValueBox Grid.Column="1" Source="{Binding BackgroundDim}" ToolTip.Tip="曲绘背景变暗的程度 (0 ~ 1)" />

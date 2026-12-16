@@ -41,10 +41,13 @@ public sealed record SceneRenderOptions
 
     /// <summary>判定线名称 (下标 = 判定线下标)。</summary>
     public IReadOnlyList<string>? LineNames { get; init; }
+
+    /// <summary>游戏界面 (进度条、分数、连击、曲名、难度), 贴着画面 (16:9) 画; null 表示不画。</summary>
+    public GameHudState? Hud { get; init; }
 }
 
 /// <summary>
-/// 把 <see cref="SceneFrame"/> 画到 SkiaSharp 画布上: 背景 (模糊曲绘 + 变暗)、判定线、note、打击特效、选中轮廓。
+/// 把 <see cref="SceneFrame"/> 画到 SkiaSharp 画布上: 背景 (模糊曲绘 + 变暗)、判定线、note、打击特效、游戏界面、选中轮廓。
 /// 只读取场景数据, 不做任何求值; 每帧不分配对象 (画笔等复用)。同一实例只应在一个线程 (渲染线程) 上使用。
 /// </summary>
 public sealed class SceneRenderer : IDisposable
@@ -63,6 +66,7 @@ public sealed class SceneRenderer : IDisposable
 
     private readonly NoteSprites _sprites = NoteSprites.Shared;
     private readonly NotePainter _notes = new();
+    private readonly HudPainter _hud = new();
     private readonly SKSamplingOptions _sampling = new(SKFilterMode.Linear, SKMipmapMode.Linear);
     private readonly SKPaint _fill = new() { IsAntialias = true };
     private readonly SKPaint _image = new() { IsAntialias = true };
@@ -94,6 +98,8 @@ public sealed class SceneRenderer : IDisposable
         DrawNotes(canvas, frame, o);
         DrawHitEffects(canvas, frame);
         canvas.Restore();
+
+        if (o.Hud is { } hud) _hud.Draw(canvas, screen, hud);
 
         if (o.DimOutside)
         {
@@ -356,6 +362,7 @@ public sealed class SceneRenderer : IDisposable
     public void Dispose()
     {
         _notes.Dispose();
+        _hud.Dispose();
         _bgBlurred?.Dispose();
         _fill.Dispose();
         _image.Dispose();

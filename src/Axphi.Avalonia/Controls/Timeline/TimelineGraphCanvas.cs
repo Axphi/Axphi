@@ -11,7 +11,7 @@ namespace Axphi.Controls.Timeline;
 /// <summary>
 /// 关键帧区域: 网格、图层条 (含 note 打击刻度)、关键帧 (菱形, 命中为方块)、表达式文本、游标、框选。
 /// 只画可见的行; 每行的关键帧和 note 用二分查找只取可见时间范围内的。
-/// 悬停在 note 行上叠在一起的 note 上时, 指针旁显示 "×N"。
+/// 悬停在 note 行上叠在一起的 note 上时, 指针旁显示 "×N"; note 行的下边缘可以上下拖动改行高。
 /// </summary>
 public sealed class TimelineGraphCanvas : TimelineCanvasBase
 {
@@ -88,6 +88,13 @@ public sealed class TimelineGraphCanvas : TimelineCanvasBase
         double px = Math.Round(vm.MsToX(vm.Playhead.Ms)) + 0.5;
         if (px >= 0 && px <= b.Width) dc.DrawLine(P.Playhead, new Point(px, 0), new Point(px, b.Height));
 
+        // 正在拖动下边缘改高度的 note 行: 高亮那条边
+        if (vm.ResizingNoteRowLine is { } resizing && vm.Rows.OfType<NoteRow>().FirstOrDefault(r => ReferenceEquals(r.Line, resizing)) is { } rr)
+        {
+            double ey = Math.Round(rr.Bottom - top) - 0.5;
+            dc.DrawLine(P.AccentPen, new Point(0, ey), new Point(b.Width, ey));
+        }
+
         if (vm.Marquee is var (x0, y0, x1, y1))
         {
             var r = new Rect(new Point(x0, y0), new Point(x1, y1)).Normalize();
@@ -140,8 +147,9 @@ public sealed class TimelineGraphCanvas : TimelineCanvasBase
     }
 
     /// <summary>
-    /// note 行: 判定线上的所有 note (同旧版)。打击时刻画菱形, Hold 画出持续区间和尾巴把手; 选中的高亮。
-    /// 重叠的 note 分道 (行高不变): 每道变细, 菱形和 Hold 条跟着缩小。只画可见时间范围内的。
+    /// note 行: 判定线上的所有 note (同旧版)。打击时刻画菱形 (颜色按种类: Tap / Hold 青, Drag 黄, Flick 红), Hold 画出持续区间和尾巴把手;
+    /// 选中的高亮。重叠的 note 分道: 每道变细, 菱形和 Hold 条跟着缩小 (行拉高时最多到默认大小, 整簇居中)。
+    /// 道太细的簇收起: 按整行画, 同一位置叠着的 note 只看得见最上面一个, 旁边标出个数。只画可见时间范围内的。
     /// </summary>
     private static void DrawNotes(DrawingContext dc, TimelineViewModel vm, NoteRow row, double y, double width, double msL, double msR)
     {
@@ -177,22 +185,65 @@ public sealed class TimelineGraphCanvas : TimelineCanvasBase
                 var s = spans[i];
                 bool selected = selection.Contains(s.Note);
                 if (selected != (pass == 1)) continue;
-                var fill = selected ? P.NoteDiamondSelected : s.IsFake ? P.NoteDiamondFake : P.NoteDiamond;
-                var pen = selected ? P.NoteSelectedOutline : P.KeyframeOutline;
                 var (cy, scale) = NoteLane(row, s, y);
                 double x = Math.Round(vm.MsToX(s.HitMs)) + 0.5;
-                if (scale >= 1) P.DrawAt(dc, P.Diamond, fill, pen, x, cy);
-                else
-                    using (dc.PushTransform(Matrix.CreateScale(scale, scale) * Matrix.CreateTranslation(x, cy)))
-                        dc.DrawGeometry(fill, pen, P.Diamond);
+                using (dc.PushTransform(Matrix.CreateScale(scale, scale) * Matrix.CreateTranslation(x, cy)))
+                {
+                    if (!selected)
+                    {
+                        dc.DrawGeometry(P.NoteFill(s.Kind, s.IsFake), P.KeyframeOutline, P.Diamond);
+                        continue;
+                    }
+                    // 选中: 绿色加白边, 中间是本色的小菱形
+                    dc.DrawGeometry(P.NoteDiamondSelected, P.NoteSelectedOutline, P.Diamond);
+                    using (dc.PushTransform(Matrix.CreateScale(SelectedCoreScale, SelectedCoreScale)))
+                        dc.DrawGeometry(P.NoteFill(s.Kind, false), P.NoteCoreOutline, P.Diamond);
+                }
             }
+        }
+
+        DrawCollapsedCounts(dc, vm, row, spans, firstHit, y, msR);
+    }
+
+    /// <summary>选中的 note 中间本色小菱形的大小 (相对整个菱形)。</summary>
+    private const double SelectedCoreScale = 0.5;
+
+    /// <summary>
+    /// 收起的簇: 同一位置 (相差不到 2 像素) 叠着两个以上 note 时, 在菱形右边标出个数。标签放不下 (会盖住前一个标签) 时不画。
+    /// </summary>
+    private static void DrawCollapsedCounts(DrawingContext dc, TimelineViewModel vm, NoteRow row, Presentation.Timeline.NoteSpan[] spans,
+        int firstHit, double y, double msR)
+    {
+        double cy = Math.Round(y + row.Height / 2) + 0.5;
+        double lastRight = double.NegativeInfinity;
+        for (int i = firstHit; i < spans.Length && spans[i].HitMs <= msR;)
+        {
+            if (!TimelineViewModel.IsCollapsed(row, spans[i]))
+            {
+                i++;
+                continue;
+            }
+            double gx = vm.MsToX(spans[i].HitMs);
+            int j = i + 1;
+            while (j < spans.Length && TimelineViewModel.IsCollapsed(row, spans[j]) && vm.MsToX(spans[j].HitMs) - gx < 2) j++;
+            int count = j - i;
+            i = j;
+            if (count < 2) continue;
+            var text = P.TextOf(count.ToString(System.Globalization.CultureInfo.InvariantCulture), P.NoteCountText, 10);
+            double w = Math.Ceiling(text.Width) + 4, h = Math.Ceiling(text.Height);
+            double left = Math.Round(gx) + 7;
+            if (left < lastRight + 1) continue;
+            var rect = new Rect(left, Math.Round(cy - h / 2), w, h);
+            dc.DrawRectangle(P.NoteCountBg, null, rect, 2, 2);
+            dc.DrawText(text, new Point(left + 2, rect.Y));
+            lastRight = rect.Right;
         }
     }
 
-    /// <summary>note 所在道的中线 (视图 y) 和图形的缩放 (整行为 1; 分道时按道高缩小)。</summary>
+    /// <summary>note 所在道的中线 (视图 y) 和图形的缩放 (整行 / 收起的簇为 1; 分道时按道高缩小, 最大 1)。</summary>
     private static (double Cy, double Scale) NoteLane(NoteRow row, in Presentation.Timeline.NoteSpan s, double rowY)
     {
-        if (s.LaneCount <= 1) return (Math.Round(rowY + row.Height / 2) + 0.5, 1);
+        if (s.LaneCount <= 1 || TimelineViewModel.IsCollapsed(row, s)) return (Math.Round(rowY + row.Height / 2) + 0.5, 1);
         var (off, h) = TimelineViewModel.NoteBand(row, s);
         return (rowY + off + h / 2, Math.Clamp(h / 11, 0.3, 1));
     }
@@ -371,6 +422,11 @@ public sealed class TimelineGraphCanvas : TimelineCanvasBase
         if (stacked >= 2) tip = $"这里叠着 {stacked} 个 note: Alt+单击轮流选中";
         if (row is ExpressionRow) Cursor = TextCursor;
         else if (vm.HitTestNote(p.X, p.Y) is { } nh) Cursor = nh.Tail ? ResizeCursor : HandCursor;
+        else if (vm.HitTestNoteRowEdge(p.Y) is not null)
+        {
+            Cursor = VResizeCursor;
+            tip ??= NoteRowEdgeTip;
+        }
         else if (vm.HitTestKeyframe(p.X, p.Y) is not null) Cursor = HandCursor;
         else if (row is MeterRow && vm.MeterMarkerAt(p.X) >= 0) Cursor = HandCursor;
         else if (vm.HitTestDurationEnd(p.X, p.Y))

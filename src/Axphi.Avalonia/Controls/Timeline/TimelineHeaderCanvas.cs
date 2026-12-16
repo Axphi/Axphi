@@ -44,6 +44,13 @@ public sealed class TimelineHeaderCanvas : TimelineCanvasBase
             DrawRow(dc, vm, layout, row, row.Top - vm.ScrollY, b.Width);
         }
 
+        // 正在拖动下边缘改高度的 note 行: 高亮那条边
+        if (vm.ResizingNoteRowLine is { } resizing && vm.Rows.OfType<NoteRow>().FirstOrDefault(r => ReferenceEquals(r.Line, resizing)) is { } rr)
+        {
+            double ey = Math.Round(rr.Bottom - vm.ScrollY) - 0.5;
+            dc.DrawLine(P.AccentPen, new Point(0, ey), new Point(b.Width, ey));
+        }
+
         if (vm.CurrentDrop is { } drop)
         {
             if (drop.IntoGroup is { } g)
@@ -68,7 +75,8 @@ public sealed class TimelineHeaderCanvas : TimelineCanvasBase
     private static void DrawRow(DrawingContext dc, TimelineViewModel vm, HeaderLayout layout, TimelineRow row, double y, double width)
     {
         double cy = y + row.Height / 2;
-        if (row is AudioVolumeRow or ExpressionRow) cy = y + TimelineViewModel.RowHeight / 2;
+        // 比默认高的行: 轨道头的内容在第一行 (下面是波形 / 多行表达式 / 拉高的 note 行)
+        if (row is AudioVolumeRow or ExpressionRow or NoteRow) cy = y + TimelineViewModel.RowHeight / 2;
         var bg = vm.IsSelected(row) ? P.SelectedRowBg
             : row is PropertyRow or ExpressionRow or MeterRow or AudioVolumeRow ? P.HeaderPropertyBg : P.HeaderBg;
         dc.DrawRectangle(bg, null, new Rect(0, y, width, row.Height));
@@ -282,6 +290,12 @@ public sealed class TimelineHeaderCanvas : TimelineCanvasBase
         var p = e.GetPosition(this);
         vm.HeaderPointerMoved(ScrubX(vm, p), p.Y, Mods(e.KeyModifiers));
         if (vm.IsInteracting) return;
+        if (vm.HitTestNoteRowEdge(p.Y) is not null)
+        {
+            Cursor = VResizeCursor;
+            SetTip(NoteRowEdgeTip);
+            return;
+        }
         var (row, zone) = vm.HitTestHeader(p.X, p.Y);
         Cursor = zone switch
         {

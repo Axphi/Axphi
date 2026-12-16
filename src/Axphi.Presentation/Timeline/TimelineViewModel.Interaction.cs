@@ -140,7 +140,7 @@ public sealed partial class TimelineViewModel
         None, PendingRowDrag, RowDrag, PendingScrub, Scrub, PendingAudioScrub, AudioScrub,
         PendingKeyframeDrag, KeyframeDrag, Marquee, Playhead, PendingAudioDrag, AudioDrag,
         PendingLayerMove, LayerMove, PendingTrim, Trim, WorkArea, PickWhip,
-        PendingNoteDrag, NoteDrag, PendingHoldTail, HoldTail, PendingDurationDrag, DurationDrag,
+        PendingNoteDrag, NoteDrag, PendingHoldTail, HoldTail, PendingDurationDrag, DurationDrag, NoteRowResize,
     }
 
     private sealed class DragItem(IAnimatedProperty property, IKeyframe original)
@@ -364,6 +364,12 @@ public sealed partial class TimelineViewModel
         _pressX = x;
         _pressY = y;
         _pressRow = hit.Row;
+        // note 行的下边缘: 拖动改行高
+        if (button == PointerButton.Left && HitTestNoteRowEdge(y) is { } edge)
+        {
+            BeginNoteRowResize(edge, clickCount);
+            return;
+        }
         if (hit.Row is null)
         {
             if (button == PointerButton.Left && !mods.HasFlag(InputModifiers.Ctrl))
@@ -482,6 +488,9 @@ public sealed partial class TimelineViewModel
     {
         switch (_drag)
         {
+            case DragKind.NoteRowResize:
+                ResizeNoteRowTo(y);
+                break;
             case DragKind.PendingRowDrag when Math.Abs(y - _pressY) > DragThreshold:
                 _drag = DragKind.RowDrag;
                 goto case DragKind.RowDrag;
@@ -704,7 +713,14 @@ public sealed partial class TimelineViewModel
 
         if (HitTestNote(x, y) is { } noteHit)
         {
-            BeginNotePress(noteHit, toggle, add);
+            BeginNotePress(noteHit, x, y, toggle, add);
+            return;
+        }
+
+        // note 行的下边缘 (没有按在 note 上时): 拖动改行高
+        if (HitTestNoteRowEdge(y) is { } edge)
+        {
+            BeginNoteRowResize(edge, clickCount);
             return;
         }
 
@@ -802,6 +818,9 @@ public sealed partial class TimelineViewModel
         _lastMods = mods;
         switch (_drag)
         {
+            case DragKind.NoteRowResize:
+                ResizeNoteRowTo(y);
+                break;
             case DragKind.PendingKeyframeDrag when Math.Abs(x - _pressX) > 2:
                 _drag = DragKind.KeyframeDrag;
                 _tx = Session.BeginInteractiveEdit("移动关键帧");
@@ -1080,6 +1099,7 @@ public sealed partial class TimelineViewModel
     {
         if (_drag == DragKind.AudioScrub && _audioZone == HeaderZone.AudioVolume) Audio.SetVolume(_audioStart);
         if (_drag == DragKind.WorkArea) RestoreWorkArea();
+        if (_drag == DragKind.NoteRowResize && _resizeLine is { } resized) SetNoteRowHeight(resized, _resizeStartHeight);
         if (_tx is not null)
         {
             // 先把选择映射回原关键帧, 再回滚 (回滚会触发清理失效选择)
@@ -1104,6 +1124,8 @@ public sealed partial class TimelineViewModel
         _trimLine = null;
         _noteDrag = [];
         _noteAnchor = null;
+        _pressCycleStack = null;
+        _resizeLine = null;
         UnfreezeNoteLanes();
         PickWhip = null;
         CurrentDrop = null;

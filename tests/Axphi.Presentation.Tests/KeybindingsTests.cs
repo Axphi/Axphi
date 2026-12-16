@@ -398,6 +398,16 @@ public sealed class KeybindingsTests
 
         public int SettingsShown { get; private set; }
 
+        /// <summary>"分析父子关系"对话框: 返回 true 表示点了应用 (没设置时相当于取消)。</summary>
+        public Func<NullParentAnalysisViewModel, bool>? OnNullParents { get; set; }
+        public NullParentAnalysisViewModel? LastNullParents { get; private set; }
+
+        public Task<bool> ShowNullParentAnalysisAsync(NullParentAnalysisViewModel viewModel)
+        {
+            LastNullParents = viewModel;
+            return Task.FromResult(OnNullParents?.Invoke(viewModel) ?? false);
+        }
+
         public Task ShowSettingsAsync(SettingsViewModel viewModel)
         {
             SettingsShown++;
@@ -526,6 +536,40 @@ public sealed class KeybindingsTests
         dialogs.OnKeybindings = _ => { shown++; return Task.CompletedTask; };
         await main.Settings.EditKeybindingsCommand.ExecuteAsync(null);
         Assert.AreEqual(1, shown);
+    }
+
+    [TestMethod]
+    public async Task MainWindow_AnalyzeParents_AppliesSelectedAsOneUndoStep()
+    {
+        var dialogs = new NullDialogs();
+        var main = CreateMainWindow(dialogs);
+        var chart = main.Session.Chart;
+        NullParentCharts.AddGroups(chart);
+        int lines = chart.Lines.Count;
+        Assert.IsNotNull(main.Registry.Find("layer.analyzeParents"));
+
+        // 取消: 不改谱面
+        await main.AnalyzeParentsCommand.ExecuteAsync(null);
+        CollectionAssert.AreEqual(new[] { "分析父子关系" }, dialogs.ProgressTitles);
+        Assert.IsNotNull(dialogs.LastNullParents);
+        Assert.HasCount(3, dialogs.LastNullParents.Items);
+        Assert.HasCount(lines, chart.Lines);
+        Assert.IsFalse(main.Session.History.CanUndo);
+
+        // 应用默认选中的两组: 新建两条空对象线, 一步撤销
+        dialogs.OnNullParents = _ => true;
+        await main.AnalyzeParentsCommand.ExecuteAsync(null);
+        Assert.IsEmpty(dialogs.Errors, string.Join("; ", dialogs.Errors));
+        Assert.HasCount(lines + 2, chart.Lines);
+        var nulls = chart.Lines.Where(l => l.Name.StartsWith("空对象线 ")).ToList();
+        Assert.HasCount(2, nulls);
+        Assert.IsTrue(chart.Lines.Where(l => l.Name is "C" or "D").All(l => nulls.Any(n => n.Id == l.ParentId)));
+        Assert.AreEqual(1, main.Session.History.UndoCount);
+        Assert.AreEqual("分析父子关系", main.Session.History.UndoDescription);
+
+        main.Session.History.Undo();
+        Assert.HasCount(lines, chart.Lines);
+        Assert.IsTrue(chart.Lines.All(l => l.ParentId is null));
     }
 
     [TestMethod]

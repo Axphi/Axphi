@@ -1,3 +1,4 @@
+using Axphi.Core.Editing;
 using Axphi.Core.History;
 using Axphi.Core.IO;
 using Axphi.Core.IO.Official;
@@ -138,6 +139,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         Registry.Register("layer.group", "编组", t.GroupSelectionCommand, "Ctrl+G");
         Registry.Register("layer.ungroup", "解散线组", t.UngroupCommand, "Ctrl+Shift+G");
         Registry.Register("layer.rename", "重命名", t.RenameSelectionCommand, "Enter");
+        Registry.Register("layer.analyzeParents", "分析父子关系", AnalyzeParentsCommand);
         Registry.Register("playback.toggle", "播放/暂停", Playback.TogglePlayCommand, "Space");
         Registry.Register("time.start", "跳到开头", t.GoToStartCommand, "Home");
         Registry.Register("time.end", "跳到结尾", t.GoToEndCommand, "End");
@@ -451,6 +453,56 @@ public sealed partial class MainWindowViewModel : ObservableObject
             await _dialogs.ShowErrorAsync("合并斜坡",
                 "选中的范围里没有可合并的斜坡。\n可合并的是: 前一帧与斜坡起点同值, 斜坡是线性的且不超过 1/32 拍 (官谱的 1 T)。");
     }
+
+    // ---------------- 图层 ----------------
+
+    /// <summary>
+    /// 分析父子关系: 找出一起运动的判定线, 列出候选; 用户勾选后各建一条空对象线 (透明度 0 的普通判定线) 作为它们的父级,
+    /// 动画换算到父级的局部坐标里。整个应用是一步撤销。
+    /// </summary>
+    [RelayCommand]
+    private async Task AnalyzeParents()
+    {
+        var candidates = await AnalyzeParentsAsync(1);
+        if (candidates is null) return;
+        var vm = new NullParentAnalysisViewModel(candidates, AnalyzeParentsAsync);
+        if (!await _dialogs.ShowNullParentAnalysisAsync(vm)) return;
+        var selected = vm.SelectedCandidates;
+        if (selected.Count == 0) return;
+        try
+        {
+            Session.Execute(new ApplyNullParentsCommand(Session.Chart, selected));
+        }
+        catch (InvalidOperationException ex)
+        {
+            await _dialogs.ShowErrorAsync("无法应用", ex.Message);
+        }
+    }
+
+    /// <summary>在谱面的副本上后台分析 (允许误差为导入容差的 <paramref name="toleranceScale"/> 倍)。取消时返回 null。</summary>
+    private async Task<IReadOnlyList<NullParentCandidate>?> AnalyzeParentsAsync(double toleranceScale)
+    {
+        using var progress = _dialogs.ShowProgress("分析父子关系");
+        var chart = AxpFile.CloneChart(Session.Chart);
+        var defaults = NullParentOptions.Default;
+        var options = defaults with
+        {
+            PositionTolerance = defaults.PositionTolerance * toleranceScale,
+            RotationTolerance = defaults.RotationTolerance * toleranceScale,
+            Progress = progress,
+            CancellationToken = progress.CancellationToken,
+        };
+        try
+        {
+            return await Task.Run(() => NullParentAnalyzer.Analyze(chart, options), progress.CancellationToken);
+        }
+        catch (OperationCanceledException)
+        {
+            return null;
+        }
+    }
+
+    // ---------------- 撤销 ----------------
 
     [RelayCommand(CanExecute = nameof(CanUndo))]
     private void Undo() => Session.History.Undo();

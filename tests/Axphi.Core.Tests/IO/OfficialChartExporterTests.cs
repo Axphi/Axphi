@@ -734,9 +734,74 @@ public sealed class OfficialChartExporterTests
         var r = Export(chart);
         Assert.AreEqual(0, r.Stats.BakedHoldTails);
         Assert.IsFalse(r.Warnings.Any(w => w.Contains("Hold 尾部")), string.Join("\n", r.Warnings));
-        // 预览 (不变) 的 Hold 头和尾都与官谱回放一致: 打击前长度固定, 按住期间匀速缩短
+        // 预览 (不变) 的 Hold 头和尾都与官谱回放一致: 打击前长度固定, 按住期间剩下的部分按线的当前速度消耗
         AssertReplayMatches(chart, r.Chart, holdTails: true);
         AssertHoldLengthsMatch(chart, r.Chart);
+        AssertHoldsMatchThroughout(chart, r.Chart);
+    }
+
+    /// <summary>
+    /// 实时线 (不变) 上官谱常用的两种 Hold: 打击后线速爆掉的长 Hold (按住时看起来几乎不变, 然后一下子消失),
+    /// 和打击时刻线速极大的 1 刻 Hold (下落时很长, 碰到线就消失)。导出后打击前、按住期间都与预览一致。
+    /// note 速度 1 可以直接放在线上, 1.5 要用载体线, -1 从下方来。
+    /// </summary>
+    [TestMethod]
+    [DataRow(1.0)]
+    [DataRow(1.5)]
+    [DataRow(-1.0)]
+    public void RealtimeFixedHoldTails_SpeedSpikes_ExportMatchesPreview(double noteSpeed)
+    {
+        var (chart, line) = Create(mode: SpeedMode.Realtime);
+        line.Properties.Position.InitialValue = new Vec2(0, noteSpeed < 0 ? 3 : -3);
+        // 打击前线速有变化 (实时模式: 头按当前线速走); 2000ms 爆到 300 只维持 1 刻; 2900ms 起爆到 200
+        line.Properties.Speed.SetAll([Kf(0, 1.5), Kf(600, 1.0, Easing.Hold), Kf(2000, 300.0, Easing.Hold),
+            Kf(2000 + MsPerT120, 1.0, Easing.Hold), Kf(2900, 200.0, Easing.Hold)]);
+        foreach (var (hit, end, x) in new[] { (1000.0, 3000.0, -3.0), (2000, 2000 + MsPerT120, 2) })
+        {
+            var h = new Note(NoteKind.Hold, TimeRef.Ms(hit)) { HoldEnd = TimeRef.Ms(end) };
+            h.Properties.Position.InitialValue = new Vec2(x, 0);
+            h.Properties.Speed.InitialValue = noteSpeed;
+            line.AddNote(h);
+        }
+        var ev = new SceneEvaluator(chart);
+        // 预览本身: 1 刻 Hold 下落时长度 = |note 速度| × 300 × 1 刻; 长 Hold 在 2900ms 时还剩 |note 速度| × 200 × 0.1
+        Assert.IsTrue(ev.TryEvaluateNote(0, 1, 1900, out var tick));
+        Assert.AreEqual(Math.Abs(noteSpeed) * SceneMetrics.FlowPerSecond * 300 * MsPerT120 / 1000, tick.HoldLength, 1e-6);
+        Assert.IsTrue(ev.TryEvaluateNote(0, 0, 2900, out var held));
+        Assert.AreEqual(Math.Abs(noteSpeed) * SceneMetrics.FlowPerSecond * 20, held.HoldLength, 1e-6);
+
+        var r = Export(chart);
+        TestContext.WriteLine($"inline {r.Stats.InlineNotes}, carried {r.Stats.CarriedNotes}");
+        if (noteSpeed == 1.5) Assert.AreEqual(2, r.Stats.CarriedNotes);
+        var holds = r.Chart.JudgeLineList.SelectMany(l => l.NotesAbove.Concat(l.NotesBelow)).Where(n => n.Type == 3).ToList();
+        Assert.HasCount(2, holds);
+        AssertHoldsMatchThroughout(chart, r.Chart);
+    }
+
+    /// <summary>积分线, 线速在 Hold 按住期间变化: 官谱回放的 Hold 尾 (结束时刻的 floorPosition) 与预览一致。</summary>
+    [TestMethod]
+    public void IntegralLine_SpeedChangesWhileHeld_EvaluatorMatchesPreview()
+    {
+        var (chart, line) = Create(mode: SpeedMode.Integral);
+        line.Properties.Speed.SetAll([Kf(0, 1.0), Kf(2000, 1.0), Kf(3000, 3.0)]);
+        line.AddNote(new Note(NoteKind.Hold, TimeRef.Ms(1500)) { HoldEnd = TimeRef.Ms(3000) });
+        var r = Export(chart);
+        Assert.AreEqual(1, r.Stats.InlineNotes);
+        var n = r.Chart.JudgeLineList[0].NotesAbove.Single();
+        Assert.AreEqual(1, n.Speed, 1e-6, "Hold 的 speed 写打击时刻的线速 (不起作用)");
+        var off = new OfficialLineEvaluator(r.Chart.JudgeLineList[0]);
+        var ev = new SceneEvaluator(chart);
+        foreach (double ms in new[] { 500.0, 1200, 1700, 2200, 2600, 2950 })
+        {
+            Assert.IsTrue(ev.TryEvaluateNote(0, 0, ms, out var st));
+            Assert.IsTrue(off.TryEvaluateNote(n, true, ms / MsPerT120, out var h, out var tl));
+            Assert.AreEqual(st.HoldLength, (tl - h).Length, 0.01, $"{ms}ms");
+            Assert.AreEqual(st.LineWorld.Transform(st.Natural).Y, h.Y, 0.01, $"{ms}ms 头");
+        }
+        // 2200ms: 剩下 = ∫[2200, 3000] 线速 = (1.4 + 3) / 2 × 0.8 = 1.76 (按整段的平均速度 2.5 / 1.5 匀速缩短会是 1.33)
+        Assert.IsTrue(ev.TryEvaluateNote(0, 0, 2200, out var at));
+        Assert.AreEqual(SceneMetrics.FlowPerSecond * 1.76, at.HoldLength, 1e-9);
+        Assert.IsFalse(off.TryEvaluateNote(n, true, 3000 / MsPerT120, out _, out _), "结束时刻消失");
     }
 
     [TestMethod]
@@ -747,7 +812,9 @@ public sealed class OfficialChartExporterTests
         var varying = RealtimeHoldChart(HoldTailMode.Varying, illegal);
         var r = Export(varying);
         Assert.AreEqual(4, r.Stats.BakedHoldTails, "4 个 Hold 的长度在画面上都会变");
+        Assert.AreEqual(4, r.Stats.VisiblyDifferentHoldTails);
         var warning = r.Warnings.Single(w => w.Contains("Hold 尾部"));
+        StringAssert.Contains(warning, "画面上看得出来");
         StringAssert.Contains(warning, "判定线 L ");
         StringAssert.Contains(warning, "4 个 Hold");
         TestContext.WriteLine(warning);
@@ -804,10 +871,88 @@ public sealed class OfficialChartExporterTests
         unnamed.AddNote(new Note(NoteKind.Hold, TimeRef.Ms(1500)) { HoldEnd = TimeRef.Ms(2500) });
         chart.AddLine(unnamed);
         var r = Export(chart);
-        var warning = r.Warnings.Single(w => w.Contains("Hold 尾部"));
-        StringAssert.Contains(warning, "判定线 甲、#3 ");
-        Assert.DoesNotContain("乙", warning);
+        foreach (var w in r.Warnings) TestContext.WriteLine(w);
+        // 两级分开提示, 各自列出判定线:
+        // 甲的 Hold 露在画面里的部分就不同; #3 的 Hold 打击前和按住的前一半, 尾巴在两种设置下都伸出画面上沿,
+        // 露出来的部分一样, 只有整条长度 (贴图拉伸) 不同
+        var visible = r.Warnings.Single(w => w.Contains("画面上看得出来"));
+        StringAssert.Contains(visible, "判定线 甲 ");
+        StringAssert.Contains(visible, "4 个 Hold");
+        var stretch = r.Warnings.Single(w => w.Contains("只有贴图拉伸不同"));
+        StringAssert.Contains(stretch, "判定线 #3 ");
+        StringAssert.Contains(stretch, "1 个 Hold");
+        Assert.HasCount(2, r.Warnings.Where(w => w.Contains("Hold 尾部")));
+        Assert.IsFalse(r.Warnings.Any(w => w.Contains("乙")));
+        Assert.AreEqual(4, r.Stats.VisiblyDifferentHoldTails);
+        Assert.AreEqual(1, r.Stats.StretchOnlyHoldTails);
         Assert.AreEqual(5, r.Stats.BakedHoldTails);
+    }
+
+    [TestMethod]
+    public void VaryingHoldTails_StretchOnly_WhenTheVisiblePartIsTheSame()
+    {
+        // 线在画面下沿, 线速 1 → 2 (2000~2600ms); 很长的 Hold 3000~8000ms: 线速变化的这段时间里头在画面上,
+        // 两种设置下尾巴都远在画面上沿之外, 露出来的部分一样; 之后线速恒定, 两种设置一样
+        var (chart, line) = Create(mode: SpeedMode.Realtime);
+        line.HoldTail = HoldTailMode.Varying;
+        line.Properties.Position.InitialValue = new Vec2(0, -4.4);
+        line.Properties.Speed.SetAll([Kf(2000, 1.0), Kf(2600, 2.0)]);
+        line.AddNote(new Note(NoteKind.Hold, TimeRef.Ms(3000)) { HoldEnd = TimeRef.Ms(8000) });
+        var ev = new SceneEvaluator(chart);
+        Assert.IsTrue(ev.TryEvaluateNote(0, 0, 2300, out var st));
+        Assert.IsLessThan(4.5, st.LineWorld.Transform(st.Natural).Y, "头在画面里");
+        var r = Export(chart);
+        Assert.AreEqual(0, r.Stats.VisiblyDifferentHoldTails);
+        Assert.AreEqual(1, r.Stats.StretchOnlyHoldTails);
+        var warning = r.Warnings.Single(w => w.Contains("Hold 尾部"));
+        StringAssert.Contains(warning, "只有贴图拉伸不同");
+        TestContext.WriteLine(warning);
+
+        // 头不在画面里的时候才不同: 不算
+        line.Properties.Speed.SetAll([Kf(0, 1.0), Kf(300, 2.0)]);
+        r = Export(chart);
+        Assert.AreEqual(0, r.Stats.BakedHoldTails);
+        Assert.IsEmpty(r.Warnings);
+    }
+
+    /// <summary>
+    /// 第一条线上每个 Hold, 逐 1/3 刻比较: 头在画面里时官谱回放里头的位置、身体长度 (整条, 伸出画面的部分也算; 按相对误差比较)
+    /// 都与预览一致; 结束后官谱里也消失。Hold 的打击和结束时刻要在官谱刻度上。
+    /// </summary>
+    private static void AssertHoldsMatchThroughout(Chart chart, OfficialChart official)
+    {
+        var ev = new SceneEvaluator(chart);
+        var evals = official.JudgeLineList.Select(l => new OfficialLineEvaluator(l)).ToList();
+        double msPerT = 1875.0 / official.JudgeLineList[0].Bpm;
+        int compared = 0;
+        for (int j = 0; j < chart.Lines[0].Notes.Count; j++)
+        {
+            var (hit, end, hold, _) = ev.NoteTiming(0, j);
+            if (!hold) continue;
+            var found = evals.Zip(official.JudgeLineList)
+                .SelectMany(p => p.Second.NotesAbove.Select(n => (p.First, n, true)).Concat(p.Second.NotesBelow.Select(n => (p.First, n, false))))
+                .Where(m => m.n.Type == 3 && Math.Abs(m.n.Time * msPerT - hit) < 1e-6 && Math.Abs((m.n.Time + m.n.HoldTime) * msPerT - end) < 1e-6)
+                .ToList();
+            Assert.IsNotEmpty(found, $"Hold {j} 没有导出");
+            for (double ms = Math.Max(0, hit - 1500); ms < end + 50; ms += msPerT / 3)
+            {
+                if (Math.Abs(ms - hit) < 0.01 || Math.Abs(ms - end) < 0.01) continue;
+                bool shown = ev.TryEvaluateNote(0, j, ms, out var st);
+                var replay = found.Select(m => (Ok: m.First.TryEvaluateNote(m.n, m.Item3, ms / msPerT, out var h, out var tl), H: h, Tl: tl)).Where(x => x.Ok).ToList();
+                if (!shown)
+                {
+                    Assert.IsEmpty(replay, $"Hold {j} @ {ms:0.###}ms: 预览已消失, 官谱里还在");
+                    continue;
+                }
+                var head = st.LineWorld.Transform(st.Natural);
+                if (!OnScreen(head)) continue; // 载体线不在画面上时停在画面外
+                // 载体线上同组的 Hold 可能有好几个, 找头的位置对得上的那个
+                Assert.IsTrue(replay.Any(x => (x.H - head).Length < 0.02 && Math.Abs((x.Tl - x.H).Length - st.HoldLength) <= 0.02 + 1e-4 * st.HoldLength),
+                    $"Hold {j} @ {ms:0.###}ms: 预览 头 {head} 长 {st.HoldLength:0.####}; 官谱 {string.Join(", ", replay.Select(x => $"头 {x.H} 长 {(x.Tl - x.H).Length:0.####}"))}");
+                compared++;
+            }
+        }
+        Assert.IsGreaterThan(20, compared);
     }
 
     /// <summary>第一条线上每个 Hold 在画面上时, 预览的身体长度与官谱回放一致 (打击/结束附近不比较)。</summary>

@@ -110,7 +110,7 @@ public sealed class HoldTailToggleTests
         s.MarkDirty();
         var cache = new FrameCache(s);
         double Length() => cache.Get(0).Notes.Single().HoldLength;
-        Assert.AreEqual(SceneMetrics.FlowPerSecond * 3 * 0.5, Length(), 1e-3, "不变: 按打击时刻的线速 3");
+        Assert.AreEqual(SceneMetrics.FlowPerSecond * 3 * 0.5, Length(), 1e-3, "不变: 打击到结束的线速积分 (线速 3 × 0.5 秒)");
 
         t.ToggleHoldTail(line);
         Assert.AreEqual(SceneMetrics.FlowPerSecond * 1 * 0.5, Length(), 1e-3, "变化: 当前线速 1");

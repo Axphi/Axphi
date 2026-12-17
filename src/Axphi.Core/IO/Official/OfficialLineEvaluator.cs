@@ -10,7 +10,9 @@ namespace Axphi.Core.IO.Official;
 /// <item>事件: [startTime, endTime) 内从 start 线性变到 end; 早于第一个事件取第一个事件的 start, 晚于最后一个取最后一个的 end。</item>
 /// <item>floorPosition: 速度事件 (分段常值) 对秒的积分, 从第一个速度事件的开始算起 (不读文件里的 floorPosition)。</item>
 /// <item>非 Hold: 打击前显示, 线上方的距离 = (note.floorPosition - 当前 floorPosition) × speed × 0.6 屏高; 距离为负 (已穿过判定线) 时不显示。</item>
-/// <item>Hold: 头的距离不乘 speed; 结束前显示, 打击后头停在线上; 身体长度 = 剩余秒数 × speed × 0.6 屏高。</item>
+/// <item>Hold (官谱规则): 尾部固定在结束时刻的 floorPosition 上, 尾的距离 = floorPosition(结束) - 当前 floorPosition;
+/// 头的距离不乘 speed, 打击后头停在线上, 结束前显示。所以打击前长度 = 打击到结束这段时间对线速的积分 (不变),
+/// 按住期间剩下的部分按线的当前速度消耗, 正好在结束时刻消耗完。文件里 Hold 的 speed 不起作用。</item>
 /// <item>notesBelow 的 note 在线的另一侧 (局部 Y 取反)。</item>
 /// </list>
 /// </summary>
@@ -97,17 +99,8 @@ public sealed class OfficialLineEvaluator
         double headDist, tailDist;
         if (hold)
         {
-            double length = note.Speed * note.HoldTime * SecondsPerT;
-            if (t < note.Time)
-            {
-                headDist = note.FloorPosition - fpNow;
-                tailDist = headDist + length;
-            }
-            else
-            {
-                headDist = 0;
-                tailDist = note.Speed * (end - t) * SecondsPerT;
-            }
+            headDist = t < note.Time ? note.FloorPosition - fpNow : 0;
+            tailDist = FloorPosition(end) - fpNow;
         }
         else
         {

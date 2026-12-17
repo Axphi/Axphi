@@ -59,6 +59,12 @@ public sealed partial class KeybindingsViewModel : ObservableObject
 
     public string ConflictSummary => ConflictCount > 0 ? $"有 {ConflictCount} 个快捷键被多个命令使用" : "";
 
+    /// <summary>
+    /// 冲突一览 (对话框顶部的警告), 每个冲突的键一行, 如 "Ctrl+D: 重复图层、重置预览视图"。
+    /// 场合互斥的命令共用一个键不算冲突, 只列出会同时生效的那些命令。
+    /// </summary>
+    [ObservableProperty] private IReadOnlyList<string> _conflictLines = [];
+
     partial void OnSearchTextChanged(string value) => ApplyFilter();
 
     public static string CategoryOf(string id)
@@ -189,7 +195,17 @@ public sealed partial class KeybindingsViewModel : ObservableObject
                     ? list.Where(i => i != item && ShortcutContext.CanOverlap(i.Context, item.Context)).ToArray()
                     : [];
             }
-        ConflictCount = owners.Values.Count(l => CommandRegistry.Overlapping(l, i => i.Context).Count > 1);
+        var lines = new List<string>();
+        foreach (var (key, list) in owners)
+        {
+            var overlapping = CommandRegistry.Overlapping(list, i => i.Context);
+            if (overlapping.Count < 2) continue;
+            string gesture = overlapping[0].Slots.First(s => GestureText.Key(s.Text) == key).Text;
+            lines.Add($"{gesture}: {string.Join("、", overlapping.Select(i => i.DisplayName))}");
+        }
+        foreach (var item in Items) item.RefreshConflict();
+        ConflictLines = lines;
+        ConflictCount = lines.Count;
     }
 
     private void ApplyFilter()
@@ -247,6 +263,11 @@ public sealed partial class KeybindingItemViewModel : ObservableObject
 
     /// <summary>与默认值不同 (显示"重置"按钮)。</summary>
     [ObservableProperty] private bool _isModified;
+
+    /// <summary>有快捷键和别的命令冲突 (这一行标成警告色)。</summary>
+    [ObservableProperty] private bool _hasConflict;
+
+    internal void RefreshConflict() => HasConflict = Slots.Any(s => s.HasConflict);
 
     public string DefaultText => DefaultGestures.Count == 0 ? "默认: 无" : "默认: " + string.Join(", ", DefaultGestures);
 

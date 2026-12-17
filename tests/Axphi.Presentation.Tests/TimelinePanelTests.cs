@@ -154,7 +154,7 @@ public sealed class TimelinePanelTests
     // ================= 4. 音频行默认展开 =================
 
     [TestMethod]
-    public void AudioRow_ExpandedByDefault_AndWhenOpening()
+    public void AudioRow_ExpandedForNewAndImported_SavedProjectKeepsItsState()
     {
         var (s, t) = Create();
         Assert.IsTrue(t.IsAudioExpanded);
@@ -166,22 +166,59 @@ public sealed class TimelinePanelTests
         s.New();
         Assert.IsTrue(t.IsAudioExpanded, "新建");
 
-        // 打开 / 导入的工程里记着折叠 (以前的默认值) 也展开
+        // 导入 (官谱、RPE、旧版工程) 的工程里记着折叠也展开
         s.OpenImported(new Project { Metadata = { AudioTrackExpanded = false } }, "x");
-        Assert.IsTrue(t.IsAudioExpanded, "打开");
+        Assert.IsTrue(t.IsAudioExpanded, "导入");
         Assert.IsInstanceOfType<MeterRow>(t.Rows[3]);
+
+        // 保存过的工程: 打开时保持保存时的展开 / 折叠
+        string dir = Path.Combine(Path.GetTempPath(), "axphi-audiorow-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            string collapsed = Path.Combine(dir, "collapsed.axp"), expanded = Path.Combine(dir, "expanded.axp");
+            t.ToggleExpand(t.Rows.OfType<AudioRow>().Single());
+            s.Save(collapsed);
+            t.ToggleExpand(t.Rows.OfType<AudioRow>().Single());
+            s.Save(expanded);
+
+            s.Open(collapsed);
+            Assert.IsFalse(t.IsAudioExpanded, "保存时折叠着: 打开后仍折叠");
+            Assert.IsFalse(t.Rows.OfType<MeterRow>().Any(), "拍号行藏在折叠的音频行里");
+            s.Open(expanded);
+            Assert.IsTrue(t.IsAudioExpanded, "保存时展开着: 打开后展开");
+            Assert.IsInstanceOfType<MeterRow>(t.Rows[3]);
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
     }
 
     // ================= 5. 滚轮 =================
 
     [TestMethod]
-    public void Wheel_CtrlScrollsHorizontally_AltZooms_ShiftScrolls_PlainScrollsVertically()
+    public void Wheel_CtrlDoesNothing_AltZooms_ShiftScrolls_PlainScrollsVertically()
     {
-        var (_, t) = Create();
-        t.Wheel(500, 0, -1, InputModifiers.Ctrl, overRuler: false);
-        Assert.AreEqual(0.1, t.PxPerMs, 1e-12, "Ctrl 不缩放");
-        Assert.AreEqual(600, t.ScrollMs, 1e-9, "Ctrl+向下滚 = 往后 (同 Shift)");
+        var (s, t) = Create();
+        for (int i = 0; i < 20; i++) AddLine(s, "L" + i); // 能纵向滚动
+        t.ScrollTo(ms: 3000, y: 50);
+        // Ctrl (macOS 上 ⌘) + 滚轮: 什么都不做 (AE 没有), 在关键帧区域、时间尺、轨道头上都一样, 和别的修饰键一起按也一样
+        foreach (var mods in new[] { InputModifiers.Ctrl, InputModifiers.Ctrl | InputModifiers.Shift, InputModifiers.Ctrl | InputModifiers.Alt })
+            foreach (bool ruler in new[] { false, true })
+            {
+                t.Wheel(500, 0, -1, mods, overRuler: ruler);
+                t.Wheel(500, -1, 0, mods, overRuler: ruler);
+                Assert.AreEqual(0.1, t.PxPerMs, 1e-12, $"{mods} 不缩放");
+                Assert.AreEqual(3000, t.ScrollMs, 1e-9, $"{mods} 不横向滚动");
+                Assert.AreEqual(50, t.ScrollY, 1e-9, $"{mods} 不纵向滚动");
+            }
+        t.Wheel(500, 0, -1, InputModifiers.None, overRuler: false);
+        Assert.IsGreaterThan(50, t.ScrollY, "不按修饰键: 纵向滚动");
+        t.ScrollTo(ms: 0, y: 0);
 
+        t.Wheel(500, 0, -1, InputModifiers.Shift, overRuler: false);
+        Assert.AreEqual(600, t.ScrollMs, 1e-9, "Shift+向下滚 = 往后");
         t.Wheel(500, 0, 1, InputModifiers.Shift, overRuler: false);
         Assert.AreEqual(0, t.ScrollMs, 1e-9);
 
@@ -318,21 +355,37 @@ public sealed class TimelinePanelTests
     // ================= 8. 刻度步进 =================
 
     [TestMethod]
-    public void TenTicks_MovesTenGridUnits_ClampedToComposition()
+    public void JumpTicks_MovesPreferenceCountOfGridUnits_Default16_ClampedToComposition()
     {
         var (_, t) = Create(); // 吸附细分 1/4 拍 = 125ms
-        t.NextTenTicksCommand.Execute(null);
-        Assert.AreEqual(1250, t.Playhead.Ms, 1e-9);
-        t.Playhead.Ms = 1300; // 不在刻度上: 第一步先落到 1250
-        t.PreviousTenTicksCommand.Execute(null);
+        Assert.AreEqual(16, t.ShiftStepTicks, "默认 16 个刻度");
+        Assert.AreEqual("往前 16 个刻度", t.JumpBackTicksHeader);
+        t.JumpForwardTicksCommand.Execute(null);
+        Assert.AreEqual(2000, t.Playhead.Ms, 1e-9);
+        t.Playhead.Ms = 2050; // 不在刻度上: 第一步先落到 2000
+        t.JumpBackTicksCommand.Execute(null);
         Assert.AreEqual(125, t.Playhead.Ms, 1e-9);
-        t.PreviousTenTicksCommand.Execute(null);
+        t.JumpBackTicksCommand.Execute(null);
         Assert.AreEqual(0, t.Playhead.Ms, 1e-9, "不超出开头");
         t.PreviousTickCommand.Execute(null);
         Assert.AreEqual(0, t.Playhead.Ms, 1e-9);
         t.Playhead.Ms = t.DurationMs;
-        t.NextTenTicksCommand.Execute(null);
+        t.JumpForwardTicksCommand.Execute(null);
         Assert.AreEqual(t.DurationMs, t.Playhead.Ms, 1e-9, "不超出合成结尾");
+
+        // 改设置: 立即生效, 菜单文字跟着变; 超出 2~256 夹住
+        var changed = new List<string?>();
+        t.PropertyChanged += (_, e) => changed.Add(e.PropertyName);
+        t.Preferences.ShiftStepTicks = 4;
+        CollectionAssert.Contains(changed, nameof(TimelineViewModel.JumpForwardTicksHeader));
+        Assert.AreEqual("往后 4 个刻度", t.JumpForwardTicksHeader);
+        t.Playhead.Ms = 0;
+        t.JumpForwardTicksCommand.Execute(null);
+        Assert.AreEqual(500, t.Playhead.Ms, 1e-9);
+        t.Preferences.ShiftStepTicks = 1;
+        Assert.AreEqual(2, t.ShiftStepTicks);
+        t.Preferences.ShiftStepTicks = 100000;
+        Assert.AreEqual(256, t.ShiftStepTicks);
     }
 
     // ================= 9. A P S R T =================
@@ -432,5 +485,67 @@ public sealed class TimelinePanelTests
         t.GraphPointerPressed(300, y, InputModifiers.Ctrl, PointerButton.Left, 1);
         t.GraphPointerReleased(300, y, InputModifiers.Ctrl);
         Assert.IsFalse(rot.Keyframes[1].IsSplit);
+    }
+
+    [TestMethod]
+    public void AltClickSelectedKeyframe_ConvertsAllSelected_ToClickedOnesTarget_OneUndo_SelectionKept()
+    {
+        var (s, t) = Create();
+        var line = s.Chart.Lines[0];
+        var rot = line.Properties.Rotation;
+        var pos = line.Properties.Position;
+        rot.Add(new Keyframe<double>(TimeRef.Ms(1000), 10));
+        rot.Add(new Keyframe<double>(TimeRef.Ms(3000), 20) { InValue = 5 }); // 已经是双向的
+        rot.Add(new Keyframe<double>(TimeRef.Ms(5000), 30));             // 不选
+        pos.Add(new Keyframe<Core.Mathematics.Vec2>(TimeRef.Ms(2000), new Core.Mathematics.Vec2(1, 2)));
+        s.MarkDirty();
+        t.RevealProperty("rotation", additive: false);
+        t.RevealProperty("position", additive: true);
+        double yRot = CenterY(t, t.Rows.OfType<PropertyRow>().Single(r => r.Id == "rotation"));
+        double yPos = CenterY(t, t.Rows.OfType<PropertyRow>().Single(r => r.Id == "position"));
+
+        void Click(double x, double y, InputModifiers mods)
+        {
+            t.GraphPointerPressed(x, y, mods, PointerButton.Left, 1);
+            t.GraphPointerReleased(x, y, mods);
+        }
+
+        Click(100, yRot, InputModifiers.None);
+        Click(300, yRot, InputModifiers.Shift);
+        Click(200, yPos, InputModifiers.Shift);
+        Assert.HasCount(3, t.SelectedKeyframes);
+
+        // 点的 (1000ms) 是普通的 → 选中的都转成双向 (已经是双向的不动, 没选中的不动), 一步撤销, 选择不变
+        Click(100, yRot, InputModifiers.Alt);
+        Assert.IsTrue(rot.Keyframes[0].IsSplit);
+        Assert.IsTrue(rot.Keyframes[1].IsSplit);
+        Assert.AreEqual(5.0, rot.Keyframes[1].InValue, "已经是双向的: 进入值不变");
+        Assert.IsTrue(pos.Keyframes[0].IsSplit, "别的属性上选中的也一起转");
+        Assert.IsFalse(rot.Keyframes[2].IsSplit, "没选中的不动");
+        Assert.HasCount(3, t.SelectedKeyframes, "选择不变");
+        Assert.AreEqual("转为双向关键帧", s.History.UndoDescription);
+
+        // 点的 (3000ms) 是双向的 → 选中的都转回普通
+        Click(300, yRot, InputModifiers.Alt);
+        Assert.IsFalse(rot.Keyframes[0].IsSplit);
+        Assert.IsFalse(rot.Keyframes[1].IsSplit);
+        Assert.IsFalse(pos.Keyframes[0].IsSplit);
+        Assert.HasCount(3, t.SelectedKeyframes);
+        Assert.AreEqual("转为普通关键帧", s.History.UndoDescription);
+
+        s.History.Undo(); // 一步撤销回到全是双向
+        Assert.IsTrue(rot.Keyframes[0].IsSplit && rot.Keyframes[1].IsSplit && pos.Keyframes[0].IsSplit);
+        s.History.Undo();
+        Assert.IsFalse(rot.Keyframes[0].IsSplit);
+        Assert.IsTrue(rot.Keyframes[1].IsSplit);
+        Assert.IsFalse(pos.Keyframes[0].IsSplit);
+
+        // 点没选中的关键帧: 只选中它, 只转它 (原来的做法)
+        Click(100, yRot, InputModifiers.None);
+        Click(300, yRot, InputModifiers.Shift);
+        Click(500, yRot, InputModifiers.Alt);
+        Assert.IsTrue(rot.Keyframes[2].IsSplit);
+        Assert.IsFalse(rot.Keyframes[0].IsSplit);
+        Assert.AreSame(rot.Keyframes[2], t.SelectedKeyframes.Single().Keyframe);
     }
 }

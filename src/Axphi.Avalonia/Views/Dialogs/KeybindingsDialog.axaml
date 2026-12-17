@@ -49,8 +49,19 @@
             <Setter Property="Foreground" Value="#E0A050" />
             <Setter Property="VerticalAlignment" Value="Center" />
         </Style>
+        <!-- 背景写在样式里 (写在元素上会盖过下面的悬停、冲突样式); 透明背景让整行都接收指针 -->
+        <Style Selector="Border.row">
+            <Setter Property="Background" Value="Transparent" />
+        </Style>
         <Style Selector="Border.row:pointerover">
             <Setter Property="Background" Value="#2A2A2A" />
+        </Style>
+        <!-- 有冲突的命令: 整行标成警告色 -->
+        <Style Selector="Border.row.conflict">
+            <Setter Property="Background" Value="#33291A" />
+        </Style>
+        <Style Selector="Border.row.conflict TextBlock.name">
+            <Setter Property="Foreground" Value="#E0A050" />
         </Style>
     </Window.Styles>
 
@@ -58,6 +69,22 @@
         <!-- 搜索 -->
         <TextBox DockPanel.Dock="Top" x:Name="SearchBox" Margin="0,0,0,8"
                  Text="{Binding SearchText}" PlaceholderText="搜索命令或快捷键 (如 “撤销”、“Ctrl+Z”)" />
+
+        <!-- 冲突警告: 同一个键分给了几个会同时生效的命令 (场合互斥的不算), 列出每个冲突的键和命令 -->
+        <Border DockPanel.Dock="Top" Margin="0,0,0,8" Background="#3A3018" BorderBrush="#D08A2E" BorderThickness="1"
+                CornerRadius="3" Padding="10,6" IsVisible="{Binding HasConflicts}">
+            <StackPanel Spacing="2">
+                <TextBlock Foreground="#E0B050" FontWeight="SemiBold" TextWrapping="Wrap"
+                           Text="快捷键冲突: 下面每个键都分给了几个命令, 按下时只有其中一个会响应。请修改或删除多余的 (冲突的行已标出)。" />
+                <ItemsControl ItemsSource="{Binding ConflictLines}">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate x:DataType="x:String">
+                            <TextBlock Foreground="#E0B050" TextWrapping="Wrap" Text="{Binding}" />
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+            </StackPanel>
+        </Border>
 
         <!-- 底部按钮 -->
         <Grid DockPanel.Dock="Bottom" ColumnDefinitions="Auto,*,Auto" Margin="0,10,0,0">
@@ -86,10 +113,10 @@
                                 <ItemsControl ItemsSource="{Binding Items}">
                                     <ItemsControl.ItemTemplate>
                                         <DataTemplate x:DataType="in:KeybindingItemViewModel">
-                                            <Border Classes="row" Background="Transparent" Padding="10,3">
+                                            <Border Classes="row" Classes.conflict="{Binding HasConflict}" Padding="10,3">
                                                 <Grid ColumnDefinitions="190,*,Auto">
                                                     <StackPanel Grid.Column="0" VerticalAlignment="Top" Margin="0,5,8,0">
-                                                        <TextBlock Text="{Binding DisplayName}" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Id}" />
+                                                        <TextBlock Classes="name" Text="{Binding DisplayName}" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Id}" />
                                                         <!-- 只在某个场合生效的命令 (同一个键可以分给场合互斥的命令) -->
                                                         <TextBlock Classes="label" FontSize="11" Text="{Binding ContextText}" IsVisible="{Binding HasContext}"
                                                                    TextTrimming="CharacterEllipsis" />

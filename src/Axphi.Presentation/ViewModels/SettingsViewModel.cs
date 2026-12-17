@@ -2,6 +2,7 @@ using Axphi.Core.Animation;
 using Axphi.Core.History;
 using Axphi.Core.Model;
 using Axphi.Presentation.Documents;
+using Axphi.Presentation.Input;
 using Axphi.Presentation.Inspector;
 using Axphi.Presentation.Preview;
 using Axphi.Presentation.Services;
@@ -19,11 +20,15 @@ namespace Axphi.Presentation.ViewModels;
 public sealed partial class SettingsViewModel : ObservableObject
 {
     private readonly Func<Task>? _editKeybindings;
+    private readonly CommandRegistry? _registry;
 
     public SettingsViewModel(DocumentSession session, PreviewViewModel preview, Func<Task>? editKeybindings = null,
-        UserPreferences? preferences = null)
+        UserPreferences? preferences = null, CommandRegistry? registry = null)
     {
         Session = session;
+        _registry = registry;
+        // 快捷键改了 (快捷键设置点了确定): 重新检查冲突
+        if (registry is not null) registry.Changed += (_, _) => RefreshKeybindingConflicts();
         Preview = preview;
         Preferences = preferences ?? new UserPreferences();
         Preferences.PropertyChanged += (_, e) =>
@@ -41,6 +46,9 @@ public sealed partial class SettingsViewModel : ObservableObject
                     break;
                 case nameof(UserPreferences.TrackpadMode):
                     OnPropertyChanged(nameof(TrackpadMode));
+                    break;
+                case nameof(UserPreferences.ShiftStepTicks):
+                    OnPropertyChanged(nameof(ShiftStepTicks));
                     break;
                 case nameof(UserPreferences.CoordinateConvention):
                     OnPropertyChanged(nameof(SelectedCoordinateConvention));
@@ -211,6 +219,13 @@ public sealed partial class SettingsViewModel : ObservableObject
         Preferences.LineEditorZoomStep = UserPreferences.DefaultLineEditorZoomStep;
     }
 
+    /// <summary>Shift+← / → (Shift+PageUp / PageDown) 一次移动游标的刻度数 (2~256, 默认 16)。</summary>
+    public int ShiftStepTicks
+    {
+        get => Preferences.ShiftStepTicks;
+        set => Preferences.ShiftStepTicks = value;
+    }
+
     /// <summary>触摸板习惯: 预览里双指滑动平移, Ctrl / ⌘ + 滑动或捏合缩放 (macOS 上默认打开)。</summary>
     public bool TrackpadMode
     {
@@ -274,6 +289,33 @@ public sealed partial class SettingsViewModel : ObservableObject
 
     [RelayCommand]
     private Task EditKeybindings() => _editKeybindings?.Invoke() ?? Task.CompletedTask;
+
+    /// <summary>
+    /// 现在生效的快捷键里的冲突 (同一个键分给了几个会同时生效的命令, 按键时只有一个会响应), 每项一行,
+    /// 如 "Ctrl+D: 重复图层、重置预览视图"。没有冲突时为空。
+    /// </summary>
+    public IReadOnlyList<string> KeybindingConflicts => _keybindingConflicts ??= DescribeConflicts(_registry?.FindConflicts() ?? []);
+
+    private IReadOnlyList<string>? _keybindingConflicts;
+
+    public bool HasKeybindingConflicts => KeybindingConflicts.Count > 0;
+
+    /// <summary>冲突警告的标题, 如 "有 2 个快捷键冲突: 按下时只有其中一个命令会响应"。</summary>
+    public string KeybindingConflictTitle => HasKeybindingConflicts
+        ? $"有 {KeybindingConflicts.Count} 个快捷键冲突: 按下时只有其中一个命令会响应。点 “编辑快捷键…” 修改。"
+        : "";
+
+    /// <summary>冲突写成一行一个: "键: 命令、命令"。</summary>
+    public static IReadOnlyList<string> DescribeConflicts(IEnumerable<GestureConflict> conflicts) =>
+        conflicts.Select(c => $"{c.Gesture}: {string.Join("、", c.Commands.Select(x => x.DisplayName))}").ToArray();
+
+    private void RefreshKeybindingConflicts()
+    {
+        _keybindingConflicts = null;
+        OnPropertyChanged(nameof(KeybindingConflicts));
+        OnPropertyChanged(nameof(HasKeybindingConflicts));
+        OnPropertyChanged(nameof(KeybindingConflictTitle));
+    }
 }
 
 /// <summary>设置对话框左侧导航的一项。</summary>

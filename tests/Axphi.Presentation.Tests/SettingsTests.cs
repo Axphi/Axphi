@@ -206,4 +206,35 @@ public sealed class SettingsTests
         // 不是判定线行时没有这一项
         Assert.IsFalse(t.ContextActions(null).Any(a => a.Header.StartsWith("编辑判定线")));
     }
+
+    [TestMethod]
+    public void ShiftStepTicks_Default16_SavedLocally_Clamped2To256()
+    {
+        string path = Path.Combine(Path.GetTempPath(), $"axphi-prefs-{Guid.NewGuid():N}.json");
+        try
+        {
+            var prefs = new Services.UserPreferences(path);
+            var s = new DocumentSession();
+            var vm = new SettingsViewModel(s, Fakes.CreatePreview(s), null, prefs);
+            Assert.AreEqual(16, vm.ShiftStepTicks);
+            var changed = new List<string?>();
+            vm.PropertyChanged += (_, e) => changed.Add(e.PropertyName);
+            vm.ShiftStepTicks = 32;
+            CollectionAssert.Contains(changed, nameof(SettingsViewModel.ShiftStepTicks));
+            Assert.AreEqual(32, new Services.UserPreferences(path).ShiftStepTicks, "存在本机");
+            vm.ShiftStepTicks = 1;
+            Assert.AreEqual(2, vm.ShiftStepTicks);
+            vm.ShiftStepTicks = 999;
+            Assert.AreEqual(256, vm.ShiftStepTicks);
+
+            File.WriteAllText(path, "{ \"shiftStepTicks\": 0 }");
+            Assert.AreEqual(2, new Services.UserPreferences(path).ShiftStepTicks, "文件里的值超出范围: 夹住");
+            File.WriteAllText(path, "{ \"reverseLineEditorWheel\": true }");
+            Assert.AreEqual(16, new Services.UserPreferences(path).ShiftStepTicks, "旧文件没有这一项: 默认 16");
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
 }

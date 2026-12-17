@@ -87,6 +87,29 @@ public sealed class UserPreferences : ObservableObject
         }
     }
 
+    public const int DefaultShiftStepTicks = 16, MinShiftStepTicks = 2, MaxShiftStepTicks = 256;
+
+    /// <summary>
+    /// Shift+← / → (Shift+PageUp / PageDown) 一次移动游标的刻度数 (刻度 = 时间线吸附的细分), 默认 16
+    /// (1/4 拍细分时正好 4 拍)。夹到 <see cref="MinShiftStepTicks"/>~<see cref="MaxShiftStepTicks"/>。
+    /// </summary>
+    public int ShiftStepTicks
+    {
+        get => _data.ShiftStepTicks;
+        set
+        {
+            value = Math.Clamp(value, MinShiftStepTicks, MaxShiftStepTicks);
+            if (_data.ShiftStepTicks == value)
+            {
+                OnPropertyChanged(); // 超出范围被夹住时, 让输入框显示夹住后的值
+                return;
+            }
+            _data.ShiftStepTicks = value;
+            Save();
+            OnPropertyChanged();
+        }
+    }
+
     /// <summary>夹到范围内并取 <paramref name="digits"/> 位小数; 不是有限数时用默认值。</summary>
     private static double ClampOr(double value, double min, double max, double fallback, int digits) =>
         double.IsFinite(value) ? Math.Round(Math.Clamp(value, min, max), digits) : fallback;
@@ -157,6 +180,7 @@ public sealed class UserPreferences : ObservableObject
             if (!Enum.IsDefined(_data.CoordinateUnit)) _data.CoordinateUnit = default;
             _data.LineEditorWheelStep = ClampOr(_data.LineEditorWheelStep, MinLineEditorWheelStep, MaxLineEditorWheelStep, DefaultLineEditorWheelStep, 1);
             _data.LineEditorZoomStep = ClampOr(_data.LineEditorZoomStep, MinLineEditorZoomStep, MaxLineEditorZoomStep, DefaultLineEditorZoomStep, 3);
+            _data.ShiftStepTicks = Math.Clamp(_data.ShiftStepTicks, MinShiftStepTicks, MaxShiftStepTicks);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
         {
@@ -202,6 +226,9 @@ internal sealed class PreferencesDto
 
     [JsonPropertyName("lineEditorZoomStep")]
     public double LineEditorZoomStep { get; set; } = UserPreferences.DefaultLineEditorZoomStep;
+
+    [JsonPropertyName("shiftStepTicks")]
+    public int ShiftStepTicks { get; set; } = UserPreferences.DefaultShiftStepTicks;
 }
 
 /// <remarks>枚举存成名字 ("Screen"、"Pixels"), 方便手改。</remarks>

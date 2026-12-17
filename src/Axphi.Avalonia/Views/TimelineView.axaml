@@ -15,9 +15,12 @@
                     <TextBlock Text="{Binding PlayheadBeat}" FontSize="10" Foreground="#8A8A8A" />
                 </StackPanel>
                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
-                    <ToggleButton Content="自由" IsChecked="{Binding FreePlayhead}" Focusable="False" Padding="8,2" FontSize="11"
+                    <Button x:Name="CreateRulerButton" Content="{Binding CreateRulerButtonText}" Command="{Binding CreateOrCommitRulerCommand}"
+                            Focusable="False" Padding="6,2" FontSize="11"
+                            ToolTip.Tip="创建尺子 (Ctrl+R): 在游标处的小节 (或游标所在的尺子) 上放两个把手, 拖动把手改范围, 左把手上的数字是等分数 (数字键输入, ↑ ↓ 加减)。再按一次 (这时写着 &quot;确定尺子&quot;) 或 Enter 确定, Esc 取消" />
+                    <ToggleButton Content="自由" IsChecked="{Binding FreePlayhead}" Focusable="False" Padding="6,2" FontSize="11"
                                   ToolTip.Tip="自由游标: 游标可以按毫秒停在最小单位之间 (只影响游标, 方便查看)。关键帧、note 等物体总是落在拍尺的最小单位上 (1/128 小节), 同 AE 的帧" />
-                    <ToggleButton x:Name="SnapToggle" Content="吸附" Focusable="False" Padding="8,2" FontSize="11"
+                    <ToggleButton x:Name="SnapToggle" Content="吸附" Focusable="False" Padding="6,2" FontSize="11"
                                   ToolTip.Tip="一直吸附。关闭时 (默认, 同旧版) 拖动关键帧、note、图层时按住 Shift 才吸附; 打开后一直吸附, 按住 Shift 临时不吸附" />
                     <ComboBox x:Name="DivisionCombo" Focusable="False" FontSize="11" MinWidth="64" Padding="6,2"
                               ToolTip.Tip="网格细分 (每拍几份)" />

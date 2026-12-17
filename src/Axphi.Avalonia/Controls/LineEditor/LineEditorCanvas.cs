@@ -148,6 +148,12 @@ public class LineEditorCanvas : Control, ICustomHitTest
         foreach (var g in vm.BeatGrid())
         {
             double y = Math.Round(g.Y) + 0.5;
+            if (g.Covered)
+            {
+                // 被连音尺等显示尺代替: 不画线, 小节线只写小节号
+                if (g.Level == 2 && g.Label is { } barLabel) dc.DrawText(TimelinePalette.TextOf(barLabel, LabelBrush, 10), new Point(4, y - 13));
+                continue;
+            }
             dc.DrawLine(g.Level == 2 ? GridBar : g.Level == 1 ? GridBeat : GridMinor, new Point(0, y), new Point(w, y));
             if (g.Label is { } label)
                 dc.DrawText(TimelinePalette.TextOf(label, LabelBrush, 10), new Point(4, y - 13));

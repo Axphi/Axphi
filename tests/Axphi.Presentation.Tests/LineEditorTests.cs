@@ -68,7 +68,13 @@ public sealed class LineEditorTests
         Assert.IsTrue(e.Timeline.MakeTuplet(0, 1, TupletMode.PerPulse, 3));
         var r = s.Chart.Rulers.Rulers.Single(x => !x.IsRoot);
         Assert.AreEqual(new TimeRef(r.Id, 1), e.SnapTime(500.0 / 3 + 5, snap: true)); // 1/3 拍附近
-        Assert.AreEqual(TimeRef.Beat(0.25), e.SnapTime(125 + 3, snap: true));          // 1/4 拍更近
+        // 三连音尺是这一小节的显示尺: 母尺的 1/4 拍被它代替, 不吸附
+        Assert.AreEqual(new TimeRef(r.Id, 1), e.SnapTime(125 + 3, snap: true));
+        // 把母尺设为显示尺: 又吸附到母尺的 1/4 拍 (更近)
+        e.Timeline.SetDisplayRulerChosen(RulerId.Beat, true);
+        Assert.AreEqual(TimeRef.Beat(0.25), e.SnapTime(125 + 3, snap: true));
+        Assert.IsEmpty(e.DerivedRulerGrid(), "三连音尺被盖住, 不画");
+        e.Timeline.SetDisplayRulerChosen(RulerId.Beat, false);
         Assert.IsNotEmpty(e.DerivedRulerGrid());
 
         // 3/4: 第 3 拍处是小节线 (2 级), 标签为小节号

@@ -181,6 +181,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
         Registry.Register("time.workStart", "设置工作区开头", t.SetWorkAreaStartCommand, "B");
         Registry.Register("time.workEnd", "设置工作区结尾", t.SetWorkAreaEndCommand, "N");
         Registry.Register("playback.loopWorkArea", "在工作区内循环", Playback.ToggleLoopWorkAreaCommand);
+        // 创建尺子: 按一次进入创建状态 (游标处的小节 / 尺子), 再按一次确定 (Esc 取消)
+        Registry.Register("ruler.create", "创建尺子 / 确定尺子", t.CreateOrCommitRulerCommand, "Ctrl+R");
         Registry.Register("view.zoomIn", "放大时间线", t.ZoomInCommand, "OemPlus", "Add");
         Registry.Register("view.zoomOut", "缩小时间线", t.ZoomOutCommand, "OemMinus", "Subtract");
         Registry.Register("view.zoomFit", "时间线适合窗口", t.ZoomToFitCommand, "OemSemicolon");

@@ -142,6 +142,62 @@ internal static class TimelinePalette
     public static readonly IPen TupletGrid = Pen("#40D08A3C", 1);
     public static readonly IPen TupletGridEdge = Pen("#80D08A3C", 1);
 
+    /// <summary>
+    /// 派生尺子的颜色 (按 <c>TimelineViewModel.RulerColorIndex</c> 轮流; 第一种同原来的连音橙色)。每种颜色一组画刷、画笔:
+    /// 尺子道横条、时间尺上的刻度条和刻度、网格上的刻度线和端点线、显示段的淡底色。
+    /// </summary>
+    public sealed class RulerInk(Color c)
+    {
+        public Color Color { get; } = c;
+        public IBrush Bar { get; } = new ImmutableSolidColorBrush(Shade(c, 0.62));
+        public IBrush BarCovered { get; } = new ImmutableSolidColorBrush(Shade(c, 0.62), 0.38);
+        public IBrush Solid { get; } = new ImmutableSolidColorBrush(c);
+        public IBrush Label { get; } = new ImmutableSolidColorBrush(Mix(c, Colors.White, 0.7));
+        public IBrush Strip { get; } = new ImmutableSolidColorBrush(c, 0.6);
+        public IBrush Tint { get; } = new ImmutableSolidColorBrush(c, 0.07);
+        public IBrush RulerTint { get; } = new ImmutableSolidColorBrush(c, 0.13);
+        public IPen Tick { get; } = new ImmutablePen(new ImmutableSolidColorBrush(c, 0.7), 1);
+        public IPen Edge { get; } = new ImmutablePen(new ImmutableSolidColorBrush(c, 0.88), 1);
+        public IPen Grid { get; } = new ImmutablePen(new ImmutableSolidColorBrush(c, 0.25), 1);
+        public IPen GridEdge { get; } = new ImmutablePen(new ImmutableSolidColorBrush(c, 0.5), 1);
+        public IPen Helper { get; } = new ImmutablePen(new ImmutableSolidColorBrush(c, 0.8), 1, new ImmutableDashStyle([2, 2], 0));
+        public IPen Outline { get; } = new ImmutablePen(new ImmutableSolidColorBrush(Mix(c, Colors.White, 0.55)), 1);
+
+        private static Color Shade(Color c, double k) => Color.FromRgb((byte)(c.R * k), (byte)(c.G * k), (byte)(c.B * k));
+
+        private static Color Mix(Color a, Color b, double t) =>
+            Color.FromRgb((byte)(a.R + (b.R - a.R) * t), (byte)(a.G + (b.G - a.G) * t), (byte)(a.B + (b.B - a.B) * t));
+    }
+
+    private static readonly RulerInk[] RulerInks =
+    [
+        new(Color.Parse("#D08A3C")), new(Color.Parse("#9A7AE0")), new(Color.Parse("#E070A0")), new(Color.Parse("#7CC050")),
+        new(Color.Parse("#5A9AE8")), new(Color.Parse("#D8C048")), new(Color.Parse("#E06A5A")), new(Color.Parse("#C07AD0")),
+    ];
+
+    /// <summary>派生尺子的颜色 (序号按尺子的创建顺序轮流)。</summary>
+    public static RulerInk RulerColor(int index) => RulerInks[((index % RulerInks.Length) + RulerInks.Length) % RulerInks.Length];
+
+    /// <summary>母尺那一排的线和字、被指定为显示尺时的描边。</summary>
+    public static readonly IPen MotherLine = Pen("#8A8A8A", 1);
+    public static readonly IPen MotherLineCovered = Pen("#4A4A4A", 1);
+    public static readonly IPen MotherTick = Pen("#9A9A9A", 1);
+    public static readonly IPen ChosenOutline = Pen("#F0F0F0", 1);
+
+    /// <summary>创建尺子时的两个把手 (像两根游标)、它们之间的淡底色、预览刻度、左把手上写等分数的小牌子。</summary>
+    public static readonly IPen DraftHandle = Pen("#F2C14E", 1);
+    public static readonly IBrush DraftHandleFill = Brush("#F2C14E");
+    public static readonly IBrush DraftTint = Brush("#18F2C14E");
+    public static readonly IPen DraftTick = Pen("#A0F2C14E", 1);
+    public static readonly IBrush DraftLabelBg = Brush("#F0262014");
+    public static readonly IBrush DraftLabelText = Brush("#FFE7A8");
+
+    /// <summary>把手头: 左把手是向右的旗子 (┏), 右把手向左 (┓), 一眼看出哪边是起点。</summary>
+    public static Geometry DraftHandleGeometry(bool left) => left ? DraftHeadLeft : DraftHeadRight;
+
+    private static readonly Geometry DraftHeadLeft = Geometry.Parse("M -1,-8 L 6,-8 L 6,-2 L 0,3 L -1,3 Z");
+    private static readonly Geometry DraftHeadRight = Geometry.Parse("M 1,-8 L -6,-8 L -6,-2 L 0,3 L 1,3 Z");
+
     /// <summary>AE 的标签色。</summary>
     public static readonly Color[] LabelColors =
     [

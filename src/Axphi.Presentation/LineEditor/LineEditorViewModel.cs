@@ -14,8 +14,10 @@ namespace Axphi.Presentation.LineEditor;
 public readonly record struct EditorNote(
     Note Note, double HitMs, double EndMs, double X, NoteKind Kind, bool IsHold, bool IsFake, bool IsMultiHit);
 
-/// <summary>编辑区里的一条网格线。Level: 0 细分, 1 拍, 2 小节。</summary>
-public readonly record struct EditorGridLine(double Y, int Level, string? Label);
+/// <summary>
+/// 编辑区里的一条网格线。Level: 0 细分, 1 拍, 2 小节。<see cref="Covered"/>: 母尺的线在别的显示尺 (连音尺等) 的范围里, 不画线 (小节线只写小节号)。
+/// </summary>
+public readonly record struct EditorGridLine(double Y, int Level, string? Label, bool Covered = false);
 
 /// <summary>中间区域的布局。</summary>
 public enum CenterLayout
@@ -348,48 +350,25 @@ public sealed partial class LineEditorViewModel : ObservableObject
     }
 
     /// <summary>
-    /// 时间吸附到编辑区网格上的线: B0 的节拍细分, 以及可见且启用吸附的派生尺子 (连音) 的刻度, 取最近的 (相同时取 B0);
-    /// 不吸附时落到最小单位上。
+    /// 时间吸附到编辑区网格上的线: 显示尺的刻度 (母尺是节拍细分; 连音尺等的范围里是它们的刻度, 见 <see cref="DisplayRulerMap"/>), 取最近的;
+    /// 不吸附时落到显示尺最近的刻度上 (母尺是最小单位)。
     /// </summary>
-    public TimeRef SnapTime(double ms, bool snap)
-    {
-        if (!snap) return Snapper.Place(ms, Rulers);
-        int div = Math.Max(1, Snapper.BeatDivision);
-        double beat = Rulers.ToLocal(RulerId.Beat, ms);
-        var best = TimeRef.Beat(Snapper.Normalize(Math.Round(beat * div) / div));
-        double bestDist = Math.Abs(Rulers.ToMs(best) - ms);
-        foreach (var r in Rulers.Rulers)
-        {
-            if (r.IsRoot || !r.Visible || !r.SnapEnabled) continue;
-            double local = Math.Round(Rulers.ToLocal(r.Id, ms));
-            if (local < 0 || local > r.Segments) continue;
-            var candidate = new TimeRef(r.Id, local);
-            double d = Math.Abs(Rulers.ToMs(candidate) - ms);
-            if (d < bestDist)
-            {
-                bestDist = d;
-                best = candidate;
-            }
-        }
-        return best;
-    }
+    public TimeRef SnapTime(double ms, bool snap) =>
+        snap ? Snapper.Snap(ms, Rulers, 1, thresholdPx: double.PositiveInfinity) : Snapper.Place(ms, Rulers);
 
-    /// <summary>可见范围内派生尺子 (连音) 的刻度 y (含起止); 刻度间距小于 6 像素的尺子不画。</summary>
+    /// <summary>可见范围内派生尺子 (连音) 是显示尺的那几段里的刻度 y (含两端); 刻度间距小于 6 像素的尺子不画。</summary>
     public List<double> DerivedRulerGrid()
     {
         var result = new List<double>();
         double msBottom = YToMs(ViewportHeight + 10), msTop = YToMs(-10);
         double lo = Math.Min(msBottom, msTop), hi = Math.Max(msBottom, msTop);
-        foreach (var r in Rulers.Rulers)
+        var display = Snapper.DisplayMap(Rulers);
+        foreach (var span in display.Spans)
         {
-            if (r.IsRoot || !r.Visible) continue;
+            if (span.Ruler.IsRoot || span.EndMs < lo || span.StartMs > hi || Rulers.Find(span.Ruler) is not { } r) continue;
             double s = Rulers.ToMs(r.Start), e = Rulers.ToMs(r.End);
-            if (!double.IsFinite(s) || !double.IsFinite(e) || Math.Max(s, e) < lo || Math.Min(s, e) > hi) continue;
-            int n = r.Segments;
-            if (Math.Abs(MsToY(e) - MsToY(s)) / n < 6) continue;
-            double l0 = Rulers.ToLocal(r.Id, lo), l1 = Rulers.ToLocal(r.Id, hi);
-            int k0 = Math.Max(0, (int)Math.Floor(Math.Min(l0, l1))), k1 = Math.Min(n, (int)Math.Ceiling(Math.Max(l0, l1)));
-            for (int k = k0; k <= k1; k++) result.Add(MsToY(Rulers.ToMs(new TimeRef(r.Id, k))));
+            if (!double.IsFinite(s) || !double.IsFinite(e) || Math.Abs(MsToY(e) - MsToY(s)) / Math.Max(1, r.Segments) < 6) continue;
+            if (display.TicksIn(span, lo, hi, 1) is { } ticks) result.AddRange(ticks.Select(t => MsToY(t.Ms)));
         }
         return result;
     }
@@ -558,10 +537,11 @@ public sealed partial class LineEditorViewModel : ObservableObject
         int div = Math.Max(1, Snapper.BeatDivision);
         double beatPx = (b1 - b0) > 0 ? (MsToY(Rulers.ToMs(TimeRef.Beat(b0))) - MsToY(Rulers.ToMs(TimeRef.Beat(b1)))) / (b1 - b0) : 0;
         if (!(beatPx > 0)) return result;
+        var display = Snapper.DisplayMap(Rulers);
         foreach (var g in MeterGrid.Build(Session.Chart.Meters, b0, b1, beatPx, div, div, minPx: 6, labelPx: 16))
         {
-            double y = MsToY(Rulers.ToMs(TimeRef.Beat(g.Beat)));
-            result.Add(new EditorGridLine(y, g.Level switch { 3 => 2, 2 => 1, _ => 0 }, g.Label));
+            double ms = Rulers.ToMs(TimeRef.Beat(g.Beat));
+            result.Add(new EditorGridLine(MsToY(ms), g.Level switch { 3 => 2, 2 => 1, _ => 0 }, g.Label, !TimelineViewModel.IsMotherShown(display, ms)));
         }
         return result;
     }

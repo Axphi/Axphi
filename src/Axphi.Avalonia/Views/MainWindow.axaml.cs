@@ -22,8 +22,9 @@ public partial class MainWindow : Window
         InitializeComponent();
         // 冒泡阶段处理快捷键: 文本框等控件先处理自己的按键
         AddHandler(KeyDownEvent, OnKeyDownBubble, RoutingStrategies.Bubble);
+        // 创建尺子状态里数字键、↑ ↓、退格、Enter、Esc 先给它 (优先于判定线编辑区的 ↑ ↓ 和 Esc);
         // Esc 在判定线编辑模式下随时随地退出编辑模式, 不论焦点在哪 (输入框里也是: 先提交再退出)
-        AddHandler(KeyDownEvent, OnEscapeTunnel, RoutingStrategies.Tunnel, handledEventsToo: true);
+        AddHandler(KeyDownEvent, OnKeyDownTunnel, RoutingStrategies.Tunnel, handledEventsToo: true);
         AddHandler(PointerWheelChangedEvent, OnWheelTunnel, RoutingStrategies.Tunnel, handledEventsToo: true);
         AddHandler(PointerPressedEvent, OnPointerPressedTunnel, RoutingStrategies.Tunnel, handledEventsToo: true);
         // 难度 (可输入的下拉框) 平时失去焦点才提交, 回车也提交
@@ -120,7 +121,35 @@ public partial class MainWindow : Window
                 item.InputGesture = PlatformInput.ForDisplay(_shortcuts.GestureOf(id));
     }
 
-    private void OnEscapeTunnel(object? sender, KeyEventArgs e)
+    private void OnKeyDownTunnel(object? sender, KeyEventArgs e)
+    {
+        if (!e.Handled && HandleRulerDraftKey(e)) return;
+        OnEscapeTunnel(e);
+    }
+
+    /// <summary>创建尺子状态里的按键 (焦点在输入框里时不管)。返回是否处理了。</summary>
+    private bool HandleRulerDraftKey(KeyEventArgs e)
+    {
+        if (ViewModel is not { Timeline.IsCreatingRuler: true } vm || e.KeyModifiers != KeyModifiers.None) return false;
+        var focused = FocusManager?.GetFocusedElement() as Visual;
+        if (focused?.GetSelfAndVisualAncestors().Any(v => v is TextBox or AvaloniaEdit.TextEditor) == true) return false;
+        var t = vm.Timeline;
+        bool handled = e.Key switch
+        {
+            >= Key.D0 and <= Key.D9 => t.RulerDraftKeyDown(Presentation.Timeline.RulerDraftKey.Digit, e.Key - Key.D0),
+            >= Key.NumPad0 and <= Key.NumPad9 => t.RulerDraftKeyDown(Presentation.Timeline.RulerDraftKey.Digit, e.Key - Key.NumPad0),
+            Key.Up => t.RulerDraftKeyDown(Presentation.Timeline.RulerDraftKey.Up),
+            Key.Down => t.RulerDraftKeyDown(Presentation.Timeline.RulerDraftKey.Down),
+            Key.Back => t.RulerDraftKeyDown(Presentation.Timeline.RulerDraftKey.Backspace),
+            Key.Enter => t.RulerDraftKeyDown(Presentation.Timeline.RulerDraftKey.Enter),
+            Key.Escape => t.RulerDraftKeyDown(Presentation.Timeline.RulerDraftKey.Escape),
+            _ => false,
+        };
+        if (handled) e.Handled = true;
+        return handled;
+    }
+
+    private void OnEscapeTunnel(KeyEventArgs e)
     {
         if (e.Key != Key.Escape || e.KeyModifiers != KeyModifiers.None || ViewModel is not { } vm) return;
         if (!vm.LineEditor.IsVisible) return;

@@ -16,8 +16,12 @@ public enum TupletMode
 /// <summary>拍号行里一个拍号点的绘制数据。</summary>
 public readonly record struct MeterMarker(int Index, double X, string Text, bool AtPlayhead, bool Selected = false);
 
-/// <summary>一把可见的派生尺子在视图里的样子 (绘制用): 起止 x、名称、可见的内部刻度 x (太密时为空)。</summary>
-public sealed record DerivedRulerView(double X0, double X1, string Label, IReadOnlyList<double> Ticks);
+/// <summary>
+/// 一把派生尺子是显示尺的一段在视图里的样子 (绘制用): 这一段的起止 x、名称、这一段里可见的刻度 x (太密时为空)、颜色序号 (<see cref="TimelineViewModel.RulerColorIndex"/>)、
+/// 尺子、这把尺子本身的两端 x (这一段的两端正好是尺子的端点时画成端点)。
+/// </summary>
+public sealed record DerivedRulerView(double X0, double X1, string Label, IReadOnlyList<double> Ticks, int ColorIndex = 0, RulerId Ruler = default,
+    double RulerX0 = double.NaN, double RulerX1 = double.NaN);
 
 /// <summary>请求视图在 <see cref="Row"/> 的数值位置显示输入框; <see cref="Hint"/> 是提示文字。</summary>
 public sealed record TimelinePrompt(TimelineRow Row, string Text, string Hint, Action<string> Commit);
@@ -550,6 +554,8 @@ public sealed partial class TimelineViewModel
     {
         var rulers = BuildTupletRulers(firstBar, endBar, mode, n);
         if (rulers.Count == 0) return false;
+        // 新尺子的标识以前可能被指定为显示尺 (那把尺子已删除): 不继承
+        foreach (var r in rulers) SetDisplayRulerChosen(r.Id, false);
         Session.Execute(new AddRulersCommand(Rulers, rulers, $"变成{TupletName(mode, n)}"));
         return true;
     }
@@ -663,28 +669,26 @@ public sealed partial class TimelineViewModel
         return true;
     }
 
-    /// <summary>可见的派生尺子 (时间尺和网格上画出来)。内部刻度间距小于 <see cref="MinGridPx"/> 时不给刻度。</summary>
+    /// <summary>
+    /// 可见的派生尺子的显示段 (时间尺和网格上画出来): 一把尺子是显示尺的每一段一项 (见 <see cref="DisplayRulerMap"/>; 被盖住的部分不画),
+    /// 起止 x 是这一段的两端。刻度只取这一段里的 (不含尺子本身的两端, 它们画成端点); 刻度间距小于 <see cref="MinGridPx"/> 时不给刻度。
+    /// </summary>
     public IReadOnlyList<DerivedRulerView> DerivedRulerViews()
     {
         var result = new List<DerivedRulerView>();
         double msL = XToMs(-1), msR = XToMs(ViewportWidth + 1);
-        foreach (var r in Rulers.Rulers)
+        var display = DisplayRulers;
+        foreach (var span in display.Spans)
         {
-            if (r.IsRoot || !r.Visible) continue;
+            if (span.Ruler.IsRoot || span.EndMs < msL || span.StartMs > msR || Rulers.Find(span.Ruler) is not { } r) continue;
             double s = Rulers.ToMs(r.Start), e = Rulers.ToMs(r.End);
-            if (!double.IsFinite(s) || !double.IsFinite(e)) continue;
             if (e < s) (s, e) = (e, s);
-            if (e < msL || s > msR) continue;
-            double x0 = MsToX(s), x1 = MsToX(e);
             var ticks = new List<double>();
             int n = r.Segments;
-            if (n > 1 && (x1 - x0) / n >= MinGridPx)
-            {
-                double l0 = Rulers.ToLocal(r.Id, msL), l1 = Rulers.ToLocal(r.Id, msR);
-                int k0 = Math.Max(1, (int)Math.Floor(Math.Min(l0, l1))), k1 = Math.Min(n - 1, (int)Math.Ceiling(Math.Max(l0, l1)));
-                for (int k = k0; k <= k1; k++) ticks.Add(MsToX(Rulers.ToMs(new TimeRef(r.Id, k))));
-            }
-            result.Add(new DerivedRulerView(x0, x1, string.IsNullOrEmpty(r.Name) ? r.Id.Value : r.Name, ticks));
+            if (n > 0 && (MsToX(e) - MsToX(s)) / n >= MinGridPx && display.TicksIn(span, msL, msR, 1) is { } list)
+                ticks.AddRange(list.Where(t => t.Time.Local > 0 && t.Time.Local < n).Select(t => MsToX(t.Ms))); // 尺子的两端画成端点
+            result.Add(new DerivedRulerView(MsToX(span.StartMs), MsToX(span.EndMs), string.IsNullOrEmpty(r.Name) ? r.Id.Value : r.Name, ticks,
+                RulerColorIndex(r.Id), r.Id, MsToX(s), MsToX(e)));
         }
         return result;
     }

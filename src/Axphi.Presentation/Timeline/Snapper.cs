@@ -3,7 +3,7 @@ using Axphi.Core.Timing;
 namespace Axphi.Presentation.Timeline;
 
 /// <summary>
-/// 把一个毫秒时刻吸附成 <see cref="TimeRef"/>。候选: B0 的细分网格、启用吸附的派生尺子刻度、T0 整毫秒 (若启用, 且在冻结中)、
+/// 把一个毫秒时刻吸附成 <see cref="TimeRef"/>。候选: 显示尺 (<see cref="DisplayRulerMap"/>) 的刻度 —— 母尺是 B0 的细分网格, 连音尺等的范围里是它们的刻度 (被盖住的尺子不吸附)、T0 整毫秒 (若启用, 且在冻结中)、
 /// 调用方给的额外目标、游标。取像素距离最近且在阈值内的; 都不在阈值内则按 <see cref="Place"/> 放置。
 /// <para>
 /// 离散 (同 AE 的帧): 关键帧、note、图层等一切位置都落在尺子的离散点上 —— B0 的最小单位 (每拍 <see cref="UnitsPerBeat"/> 份,
@@ -61,7 +61,28 @@ public sealed class Snapper
         TrySnap(ms, rulers, pxPerMs, out var result, out _, playheadMs, thresholdPx, targets) ? result : Free(ms, rulers);
 
     /// <summary>
+    /// 用户指定的显示尺 (尺子道里选的, 存在工程里; 见 <see cref="DisplayRulerMap"/>)。没有设置时都用默认的显示尺。
+    /// </summary>
+    public Func<IReadOnlyCollection<RulerId>>? DisplayChoice { get; set; }
+
+    private (RulerGraph Graph, long Version, int Count, string Key, DisplayRulerMap Map)? _mapCache;
+
+    /// <summary>这组尺子现在的显示尺 (按版本号和指定的显示尺缓存)。</summary>
+    public DisplayRulerMap DisplayMap(RulerGraph rulers)
+    {
+        var chosen = DisplayChoice?.Invoke() ?? [];
+        string key = chosen.Count == 0 ? "" : string.Join(",", chosen.Select(c => c.Value).Order(StringComparer.Ordinal));
+        long v = rulers.Version;
+        int count = rulers.Rulers.Count();
+        if (_mapCache is { } c && ReferenceEquals(c.Graph, rulers) && c.Version == v && c.Count == count && c.Key == key) return c.Map;
+        var map = DisplayRulerMap.Build(rulers, chosen);
+        _mapCache = (rulers, v, count, key, map);
+        return map;
+    }
+
+    /// <summary>
     /// 吸附; 没有候选在阈值内时返回 false, <paramref name="result"/> 为自由放置。是否要吸附由调用方决定 (<see cref="ShouldSnap"/>)。
+    /// 网格候选只有显示尺的刻度 (母尺是吸附细分 <see cref="BeatDivision"/>; 被盖住的尺子不吸附, 见 <see cref="DisplayRulerMap"/>)。
     /// <paramref name="targets"/> 是额外的吸附目标 (其他关键帧、note、图层起止等), 吸上时原样返回该目标。
     /// 距离相同时网格优先于额外目标; 游标严格更近时才选游标。
     /// </summary>
@@ -72,37 +93,20 @@ public sealed class Snapper
         double bestDist = thresholdPx / pxPerMs;
         TimeRef? best = null;
 
-        void Consider(TimeRef candidate, bool tieWins)
+        void Consider(TimeRef candidate, double cms, bool tieWins)
         {
-            double cms = rulers.ToMs(candidate);
             double d = Math.Abs(cms - ms);
             if (d < bestDist || (tieWins && d <= bestDist)) { bestDist = d; best = candidate; }
         }
 
-        foreach (var r in rulers.Rulers)
-        {
-            if (!r.SnapEnabled) continue;
-            if (r.Id == RulerId.Beat)
-            {
-                if (!r.Visible) continue;
-                int div = Math.Max(1, BeatDivision);
-                double beat = rulers.ToLocal(RulerId.Beat, ms);
-                double k = Math.Round(beat * div);
-                Consider(TimeRef.Beat(Normalize(k / div)), true);
-            }
-            else if (r.Id == RulerId.Time)
-            {
-                if (IsFrozen(ms, rulers)) Consider(TimeRef.Ms(Math.Round(ms)), true);
-            }
-            else if (r.Visible)
-            {
-                double local = Math.Round(rulers.ToLocal(r.Id, ms));
-                if (local >= 0 && local <= r.Segments) Consider(new TimeRef(r.Id, local), true);
-            }
-        }
+        var map = DisplayMap(rulers);
+        foreach (var t in map.TicksAround(ms, Math.Max(1, BeatDivision), id => IsSnapRuler(id, rulers)))
+            Consider(t.Time.Ruler == RulerId.Beat ? TimeRef.Beat(Normalize(t.Time.Local)) : t.Time, t.Ms, true);
+        if (map.At(ms) == RulerId.Beat && rulers.Find(RulerId.Time) is { SnapEnabled: true } && IsFrozen(ms, rulers))
+            Consider(TimeRef.Ms(Math.Round(ms)), Math.Round(ms), true);
 
         if (targets is not null)
-            foreach (var t in targets) Consider(t, false);
+            foreach (var t in targets) Consider(t, rulers.ToMs(t), false);
 
         if (playheadMs is { } p && Math.Abs(p - ms) < bestDist)
         {
@@ -120,47 +124,52 @@ public sealed class Snapper
         return false;
     }
 
+    /// <summary>显示尺是 <paramref name="id"/> 的段能不能吸附 (母尺要可见且启用吸附, 派生尺子要启用吸附)。</summary>
+    private static bool IsSnapRuler(RulerId id, RulerGraph rulers) =>
+        rulers.Find(id) is { SnapEnabled: true } r && (id != RulerId.Beat || r.Visible);
+
     /// <summary>
-    /// 时刻 <paramref name="ms"/> 处生效的派生尺子: 在覆盖这一时刻的可见尺子里, 没有被 (同样覆盖这一时刻的) 别的尺子依赖的那把
-    /// (这一时刻尺子 DAG 的终点, 即嵌套最深的); 有多把时越后创建的越优先。没有时返回 null, 用母尺 B0。
+    /// 时刻 <paramref name="ms"/> 处默认的显示尺 (不看用户指定的): 在覆盖这一时刻的可见尺子里, 没有被 (同样覆盖这一时刻的) 别的尺子依赖的那把
+    /// (这一时刻尺子 DAG 的终点, 即嵌套最深的); 有多把时越后创建的越优先。没有时返回 null, 用母尺 B0。见 <see cref="DisplayRulerMap"/>。
     /// <para>例: 三连音尺上嵌套了一把只覆盖其中一段的五连音尺, 那一段用五连音尺, 三连音尺的其余部分仍用三连音尺。</para>
     /// </summary>
     public static Ruler? ActiveRulerAt(double ms, RulerGraph rulers)
     {
-        var covering = new List<Ruler>();
-        foreach (var r in rulers.Rulers)
-        {
-            if (r.IsRoot || !r.Visible || r.Segments <= 0) continue;
-            double a = rulers.ToMs(r.Start), b = rulers.ToMs(r.End);
-            if (ms < Math.Min(a, b) - 1e-6 || ms > Math.Max(a, b) + 1e-6) continue;
-            covering.Add(r);
-        }
-        Ruler? active = null;
-        foreach (var r in covering) // 按创建顺序, 后面的覆盖前面的
-            if (!covering.Any(o => o.Id != r.Id && rulers.DependsOn(o.Id, r.Id))) active = r;
-        return active;
+        var id = DisplayRulerMap.Build(rulers).At(ms);
+        return id == RulerId.Beat ? null : rulers.Find(id);
     }
 
+    /// <summary>时刻 <paramref name="ms"/> 处的显示尺 (看用户指定的显示尺)。</summary>
+    public RulerId DisplayRulerAt(double ms, RulerGraph rulers) => DisplayMap(rulers).At(ms);
+
     /// <summary>
-    /// 不吸附时的放置: 落到这一时刻生效的尺子 (<see cref="ActiveRulerAt"/>, 例如连音尺) 最近的刻度上;
-    /// 没有派生尺子时落到 B0 的最小单位上 (冻结中取 T0 整毫秒)。
+    /// 不吸附时的放置: 落到显示尺 (<see cref="DisplayRulerMap"/>, 例如连音尺) 最近的刻度上; 母尺的段里落到 B0 的最小单位上
+    /// (冻结中取 T0 整毫秒)。被盖住的尺子的刻度不能落上去; 两段交界处只有是显示尺的刻度时才能落上去。
     /// <paramref name="direction"/>: 0 取最近的, 负数向前取 (不晚于 ms), 正数向后取 (不早于 ms) —— 限制最短长度时用。
     /// </summary>
     public TimeRef Place(double ms, RulerGraph rulers, int direction = 0)
     {
         if (!double.IsFinite(ms)) return Free(ms, rulers);
-        Func<double, double> round = direction switch { < 0 => Math.Floor, > 0 => Math.Ceiling, _ => Math.Round };
-        const double eps = 1e-6; // 恰好在刻度上时不要因浮点误差跳到下一格
-        double Units(double v) => direction == 0 ? round(v) : round(v - Math.Sign(direction) * eps);
-        if (ActiveRulerAt(ms, rulers) is { } ruler)
+        var map = DisplayMap(rulers);
+        if (map.At(ms) == RulerId.Beat && IsFrozen(ms, rulers))
         {
-            double k = Math.Clamp(Units(rulers.ToLocal(ruler.Id, ms)), 0, ruler.Segments);
-            return new TimeRef(ruler.Id, k);
+            Func<double, double> round = direction switch { < 0 => Math.Floor, > 0 => Math.Ceiling, _ => Math.Round };
+            return TimeRef.Ms(round(ms));
         }
-        double beat = rulers.ToLocal(RulerId.Beat, ms);
-        if (IsFrozen(ms, rulers, beat)) return TimeRef.Ms(Units(ms));
-        int units = UnitsPerBeat;
-        return TimeRef.Beat(Normalize(Units(beat * units) / units));
+        const double eps = 1e-6; // 恰好在刻度上时不要因浮点误差跳到下一格
+        TimeRef? best = null;
+        double bestDist = double.PositiveInfinity;
+        foreach (var t in map.TicksAround(ms, UnitsPerBeat))
+        {
+            if (direction < 0 && t.Ms > ms + eps || direction > 0 && t.Ms < ms - eps) continue;
+            double d = Math.Abs(t.Ms - ms);
+            if (d < bestDist - 1e-9)
+            {
+                bestDist = d;
+                best = t.Time.Ruler == RulerId.Beat ? TimeRef.Beat(Normalize(t.Time.Local)) : t.Time;
+            }
+        }
+        return best ?? Free(ms, rulers);
     }
 
     /// <summary><see cref="Place"/> 的毫秒值 (游标用): <paramref name="free"/> (自由游标) 时取整毫秒。</summary>
@@ -173,7 +182,7 @@ public sealed class Snapper
     }
 
     /// <summary>BPM=0 冻结中: 拍子无法区分这一时刻。</summary>
-    private static bool IsFrozen(double ms, RulerGraph rulers, double? beat = null) =>
+    internal static bool IsFrozen(double ms, RulerGraph rulers, double? beat = null) =>
         Math.Abs(rulers.ToMs(TimeRef.Beat(beat ?? rulers.ToLocal(RulerId.Beat, ms))) - ms) > 0.01;
 
     /// <summary>不吸附: B0 小数, 冻结期间用 T0。</summary>

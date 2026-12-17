@@ -16,7 +16,6 @@ namespace Axphi.Controls.Timeline;
 /// </summary>
 public sealed class TimelineRulerLaneCanvas : TimelineCanvasBase
 {
-    private static readonly IBrush BarFill = new ImmutableSolidColorBrush(Color.Parse("#8A5A2A"));
     private static readonly IBrush BarFillPreview = new ImmutableSolidColorBrush(Color.Parse("#A86E34"));
     private static readonly IBrush EdgeFill = new ImmutableSolidColorBrush(Color.Parse("#E0E0A060"));
     private static readonly IBrush LabelBrush = new ImmutableSolidColorBrush(Color.Parse("#FFE6C8"));
@@ -24,6 +23,9 @@ public sealed class TimelineRulerLaneCanvas : TimelineCanvasBase
     private static readonly IPen PreviewPen = new ImmutablePen(Color.Parse("#4DA3FF").ToUInt32(), 1);
     private static readonly IPen BorderPen = new ImmutablePen(Color.Parse("#141414").ToUInt32(), 1);
     private static readonly IPen BarLinePen = new ImmutablePen(Color.Parse("#2E2E2E").ToUInt32(), 1);
+
+    private static readonly IBrush LabelBg = new ImmutableSolidColorBrush(Color.Parse("#B0181818"));
+    private static readonly Geometry ArrowUp = Geometry.Parse("M 0,0 L 3,4 L -3,4 Z");
 
     private double _lastHeight = -1;
 
@@ -80,13 +82,15 @@ public sealed class TimelineRulerLaneCanvas : TimelineCanvasBase
         using (dc.PushClip(new Rect(hw, 0, width, b.Height)))
         using (dc.PushTransform(Matrix.CreateTranslation(hw, 0)))
         {
-            // 小节线 (淡)
+            // 小节线 (淡; 被别的显示尺代替的不画)
             foreach (var g in vm.BeatGrid())
             {
-                if (g.Level < 3) continue;
+                if (g.Level < 3 || g.Covered) continue;
                 double x = Math.Round(g.X) + 0.5;
                 dc.DrawLine(BarLinePen, new Point(x, 0), new Point(x, b.Height));
             }
+
+            if (expanded) DrawMother(dc, vm, width);
 
             // BPM 曲线生成的等分尺: 最下面一排, 淡色 (显示优先级最低, 收起时画在最底下)
             foreach (var g in vm.GeneratedRulerBars())
@@ -118,21 +122,72 @@ public sealed class TimelineRulerLaneCanvas : TimelineCanvasBase
             {
                 double x0 = Math.Max(-2, bar.X0), x1 = Math.Min(width + 2, bar.X1);
                 if (x1 <= x0) continue;
+                var ink = P.RulerColor(bar.ColorIndex);
                 Rect r;
                 if (expanded) r = new Rect(x0, TimelineViewModel.RulerLaneRowTop(bar.Row), x1 - x0, TimelineViewModel.RulerLaneBarHeight);
                 else r = new Rect(x0, Math.Round(b.Height / 2) - 1.5, x1 - x0, 3);
-                dc.DrawRectangle(bar.IsPreview ? BarFillPreview : BarFill, bar.IsPreview ? PreviewPen : null, r, 1, 1);
+                if (bar.IsPreview)
+                {
+                    dc.DrawRectangle(BarFillPreview, PreviewPen, r, 1, 1);
+                }
+                else
+                {
+                    // 被别的尺子盖住的部分暗一些, 是显示尺的部分亮一些
+                    dc.DrawRectangle(ink.BarCovered, null, r, 1, 1);
+                    foreach (var (s0, s1) in bar.Shown ?? [])
+                    {
+                        double a = Math.Max(r.Left, s0), c = Math.Min(r.Right, s1);
+                        if (c > a) dc.DrawRectangle(ink.Bar, null, new Rect(a, r.Y, c - a, r.Height));
+                    }
+                }
                 if (!expanded) continue;
+                foreach (double tx in bar.Ticks ?? [])
+                {
+                    double x = Math.Round(tx) + 0.5;
+                    dc.DrawLine(ink.Tick, new Point(x, r.Top), new Point(x, r.Top + 3));
+                    dc.DrawLine(ink.Tick, new Point(x, r.Bottom - 3), new Point(x, r.Bottom));
+                }
                 // 两端: 能拖的画成亮一点的把手
                 if (bar.CanResize)
                 {
                     if (bar.X0 >= -2) dc.DrawRectangle(EdgeFill, null, new Rect(Math.Round(bar.X0), r.Y, 2, r.Height));
                     if (bar.X1 <= width + 2) dc.DrawRectangle(EdgeFill, null, new Rect(Math.Round(bar.X1) - 2, r.Y, 2, r.Height));
                 }
-                var text = P.TextOf(bar.IsPreview ? vm.RulerRangeName(bar.Ruler) : bar.Label, LabelBrush, 10);
+                if (bar.IsChosen) dc.DrawRectangle(null, P.ChosenOutline, new Rect(r.X - 0.5, r.Y - 0.5, r.Width + 1, r.Height + 1), 1, 1);
+                string label = (bar.IsChosen ? "◉ " : "") + (bar.IsPreview ? vm.RulerRangeName(bar.Ruler) : bar.Label);
+                var text = P.TextOf(label, LabelBrush, 10);
                 double lx = Math.Max(3, bar.X0 + 4);
-                if (lx + text.Width < bar.X1 - 4) dc.DrawText(text, new Point(Math.Round(lx), Math.Round(r.Y + (r.Height - text.Height) / 2)));
+                if (lx + text.Width < bar.X1 - 4)
+                {
+                    var bg = new Rect(Math.Round(lx) - 2, r.Y + 2, text.Width + 4, r.Height - 4);
+                    dc.DrawRectangle(LabelBg, null, bg, 1, 1);
+                    dc.DrawText(text, new Point(Math.Round(lx), Math.Round(r.Y + (r.Height - text.Height) / 2)));
+                }
             }
+
+            // 悬空的尺子脚: 端点所在的尺子不在正上方一排时, 一条虚线带箭头往上指到它, 那里画一个小刻度
+            if (expanded)
+                foreach (var foot in vm.RulerLaneFeet())
+                {
+                    var ink = P.RulerColor(foot.ColorIndex);
+                    double x = Math.Round(foot.X) + 0.5;
+                    double from = TimelineViewModel.RulerLaneRowTop(foot.Row);
+                    double to = foot.TargetRow == TimelineViewModel.RulerLaneMotherRow
+                        ? TimelineViewModel.RulerLaneRowTop(foot.TargetRow) + TimelineViewModel.RulerLaneBarHeight / 2
+                        : TimelineViewModel.RulerLaneRowTop(foot.TargetRow) + TimelineViewModel.RulerLaneBarHeight;
+                    if (from - to < 2) continue;
+                    dc.DrawLine(ink.Helper, new Point(x, from), new Point(x, to + 3));
+                    P.DrawAt(dc, ArrowUp, ink.Solid, null, x, to);
+                    dc.DrawLine(ink.Edge, new Point(x - 3, to - 0.5), new Point(x + 3, to - 0.5));
+                }
+
+            // 正在创建的尺子: 两个把手的线
+            if (vm.RulerDraftViewData() is { } draft)
+                foreach (double hx in new[] { draft.X0, draft.X1 })
+                {
+                    double x = Math.Round(hx) + 0.5;
+                    if (x >= 0 && x <= width) dc.DrawLine(P.DraftHandle, new Point(x, 0), new Point(x, b.Height));
+                }
 
             var (ws, we) = vm.WorkAreaMs;
             P.DimOutside(dc, vm.MsToX(ws), vm.MsToX(we), width, b.Height);
@@ -140,6 +195,27 @@ public sealed class TimelineRulerLaneCanvas : TimelineCanvasBase
             if (px >= 0 && px <= width) dc.DrawLine(P.Playhead, new Point(px, 0), new Point(px, b.Height));
         }
         dc.DrawLine(BorderPen, new Point(0, b.Height - 0.5), new Point(b.Width, b.Height - 0.5));
+    }
+
+    /// <summary>最上面母尺那一排: 一条横线 (母尺是显示尺的段亮一些) 和小节线上的小刻度, 左边写名字; 被指定为显示尺时加框。</summary>
+    private static void DrawMother(DrawingContext dc, TimelineViewModel vm, double width)
+    {
+        var m = vm.RulerLaneMotherView();
+        double top = TimelineViewModel.RulerLaneRowTop(TimelineViewModel.RulerLaneMotherRow);
+        double h = TimelineViewModel.RulerLaneBarHeight;
+        double y = Math.Round(top + h / 2) + 0.5;
+        dc.DrawLine(P.MotherLineCovered, new Point(0, y), new Point(width, y));
+        foreach (var (x0, x1) in m.Shown) dc.DrawLine(P.MotherLine, new Point(Math.Max(0, x0), y), new Point(Math.Min(width, x1), y));
+        foreach (double tx in m.Ticks)
+        {
+            double x = Math.Round(tx) + 0.5;
+            dc.DrawLine(P.MotherTick, new Point(x, y - 3), new Point(x, y + 3));
+        }
+        if (m.IsChosen) dc.DrawRectangle(null, P.ChosenOutline, new Rect(0.5, top - 0.5, width - 1, h + 1), 1, 1);
+        var text = P.TextOf((m.IsChosen ? "◉ " : "") + m.Label, P.Text, 10);
+        var bg = new Rect(4, top + 1, text.Width + 6, h - 2);
+        dc.DrawRectangle(LaneBg, null, bg, 1, 1);
+        dc.DrawText(text, new Point(7, Math.Round(top + (h - text.Height) / 2)));
     }
 
     protected override void OnPointerPressed(PointerPressedEventArgs e)
@@ -175,10 +251,15 @@ public sealed class TimelineRulerLaneCanvas : TimelineCanvasBase
         if (p.X < HeaderWidth)
         {
             Cursor = HandCursor;
-            SetTip(vm.RulerLaneExpanded ? "收起尺子道" : "展开尺子道 (连音尺等派生尺子)");
+            SetTip(vm.RulerLaneExpanded ? "收起尺子道" : "展开尺子道 (母尺和连音尺等派生尺子; 单击尺子设为显示尺)");
             return;
         }
-        Cursor = vm.HitTestRulerLane(gx, p.Y) is { Zone: not RulerBarZone.Body } ? ResizeCursor : Cursor.Default;
+        Cursor = vm.HitTestRulerLane(gx, p.Y) switch
+        {
+            { Zone: RulerBarZone.Body } => HandCursor,
+            { } => ResizeCursor,
+            _ => Cursor.Default,
+        };
         SetTip(vm.RulerLaneTooltip(gx, p.Y));
     }
 

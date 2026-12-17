@@ -39,25 +39,29 @@ public sealed class TimelineGraphCanvas : TimelineCanvasBase
             if (bg is not null) dc.DrawRectangle(bg, null, new Rect(0, y, b.Width, row.Height));
         }
 
-        // 网格
+        // 网格: 母尺的线 (被别的显示尺代替的不画)
         foreach (var g in vm.BeatGrid())
         {
+            if (g.Covered) continue;
             double x = Math.Round(g.X) + 0.5;
             dc.DrawLine(P.Grid[g.Level], new Point(x, 0), new Point(x, b.Height));
         }
 
-        // 派生尺子 (连音等) 的刻度
+        // 派生尺子 (连音等) 是显示尺的段: 淡底色和它的刻度
         foreach (var r in vm.DerivedRulerViews())
         {
+            var ink = P.RulerColor(r.ColorIndex);
+            double tl = Math.Max(-2, r.X0), tr = Math.Min(b.Width + 2, r.X1);
+            if (tr > tl) dc.DrawRectangle(ink.Tint, null, new Rect(tl, 0, tr - tl, b.Height));
             foreach (double tx in r.Ticks)
             {
                 double x = Math.Round(tx) + 0.5;
-                dc.DrawLine(P.TupletGrid, new Point(x, 0), new Point(x, b.Height));
+                dc.DrawLine(ink.Grid, new Point(x, 0), new Point(x, b.Height));
             }
             foreach (double ex in new[] { r.X0, r.X1 })
             {
                 double x = Math.Round(ex) + 0.5;
-                if (x >= 0 && x <= b.Width) dc.DrawLine(P.TupletGridEdge, new Point(x, 0), new Point(x, b.Height));
+                if (x >= 0 && x <= b.Width) dc.DrawLine(ink.GridEdge, new Point(x, 0), new Point(x, b.Height));
             }
         }
 
@@ -89,6 +93,23 @@ public sealed class TimelineGraphCanvas : TimelineCanvasBase
         double endX = vm.MsToX(vm.DurationMs);
         if (endX >= 0 && endX < b.Width)
             dc.DrawLine(P.DurationEnd, new Point(Math.Round(endX) + 0.5, 0), new Point(Math.Round(endX) + 0.5, b.Height));
+
+        // 正在创建的尺子: 两个把手的线、中间淡底色和松开后的刻度
+        if (vm.RulerDraftViewData() is { } draft)
+        {
+            double l = Math.Max(-2, draft.X0), r = Math.Min(b.Width + 2, draft.X1);
+            if (r > l) dc.DrawRectangle(P.DraftTint, null, new Rect(l, 0, r - l, b.Height));
+            foreach (double tx in draft.Ticks)
+            {
+                double x = Math.Round(tx) + 0.5;
+                dc.DrawLine(P.DraftTick, new Point(x, 0), new Point(x, b.Height));
+            }
+            foreach (double hx in new[] { draft.X0, draft.X1 })
+            {
+                double x = Math.Round(hx) + 0.5;
+                if (x >= 0 && x <= b.Width) dc.DrawLine(P.DraftHandle, new Point(x, 0), new Point(x, b.Height));
+            }
+        }
 
         double px = Math.Round(vm.MsToX(vm.Playhead.Ms)) + 0.5;
         if (px >= 0 && px <= b.Width) dc.DrawLine(P.Playhead, new Point(px, 0), new Point(px, b.Height));

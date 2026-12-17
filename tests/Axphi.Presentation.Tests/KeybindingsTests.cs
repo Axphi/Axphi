@@ -497,6 +497,20 @@ public sealed class KeybindingsTests
     }
 
     [TestMethod]
+    public void MainWindow_CreateRuler_IsCtrlR_ShownInSettings()
+    {
+        var main = CreateMainWindow(new NullDialogs());
+        var c = main.Registry.Find("ruler.create")!;
+        CollectionAssert.AreEqual(new[] { "Ctrl+R" }, c.DefaultGestures.ToArray());
+        main.Timeline.Playhead.Ms = 2600;
+        c.Command.Execute(null);
+        Assert.IsTrue(main.Timeline.IsCreatingRuler);
+        c.Command.Execute(null);
+        Assert.IsFalse(main.Timeline.IsCreatingRuler);
+        Assert.AreEqual("创建尺子", main.Session.History.UndoDescription);
+    }
+
+    [TestMethod]
     public async Task MainWindow_ExportOfficial_WritesJson()
     {
         var path = Path.Combine(Path.GetTempPath(), $"axphi-official-{Guid.NewGuid():N}.json");

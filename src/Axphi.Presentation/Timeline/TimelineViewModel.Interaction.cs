@@ -148,7 +148,7 @@ public sealed partial class TimelineViewModel
         PendingKeyframeDrag, KeyframeDrag, Marquee, Playhead, PendingAudioDrag, AudioDrag,
         PendingLayerMove, LayerMove, PendingTrim, Trim, WorkArea, PickWhip,
         PendingNoteDrag, NoteDrag, PendingHoldTail, HoldTail, PendingDurationDrag, DurationDrag, NoteRowResize,
-        PendingMeterDrag, MeterDrag,
+        PendingMeterDrag, MeterDrag, RulerHandle,
     }
 
     private sealed class DragItem(IAnimatedProperty property, IKeyframe original)
@@ -1109,6 +1109,12 @@ public sealed partial class TimelineViewModel
         _lastX = x;
         _lastMods = mods;
         _rulerDrag = true;
+        // 创建尺子状态: 按在把手上时拖动把手
+        if (!onWorkAreaBar && HitTestRulerHandle(x) is >= 0 and var handle)
+        {
+            BeginRulerHandleDrag(handle);
+            return;
+        }
         if (onWorkAreaBar)
         {
             if (clickCount >= 2)
@@ -1138,6 +1144,11 @@ public sealed partial class TimelineViewModel
             DragWorkAreaTo(x, snap: Snapper.ShouldSnap(mods));
             return;
         }
+        if (_drag == DragKind.RulerHandle)
+        {
+            DragRulerHandleTo(x, snap: Snapper.ShouldSnap(mods));
+            return;
+        }
         if (_drag != DragKind.Playhead) return;
         double ms = XToMs(x);
         Playhead.Ms = ClampTime(mods.HasFlag(InputModifiers.Shift) ? SnapPlayhead(ms) : QuantizeTime(ms));
@@ -1146,6 +1157,7 @@ public sealed partial class TimelineViewModel
     public void RulerPointerReleased()
     {
         if (_drag == DragKind.WorkArea) CommitWorkAreaDrag();
+        if (_drag == DragKind.RulerHandle) EndRulerHandleDrag();
         EndInteraction();
     }
 
@@ -1156,6 +1168,7 @@ public sealed partial class TimelineViewModel
     {
         if (_drag == DragKind.AudioScrub && _audioZone == HeaderZone.AudioVolume) Audio.SetVolume(_audioStart);
         if (_drag == DragKind.WorkArea) RestoreWorkArea();
+        if (_drag == DragKind.RulerHandle) RestoreRulerHandle();
         if (_drag == DragKind.NoteRowResize && _resizeLine is { } resized) SetNoteRowHeight(resized, _resizeStartHeight);
         if (_drag is DragKind.MeterDrag or DragKind.PendingMeterDrag) CancelMeterDrag();
         if (_tx is not null)
@@ -1175,6 +1188,7 @@ public sealed partial class TimelineViewModel
             Session.MarkViewStateDirty();
         _tx = null;
         _drag = DragKind.None;
+        _draftHandle = -1;
         _scrubIn = false;
         _dragItems = [];
         _dragAnchor = null;

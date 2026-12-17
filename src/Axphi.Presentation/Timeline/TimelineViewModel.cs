@@ -13,8 +13,11 @@ using CommunityToolkit.Mvvm.Input;
 
 namespace Axphi.Presentation.Timeline;
 
-/// <summary>时间线上的一条网格线或刻度。拍网格的 Level: 0 更细, 1 吸附细分, 2 拍, 3 小节 (按拍号); 时间刻度: 0 次, 1 主。</summary>
-public readonly record struct GridLine(double X, int Level, string? Label);
+/// <summary>
+/// 时间线上的一条网格线或刻度。拍网格的 Level: 0 更细, 1 吸附细分, 2 拍, 3 小节 (按拍号); 时间刻度: 0 次, 1 主。
+/// <see cref="Covered"/>: 这条母尺的线在别的显示尺 (连音尺等) 的范围里, 被它的刻度代替: 不画线, 不能落上去 (小节线只写小节号)。
+/// </summary>
+public readonly record struct GridLine(double X, int Level, string? Label, bool Covered = false);
 
 /// <summary>
 /// 时间线 (与 UI 框架无关): 行的展开与布局、坐标换算、滚动缩放、选择、命令, 以及指针交互 (见 Interaction 部分)。
@@ -60,6 +63,8 @@ public sealed partial class TimelineViewModel : ObservableObject
         };
         Cache = cache;
         cache.Changed += (_, _) => Invalidate();
+        // 尺子道里指定的显示尺 (存在工程里) 决定吸附和落点
+        Snapper.DisplayChoice = () => ChosenDisplayRulers;
         Session = session;
         Playhead = playhead;
         Audio = audio;
@@ -76,6 +81,7 @@ public sealed partial class TimelineViewModel : ObservableObject
         {
             _rowsDirty = true;
             PruneSelection();
+            ValidateRulerDraft();
             OnPropertyChanged(nameof(PlayheadBeat)); // 拍号、BPM 改了
             Invalidate();
         };
@@ -295,6 +301,7 @@ public sealed partial class TimelineViewModel : ObservableObject
     private void ResetForNewDocument()
     {
         ResetBpmRampState();
+        CancelRulerCreation();
         _expandedLines.Clear();
         _revealFilters.Clear();
         _selectedKeyframes.Clear();
@@ -530,13 +537,22 @@ public sealed partial class TimelineViewModel : ObservableObject
         double beatPx = (MsToX(Rulers.ToMs(TimeRef.Beat(b1))) - MsToX(Rulers.ToMs(TimeRef.Beat(b0)))) / (b1 - b0);
         if (!double.IsFinite(beatPx) || beatPx <= 0) return result;
 
+        var display = DisplayRulers;
         foreach (var g in MeterGrid.Build(Meters, b0, b1, beatPx, Snapper.BeatDivision, UnitsPerBeat, MinGridPx, MinLabelPx))
         {
-            double x = MsToX(Rulers.ToMs(TimeRef.Beat(g.Beat)));
+            double ms = Rulers.ToMs(TimeRef.Beat(g.Beat));
+            double x = MsToX(ms);
             if (x < -1 || x > ViewportWidth + 1) continue;
-            result.Add(new GridLine(x, g.Level, g.Label));
+            result.Add(new GridLine(x, g.Level, g.Label, !IsMotherShown(display, ms)));
         }
         return result;
+    }
+
+    /// <summary>母尺在 <paramref name="ms"/> 处是显示尺 (或正好在母尺那一段的边上)。</summary>
+    internal static bool IsMotherShown(DisplayRulerMap display, double ms)
+    {
+        const double eps = 1e-6;
+        return display.At(ms + eps) == RulerId.Beat || display.At(ms - eps) == RulerId.Beat;
     }
 
     /// <summary>时间刻度 (秒)。</summary>
@@ -1169,15 +1185,24 @@ public sealed partial class TimelineViewModel : ObservableObject
 
     /// <summary>
     /// 游标移动 <paramref name="steps"/> 个网格刻度: 不在刻度上时第一步先落到前/后一个刻度上。不超出合成 (0 ~ 合成结尾)。
-    /// 刻度是吸附的节拍细分 (← / → 一次移动一个); 判定线编辑区的滚轮和 ↑ / ↓ 也按它移动。
+    /// 刻度是显示尺的刻度 (母尺是吸附的节拍细分, 连音尺等的范围里是它们的刻度, 见 <see cref="DisplayRulerMap"/>; ← / → 一次移动一个);
+    /// 判定线编辑区的滚轮和 ↑ / ↓ 也按它移动。
     /// </summary>
     public void StepTick(int steps)
     {
         if (steps == 0) return;
-        int div = Math.Max(1, Snapper.BeatDivision);
-        double beat = Rulers.ToLocal(RulerId.Beat, Playhead.Ms) * div;
-        double k = steps > 0 ? Math.Floor(beat + 1e-6) + steps : Math.Ceiling(beat - 1e-6) + steps;
-        double ms = Rulers.ToMs(TimeRef.Beat(k / div));
+        int div = Math.Max(1, Snapper.BeatDivision), dir = Math.Sign(steps);
+        var display = DisplayRulers;
+        double ms = Playhead.Ms;
+        for (int i = 0; i < Math.Abs(steps); i++)
+        {
+            const double eps = 1e-3;
+            double next = double.NaN;
+            foreach (var t in display.TicksAround(ms + dir * eps, div))
+                if (dir > 0 ? t.Ms > ms + eps && !(t.Ms >= next) : t.Ms < ms - eps && !(t.Ms <= next)) next = t.Ms;
+            if (!double.IsFinite(next)) break;
+            ms = next;
+        }
         if (double.IsFinite(ms)) Playhead.Ms = ClampTime(ms);
         EnsurePlayheadVisible();
     }

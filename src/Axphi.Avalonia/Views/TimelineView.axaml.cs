@@ -84,6 +84,7 @@ public partial class TimelineView : UserControl
             _vm.PromptRequested -= OnPromptRequested;
             _vm.BpmStepsEditRequested -= OnBpmStepsEditRequested;
             _vm.BpmRampEditorChanged -= OnBpmRampEditorChanged;
+            _vm.RulerNoticeRaised -= OnRulerNoticeRaised;
         }
         CancelExpressionEdit();
         HideStepsBox();
@@ -105,6 +106,7 @@ public partial class TimelineView : UserControl
         _vm.PromptRequested += OnPromptRequested;
         _vm.BpmStepsEditRequested += OnBpmStepsEditRequested;
         _vm.BpmRampEditorChanged += OnBpmRampEditorChanged;
+        _vm.RulerNoticeRaised += OnRulerNoticeRaised;
         ExprHelp.Text = TimelineViewModel.ExpressionHelp;
         SnapToggle.IsChecked = _vm.Snapper.Enabled;
         DivisionCombo.SelectedIndex = Array.IndexOf(Divisions, _vm.Snapper.BeatDivision);
@@ -484,6 +486,30 @@ public partial class TimelineView : UserControl
             MinWidth = anchor.Width,
         };
         menu.Open(Header);
+    }
+
+    private Flyout? _rulerNotice;
+    private DispatcherTimer? _rulerNoticeTimer;
+
+    /// <summary>创建尺子的简短提示 (例如"此处不允许创建尺子"): 在 "创建尺子" 按钮下面浮出, 2 秒后消失。</summary>
+    private void OnRulerNoticeRaised(object? sender, string message)
+    {
+        _rulerNotice?.Hide();
+        _rulerNotice = new Flyout
+        {
+            Content = new TextBlock { Text = message, FontSize = 12, Margin = new Thickness(2) },
+            Placement = PlacementMode.Bottom,
+            ShowMode = FlyoutShowMode.Transient,
+        };
+        _rulerNotice.ShowAt(CreateRulerButton);
+        _rulerNoticeTimer?.Stop();
+        _rulerNoticeTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
+        _rulerNoticeTimer.Tick += (_, _) =>
+        {
+            _rulerNoticeTimer?.Stop();
+            _rulerNotice?.Hide();
+        };
+        _rulerNoticeTimer.Start();
     }
 
     /// <summary>设置父级时无法完全保持位置: 提示用户 (操作已经完成, 可以撤销)。</summary>

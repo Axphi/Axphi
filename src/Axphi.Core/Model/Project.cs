@@ -75,6 +75,12 @@ public sealed class ProjectMetadata
 
     /// <summary>时间线的尺子道 (时间尺下面列出连音尺等派生尺子的那一条) 展开。默认展开; 可选字段, 旧文件没有它时展开。</summary>
     public bool RulerLaneExpanded { get; set; } = true;
+
+    /// <summary>
+    /// 用户在尺子道里指定的显示尺 (尺子 Id, 可以有多把, "B0" 是母尺; 见 <see cref="Timing.DisplayRulerMap"/>)。
+    /// null 或空表示都用默认的显示尺。只是视图状态 (不进撤销栈); 可选字段, 旧文件没有它。
+    /// </summary>
+    public List<string>? DisplayRulers { get; set; }
 }
 
 public sealed class Project

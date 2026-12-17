@@ -822,4 +822,103 @@ public sealed class KeybindingsTests
         Assert.IsTrue(dialogs.Errors.Any(e => e.Title == "无法导入官谱" && e.Message.Contains("RPE")));
         Assert.HasCount(1, main.Session.Chart.Lines);
     }
+
+    // ---------------- 场合: 同一个键分给场合互斥的命令 ----------------
+
+    private static IEnumerable<AppCommand> WithGesture(CommandRegistry r, string gesture) =>
+        r.Commands.Where(c => c.Gestures.Any(g => GestureText.AreEqual(g, gesture)));
+
+    [TestMethod]
+    public void MainWindow_R_FlickInLineEditor_RevealRotationOtherwise_NotAConflict()
+    {
+        var main = CreateMainWindow(new NullDialogs());
+        var r = main.Registry;
+        CollectionAssert.AreEquivalent(new[] { "note.flick", "view.revealRotation" }, WithGesture(r, "R").Select(c => c.Id).ToArray());
+
+        main.LineEditor.Layout = Axphi.Presentation.LineEditor.CenterLayout.Preview;
+        Assert.AreEqual("view.revealRotation", CommandRegistry.Pick(WithGesture(r, "R"), inTextInput: false)?.Id);
+        CommandRegistry.Pick(WithGesture(r, "R"), inTextInput: false)!.Command.Execute(null);
+        Assert.IsTrue(main.Timeline.IsLineExpanded(main.Session.Chart.Lines[0]), "R: 只显示旋转");
+        Assert.IsTrue(main.Timeline.Rows.OfType<Axphi.Presentation.Timeline.PropertyRow>().Any(p => p.Owner is not null && p.Id == "rotation"));
+
+        main.LineEditor.Layout = Axphi.Presentation.LineEditor.CenterLayout.Overlay;
+        Assert.AreEqual("note.flick", CommandRegistry.Pick(WithGesture(r, "R"), inTextInput: false)?.Id);
+        main.LineEditor.Layout = Axphi.Presentation.LineEditor.CenterLayout.Split;
+        Assert.AreEqual("note.flick", CommandRegistry.Pick(WithGesture(r, "R"), inTextInput: false)?.Id);
+        Assert.IsNull(CommandRegistry.Pick(WithGesture(r, "R"), inTextInput: true), "打字时不响应");
+
+        // A P S T、Shift+键、速度 (不绑定)
+        CollectionAssert.AreEqual(new[] { "A" }, r.Find("view.revealAnchor")!.Gestures.ToArray());
+        CollectionAssert.AreEqual(new[] { "P" }, r.Find("view.revealPosition")!.Gestures.ToArray());
+        CollectionAssert.AreEqual(new[] { "S" }, r.Find("view.revealScale")!.Gestures.ToArray());
+        CollectionAssert.AreEqual(new[] { "T" }, r.Find("view.revealOpacity")!.Gestures.ToArray());
+        CollectionAssert.AreEqual(new[] { "Shift+P" }, r.Find("view.revealPositionAdd")!.Gestures.ToArray());
+        Assert.IsEmpty(r.Find("view.revealSpeed")!.Gestures);
+        Assert.IsEmpty(r.Find("view.revealSpeedAdd")!.Gestures);
+        Assert.IsFalse(r.Find("view.revealPosition")!.WorksInTextInput);
+
+        // 快捷键设置: 默认的 R 不算冲突
+        var vm = new KeybindingsViewModel(r);
+        Assert.AreEqual(0, vm.ConflictCount);
+        Assert.IsFalse(vm.Find("note.flick")!.Slots[0].HasConflict);
+        Assert.AreEqual("仅在判定线编辑模式", vm.Find("note.flick")!.ContextText);
+        Assert.AreEqual("", vm.Find("view.revealPosition")!.ContextText);
+        // 把 R 再分给一个不限场合的命令: 和两个都冲突
+        vm.Find("view.revealPosition")!.Slots[0].Text = "R";
+        vm.OnGesturesEdited();
+        Assert.AreEqual(1, vm.ConflictCount);
+        CollectionAssert.AreEquivalent(new[] { "note.flick", "view.revealRotation" },
+            vm.Find("view.revealPosition")!.Slots[0].ConflictsWith.Select(i => i.Id).ToArray());
+        CollectionAssert.AreEqual(new[] { "view.revealPosition" }, vm.Find("note.flick")!.Slots[0].ConflictsWith.Select(i => i.Id).ToArray());
+    }
+
+    [TestMethod]
+    public void Registry_Contexts_ExclusiveContextsDoNotConflict_SameOrFreeContextsDo()
+    {
+        bool editing = false;
+        var on = new ShortcutContext("中间区域", "判定线编辑模式", () => editing);
+        var off = new ShortcutContext("中间区域", "非判定线编辑模式", () => !editing);
+        var r = CreateRegistry();
+        r.Register("a.one", "一", Noop, "R").Context = on;
+        r.Register("a.two", "二", Noop, "R").Context = off;
+        Assert.IsEmpty(r.FindConflicts());
+
+        r.Register("a.three", "三", Noop, "R").Context = on; // 同一个场合: 冲突
+        var c = r.FindConflicts().Single();
+        CollectionAssert.AreEquivalent(new[] { "a.one", "a.three" }, c.Commands.Select(x => x.Id).ToArray());
+
+        // 限定场合 (生效中) 的优先于不限场合的; 不生效的跳过; 不能执行的跳过
+        var free = r.Register("a.free", "自由", Noop, "Q");
+        var scoped = r.Register("a.scoped", "限定", Noop, "Q");
+        scoped.Context = on;
+        Assert.AreSame(free, CommandRegistry.Pick([free, scoped], false));
+        editing = true;
+        Assert.AreSame(scoped, CommandRegistry.Pick([free, scoped], false));
+        var disabled = r.Register("a.disabled", "禁用", new RelayCommand(() => { }, () => false), "Q");
+        disabled.Context = on;
+        Assert.AreSame(scoped, CommandRegistry.Pick([disabled, scoped, free], false));
+    }
+
+    [TestMethod]
+    public void MainWindow_ArrowKeys_StepPlayhead_NotInTextInput()
+    {
+        var main = CreateMainWindow(new NullDialogs());
+        var r = main.Registry;
+        CollectionAssert.AreEqual(new[] { "PageUp", "Left" }, r.Find("time.prevTick")!.Gestures.ToArray());
+        CollectionAssert.AreEqual(new[] { "PageDown", "Right" }, r.Find("time.nextTick")!.Gestures.ToArray());
+        CollectionAssert.AreEqual(new[] { "Shift+PageUp", "Shift+Left" }, r.Find("time.prevTick10")!.Gestures.ToArray());
+        CollectionAssert.AreEqual(new[] { "Shift+PageDown", "Shift+Right" }, r.Find("time.nextTick10")!.Gestures.ToArray());
+        foreach (var id in new[] { "time.prevTick", "time.nextTick", "time.prevTick10", "time.nextTick10" })
+            Assert.IsFalse(r.Find(id)!.WorksInTextInput, id);
+        Assert.IsNull(CommandRegistry.Pick(WithGesture(r, "Right"), inTextInput: true), "文本框里的方向键留给文本框");
+
+        var t = main.Timeline;
+        t.Snapper.BeatDivision = 4;
+        CommandRegistry.Pick(WithGesture(r, "Right"), inTextInput: false)!.Command.Execute(null);
+        Assert.AreEqual(125, t.Playhead.Ms, 1e-9);
+        CommandRegistry.Pick(WithGesture(r, "Shift+Right"), inTextInput: false)!.Command.Execute(null);
+        Assert.AreEqual(1375, t.Playhead.Ms, 1e-9);
+        CommandRegistry.Pick(WithGesture(r, "Left"), inTextInput: false)!.Command.Execute(null);
+        Assert.AreEqual(1250, t.Playhead.Ms, 1e-9);
+    }
 }

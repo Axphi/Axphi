@@ -9,7 +9,7 @@ namespace Axphi.Presentation.Timeline;
 /// 时间线: 双向关键帧 (同一时刻有进入值和离开值, 在这一时刻瞬间跳变, 见 <see cref="Keyframe{T}.InValue"/>)。
 /// 平时放的都是普通关键帧, 需要运动中途跳变时把它转成双向的, 再改进入值。
 /// <para>游标停在双向关键帧上时, 属性行的数值区显示 "进入值 → 离开值", 两边都可以直接拖动或单击输入;
-/// 关键帧导航 (◀ ◆ ▶) 的右键菜单可以把游标处的关键帧转成双向 / 普通的。</para>
+/// 关键帧导航 (◀ ◆ ▶) 的右键菜单可以把游标处的关键帧转成双向 / 普通的; 关键帧区域里 Alt+单击关键帧直接切换。</para>
 /// </summary>
 public sealed partial class TimelineViewModel
 {
@@ -198,6 +198,21 @@ public sealed partial class TimelineViewModel
             {
                 if (ValueFormat.TryParse(prop.ValueType, text, current, display, out var v)) SetSelectedInValue(v);
             }));
+    }
+
+    /// <summary>
+    /// Alt+单击关键帧区域里的关键帧: 只选中它 (连同所在图层), 再在双向和普通之间切换 (一步撤销, 同右键菜单的"转为双向 / 普通关键帧")。
+    /// </summary>
+    private void ToggleSplitOnClick(KeyframeRef hit, JudgeLine? owner)
+    {
+        _selectedKeyframes.Clear();
+        _selectedMeterBeats.Clear();
+        _selectedProperties.Clear();
+        _selectedKeyframes.Add(hit);
+        if (owner is not null) SelectOwnerLayers([owner], []);
+        bool split = hit.Keyframe.IsSplit;
+        if (!ApplyToKeyframes([hit], k => k.IsSplit ? k.WithInValue(null) : SplitOf(k), split ? "转为普通关键帧" : "转为双向关键帧"))
+            RaiseSelectionChanged();
     }
 
     /// <summary>对一批关键帧做同样的替换 (一步撤销), 选择跟着换。返回是否有改动。</summary>

@@ -51,9 +51,12 @@ public sealed class MeterTimelineTests
         t.ToggleMeterAtPlayhead();
         Assert.HasCount(2, s.Chart.Meters.Points);
         Assert.AreEqual(8, s.Chart.Meters.Points[1].Beat);
-        Assert.AreEqual(-1, t.MeterPointAtPlayhead());
+        Assert.AreEqual(1, t.MeterPointAtPlayhead(), "游标移到新的拍号点上");
+        Assert.AreEqual(4000, t.Playhead.Ms, 1e-9);
+        CollectionAssert.AreEqual(new[] { 8.0 }, t.SelectedMeterBeats.ToArray());
 
         // 游标不在拍号点上, 已有拍号点: 在最近的小节线 (第 8 拍) 上设置
+        t.Playhead.Ms = 4400;
         Assert.IsTrue(t.TrySetMeterFromText("7/8"));
         Assert.HasCount(2, s.Chart.Meters.Points);
         Assert.AreEqual(new MeterPoint(8, Sig(7, 8)), s.Chart.Meters.Points[1]);

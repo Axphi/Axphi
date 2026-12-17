@@ -112,6 +112,14 @@ public sealed partial class MainWindowViewModel : ObservableObject
     /// <summary>右侧面板当前的页: 0 显示, 1 Note, 2 尺子。</summary>
     [ObservableProperty] private int _rightPanelTab = RightPanelTabDisplay;
 
+    /// <summary>快捷键场合: 判定线编辑模式 (判定线编辑区打开着, 叠加或并排)。</summary>
+    public ShortcutContext EditingLine => _editingLine ??= new("中间区域", "判定线编辑模式", () => LineEditor.Layout != CenterLayout.Preview);
+
+    /// <summary>快捷键场合: 不在判定线编辑模式 (中间只有预览)。与 <see cref="EditingLine"/> 互斥。</summary>
+    public ShortcutContext NotEditingLine => _notEditingLine ??= new("中间区域", "非判定线编辑模式", () => LineEditor.Layout == CenterLayout.Preview);
+
+    private ShortcutContext? _editingLine, _notEditingLine;
+
     private void RegisterCommands()
     {
         Registry.Register("file.new", "新建", NewCommand, "Ctrl+N");
@@ -146,8 +154,11 @@ public sealed partial class MainWindowViewModel : ObservableObject
         Registry.Register("playback.toggle", "播放/暂停", Playback.TogglePlayCommand, "Space");
         Registry.Register("time.start", "跳到开头", t.GoToStartCommand, "Home");
         Registry.Register("time.end", "跳到结尾", t.GoToEndCommand, "End");
-        Registry.Register("time.prevTick", "上一个刻度", t.PreviousTickCommand, "PageUp");
-        Registry.Register("time.nextTick", "下一个刻度", t.NextTickCommand, "PageDown");
+        // ← → 同 PageUp / PageDown (AE 是 Ctrl+← →); Shift 一次 10 个 (同 AE 的 Shift+PageUp / PageDown = 10 帧)。单键, 打字时不响应
+        Registry.Register("time.prevTick", "上一个刻度", t.PreviousTickCommand, "PageUp", "Left");
+        Registry.Register("time.nextTick", "下一个刻度", t.NextTickCommand, "PageDown", "Right");
+        Registry.Register("time.prevTick10", "往前 10 个刻度", t.PreviousTenTicksCommand, "Shift+PageUp", "Shift+Left");
+        Registry.Register("time.nextTick10", "往后 10 个刻度", t.NextTenTicksCommand, "Shift+PageDown", "Shift+Right");
         Registry.Register("time.prevKeyframe", "上一个关键帧", t.PreviousKeyframeCommand, "J");
         Registry.Register("time.nextKeyframe", "下一个关键帧", t.NextKeyframeCommand, "K");
         Registry.Register("time.workStart", "设置工作区开头", t.SetWorkAreaStartCommand, "B");
@@ -157,6 +168,21 @@ public sealed partial class MainWindowViewModel : ObservableObject
         Registry.Register("view.zoomOut", "缩小时间线", t.ZoomOutCommand, "OemMinus", "Subtract");
         Registry.Register("view.zoomFit", "时间线适合窗口", t.ZoomToFitCommand, "OemSemicolon");
         Registry.Register("view.revealAnimated", "显示有动画的属性 (UU: 改过的属性)", t.RevealAnimatedPropertiesCommand, "U");
+        // A P S R T (同 AE): 只显示某个属性, 再按一次折叠; Shift+键 把它加入 / 移出当前显示的属性。速度没有 AE 的键, 不绑定 (可以在快捷键设置里绑定)
+        // R 在判定线编辑模式里是放置 Flick (见下面), 其他时候是显示旋转
+        foreach (var (id, name, key) in new[]
+                 {
+                     ("anchor", "锚点", "A"), ("position", "位置", "P"), ("scale", "缩放", "S"), ("rotation", "旋转", "R"),
+                     ("opacity", "不透明度", "T"), ("speed", "速度", ""),
+                 })
+        {
+            string suffix = char.ToUpperInvariant(id[0]) + id[1..];
+            var solo = Registry.Register("view.reveal" + suffix, $"只显示{name}", new RelayCommand(() => t.RevealProperty(id, additive: false)),
+                key.Length > 0 ? [key] : []);
+            var add = Registry.Register("view.reveal" + suffix + "Add", $"显示/隐藏{name} (加入当前显示的属性)",
+                new RelayCommand(() => t.RevealProperty(id, additive: true)), key.Length > 0 ? ["Shift+" + key] : []);
+            if (id == "rotation") solo.Context = add.Context = NotEditingLine;
+        }
         Registry.Register("view.resetPreview", "重置预览视图", Preview.ResetViewCommand, "Ctrl+D0");
         Registry.Register("view.clearCache", "清除帧缓存", Preview.ClearCacheCommand);
         Registry.Register("playback.hitsounds", "打击音", Playback.ToggleHitsoundsCommand);
@@ -164,10 +190,11 @@ public sealed partial class MainWindowViewModel : ObservableObject
         Registry.Register("view.editorOverlay", "叠加判定线编辑区", le.ToggleOverlayCommand, "Ctrl+E");
         Registry.Register("view.editorSplit", "并排判定线编辑区", le.ToggleSplitCommand, "Ctrl+Shift+E");
         Registry.Register("view.editorWaveform", "判定线编辑区显示波形", le.ToggleWaveformCommand, "Ctrl+Shift+W");
-        Registry.Register("note.tap", "放置 Tap", le.PlaceTapCommand, "Q");
-        Registry.Register("note.hold", "放置 Hold", le.PlaceHoldCommand, "W");
-        Registry.Register("note.drag", "放置 Drag", le.PlaceDragCommand, "E");
-        Registry.Register("note.flick", "放置 Flick", le.PlaceFlickCommand, "R");
+        // 放置 note 的键只在判定线编辑模式里有用; R 和显示旋转共用, 按当前模式分开 (快捷键设置里不算冲突)
+        Registry.Register("note.tap", "放置 Tap", le.PlaceTapCommand, "Q").Context = EditingLine;
+        Registry.Register("note.hold", "放置 Hold", le.PlaceHoldCommand, "W").Context = EditingLine;
+        Registry.Register("note.drag", "放置 Drag", le.PlaceDragCommand, "E").Context = EditingLine;
+        Registry.Register("note.flick", "放置 Flick", le.PlaceFlickCommand, "R").Context = EditingLine;
         Registry.Register("playback.stop", "停止 (回到开始播放处)", Playback.StopCommand, "Shift+Space");
         Registry.Register("playback.metronome", "节拍器", Playback.ToggleMetronomeCommand);
         Registry.Register("view.auxUi", "显示辅助 UI", Preview.ToggleAuxiliaryUiCommand);

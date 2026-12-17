@@ -88,8 +88,12 @@
                                         <DataTemplate x:DataType="in:KeybindingItemViewModel">
                                             <Border Classes="row" Background="Transparent" Padding="10,3">
                                                 <Grid ColumnDefinitions="190,*,Auto">
-                                                    <TextBlock Grid.Column="0" Text="{Binding DisplayName}" VerticalAlignment="Top" Margin="0,5,8,0"
-                                                               TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Id}" />
+                                                    <StackPanel Grid.Column="0" VerticalAlignment="Top" Margin="0,5,8,0">
+                                                        <TextBlock Text="{Binding DisplayName}" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Id}" />
+                                                        <!-- 只在某个场合生效的命令 (同一个键可以分给场合互斥的命令) -->
+                                                        <TextBlock Classes="label" FontSize="11" Text="{Binding ContextText}" IsVisible="{Binding HasContext}"
+                                                                   TextTrimming="CharacterEllipsis" />
+                                                    </StackPanel>
                                                     <StackPanel Grid.Column="1">
                                                         <WrapPanel Orientation="Horizontal">
                                                             <ItemsControl ItemsSource="{Binding Slots}">

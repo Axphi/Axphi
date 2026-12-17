@@ -13,7 +13,8 @@ public sealed class ProjectMetadata
     /// <summary>音频偏移 (毫秒, 正数表示音频推后)。</summary>
     public double AudioOffsetMs { get; set; }
     public double AudioVolume { get; set; } = 1;
-    public bool AudioTrackExpanded { get; set; }
+    /// <summary>音频行展开 (显示音量、BPM、拍号)。新工程默认展开; 时间线在新建、打开、导入时也总是展开它。</summary>
+    public bool AudioTrackExpanded { get; set; } = true;
     public bool AudioTrackLocked { get; set; }
 
     public double PlayheadMs { get; set; }

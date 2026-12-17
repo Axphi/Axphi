@@ -1,0 +1,436 @@
+using Axphi.Core.Animation;
+using Axphi.Core.Editing;
+using Axphi.Core.Model;
+using Axphi.Core.Timing;
+using Axphi.Presentation.Documents;
+using Axphi.Presentation.Timeline;
+
+namespace Axphi.Presentation.Tests;
+
+/// <summary>
+/// 时间线面板: 拍号点的删除与右键菜单、拍号行的 ◇、音频行默认展开、滚轮、滚动/缩放范围、吸附目标、刻度步进、A P S R T、Alt+单击双向关键帧
+/// (视口 1000 宽, 0.1 px/ms, 从 0 开始: x = ms / 10, 120 BPM: 1 拍 = 500ms = 50px)。
+/// </summary>
+[TestClass]
+public sealed class TimelinePanelTests
+{
+    private static (DocumentSession S, TimelineViewModel T) Create()
+    {
+        var s = new DocumentSession();
+        var t = Fakes.CreateTimeline(s, new FakeAudioEngine(), new ManualTime());
+        t.SetViewport(1000, 400);
+        t.PxPerMs = 0.1;
+        t.ScrollTo(ms: 0, y: 0);
+        return (s, t);
+    }
+
+    private static double CenterY(TimelineViewModel t, TimelineRow row) => row.Top + row.Height / 2 - t.ScrollY;
+
+    private static MeterRow MeterRowOf(TimelineViewModel t) => t.Rows.OfType<MeterRow>().Single();
+
+    private static JudgeLine AddLine(DocumentSession s, string name)
+    {
+        var line = new JudgeLine { Name = name };
+        s.Chart.AddLine(line);
+        s.NotifyViewStateChanged();
+        return line;
+    }
+
+    /// <summary>判定线 <paramref name="line"/> 显示的属性行 Id。</summary>
+    private static string[] Shown(TimelineViewModel t, JudgeLine line) =>
+        t.Rows.OfType<PropertyRow>().Where(r => ReferenceEquals(r.Owner, line) && r.NoteOwner is null).Select(r => r.Id).ToArray();
+
+    private static readonly string[] AllLineProps = ["anchor", "position", "scale", "rotation", "opacity", "speed"];
+
+    // ================= 1. 第 0 拍的拍号点不能删, 也不会删掉选中的图层 =================
+
+    [TestMethod]
+    public void FirstMeterPoint_RightClickDelete_DisabledAndDoesNotDeleteSelectedLayer()
+    {
+        var (s, t) = Create();
+        var line = s.Chart.Lines[0];
+        t.SelectLine(line, toggle: false);
+        double y = CenterY(t, MeterRowOf(t));
+
+        var actions = t.MeterPointContextActions(0, y)!; // 第 0 拍的拍号点
+        CollectionAssert.AreEqual(new[] { 0.0 }, t.SelectedMeterBeats.ToArray());
+        var delete = actions.First(a => a.Header.StartsWith("删除拍号点", StringComparison.Ordinal));
+        Assert.IsFalse(delete.IsEnabled, "第 0 拍的拍号点不能删除");
+        Assert.IsFalse(t.DeleteSelectionCommand.CanExecute(null), "选中的是拍号点: Delete 不会转而删图层");
+
+        // 即使强行执行也什么都不删
+        delete.Execute!();
+        t.DeleteSelectionCommand.Execute(null);
+        Assert.HasCount(1, s.Chart.Lines);
+        Assert.HasCount(1, s.Chart.Meters.Points);
+        Assert.IsTrue(t.IsLineSelected(line));
+
+        // 不选拍号点时, Delete 照常删图层
+        t.ClearKeyframeSelection();
+        Assert.IsTrue(t.DeleteSelectionCommand.CanExecute(null));
+    }
+
+    [TestMethod]
+    public void MeterPointSelectedWithLayer_DeleteRemovesOnlyThePoint()
+    {
+        var (s, t) = Create();
+        Assert.IsTrue(t.SetMeterAtBar(2, new TimeSignature(3, 4))); // 第 8 拍 = 4000ms
+        t.SelectLine(s.Chart.Lines[0], toggle: false);
+        var actions = t.MeterPointContextActions(400, CenterY(t, MeterRowOf(t)))!;
+        actions.First(a => a.Header == "删除拍号点").Execute!();
+        Assert.HasCount(1, s.Chart.Meters.Points);
+        Assert.HasCount(1, s.Chart.Lines, "图层还在");
+        s.History.Undo();
+        Assert.HasCount(2, s.Chart.Meters.Points);
+    }
+
+    // ================= 2. 拍号的右键菜单只有拍号相关的项 =================
+
+    [TestMethod]
+    public void MeterMenus_HaveOnlyMeterItems_LayerMenuUnchanged()
+    {
+        var (s, t) = Create();
+        string[] layerItems = ["新建判定线", "新建线组", "重命名", "删除", "编组", "解散线组"];
+        var point = t.MeterPointContextActions(0, CenterY(t, MeterRowOf(t)))!.Select(a => a.Header).ToList();
+        Assert.IsFalse(point.Intersect(layerItems).Any(), string.Join(", ", point));
+        Assert.IsTrue(point.Any(h => h.Contains("起的拍号")), "拍号子菜单");
+        Assert.IsTrue(point.Any(h => h.Contains("变成连音")), "连音");
+
+        // 轨道头的拍号行
+        var header = t.HeaderContextActions(60, CenterY(t, MeterRowOf(t))).Select(a => a.Header).ToList();
+        Assert.IsFalse(header.Intersect(layerItems).Any(), string.Join(", ", header));
+        Assert.IsTrue(header.Any(h => h.Contains("起的拍号")));
+
+        // 判定线行照旧是图层菜单
+        var lineRow = t.Rows.OfType<LineRow>().First();
+        var layer = t.HeaderContextActions(60, CenterY(t, lineRow)).Select(a => a.Header).ToList();
+        CollectionAssert.IsSubsetOf(layerItems, layer);
+    }
+
+    // ================= 3. 拍号行的 ◇ =================
+
+    [TestMethod]
+    public void MeterDiamond_AtStart_AddsPointAtNextBar_ClickAgainRemoves()
+    {
+        var (s, t) = Create();
+        var row = MeterRowOf(t);
+        double diamondX = t.Layout.NavX + HeaderLayout.NavButtonWidth * 1.5;
+        Assert.AreEqual(HeaderZone.KeyframeToggle, t.HitTestHeader(diamondX, CenterY(t, row)).Zone);
+        t.Playhead.Ms = 500; // 第 1 拍: 最近的小节线是第 0 拍 (已有基础拍号), 加在下一条小节线 (第 4 拍) 上
+
+        t.HeaderPointerPressed(diamondX, CenterY(t, row), InputModifiers.None, PointerButton.Left, 1);
+        t.HeaderPointerReleased(diamondX, CenterY(t, row), InputModifiers.None);
+        CollectionAssert.AreEqual(new[] { 0.0, 4 }, s.Chart.Meters.Points.Select(p => p.Beat).ToArray());
+        Assert.AreEqual(TimeSignature.Common, s.Chart.Meters.Points[1].Signature, "沿用生效的拍号");
+        Assert.AreEqual(2000, t.Playhead.Ms, 1e-9, "游标移到新拍号点上");
+        Assert.AreEqual(1, t.MeterPointAtPlayhead());
+
+        // 再按一次: 删掉 (同关键帧的 ◇)
+        t.HeaderPointerPressed(diamondX, CenterY(t, row), InputModifiers.None, PointerButton.Left, 1);
+        t.HeaderPointerReleased(diamondX, CenterY(t, row), InputModifiers.None);
+        Assert.HasCount(1, s.Chart.Meters.Points);
+
+        // 游标在第 0 拍的拍号点上 (新工程的默认情况): 基础拍号不能删, 加在下一小节
+        t.Playhead.Ms = 0;
+        Assert.AreEqual(0, t.MeterPointAtPlayhead());
+        Assert.IsTrue(t.HeaderContextActions(60, CenterY(t, row)).Any(a => a.Header == "在下一小节添加拍号点"));
+        t.ToggleMeterAtPlayhead();
+        CollectionAssert.AreEqual(new[] { 0.0, 4 }, s.Chart.Meters.Points.Select(p => p.Beat).ToArray());
+        Assert.AreEqual(2000, t.Playhead.Ms, 1e-9);
+    }
+
+    [TestMethod]
+    public void MeterDiamond_ThenTypeSignature_ChangesTheNewPoint()
+    {
+        var (s, t) = Create();
+        t.Playhead.Ms = 5600; // 第 11.2 拍: 最近的小节线是第 12 拍
+        t.ToggleMeterAtPlayhead();
+        Assert.AreEqual(6000, t.Playhead.Ms, 1e-9);
+        Assert.IsTrue(t.TrySetMeterFromText("6/8"));
+        CollectionAssert.AreEqual(new[] { new MeterPoint(0, TimeSignature.Common), new MeterPoint(12, new TimeSignature(6, 8)) },
+            s.Chart.Meters.Points.ToArray());
+    }
+
+    // ================= 4. 音频行默认展开 =================
+
+    [TestMethod]
+    public void AudioRow_ExpandedByDefault_AndWhenOpening()
+    {
+        var (s, t) = Create();
+        Assert.IsTrue(t.IsAudioExpanded);
+        Assert.IsNotNull(t.Rows.OfType<MeterRow>().SingleOrDefault());
+        Assert.IsTrue(t.Rows.OfType<PropertyRow>().Any(r => r.Id == TimelineViewModel.BpmRowId));
+
+        t.ToggleExpand(t.Rows.OfType<AudioRow>().Single());
+        Assert.IsFalse(t.IsAudioExpanded);
+        s.New();
+        Assert.IsTrue(t.IsAudioExpanded, "新建");
+
+        // 打开 / 导入的工程里记着折叠 (以前的默认值) 也展开
+        s.OpenImported(new Project { Metadata = { AudioTrackExpanded = false } }, "x");
+        Assert.IsTrue(t.IsAudioExpanded, "打开");
+        Assert.IsInstanceOfType<MeterRow>(t.Rows[3]);
+    }
+
+    // ================= 5. 滚轮 =================
+
+    [TestMethod]
+    public void Wheel_CtrlScrollsHorizontally_AltZooms_ShiftScrolls_PlainScrollsVertically()
+    {
+        var (_, t) = Create();
+        t.Wheel(500, 0, -1, InputModifiers.Ctrl, overRuler: false);
+        Assert.AreEqual(0.1, t.PxPerMs, 1e-12, "Ctrl 不缩放");
+        Assert.AreEqual(600, t.ScrollMs, 1e-9, "Ctrl+向下滚 = 往后 (同 Shift)");
+
+        t.Wheel(500, 0, 1, InputModifiers.Shift, overRuler: false);
+        Assert.AreEqual(0, t.ScrollMs, 1e-9);
+
+        double anchor = t.XToMs(500);
+        t.Wheel(500, 0, 1, InputModifiers.Alt, overRuler: false);
+        Assert.AreEqual(0.12, t.PxPerMs, 1e-12, "Alt 以指针处为中心缩放");
+        Assert.AreEqual(anchor, t.XToMs(500), 1e-6);
+
+        // 时间尺上不按修饰键也缩放; Shift 在时间尺上横向滚动 (同 AE)
+        t.Wheel(500, 0, -1, InputModifiers.None, overRuler: true);
+        Assert.AreEqual(0.1, t.PxPerMs, 1e-9);
+        double before = t.ScrollMs;
+        t.Wheel(500, 0, -1, InputModifiers.Shift, overRuler: true);
+        Assert.AreEqual(0.1, t.PxPerMs, 1e-9);
+        Assert.IsGreaterThan(before, t.ScrollMs);
+
+        // macOS 把 Shift+滚轮变成横向滚动 (只有 deltaX)
+        before = t.ScrollMs;
+        t.Wheel(500, -1, 0, InputModifiers.Shift, overRuler: false);
+        Assert.AreEqual(before + 600, t.ScrollMs, 1e-9);
+    }
+
+    // ================= 6. 横向滚动 / 缩放范围 =================
+
+    [TestMethod]
+    public void ScrollRange_UntilCompositionEndReachesLeftEdge_ZoomOutClamped()
+    {
+        var (s, t) = Create();
+        s.Chart.Duration = TimeRef.Ms(8000);
+        s.MarkDirty();
+
+        // 横向能滚到合成结尾停在左边缘附近 (留 40 像素)
+        t.ScrollTo(ms: 1e9);
+        Assert.AreEqual(8000 - TimelineViewModel.EndScrollMarginPx / 0.1, t.ScrollMs, 1e-9);
+        Assert.AreEqual(t.MaxScrollMs, t.ScrollMs, 1e-9);
+        Assert.AreEqual(TimelineViewModel.EndScrollMarginPx, t.MsToX(8000), 1e-9);
+        // 滚轮、自动滚动走同一个范围
+        t.ScrollTo(ms: 0);
+        for (int i = 0; i < 50; i++) t.Wheel(500, 0, -5, InputModifiers.Shift, overRuler: false);
+        Assert.AreEqual(t.MaxScrollMs, t.ScrollMs, 1e-9);
+
+        // 缩小最多到整个合成 (连同开头前 2 秒空白) 占可见区域的 1/1.25
+        for (int i = 0; i < 50; i++) t.Wheel(500, 0, -3, InputModifiers.Alt, overRuler: false);
+        double min = 1000 / ((8000 + 2000) * TimelineViewModel.ZoomOutSlack);
+        Assert.AreEqual(min, t.PxPerMs, 1e-12);
+        Assert.AreEqual(min, t.MinZoomPxPerMs, 1e-12);
+        Assert.IsLessThanOrEqualTo(t.MaxScrollMs + 1e-9, t.ScrollMs);
+        t.ZoomOutCommand.Execute(null);
+        Assert.AreEqual(min, t.PxPerMs, 1e-12, "菜单 / 快捷键缩小也一样");
+
+        // 已经比下限小 (例如合成变长了, 或打开的工程记着更小的缩放): 缩小不动, 也不会反过来放大
+        t.PxPerMs = min / 2;
+        t.ZoomAt(1 / 1.2, 500);
+        Assert.AreEqual(min / 2, t.PxPerMs, 1e-12);
+        t.ZoomAt(1.2, 500);
+        Assert.AreEqual(min / 2 * 1.2, t.PxPerMs, 1e-12);
+    }
+
+    // ================= 7. 吸附: 工作区、合成结尾、所有关键帧 =================
+
+    [TestMethod]
+    public void WorkAreaEnd_SnapsToCompositionEnd()
+    {
+        var (s, t) = Create();
+        s.Chart.Duration = TimeRef.Ms(7930); // 不在网格上 (网格 1/4 拍 = 125ms: 7875、8000)
+        s.Metadata.WorkAreaEnd = TimeRef.Ms(6000);
+        s.MarkDirty();
+        // Fakes 里"一直吸附"打开着: 不按 Shift = 吸附
+        t.RulerPointerPressed(600, InputModifiers.None, onWorkAreaBar: true);
+        t.RulerPointerMoved(791, InputModifiers.None); // 7910ms: 网格 7875 差 3.5px, 合成结尾差 2px
+        t.RulerPointerReleased();
+        Assert.AreEqual(TimeRef.Ms(7930), s.Metadata.WorkAreaEnd);
+    }
+
+    [TestMethod]
+    public void CompositionEnd_SnapsToWorkAreaEnd_AndPlayheadSnapsToBoth()
+    {
+        var (s, t) = Create();
+        s.Chart.Duration = TimeRef.Ms(7930);
+        s.Metadata.WorkAreaStart = TimeRef.Ms(1030);
+        s.Metadata.WorkAreaEnd = TimeRef.Ms(6060);
+        s.MarkDirty();
+
+        // 游标 Shift 拖动: 吸附工作区两端和合成结尾
+        t.RulerPointerPressed(105, InputModifiers.Shift);
+        Assert.AreEqual(1030, t.Playhead.Ms, 1e-9);
+        t.RulerPointerMoved(604, InputModifiers.Shift);
+        Assert.AreEqual(6060, t.Playhead.Ms, 1e-9);
+        t.RulerPointerMoved(790, InputModifiers.Shift);
+        Assert.AreEqual(7930, t.Playhead.Ms, 1e-9);
+        t.RulerPointerReleased();
+
+        // 拖合成结尾: 吸附工作区终点
+        const double y = 300;
+        Assert.IsTrue(t.HitTestDurationEnd(793, y));
+        t.GraphPointerPressed(793, y, InputModifiers.None, PointerButton.Left, 1);
+        t.GraphPointerMoved(700, y, InputModifiers.None);
+        t.GraphPointerMoved(608, y, InputModifiers.None); // 6080ms: 网格 6125 差 4.5px, 工作区终点差 2px
+        t.GraphPointerReleased(608, y, InputModifiers.None);
+        Assert.AreEqual(6060, t.DurationMs, 1e-9);
+    }
+
+    [TestMethod]
+    public void SnapTargets_IncludeKeyframesOfCollapsedLinesAndGroups()
+    {
+        var (s, t) = Create();
+        var a = s.Chart.Lines[0];
+        var b = AddLine(s, "B");
+        // b 放进折叠的线组里, a 展开但只显示位置 (P): 旋转、不透明度的关键帧都看不见
+        var group = new LineGroup { Name = "G" };
+        s.Execute(new AddGroupCommand(s.Chart.Layout, group, 0));
+        s.Execute(new MoveTrackNodeCommand(s.Chart.Layout.FindTrack(b.Id)!, group, 0));
+        group.IsExpanded = false;
+        a.Properties.Rotation.Add(new Keyframe<double>(TimeRef.Ms(2900), 1));
+        b.Properties.Opacity.Add(new Keyframe<double>(TimeRef.Ms(4410), 0.5));
+        s.MarkDirty();
+        t.ClearLayerSelection();
+        t.RevealProperty("position", additive: false);
+        Assert.IsFalse(t.Rows.OfType<LineRow>().Any(r => ReferenceEquals(r.Line, b)), "b 在折叠的线组里");
+        Assert.IsFalse(t.Rows.OfType<PropertyRow>().Any(r => r.Id is "rotation" or "opacity"));
+
+        var targets = t.CollectSnapTargets();
+        CollectionAssert.Contains(targets, TimeRef.Ms(2900));
+        CollectionAssert.Contains(targets, TimeRef.Ms(4410));
+        Assert.AreEqual(targets.Count, targets.Distinct().Count(), "去重");
+
+        t.RulerPointerPressed(288.5, InputModifiers.Shift);
+        Assert.AreEqual(2900, t.Playhead.Ms, 1e-9);
+        t.RulerPointerMoved(443, InputModifiers.Shift);
+        Assert.AreEqual(4410, t.Playhead.Ms, 1e-9);
+        t.RulerPointerReleased();
+    }
+
+    // ================= 8. 刻度步进 =================
+
+    [TestMethod]
+    public void TenTicks_MovesTenGridUnits_ClampedToComposition()
+    {
+        var (_, t) = Create(); // 吸附细分 1/4 拍 = 125ms
+        t.NextTenTicksCommand.Execute(null);
+        Assert.AreEqual(1250, t.Playhead.Ms, 1e-9);
+        t.Playhead.Ms = 1300; // 不在刻度上: 第一步先落到 1250
+        t.PreviousTenTicksCommand.Execute(null);
+        Assert.AreEqual(125, t.Playhead.Ms, 1e-9);
+        t.PreviousTenTicksCommand.Execute(null);
+        Assert.AreEqual(0, t.Playhead.Ms, 1e-9, "不超出开头");
+        t.PreviousTickCommand.Execute(null);
+        Assert.AreEqual(0, t.Playhead.Ms, 1e-9);
+        t.Playhead.Ms = t.DurationMs;
+        t.NextTenTicksCommand.Execute(null);
+        Assert.AreEqual(t.DurationMs, t.Playhead.Ms, 1e-9, "不超出合成结尾");
+    }
+
+    // ================= 9. A P S R T =================
+
+    [TestMethod]
+    public void RevealProperty_SoloThenAgainCollapses_NoSelectionAllLayers()
+    {
+        var (s, t) = Create();
+        var a = s.Chart.Lines[0];
+        var b = AddLine(s, "B");
+        t.ClearLayerSelection();
+
+        t.RevealProperty("position", additive: false);
+        CollectionAssert.AreEqual(new[] { "position" }, Shown(t, a));
+        CollectionAssert.AreEqual(new[] { "position" }, Shown(t, b), "没选图层时作用于所有判定线 (同 AE)");
+        Assert.IsFalse(t.Rows.OfType<NoteRow>().Any(), "只显示属性");
+
+        // 换一个: 只显示它
+        t.RevealProperty("rotation", additive: false);
+        CollectionAssert.AreEqual(new[] { "rotation" }, Shown(t, a));
+
+        // 同一个再按一次: 折叠
+        t.RevealProperty("rotation", additive: false);
+        Assert.IsFalse(t.IsLineExpanded(a));
+        Assert.IsFalse(t.IsLineExpanded(b));
+        Assert.IsFalse(t.IsRevealFiltered(a));
+    }
+
+    [TestMethod]
+    public void RevealProperty_ShiftAddsAndRemoves_SelectedLayersOnly()
+    {
+        var (s, t) = Create();
+        var a = s.Chart.Lines[0];
+        var b = AddLine(s, "B");
+        t.SelectLine(a, toggle: false);
+
+        t.RevealProperty("scale", additive: true); // 折叠着的线: 加入 = 只显示它
+        CollectionAssert.AreEqual(new[] { "scale" }, Shown(t, a));
+        Assert.IsFalse(t.IsLineExpanded(b), "只作用于选中的图层");
+
+        t.RevealProperty("rotation", additive: true);
+        CollectionAssert.AreEqual(new[] { "scale", "rotation" }, Shown(t, a), "按属性的固定顺序显示");
+        t.RevealProperty("scale", additive: true);
+        CollectionAssert.AreEqual(new[] { "rotation" }, Shown(t, a));
+        t.RevealProperty("rotation", additive: true);
+        Assert.IsFalse(t.IsLineExpanded(a), "一个都不剩: 折叠");
+
+        // 展开着、没筛选 (显示全部): Shift+P 把位置移出
+        t.ToggleExpand(t.Rows.OfType<LineRow>().First(r => ReferenceEquals(r.Line, a)));
+        CollectionAssert.AreEqual(AllLineProps, Shown(t, a));
+        t.RevealProperty("position", additive: true);
+        CollectionAssert.AreEqual(AllLineProps.Where(p => p != "position").ToArray(), Shown(t, a));
+
+        // 点小三角清除筛选 (同 U)
+        t.ToggleExpand(t.Rows.OfType<LineRow>().First(r => ReferenceEquals(r.Line, a)));
+        Assert.IsFalse(t.IsRevealFiltered(a));
+    }
+
+    // ================= 10. Alt+单击关键帧: 双向 ↔ 普通 =================
+
+    [TestMethod]
+    public void AltClickKeyframe_TogglesSplit_SelectsOnlyIt_Undoable()
+    {
+        var (s, t) = Create();
+        var rot = s.Chart.Lines[0].Properties.Rotation;
+        rot.Add(new Keyframe<double>(TimeRef.Ms(1000), 10));
+        rot.Add(new Keyframe<double>(TimeRef.Ms(3000), 20));
+        s.MarkDirty();
+        t.RevealProperty("rotation", additive: false);
+        var row = t.Rows.OfType<PropertyRow>().Single(r => r.Id == "rotation");
+        double y = CenterY(t, row);
+
+        t.GraphPointerPressed(300, y, InputModifiers.None, PointerButton.Left, 1); // 先选中另一个
+        t.GraphPointerReleased(300, y, InputModifiers.None);
+
+        t.GraphPointerPressed(100, y, InputModifiers.Alt, PointerButton.Left, 1);
+        t.GraphPointerMoved(140, y, InputModifiers.Alt); // 不会拖动
+        t.GraphPointerReleased(140, y, InputModifiers.Alt);
+        var k = rot.Keyframes[0];
+        Assert.IsTrue(k.IsSplit);
+        Assert.AreEqual(10.0, k.InValue, "进入值取它现在的值");
+        Assert.AreEqual(1000, s.Chart.Rulers.ToMs(k.Time), 1e-9, "没有被拖走");
+        Assert.HasCount(1, t.SelectedKeyframes);
+        Assert.AreSame(k, t.SelectedKeyframes.Single().Keyframe);
+        Assert.IsFalse(rot.Keyframes[1].IsSplit);
+
+        t.GraphPointerPressed(100, y, InputModifiers.Alt, PointerButton.Left, 1);
+        t.GraphPointerReleased(100, y, InputModifiers.Alt);
+        Assert.IsFalse(rot.Keyframes[0].IsSplit, "再 Alt+单击: 转回普通");
+
+        s.History.Undo();
+        Assert.IsTrue(rot.Keyframes[0].IsSplit);
+        s.History.Undo();
+        Assert.IsFalse(rot.Keyframes[0].IsSplit);
+
+        // Ctrl / Shift 照旧是选择, 不改关键帧
+        t.GraphPointerPressed(300, y, InputModifiers.Ctrl, PointerButton.Left, 1);
+        t.GraphPointerReleased(300, y, InputModifiers.Ctrl);
+        Assert.IsFalse(rot.Keyframes[1].IsSplit);
+    }
+}

@@ -149,7 +149,8 @@ public sealed class TimelineFeedbackTests
         Assert.IsNull(t.MeterPointContextActions(250, y));
         var actions = t.MeterPointContextActions(700, y)!;
         CollectionAssert.AreEquivalent(new[] { 14.0 }, t.SelectedMeterBeats.ToArray());
-        actions.First(a => a.Header == "删除").Execute!();
+        Assert.IsFalse(actions.Any(a => a.Header is "新建判定线" or "编组" or "删除"), "只有拍号相关的项");
+        actions.First(a => a.Header == "删除拍号点").Execute!();
         CollectionAssert.AreEqual(new[] { 0.0, 8 }, s.Chart.Meters.Points.Select(p => p.Beat).ToArray());
     }
 
@@ -179,15 +180,16 @@ public sealed class TimelineFeedbackTests
     }
 
     [TestMethod]
-    public void ShiftDragPlayhead_SnapsToKeyframeInCollapsedLineOnlyWhenVisible_AndToMeterPoints()
+    public void ShiftDragPlayhead_SnapsToKeyframeInCollapsedLine_AndToMeterPoints()
     {
         var (s, t, _) = Create();
         var rot = s.Chart.Lines[0].Properties.Rotation;
         rot.Add(new Keyframe<double>(TimeRef.Ms(2900), 30));
         s.MarkDirty();
-        // 判定线折叠时看不到关键帧, 不吸 (同 AE: 吸附可见的东西)
+        // 判定线折叠着看不到关键帧, 也吸附 (所有关键帧都是吸附目标)
+        Assert.IsFalse(t.IsLineExpanded(s.Chart.Lines[0]));
         t.RulerPointerPressed(288.5, InputModifiers.Shift);
-        Assert.AreEqual(2875, t.Playhead.Ms, 1e-9);
+        Assert.AreEqual(2900, t.Playhead.Ms, 1e-9);
         t.RulerPointerReleased();
 
         // 拍号点也是吸附目标

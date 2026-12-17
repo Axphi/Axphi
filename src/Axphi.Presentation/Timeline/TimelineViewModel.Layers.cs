@@ -246,45 +246,106 @@ public sealed partial class TimelineViewModel
 
     // ================= 吸附目标 =================
 
+    /// <summary>吸附目标里的工作区端点和合成结尾 (拖动它们自己时排除)。</summary>
+    [Flags]
+    internal enum SnapEdges
+    {
+        None = 0,
+        WorkAreaStart = 1,
+        WorkAreaEnd = 2,
+        CompositionEnd = 4,
+    }
+
     /// <summary>
-    /// 拖动时的额外吸附目标: 可见属性行上的关键帧, 可见判定线的 note (打击时间与 Hold 结束) 和入点/出点,
-    /// 以及 BPM 关键帧和拍号点 (谱面级的节奏点, 音频行折叠、看不到这两行时也吸附, 同以前它们总是显示时一样)。
-    /// 排除: <paramref name="excludeKeyframes"/> (按引用)、<paramref name="excludeLines"/> 的全部内容、<paramref name="excludeEdge"/> 指定的那一端。
+    /// 拖动时的额外吸附目标 (去重): 所有判定线 (包括折叠的、线组里的) 的全部关键帧 —— 属性行折叠、按 U / P 等只显示了部分属性时也算,
+    /// note 属性的关键帧, 所有判定线的 note (打击时间与 Hold 结束) 和入点/出点, BPM 关键帧和拍号点 (谱面级的节奏点),
+    /// 以及工作区两端和合成结尾 (它们彼此吸附, 游标也吸附它们)。
+    /// 排除: <paramref name="excludeKeyframes"/> (按引用)、<paramref name="excludeLines"/> 的全部内容、<paramref name="excludeEdge"/> 指定的那一端、
+    /// <paramref name="excludeNotes"/>、<paramref name="excludeEdges"/> (正在拖动的工作区端点 / 合成结尾)。
+    /// <para>
+    /// 谱面里的目标按谱面修改缓存 (<see cref="SnapTimeCounts"/>, 每个时刻有几个目标), 拖动开始时只按排除项扣掉计数:
+    /// 大谱面 (十几万个关键帧和 note) 每次按下不用重新扫描。
+    /// </para>
     /// </summary>
     internal List<TimeRef> CollectSnapTargets(IReadOnlySet<IKeyframe>? excludeKeyframes = null,
         IReadOnlySet<JudgeLine>? excludeLines = null, (JudgeLine Line, bool Start)? excludeEdge = null,
-        IReadOnlySet<Note>? excludeNotes = null)
+        IReadOnlySet<Note>? excludeNotes = null, SnapEdges excludeEdges = SnapEdges.None)
     {
-        var list = new List<TimeRef>();
-        foreach (var k in Chart.TempoProperty.KeyframeList)
-            if (excludeKeyframes?.Contains(k) != true) list.Add(k.Time);
-        foreach (var m in Meters.Points) list.Add(TimeRef.Beat(m.Beat));
-        foreach (var row in Rows)
+        var counts = SnapTimeCounts();
+        Dictionary<TimeRef, int>? removed = null;
+        void Remove(TimeRef t)
         {
-            switch (row)
+            removed ??= [];
+            removed[t] = removed.GetValueOrDefault(t) + 1;
+        }
+
+        if (excludeKeyframes is not null)
+            foreach (var k in excludeKeyframes) Remove(k.Time);
+        if (excludeLines is not null)
+            foreach (var line in excludeLines) ForEachSnapTime(line, Remove);
+        if (excludeEdge is var (edgeLine, isStart) && (isStart ? edgeLine.Start : edgeLine.End) is { } edgeTime) Remove(edgeTime);
+        if (excludeNotes is not null)
+            foreach (var n in excludeNotes) ForEachNoteTime(n, Remove);
+
+        var list = new List<TimeRef>(counts.Count + 3);
+        foreach (var (time, count) in counts)
+            if (removed is null || count > removed.GetValueOrDefault(time)) list.Add(time);
+
+        // 工作区两端、合成结尾 (没设置的端点就是合成开头 / 结尾, 网格和合成结尾已经包括了)
+        var meta = Session.Metadata;
+        void AddEdge(TimeRef t)
+        {
+            if (!counts.ContainsKey(t) && !list.Contains(t)) list.Add(t);
+        }
+        if (!excludeEdges.HasFlag(SnapEdges.WorkAreaStart) && meta.WorkAreaStart is { } ws) AddEdge(ws);
+        if (!excludeEdges.HasFlag(SnapEdges.WorkAreaEnd) && meta.WorkAreaEnd is { } we) AddEdge(we);
+        if (!excludeEdges.HasFlag(SnapEdges.CompositionEnd)) AddEdge(Chart.Duration);
+        return list;
+    }
+
+    /// <summary>谱面里的吸附目标: 时刻 → 有几个目标在这一时刻 (按谱面修改失效)。</summary>
+    private (Dictionary<TimeRef, int> Counts, bool Illegal)? _snapCache;
+
+    private Dictionary<TimeRef, int> SnapTimeCounts()
+    {
+        bool illegal = Chart.IsIllegalMode;
+        if (_snapCache is { } c && c.Illegal == illegal) return c.Counts;
+        var counts = new Dictionary<TimeRef, int>();
+        void Add(TimeRef t) => counts[t] = counts.GetValueOrDefault(t) + 1;
+        foreach (var k in Chart.TempoProperty.KeyframeList) Add(k.Time);
+        foreach (var m in Meters.Points) Add(TimeRef.Beat(m.Beat));
+        foreach (var line in Chart.Lines) ForEachSnapTime(line, Add);
+        _snapCache = (counts, illegal);
+        return counts;
+    }
+
+    /// <summary>一条判定线上的全部吸附目标: 属性关键帧 (合法模式下隐藏的属性除外)、入点/出点、note 和 note 属性的关键帧。</summary>
+    private void ForEachSnapTime(JudgeLine line, Action<TimeRef> add)
+    {
+        bool illegal = Chart.IsIllegalMode;
+        foreach (var d in PropertyCatalog.Line)
+            if (illegal || !d.IsIllegal)
+                foreach (var k in d.Get(line).KeyframeList) add(k.Time);
+        if (line.Start is { } s) add(s);
+        if (line.End is { } e) add(e);
+        foreach (var n in line.Notes)
+        {
+            ForEachNoteTime(n, add);
+            foreach (var d in PropertyCatalog.Note)
             {
-                case PropertyRow { Owner: null }:
-                    break; // BPM: 上面已经加过
-                case PropertyRow p when excludeLines?.Contains(p.Owner!) != true:
-                    foreach (var k in p.Property.KeyframeList)
-                        if (excludeKeyframes?.Contains(k) != true) list.Add(k.Time);
-                    break;
-                case LineRow l when excludeLines?.Contains(l.Line) != true:
-                    var line = l.Line;
-                    bool skipStart = excludeEdge is { } x1 && ReferenceEquals(x1.Line, line) && x1.Start;
-                    bool skipEnd = excludeEdge is { } x2 && ReferenceEquals(x2.Line, line) && !x2.Start;
-                    if (line.Start is { } s && !skipStart) list.Add(s);
-                    if (line.End is { } e && !skipEnd) list.Add(e);
-                    foreach (var n in line.Notes)
-                    {
-                        if (excludeNotes?.Contains(n) == true) continue;
-                        list.Add(n.HitTime);
-                        if (n.HoldEnd is { } he && n.JudgedKind(Rulers) == NoteKind.Hold) list.Add(he);
-                    }
-                    break;
+                if (!illegal && d.IsIllegal) continue;
+                var prop = d.Get(n);
+                if (prop.IsAnimated)
+                    foreach (var k in prop.KeyframeList) add(k.Time);
             }
         }
-        return list;
+    }
+
+    /// <summary>note 的打击时间和 Hold 结束。</summary>
+    private void ForEachNoteTime(Note n, Action<TimeRef> add)
+    {
+        add(n.HitTime);
+        if (n.HoldEnd is { } he && n.JudgedKind(Rulers) == NoteKind.Hold) add(he);
     }
 
     // ================= 父级 =================

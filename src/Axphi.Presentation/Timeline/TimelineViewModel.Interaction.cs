@@ -743,6 +743,12 @@ public sealed partial class TimelineViewModel
         {
             // 选中关键帧也选中它所在的图层 (同 AE)
             var owner = (RowAtY(y) as PropertyRow)?.Owner;
+            // Alt+单击 (只按 Alt): 这个关键帧在双向和普通之间切换, 并只选中它 (Ctrl / Shift 是选择, 不拖动)
+            if (mods == InputModifiers.Alt && hit.Property.SupportsSplitKeyframes)
+            {
+                ToggleSplitOnClick(hit, owner);
+                return;
+            }
             if (toggle)
             {
                 if (!_selectedKeyframes.Remove(hit))
@@ -1156,20 +1162,24 @@ public sealed partial class TimelineViewModel
         Invalidate();
     }
 
-    /// <summary>滚轮: Alt、Ctrl 或在时间尺上 → 以鼠标处为中心缩放; Shift → 横向滚动; 否则纵向滚动。</summary>
+    /// <summary>
+    /// 滚轮 (同 AE 的时间轴面板): Alt (或在时间尺上) → 以鼠标处为中心缩放时间; Shift → 横向滚动; 不按修饰键 → 纵向滚动。
+    /// Ctrl (macOS 上是 ⌘) 也横向滚动 (AE 没有规定 Ctrl+滚轮; 以前它和 Alt 重复, 都是缩放)。
+    /// 横向滚动用纵向的滚动量; 没有时 (例如 macOS 把 Shift+滚轮变成横向滚动) 用横向的。
+    /// </summary>
     public void Wheel(double x, double deltaX, double deltaY, InputModifiers mods, bool overRuler)
     {
-        if (mods.HasFlag(InputModifiers.Alt) || mods.HasFlag(InputModifiers.Ctrl) || overRuler)
-            ZoomAt(Math.Pow(1.2, deltaY), x);
-        else if (mods.HasFlag(InputModifiers.Shift))
-            ScrollBy(-deltaY * 60, 0);
+        if (mods.HasFlag(InputModifiers.Alt) || overRuler && !mods.HasFlag(InputModifiers.Shift) && !mods.HasFlag(InputModifiers.Ctrl))
+            ZoomAt(Math.Pow(1.2, deltaY != 0 ? deltaY : deltaX), x);
+        else if (mods.HasFlag(InputModifiers.Shift) || mods.HasFlag(InputModifiers.Ctrl))
+            ScrollBy(-(deltaY != 0 ? deltaY : deltaX) * 60, 0);
         else
             ScrollBy(-deltaX * 60, -deltaY * RowHeight * 2);
         // 拖动 (框选) 中滚动: 指针没动, 但它下面的内容变了 → 被拖的东西跟着指针, 框选范围随内容伸缩
         FollowPointerAfterScroll();
     }
 
-    /// <summary>触摸板双指捏合: 以 <paramref name="x"/> 为中心缩放时间 (同 Ctrl+滚轮)。</summary>
+    /// <summary>触摸板双指捏合: 以 <paramref name="x"/> 为中心缩放时间 (同 Alt+滚轮)。</summary>
     public void Magnify(double factor, double x)
     {
         ZoomAt(factor, x);
@@ -1198,6 +1208,8 @@ public sealed partial class TimelineViewModel
 
     public IReadOnlyList<TimelineAction> ContextActions(TimelineRow? row)
     {
+        // 拍号行: 只有拍号相关的项 (没有图层菜单: 它的"删除"会删掉选中的图层)
+        if (row is MeterRow) return MeterRowContextActions();
         bool hasNodes = _selectedNodes.Count > 0;
         bool hasGroup = _selectedNodes.OfType<LineGroup>().Any();
         var list = new List<TimelineAction>
@@ -1219,12 +1231,6 @@ public sealed partial class TimelineViewModel
             list.Add(TimelineAction.Separator);
             list.Add(new("入点设为开头 (无限)", () => ResetLineEdge(line, start: true), line.Start is not null));
             list.Add(new("出点设为结尾 (无限)", () => ResetLineEdge(line, start: false), line.End is not null));
-        }
-        if (row is MeterRow)
-        {
-            // 拍号行: 针对游标所在的小节
-            list.Add(TimelineAction.Separator);
-            list.AddRange(MeterActions(PlayheadBeatValue));
         }
         if (row is PropertyRow pr)
         {

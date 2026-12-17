@@ -69,7 +69,7 @@ public sealed partial class TimelineViewModel : ObservableObject
             Invalidate();
         };
         // note 时间改了 (拖动、撤销) 时版本号不变, 按谱面修改清掉缓存
-        session.ModelChanged += (_, _) => { _noteTimes.Clear(); _noteSpans.Clear(); };
+        session.ModelChanged += (_, _) => { _noteTimes.Clear(); _noteSpans.Clear(); _snapCache = null; };
         session.DocumentReplaced += (_, _) => ResetForNewDocument();
         playhead.PropertyChanged += (_, _) =>
         {
@@ -135,7 +135,25 @@ public sealed partial class TimelineViewModel : ObservableObject
     public double ContentHeight => Rows.Count == 0 ? 0 : Rows[^1].Bottom;
 
     public double MinScrollMs => -2000;
-    public double MaxScrollMs => Math.Max(ScrollExtentMs + 2000 - ViewportWidth / PxPerMs, MinScrollMs);
+
+    /// <summary>
+    /// 横向能滚到的最右处: 合成结尾到达可见区域左边缘 (留 <see cref="EndScrollMarginPx"/> 像素, 结尾线还看得见)。
+    /// 这样能把东西拖过合成结尾, 再滚过去在可见区域中间编辑它。滚轮、滚动条、拖动中的自动滚动、缩放都按这个范围。
+    /// </summary>
+    public double MaxScrollMs => Math.Max(ScrollExtentMs - EndScrollMarginPx / PxPerMs, MinScrollMs);
+
+    /// <summary>滚到最右时合成结尾离可见区域左边缘的距离 (像素)。</summary>
+    public const double EndScrollMarginPx = 40;
+
+    /// <summary>缩到最小时, 可见区域最多比整个可滚动范围 (开头前的空白到合成结尾) 宽这么多倍。</summary>
+    public const double ZoomOutSlack = 1.25;
+
+    /// <summary>
+    /// 当前能缩到的最小比例: 整个合成 (连同开头前的空白) 只占可见区域的 1 / <see cref="ZoomOutSlack"/>, 再缩小只会多出空白。
+    /// 不小于 <see cref="MinPxPerMs"/>。
+    /// </summary>
+    public double MinZoomPxPerMs =>
+        Math.Clamp(ViewportWidth / (Math.Max(1000, ScrollExtentMs - MinScrollMs) * ZoomOutSlack), MinPxPerMs, MaxPxPerMs);
 
     /// <summary>
     /// 横向可滚动范围的右端 (毫秒): 合成结尾。拖动合成结尾时保持拖动前 (及拖动中到过) 的最大值,
@@ -209,7 +227,9 @@ public sealed partial class TimelineViewModel : ObservableObject
     public void ZoomAt(double factor, double anchorX)
     {
         double anchorMs = XToMs(anchorX);
-        PxPerMs = Math.Clamp(PxPerMs * factor, MinPxPerMs, MaxPxPerMs);
+        // 缩小不超过 MinZoomPxPerMs (已经比它小时, 例如窗口变宽了, 缩小不动; 但不会反过来放大)
+        double min = Math.Min(PxPerMs, MinZoomPxPerMs);
+        PxPerMs = Math.Clamp(PxPerMs * factor, Math.Min(min, MaxPxPerMs), MaxPxPerMs);
         ScrollMs = anchorMs - anchorX / PxPerMs;
         Session.Metadata.TimelineZoom = PxPerMs;
         ClampScroll();
@@ -267,8 +287,11 @@ public sealed partial class TimelineViewModel : ObservableObject
         _selectedProperties.Clear();
         _noteTimes.Clear();
         _noteSpans.Clear();
+        _snapCache = null;
         _rowsDirty = true;
         var meta = Session.Metadata;
+        // 新建、打开、导入时音频行总是展开 (BPM、拍号在里面, 一打开就看得到); 折叠只在这次编辑期间有效
+        meta.AudioTrackExpanded = true;
         PxPerMs = Math.Clamp(meta.TimelineZoom > 0 ? meta.TimelineZoom : 0.1, MinPxPerMs, MaxPxPerMs);
         ScrollMs = meta.TimelineScrollOffset;
         ScrollY = 0;
@@ -828,15 +851,16 @@ public sealed partial class TimelineViewModel : ObservableObject
     }
 
     /// <summary>
-    /// Delete: 选中了关键帧或拍号点就删掉它们 (一步撤销), 否则删选中的图层/线组 (线组连同里面的判定线)。
-    /// 第 0 拍的拍号点是全曲的基础拍号, 不会被删除。
+    /// Delete: 选中了关键帧或拍号点就只删它们 (一步撤销), 否则删选中的图层/线组 (线组连同里面的判定线)。
+    /// 第 0 拍的拍号点是全曲的基础拍号, 不会被删除; 只选中了它时什么都不删 (不会转而删掉同时选中的图层)。
     /// </summary>
     [RelayCommand(CanExecute = nameof(CanDeleteSelection))]
     private void DeleteSelection()
     {
         var meters = DeletableSelectedMeters();
-        if (_selectedKeyframes.Count > 0 || meters.Count > 0)
+        if (_selectedKeyframes.Count > 0 || _selectedMeterBeats.Count > 0)
         {
+            if (_selectedKeyframes.Count == 0 && meters.Count == 0) return;
             using var del = Session.BeginTransaction(_selectedKeyframes.Count > 0 ? "删除关键帧" : "删除拍号点");
             if (_selectedKeyframes.Count > 0)
                 Session.Execute(new KeyframesCommand("删除关键帧",
@@ -859,7 +883,10 @@ public sealed partial class TimelineViewModel : ObservableObject
         RaiseSelectionChanged();
     }
 
-    private bool CanDeleteSelection() => _selectedKeyframes.Count > 0 || DeletableSelectedMeters().Count > 0 || _selectedNodes.Count > 0;
+    /// <summary>能否删除: 有选中的关键帧; 或选中了拍号点且其中有能删的 (不是第 0 拍的); 都没选中时看有没有选中的图层。</summary>
+    private bool CanDeleteSelection() =>
+        _selectedKeyframes.Count > 0
+        || (_selectedMeterBeats.Count > 0 ? DeletableSelectedMeters().Count > 0 : _selectedNodes.Count > 0);
 
     private void DeleteNode(TrackNode node)
     {
@@ -995,17 +1022,25 @@ public sealed partial class TimelineViewModel : ObservableObject
     [RelayCommand] private void GoToStart() => Playhead.Ms = 0;
     [RelayCommand] private void GoToEnd() => Playhead.Ms = DurationMs;
 
-    /// <summary>移到上/下一个网格刻度 (细分)。</summary>
+    /// <summary>移到上/下一个网格刻度 (细分; PageUp / PageDown、← / →, 同 AE 的上/下一帧)。</summary>
     [RelayCommand] private void PreviousTick() => StepTick(-1);
     [RelayCommand] private void NextTick() => StepTick(1);
 
-    private void StepTick(int dir)
+    /// <summary>往前/往后移 10 个刻度 (Shift+PageUp / PageDown、Shift+← / →, 同 AE 的 10 帧)。</summary>
+    [RelayCommand] private void PreviousTenTicks() => StepTick(-10);
+    [RelayCommand] private void NextTenTicks() => StepTick(10);
+
+    /// <summary>
+    /// 游标移动 <paramref name="steps"/> 个网格刻度: 不在刻度上时第一步先落到前/后一个刻度上。不超出合成 (0 ~ 合成结尾)。
+    /// </summary>
+    private void StepTick(int steps)
     {
+        if (steps == 0) return;
         int div = Math.Max(1, Snapper.BeatDivision);
         double beat = Rulers.ToLocal(RulerId.Beat, Playhead.Ms) * div;
-        double k = dir > 0 ? Math.Floor(beat + 1e-6) + 1 : Math.Ceiling(beat - 1e-6) - 1;
+        double k = steps > 0 ? Math.Floor(beat + 1e-6) + steps : Math.Ceiling(beat - 1e-6) + steps;
         double ms = Rulers.ToMs(TimeRef.Beat(k / div));
-        if (double.IsFinite(ms)) Playhead.Ms = ms;
+        if (double.IsFinite(ms)) Playhead.Ms = ClampTime(ms);
         EnsurePlayheadVisible();
     }
 

@@ -482,6 +482,7 @@ public static class OfficialChartImporter
         bool analyzeParents = options.AnalyzeParents && options.FitCurves;
         double fitShare = analyzeParents ? FitProgressShareWithParents : 1;
         double maxMs = 0;
+        int negativeOpacityLines = 0;
         for (int li = 0; li < lines.Count; li++)
         {
             options.CancellationToken.ThrowIfCancellationRequested();
@@ -496,12 +497,15 @@ public static class OfficialChartImporter
             ImportSpeed(src.SpeedEvents, p.Speed, tick, report);
             ImportMove(src.JudgeLineMoveEvents, p.Position, tick, dto.FormatVersion == 1, options, report);
             ImportScalar(src.JudgeLineRotateEvents, p.Rotation, tick, options.RotationTolerance, options, report.Rotate);
-            ImportScalar(src.JudgeLineDisappearEvents, p.Opacity, tick, options.OpacityTolerance, options, report.Disappear);
+            if (ImportScalar(src.JudgeLineDisappearEvents, p.Opacity, tick, options.OpacityTolerance, options, report.Disappear, clampNegative: true))
+                negativeOpacityLines++;
 
             maxMs = Math.Max(maxMs, ImportNotes(src, line, tick, chart, hasFloorPosition, report));
             maxMs = Math.Max(maxMs, LastEventMs(src, tick));
             chart.AddLine(line);
         }
+        if (negativeOpacityLines > 0)
+            report.Warnings.Add($"{negativeOpacityLines} 条判定线的不透明度有负值, 已改为 0 (显示效果不变; 负值的特殊含义不支持)。");
 
         chart.Duration = TimeRef.Ms(Math.Max(1000, Math.Ceiling((maxMs + 2000) / 1000) * 1000));
         // 瞬间跳变 (前一个事件结束值 ≠ 后一个事件开始值) 拟合出同一时刻的两个关键帧, 合并成双向关键帧
@@ -612,11 +616,13 @@ public static class OfficialChartImporter
         Apply(position, keys, tick, k => ScreenToWorld(k.X, k.Y));
     }
 
-    private static void ImportScalar(List<OfficialValueEvent>? events, AnimatedProperty<double> property, TickConverter tick,
-        double tolerance, OfficialImportOptions options, CurveFitStats stats)
+    /// <returns><paramref name="clampNegative"/> 时: 是否有负值被改成了 0。</returns>
+    private static bool ImportScalar(List<OfficialValueEvent>? events, AnimatedProperty<double> property, TickConverter tick,
+        double tolerance, OfficialImportOptions options, CurveFitStats stats, bool clampNegative = false)
     {
-        if (events is null || events.Count == 0) return;
+        if (events is null || events.Count == 0) return false;
         var pieces = events.Select(e => new LinearPiece(e.StartTime, e.EndTime, e.Start, e.End)).ToList();
+        bool clamped = clampNegative && ClampNegative(pieces);
         var fitter = new EventCurveFitter(tolerance, 1)
         {
             FitCurves = options.FitCurves,
@@ -624,6 +630,39 @@ public static class OfficialChartImporter
         };
         var keys = fitter.Fit(pieces, stats);
         Apply(property, keys, tick, k => k.X);
+        return clamped;
+    }
+
+    /// <summary>
+    /// 不透明度的负值 (有的编辑器用来隐藏 note 等) 改成 0: 整段为负的取 0; 跨过 0 的线性段在过零点处切开, 负的那半取 0,
+    /// 所以显示出来的样子 (负值本来就画成透明) 不变。返回是否改动过。
+    /// </summary>
+    internal static bool ClampNegative(List<LinearPiece> pieces)
+    {
+        bool changed = false;
+        for (int i = 0; i < pieces.Count; i++)
+        {
+            var p = pieces[i];
+            if (p.X0 >= 0 && p.X1 >= 0) continue;
+            changed = true;
+            if (p.X0 <= 0 && p.X1 <= 0)
+            {
+                pieces[i] = p with { X0 = 0, X1 = 0 };
+                continue;
+            }
+            double tz = p.T0 + (0 - p.X0) / (p.X1 - p.X0) * (p.T1 - p.T0); // 过零时刻
+            if (p.X0 < 0)
+            {
+                pieces[i] = p with { T1 = tz, X0 = 0, X1 = 0 };
+                pieces.Insert(++i, p with { T0 = tz, X0 = 0 });
+            }
+            else
+            {
+                pieces[i] = p with { T1 = tz, X1 = 0 };
+                pieces.Insert(++i, p with { T0 = tz, X0 = 0, X1 = 0 });
+            }
+        }
+        return changed;
     }
 
     private static void Apply<T>(AnimatedProperty<T> property, List<FitKey> keys, TickConverter tick, Func<FitKey, T> value) where T : struct

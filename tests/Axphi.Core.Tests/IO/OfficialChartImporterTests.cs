@@ -319,6 +319,36 @@ public sealed class OfficialChartImporterTests
     }
 
     [TestMethod]
+    public void NegativeOpacity_ClampedToZero_ShapeKept_Warned()
+    {
+        // -1 不变到 32, 跳到 -0.5, 线性到 0.5 (64), 之后不变: 过零点在 48
+        var evs = new List<(double, double, double, double)> { (-999999, 32, -1, -1) };
+        evs.AddRange(Bake(32, 64, -0.5, 0.5, u => u));
+        evs.Add((64, 1e9, 0.5, 0.5));
+        var (project, report) = OfficialChartImporter.Import(Chart(0, Line(120, alpha: Scalar(evs))));
+        var op = project.Chart.Lines[0].Properties.Opacity;
+        Assert.IsTrue(op.Keyframes.All(k => k.Value >= 0), "没有负值");
+        var time = project.Chart.Time;
+        Assert.AreEqual(0, op.Evaluate(200, time), 1e-9);
+        Assert.AreEqual(0, op.Evaluate(700, time), 1e-9);   // 原值 -0.125
+        Assert.AreEqual(0.25, op.Evaluate(875, time), 1e-9); // 过零之后不变
+        Assert.AreEqual(0.5, op.Evaluate(2000, time), 1e-9);
+        Assert.IsTrue(report.Warnings.Any(w => w.Contains("不透明度有负值")));
+    }
+
+    [TestMethod]
+    public void ClampNegative_SplitsCrossingPieces()
+    {
+        var pieces = new List<LinearPiece> { new(0, 10, -1, 1), new(10, 20, 1, -1), new(20, 30, -2, -1), new(30, 40, 0, 1) };
+        Assert.IsTrue(OfficialChartImporter.ClampNegative(pieces));
+        CollectionAssert.AreEqual(new List<LinearPiece>
+        {
+            new(0, 5, 0, 0), new(5, 10, 0, 1), new(10, 15, 1, 0), new(15, 20, 0, 0), new(20, 30, 0, 0), new(30, 40, 0, 1),
+        }, pieces);
+        Assert.IsFalse(OfficialChartImporter.ClampNegative(pieces));
+    }
+
+    [TestMethod]
     public void Fitting_ConstantThenJump_UsesHold_LinearDetected()
     {
         // 0 不变到 32, 跳到 0.5, 线性到 1 (按 1 T 烘焙), 之后不变

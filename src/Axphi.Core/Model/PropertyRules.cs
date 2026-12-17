@@ -21,12 +21,13 @@ public static class SignScale
     public static bool IsSign(Vec2 v) => IsSign(v.X) && IsSign(v.Y);
 
     /// <summary>
-    /// 属性的值始终是 ±1 (不经过中间值): 没有表达式, 初始值和关键帧都是 ±1, 关键帧之间不插值 (定格, 或前后的值相同)。
-    /// 这样的缩放在非法模式下也只是翻转。
+    /// 属性的值始终是 ±1 (不经过中间值): 没有表达式 (属性表达式和关键帧表达式), 初始值和关键帧都是 ±1,
+    /// 关键帧之间不插值 (定格, 或前后的值相同)。这样的缩放在非法模式下也只是翻转。
     /// </summary>
     public static bool IsSignOnly(AnimatedProperty<Vec2> p)
     {
         if (p.ExpressionEnabled && !string.IsNullOrWhiteSpace(p.ExpressionText)) return false;
+        if (p.HasKeyframeExpressions) return false;
         if (!p.IsAnimated) return IsSign(p.InitialValue);
         var kfs = p.Keyframes;
         if (!kfs.All(k => IsSign(k.Value) && IsSign(k.ValueIn))) return false;

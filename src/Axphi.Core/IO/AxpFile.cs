@@ -16,9 +16,10 @@ public static class AxpFile
     /// <item>2: 第一个新格式版本。</item>
     /// <item>3: 加入拍号表 <c>meters</c> 和双向关键帧的进入值 <c>in</c>。都是可省略的字段, 版本 2 的文件照常读
     /// (全曲 4/4, 没有双向关键帧); 提升版本是为了让旧程序拒绝打开新文件, 而不是悄悄丢掉进入值。</item>
+    /// <item>4: 关键帧表达式 (关键帧的 <c>expr</c>、<c>inExpr</c>, 省略表示常量)。版本 2、3 的文件照常读。</item>
     /// </list>
     /// </summary>
-    public const int CurrentFormatVersion = 3;
+    public const int CurrentFormatVersion = 4;
 
     /// <summary>能读取的最低版本; 更低的是旧版 (WPF) 工程。</summary>
     public const int MinSupportedFormatVersion = 2;

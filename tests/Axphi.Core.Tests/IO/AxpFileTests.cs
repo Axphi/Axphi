@@ -209,7 +209,7 @@ public sealed class AxpFileTests
         }
 
         Assert.ThrowsExactly<InvalidDataException>(() => AxpFile.Load(Make("{\"formatVersion\":99}")));
-        Assert.ThrowsExactly<InvalidDataException>(() => AxpFile.Load(Make("{\"formatVersion\":4}")));
+        Assert.ThrowsExactly<InvalidDataException>(() => AxpFile.Load(Make("{\"formatVersion\":5}")));
         // 旧版 (WPF) 工程: 交给 LegacyAxpImporter 转换
         Assert.ThrowsExactly<LegacyAxpFormatException>(() => AxpFile.Load(Make("{\"judgementLines\":[]}")));
         Assert.ThrowsExactly<LegacyAxpFormatException>(() => AxpFile.Load(Make("{\"Duration\":0,\"JudgementLines\":[],\"formatVersion\":\"1.0\"}")));
@@ -217,11 +217,13 @@ public sealed class AxpFileTests
     }
 
     [TestMethod]
-    public void Version3_Written_Version2StillLoads()
+    public void Version4_Written_Versions2And3StillLoad()
     {
-        StringAssert.StartsWith(ChartJson(new Chart()), "{\"formatVersion\":3");
+        StringAssert.StartsWith(ChartJson(new Chart()), "{\"formatVersion\":4");
         var v2 = AxpFile.Load(ZipWithChart("{\"formatVersion\":2,\"lines\":[]}"));
         Assert.IsNotNull(v2.Chart);
+        var v3 = AxpFile.Load(ZipWithChart("{\"formatVersion\":3,\"lines\":[]}"));
+        Assert.IsNotNull(v3.Chart);
     }
 
     private static string MetadataJson(Project project)

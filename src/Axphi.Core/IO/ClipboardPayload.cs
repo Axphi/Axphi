@@ -42,6 +42,12 @@ public sealed record ClipKeyframe(double DeltaMs, double DeltaBeat, bool UseBeat
     /// <summary>双向关键帧的进入值 (见 <see cref="Keyframe{T}.InValue"/>); 普通关键帧为 null。</summary>
     public object? InValue { get; init; }
 
+    /// <summary>离开值的表达式 (关键帧表达式); 常量为 null。</summary>
+    public string? ValueExpression { get; init; }
+
+    /// <summary>双向关键帧进入值的表达式; 常量为 null。</summary>
+    public string? InValueExpression { get; init; }
+
     /// <summary>以 (<paramref name="anchorMs"/>, <paramref name="anchorBeat"/>) 为起点放置。</summary>
     public TimeRef Place(double anchorMs, double anchorBeat) =>
         UseBeat ? TimeRef.Beat(anchorBeat + DeltaBeat) : TimeRef.Ms(anchorMs + DeltaMs);
@@ -166,10 +172,15 @@ public sealed class ClipboardPayload
                 double dMs = time.ToMs(t) - anchorMs, dBeat = time.ToBeat(t) - anchorBeat;
                 bool beat = IsBeatLike(chart, t);
                 var e = k.Keyframe.Easing is LinearEasing ? null : k.Keyframe.Easing;
+                string? expr = k.Keyframe.ValueExpression, inExpr = k.Keyframe.InValueExpression;
                 switch (k.Keyframe.BoxedValue)
                 {
-                    case Vec2 v: (dto.Vec2 ??= []).Add(new() { DMs = dMs, DBeat = dBeat, Beat = beat, V = v, In = (Vec2?)k.Keyframe.BoxedInValue, E = e }); break;
-                    case double v: (dto.Number ??= []).Add(new() { DMs = dMs, DBeat = dBeat, Beat = beat, V = v, In = (double?)k.Keyframe.BoxedInValue, E = e }); break;
+                    case Vec2 v:
+                        (dto.Vec2 ??= []).Add(new() { DMs = dMs, DBeat = dBeat, Beat = beat, V = v, In = (Vec2?)k.Keyframe.BoxedInValue, E = e, Expr = expr, InExpr = inExpr });
+                        break;
+                    case double v:
+                        (dto.Number ??= []).Add(new() { DMs = dMs, DBeat = dBeat, Beat = beat, V = v, In = (double?)k.Keyframe.BoxedInValue, E = e, Expr = expr, InExpr = inExpr });
+                        break;
                     case NoteKind v: (dto.Kind ??= []).Add(new() { DMs = dMs, DBeat = dBeat, Beat = beat, V = v, E = e }); break;
                     case bool v: (dto.Bool ??= []).Add(new() { DMs = dMs, DBeat = dBeat, Beat = beat, V = v, E = e }); break;
                     default: throw new NotSupportedException($"不支持复制 {k.Keyframe.BoxedValue.GetType().Name} 类型的关键帧。");
@@ -323,7 +334,12 @@ public sealed class ClipboardPayload
         }).Where(t => t.Keyframes.Count > 0).ToList();
 
         static List<ClipKeyframe> Convert<T>(List<ClipKeyframeDto<T>> list) where T : struct =>
-            list.Select(k => new ClipKeyframe(k.DMs, k.DBeat, k.Beat, k.V, k.E ?? Easing.Linear) { InValue = k.In is { } i ? i : null }).ToList();
+            list.Select(k => new ClipKeyframe(k.DMs, k.DBeat, k.Beat, k.V, k.E ?? Easing.Linear)
+            {
+                InValue = k.In is { } i ? i : null,
+                ValueExpression = KeyframeExpressions.Normalize(k.Expr),
+                InValueExpression = k.In is null ? null : KeyframeExpressions.Normalize(k.InExpr),
+            }).ToList();
     }
 
     /// <summary>生成要粘贴的 note (新的 Id), 最早的一个落在 <paramref name="anchor"/> 上。</summary>
@@ -483,6 +499,12 @@ internal sealed class ClipKeyframeDto<T> where T : struct
 
     /// <summary>缓动; 省略表示线性。</summary>
     public Easing? E { get; set; }
+
+    /// <summary>离开值的表达式; 省略表示常量。</summary>
+    public string? Expr { get; set; }
+
+    /// <summary>进入值的表达式; 省略表示常量。</summary>
+    public string? InExpr { get; set; }
 }
 
 [JsonSourceGenerationOptions(

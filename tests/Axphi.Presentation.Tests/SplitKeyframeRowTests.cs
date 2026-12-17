@@ -203,7 +203,7 @@ public sealed class SplitKeyframeRowTests
         var row = Prop(t, "rotation");
         double diamondX = t.Layout.NavX + HeaderLayout.NavButtonWidth * 1.5;
         var actions = t.HeaderContextActions(diamondX, CenterY(t, row));
-        CollectionAssert.AreEqual(new[] { "删除游标处的关键帧", "转为双向关键帧 (进入值 → 离开值)" },
+        CollectionAssert.AreEqual(new[] { "删除游标处的关键帧", "转为双向关键帧 (进入值 → 离开值)", "-", "编辑关键帧表达式…", "移除关键帧表达式" },
             actions.Select(a => a.Header).ToArray());
         actions[1].Execute!();
         Assert.IsTrue(KeyAt(s, rot, 1).IsSplit);

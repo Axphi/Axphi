@@ -263,9 +263,19 @@ public sealed class TimelineGraphCanvas : TimelineCanvasBase
                 _ => P.Hourglass,
             };
             double kx = Math.Round(vm.MsToX(times[i])) + 0.5, ky = Math.Round(cy) + 0.5;
-            P.DrawAt(dc, shape, selected ? P.KeyframeSelected : P.Keyframe, P.KeyframeOutline, kx, ky);
+            // 关键帧表达式: 表达式颜色的描边 + 小圆点 (出错时警告色)
+            var exprState = vm.KeyframeExpressionStateOf(row.Property, k);
+            var outline = exprState switch
+            {
+                KeyframeExpressionState.Active => P.KeyframeExpressionOutline,
+                KeyframeExpressionState.Error => P.KeyframeExpressionErrorOutline,
+                _ => P.KeyframeOutline,
+            };
+            P.DrawAt(dc, shape, selected ? P.KeyframeSelected : P.Keyframe, outline, kx, ky);
             // 双向关键帧: 中间一道竖缝, 表示在这一时刻跳变 (左半边是进入, 右半边是离开)
             if (k.IsSplit) dc.DrawLine(P.SplitSeam, new Point(kx, ky - 6), new Point(kx, ky + 6));
+            if (exprState != KeyframeExpressionState.None)
+                P.DrawExpressionDots(dc, k, exprState == KeyframeExpressionState.Error, kx, ky, 2.8, k.IsSplit ? 1.4 : 1.8);
         }
     }
 
@@ -427,7 +437,12 @@ public sealed class TimelineGraphCanvas : TimelineCanvasBase
             Cursor = VResizeCursor;
             tip ??= NoteRowEdgeTip;
         }
-        else if (vm.HitTestKeyframe(p.X, p.Y) is not null) Cursor = HandCursor;
+        else if (vm.HitTestKeyframe(p.X, p.Y) is { } kh)
+        {
+            Cursor = HandCursor;
+            // 带表达式的关键帧: 提示里是表达式、存的值和错误
+            if (row is PropertyRow kr) tip ??= vm.KeyframeExpressionTooltip(kr, kh.Keyframe);
+        }
         else if (row is MeterRow && vm.MeterMarkerAt(p.X) >= 0) Cursor = HandCursor;
         else if (vm.HitTestDurationEnd(p.X, p.Y))
         {

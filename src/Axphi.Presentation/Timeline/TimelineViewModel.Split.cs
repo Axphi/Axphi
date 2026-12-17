@@ -90,7 +90,7 @@ public sealed partial class TimelineViewModel
         var prop = row.Property;
         if (!prop.SupportsSplitKeyframes) return false;
         if (KeyframeAtPlayhead(row) is { } k)
-            return ApplyToKeyframes([new KeyframeRef(prop, k)], x => x.WithInValue(x.IsSplit ? null : x.BoxedValue),
+            return ApplyToKeyframes([new KeyframeRef(prop, k)], x => x.IsSplit ? x.WithInValue(null) : SplitOf(x),
                 k.IsSplit ? "转为普通关键帧" : "转为双向关键帧");
         var value = CurrentValue(row);
         var nk = PropertyRules.CreateKeyframe(prop, Chart.IsIllegalMode, PlayheadTimeRef(), value, Easing.Linear).WithInValue(value);
@@ -121,6 +121,11 @@ public sealed partial class TimelineViewModel
             new(KeyframeAtPlayhead(row) is null ? "在游标处添加关键帧" : "删除游标处的关键帧", () => ToggleKeyframeAtPlayhead(row)),
         };
         if (SplitAtPlayheadHeader(row) is { } header) list.Add(new(header, () => ToggleSplitAtPlayhead(row)));
+        if (KeyframeAtPlayhead(row) is { } k && KeyframeExpressionActions(row, k) is { Count: > 0 } exprActions)
+        {
+            list.Add(TimelineAction.Separator);
+            list.AddRange(exprActions);
+        }
         return list;
     }
 
@@ -146,8 +151,11 @@ public sealed partial class TimelineViewModel
     private void SplitKeyframes()
     {
         var targets = _selectedKeyframes.Where(k => k.Property.SupportsSplitKeyframes && !k.Keyframe.IsSplit).ToList();
-        ApplyToKeyframes(targets, k => k.WithInValue(k.BoxedValue), "转为双向关键帧");
+        ApplyToKeyframes(targets, SplitOf, "转为双向关键帧");
     }
+
+    /// <summary>普通关键帧转成双向的: 进入值取它的值, 离开值的表达式也复制给进入值 (求值结果不变)。</summary>
+    private static IKeyframe SplitOf(IKeyframe k) => k.WithInValue(k.BoxedValue).WithExpression(true, k.ValueExpression);
 
     /// <summary>把选中的双向关键帧转回普通的: 去掉进入值, 前一段缓动改为直接到达离开值 (不再跳变)。</summary>
     [RelayCommand(CanExecute = nameof(CanUnsplitKeyframes))]
@@ -224,13 +232,21 @@ public sealed partial class TimelineViewModel
             RaiseSelectionChanged();
         }
         bool anySplittable = _selectedKeyframes.Any(k => k.Property.SupportsSplitKeyframes);
-        return
-        [
+        var list = new List<TimelineAction>
+        {
             new("转为双向关键帧", () => SplitKeyframesCommand.Execute(null), CanSplitKeyframes()),
             new("转为普通关键帧", () => UnsplitKeyframesCommand.Execute(null), CanUnsplitKeyframes()),
             new("编辑进入值...", RequestInValueEdit, anySplittable),
-            TimelineAction.Separator,
-            new("删除", () => DeleteSelectionCommand.Execute(null), CanDeleteSelection()),
-        ];
+        };
+        // 关键帧表达式: 编辑的是右键的这个关键帧, 移除作用于选中的全部
+        if (PropertyRowOf(hit.Property) is { } row
+            && KeyframeExpressionActions(row, hit.Keyframe, _selectedKeyframes.ToList()) is { Count: > 0 } exprActions)
+        {
+            list.Add(TimelineAction.Separator);
+            list.AddRange(exprActions);
+        }
+        list.Add(TimelineAction.Separator);
+        list.Add(new("删除", () => DeleteSelectionCommand.Execute(null), CanDeleteSelection()));
+        return list;
     }
 }

@@ -127,9 +127,19 @@ public sealed class TimelineHeaderCanvas : TimelineCanvasBase
             double nx = layout.NavX + HeaderLayout.NavButtonWidth / 2;
             if (animated) P.DrawAt(dc, P.NavPrev, P.TextDim, null, nx, cy);
             double dx = nx + HeaderLayout.NavButtonWidth;
-            P.DrawAt(dc, P.NavDiamond, atPlayhead ? P.Accent : null, atPlayhead ? null : P.RulerTick, dx, cy);
+            // 关键帧表达式: 和关键帧区域一样, 表达式颜色的描边 + 小圆点
+            var kfExpr = keyAtPlayhead is null ? KeyframeExpressionState.None : vm.KeyframeExpressionStateOf(p.Property, keyAtPlayhead);
+            var navPen = kfExpr switch
+            {
+                KeyframeExpressionState.Active => P.KeyframeExpressionOutline,
+                KeyframeExpressionState.Error => P.KeyframeExpressionErrorOutline,
+                _ => atPlayhead ? null : P.RulerTick,
+            };
+            P.DrawAt(dc, P.NavDiamond, atPlayhead ? P.Accent : null, navPen, dx, cy);
             // 双向关键帧: 和关键帧区域一样, 菱形中间一道缝
             if (keyAtPlayhead is { IsSplit: true }) dc.DrawLine(P.SplitSeam, new Point(dx, cy - 4.5), new Point(dx, cy + 4.5));
+            if (kfExpr != KeyframeExpressionState.None)
+                P.DrawExpressionDots(dc, keyAtPlayhead!, kfExpr == KeyframeExpressionState.Error, dx, cy, 2.2, keyAtPlayhead!.IsSplit ? 1.2 : 1.5);
             if (animated) P.DrawAt(dc, P.NavNext, P.TextDim, null, nx + HeaderLayout.NavButtonWidth * 2, cy);
 
             // 表达式按钮: 没有表达式时很淡; 启用时橙红色 (值也是), 出错时换成警告标记
@@ -218,7 +228,8 @@ public sealed class TimelineHeaderCanvas : TimelineCanvasBase
     {
         foreach (var slot in vm.ValueSlots(row))
         {
-            var number = P.TextOf(slot.Number, brush, slot.FontSize);
+            // 来自关键帧表达式的值用表达式颜色
+            var number = P.TextOf(slot.Number, slot.IsExpression ? P.ExpressionValue : brush, slot.FontSize);
             var unit = slot.Unit.Length > 0 ? P.TextOf(slot.Unit, P.TextDim, slot.FontSize) : null;
             double w = number.Width + (unit is null ? 0 : TimelineViewModel.UnitGap + unit.Width);
             double x = slot.TextX(w);
@@ -314,6 +325,9 @@ public sealed class TimelineHeaderCanvas : TimelineCanvasBase
             HeaderZone.KeyframeToggle when row is MeterRow => "在游标处 (最近的小节线) 添加 / 删除拍号点",
             HeaderZone.Value0 when row is MeterRow => "游标处的拍号: 单击输入 (例如 3/4、6/8)。右键菜单: 设置拍号、变成连音",
             _ when row is MeterRow => "拍号: 只决定小节怎么分组, 不改变任何时间。右键菜单: 设置拍号、变成连音",
+            HeaderZone.InValue0 or HeaderZone.InValue1 or HeaderZone.Value0 or HeaderZone.Value1 or HeaderZone.KeyframeToggle
+                when row is PropertyRow kp && vm.KeyframeAtPlayhead(kp) is { HasExpression: true } kk =>
+                vm.KeyframeExpressionTooltip(kp, kk),
             HeaderZone.KeyframeToggle when row is PropertyRow { Property.SupportsSplitKeyframes: true } =>
                 "在当前时间添加 / 删除关键帧 (Alt+单击: 添加 / 删除表达式)。右键: 转为双向关键帧 (这一时刻从进入值跳到离开值)",
             HeaderZone.KeyframeToggle => "在当前时间添加 / 删除关键帧 (Alt+单击: 添加 / 删除表达式)",

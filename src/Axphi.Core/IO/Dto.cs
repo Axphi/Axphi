@@ -79,6 +79,12 @@ internal sealed class KeyframeDto<TValue> where TValue : struct
 
     /// <summary>缓动; 省略表示线性。</summary>
     public Easing? E { get; set; }
+
+    /// <summary>离开值的表达式 (关键帧表达式); 省略表示常量。</summary>
+    public string? Expr { get; set; }
+
+    /// <summary>双向关键帧进入值的表达式; 省略表示常量。</summary>
+    public string? InExpr { get; set; }
 }
 
 internal sealed class PropertyDto<T> where T : struct

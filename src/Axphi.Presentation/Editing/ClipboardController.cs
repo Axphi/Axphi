@@ -252,6 +252,9 @@ public sealed partial class ClipboardController
                     bool illegal = Session.Chart.IsIllegalMode;
                     var nk = PropertyRules.CreateKeyframe(prop, illegal, time, kf.Value, kf.Easing);
                     if (kf.InValue is { } inValue && prop.SupportsSplitKeyframes) nk = nk.WithInValue(PropertyRules.Constrain(prop, illegal, inValue));
+                    // 关键帧表达式跟着值槽走 (目标属性不支持时丢掉)
+                    if (prop.SupportsKeyframeExpressions)
+                        nk = nk.WithExpression(false, kf.ValueExpression).WithExpression(true, kf.InValueExpression);
 
                     int p = pasted.FindIndex(x => Math.Abs(x.Ms - ms) <= SameTimeToleranceMs);
                     if (p >= 0)

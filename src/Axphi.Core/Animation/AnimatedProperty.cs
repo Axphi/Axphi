@@ -9,11 +9,12 @@ namespace Axphi.Core.Animation;
 /// <item>有关键帧时, 第一个关键帧之前取第一个关键帧的值, 最后一个之后取最后一个的值 (同 AE)。</item>
 /// <item>关键帧之间用左侧关键帧的缓动插值, 从左侧关键帧的离开值到右侧关键帧的进入值 (双向关键帧见 <see cref="Keyframe{T}.InValue"/>)。</item>
 /// <item>恰好在关键帧时刻取它的离开值; 第一个关键帧之前取它的进入值。</item>
+/// <item>关键帧的值槽可以是表达式 (见 <see cref="Keyframe{T}.ValueExpression"/>): 两端都在当前时刻求值再按缓动混合,
+/// a(t)·(1 − p) + b(t)·p; 第一个之前 / 最后一个之后就是那一端在当前时刻的结果。</item>
 /// </list>
 /// 关键帧的时间是 <see cref="TimeRef"/>, 排序依赖尺子解析结果, 因此按 <see cref="ITimeResolver.Version"/> 懒缓存排序后的毫秒数组。
-/// 表达式 (第 4 阶段接入) 目前只保存, 不参与求值。
 /// </summary>
-public sealed class AnimatedProperty<T> : IAnimatedProperty, IExpressionTarget where T : struct
+public sealed class AnimatedProperty<T> : IAnimatedProperty, IExpressionTarget, IKeyframeExpressionTarget where T : struct
 {
     private readonly List<Keyframe<T>> _keyframes = [];
     private Keyframe<T>[] _sorted = [];
@@ -44,6 +45,29 @@ public sealed class AnimatedProperty<T> : IAnimatedProperty, IExpressionTarget w
 
     /// <summary>表达式当前是否生效。</summary>
     public bool HasActiveExpression => ExpressionEnabled && ExpressionBinding is not null;
+
+    /// <summary>引擎挂上的关键帧表达式求值器 (运行时对象)。为 null 时带表达式的值槽按存的常量求值。</summary>
+    public IKeyframeExpressionBinding? KeyframeExpressionBinding { get; set; }
+
+    /// <summary>关键帧能否带表达式 (只有连续数值类型)。</summary>
+    public bool SupportsKeyframeExpressions => !Interpolation.IsDiscrete<T>();
+
+    /// <summary>有关键帧带表达式 (按 <see cref="Revision"/> 缓存)。</summary>
+    public bool HasKeyframeExpressions
+    {
+        get
+        {
+            if (_exprRevision != Revision)
+            {
+                _hasKeyframeExpressions = SupportsKeyframeExpressions && _keyframes.Exists(k => k.HasExpression);
+                _exprRevision = Revision;
+            }
+            return _hasKeyframeExpressions;
+        }
+    }
+
+    private bool _hasKeyframeExpressions;
+    private long _exprRevision = -1;
 
     /// <summary>关键帧, 按添加顺序 (不保证按时间排序, 排序结果见 <see cref="Resolve"/>)。</summary>
     public IReadOnlyList<Keyframe<T>> Keyframes => _keyframes;
@@ -113,16 +137,46 @@ public sealed class AnimatedProperty<T> : IAnimatedProperty, IExpressionTarget w
 
         var times = _times;
         int n = times.Length;
-        if (ms < times[0]) return _sorted[0].ValueIn;
-        if (ms >= times[n - 1]) return _sorted[n - 1].Value;
+        if (ms < times[0]) return Slot(_sorted[0], true, ms, time);
+        if (ms >= times[n - 1]) return Slot(_sorted[n - 1], false, ms, time);
 
         int i = UpperBound(times, ms) - 1; // 最后一个 times[i] <= ms
         var k = _sorted[i];
         double t0 = times[i], t1 = times[i + 1];
-        if (Interpolation.IsDiscrete<T>() || t1 <= t0) return k.Value;
+        if (Interpolation.IsDiscrete<T>()) return k.Value;
+        if (t1 <= t0) return Slot(k, false, ms, time);
         var easing = time.EasingDirection == EasingDirection.FromPrevious ? _sorted[i + 1].Easing : k.Easing;
         double p = easing.Evaluate((ms - t0) / (t1 - t0));
-        return Interpolation.Lerp(k.Value, _sorted[i + 1].ValueIn, p);
+        var a = Slot(k, false, ms, time);
+        // 定格 (p = 0) 不必求另一端 (它可能是表达式)
+        if (p == 0) return a;
+        // a(t)·(1 − p) + b(t)·p: 两端都在当前时刻求值
+        return Interpolation.Lerp(a, Slot(_sorted[i + 1], true, ms, time), p);
+    }
+
+    /// <summary>
+    /// 关键帧一个值槽在 <paramref name="ms"/> 处的值: <paramref name="inSlot"/> 为 true 时是进入值 (普通关键帧就是离开值)。
+    /// 有表达式且已挂接时是表达式的结果 (出错时为存的常量), 否则是存的常量。
+    /// </summary>
+    public T EvaluateSlot(Keyframe<T> keyframe, bool inSlot, double ms, ITimeResolver time) => Slot(keyframe, inSlot, ms, time);
+
+    private T Slot(Keyframe<T> k, bool inSlot, double ms, ITimeResolver time)
+    {
+        T constant;
+        string? expression;
+        if (inSlot && k.InValue is { } inValue)
+        {
+            constant = inValue;
+            expression = k.InValueExpression;
+        }
+        else
+        {
+            constant = k.Value;
+            expression = k.ValueExpression;
+            inSlot = false;
+        }
+        if (expression is null || KeyframeExpressionBinding is not { } binding || Interpolation.IsDiscrete<T>()) return constant;
+        return binding.Evaluate(k, inSlot, expression, ms, time, constant) is T result ? result : constant;
     }
 
     private static int UpperBound(double[] a, double v)
@@ -179,6 +233,9 @@ public sealed class AnimatedProperty<T> : IAnimatedProperty, IExpressionTarget w
     }
 
     object IAnimatedProperty.EvaluateBoxed(double ms, ITimeResolver time) => Evaluate(ms, time);
+
+    object IAnimatedProperty.EvaluateSlotBoxed(IKeyframe keyframe, bool inSlot, double ms, ITimeResolver time) =>
+        Slot((Keyframe<T>)keyframe, inSlot, ms, time);
 
     IKeyframe IAnimatedProperty.CreateKeyframe(TimeRef time, object value, Easing easing) =>
         new Keyframe<T>(time, (T)value, Interpolation.IsDiscrete<T>() ? Easing.Hold : easing);

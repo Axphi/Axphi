@@ -42,6 +42,9 @@ public sealed partial class SettingsViewModel : ObservableObject
                 case nameof(UserPreferences.TrackpadMode):
                     OnPropertyChanged(nameof(TrackpadMode));
                     break;
+                case nameof(UserPreferences.MathEasingLimitFactor):
+                    OnPropertyChanged(nameof(SelectedMathEasingLimit));
+                    break;
                 case nameof(UserPreferences.CoordinateConvention):
                     OnPropertyChanged(nameof(SelectedCoordinateConvention));
                     OnPropertyChanged(nameof(CoordinateExample));
@@ -260,6 +263,29 @@ public sealed partial class SettingsViewModel : ObservableObject
                 $"({TimeFormat.Number(c.ToDisplay(CoordinateKind.Point, 0, x))}, {TimeFormat.Number(c.ToDisplay(CoordinateKind.Point, 1, y))})";
             double w = Core.Scene.SceneMetrics.Width / 2, h = Core.Scene.SceneMetrics.Height / 2;
             return $"画面中心 {P(0, 0)} · 左上角 {P(-w, h)} · 右下角 {P(w, -h)} · 逆时针转 30° 显示为 {TimeFormat.Number(c.ToDisplay(CoordinateKind.Angle, 0, 30))}°";
+        }
+    }
+
+    /// <summary>公式缓动默认截取倍数的选项 (10 的整数次幂)。</summary>
+    public static IReadOnlyList<ChoiceOption<double>> MathEasingLimitChoices { get; } =
+    [
+        new(1e2, "1e2 (100 倍)"),
+        new(1e3, "1e3 (1000 倍)"),
+        new(1e4, "1e4 (1 万倍, 默认)"),
+        new(1e5, "1e5 (10 万倍)"),
+        new(1e6, "1e6 (100 万倍, 旧版的固定值)"),
+        new(1e8, "1e8 (1 亿倍)"),
+        new(1e10, "1e10 (100 亿倍)"),
+        new(1e12, "1e12 (1 万亿倍)"),
+    ];
+
+    /// <summary>缓动面板: 新输入的公式用的截取倍数 (本机; 已有曲线各自保存自己的倍数, 不受影响)。</summary>
+    public ChoiceOption<double>? SelectedMathEasingLimit
+    {
+        get => MathEasingLimitChoices.FirstOrDefault(o => o.Value == Preferences.MathEasingLimitFactor);
+        set
+        {
+            if (value is not null) Preferences.MathEasingLimitFactor = value.Value;
         }
     }
 

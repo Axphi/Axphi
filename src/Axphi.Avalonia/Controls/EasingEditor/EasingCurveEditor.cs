@@ -12,6 +12,7 @@ namespace Axphi.Controls.EasingEditor;
 /// <summary>
 /// 缓动曲线编辑器 (自绘, 方形: 高度等于宽度): 正方形的单位方格居中 (上下留出过冲余量, 过冲大时方格等比缩小),
 /// 曲线, 两个可拖动的黄色控制点 (特殊缓动显示贝塞尔近似的控制点, 暗色)。坐标换算见 <see cref="EasingGraphLayout"/>。
+/// 被截取的公式曲线 (奇点, 见 <see cref="EasingPanelViewModel.IsViewCapped"/>) 不放大范围, 在范围边上剪断, 断处画箭头表示"值继续往这边飞"。
 /// 逻辑 (命中、拖动、事务) 全在 <see cref="EasingPanelViewModel"/>; 这里只负责绘制和转交指针事件。
 /// 曲线几何在 ViewModel 通知变化或尺寸变化时重建, 绘制时直接用。
 /// </summary>
@@ -34,11 +35,17 @@ public sealed class EasingCurveEditor : Control, ICustomHitTest
     private static readonly IPen HandleLinePen = new ImmutablePen(Color.Parse("#B3E3CC0E").ToUInt32(), 1);
     private static readonly IPen GhostHandleLinePen = new ImmutablePen(Color.Parse("#7A6F2A").ToUInt32(), 1, new ImmutableDashStyle([2, 2], 0));
     private static readonly IPen HandleOutline = new ImmutablePen(Color.Parse("#101010").ToUInt32(), 1);
+    /// <summary>飞出范围的箭头: 与面板上截取警告同色 (黄)。</summary>
+    private static readonly IBrush ExitArrowFill = new ImmutableSolidColorBrush(Color.Parse("#E0B050"));
+
+    /// <summary>箭头的长度和半宽 (像素)。</summary>
+    private const double ArrowLength = 9, ArrowHalfWidth = 4.5;
 
     private static readonly Cursor HandCursor = new(StandardCursorType.Hand);
 
     private EasingPanelViewModel? _vm;
     private StreamGeometry? _curve;
+    private StreamGeometry? _arrows;
     private EasingGraphLayout _layout;
     private int _hover;
     private Point _lastPointer;
@@ -85,26 +92,49 @@ public sealed class EasingCurveEditor : Control, ICustomHitTest
     private void Rebuild()
     {
         _curve = null;
+        _arrows = null;
         if (_vm is not null && Bounds.Width > 0 && Bounds.Height > 0)
         {
             _layout = _vm.LayoutFor(Bounds.Width, Bounds.Height);
-            var pts = _vm.Samples;
-            if (pts.Count > 1)
+            var g = new StreamGeometry();
+            bool any = false;
+            using (var ctx = g.Open())
             {
-                var g = new StreamGeometry();
-                using (var ctx = g.Open())
+                foreach (var pts in _vm.CurveSegments)
                 {
+                    if (pts.Length < 2) continue;
                     ctx.BeginFigure(ToPixel(pts[0].X, pts[0].Y), false);
-                    for (int i = 1; i < pts.Count; i++) ctx.LineTo(ToPixel(pts[i].X, pts[i].Y));
+                    for (int i = 1; i < pts.Length; i++) ctx.LineTo(ToPixel(pts[i].X, pts[i].Y));
                     ctx.EndFigure(false);
+                    any = true;
                 }
-                _curve = g;
             }
+            if (any) _curve = g;
+            if (_vm.CurveExits.Count > 0) _arrows = BuildArrows(_vm.CurveExits);
         }
         InvalidateVisual();
     }
 
     private Point ToPixel(double x, double y) => new(_layout.ToPixelX(x), _layout.ToPixelY(y));
+
+    /// <summary>每个飞出点一个实心三角形箭头: 尖端在范围边上, 沿切线方向指向范围外 (像素坐标纵向朝下, 所以 y 取反)。</summary>
+    private StreamGeometry BuildArrows(IReadOnlyList<CurveExit> exits)
+    {
+        var g = new StreamGeometry();
+        using var ctx = g.Open();
+        foreach (var e in exits)
+        {
+            var tip = ToPixel(e.X, e.Y);
+            double dx = e.DirX, dy = -e.DirY;
+            var back = new Point(tip.X - dx * ArrowLength, tip.Y - dy * ArrowLength);
+            var side = new Vector(-dy * ArrowHalfWidth, dx * ArrowHalfWidth);
+            ctx.BeginFigure(tip, true);
+            ctx.LineTo(back + side);
+            ctx.LineTo(back - side);
+            ctx.EndFigure(true);
+        }
+        return g;
+    }
 
     public override void Render(DrawingContext dc)
     {
@@ -124,12 +154,16 @@ public sealed class EasingCurveEditor : Control, ICustomHitTest
             dc.DrawLine(GridPen, new Point(x, unit.Top), new Point(x, unit.Bottom));
             dc.DrawLine(GridPen, new Point(unit.Left, y), new Point(unit.Right, y));
         }
-        for (double v = 1.5; v < _vm.ViewMaxY; v += 0.5) HLine(dc, v, size.Width);
-        for (double v = -0.5; v > _vm.ViewMinY; v -= 0.5) HLine(dc, v, size.Width);
+        // 方格外的横线每 0.5 一条; 范围极大时 (例如把倍数改大后不再截取的尖峰) 间隔加倍, 最多约 40 条
+        double step = 0.5;
+        while ((_vm.ViewMaxY - _vm.ViewMinY) / step > 40) step *= 2;
+        for (double v = 1 + step; v < _vm.ViewMaxY; v += step) HLine(dc, v, size.Width);
+        for (double v = -step; v > _vm.ViewMinY; v -= step) HLine(dc, v, size.Width);
         dc.DrawRectangle(null, UnitPen, unit);
         dc.DrawLine(DiagonalPen, p00, p11);
 
         if (_curve is not null) dc.DrawGeometry(null, CurvePen, _curve);
+        if (_arrows is not null) dc.DrawGeometry(ExitArrowFill, null, _arrows);
 
         dc.DrawEllipse(EndpointFill, HandleOutline, p00, 3, 3);
         dc.DrawEllipse(EndpointFill, HandleOutline, p11, 3, 3);

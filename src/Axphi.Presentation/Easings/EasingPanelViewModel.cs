@@ -30,6 +30,7 @@ public sealed partial class EasingPanelViewModel : ObservableObject
     public const double HandleHitRadius = 8;
 
     private readonly EasingFavoritesStore _store;
+    private readonly UserPreferences _prefs;
     private Easing _curve = Easing.Linear;
     private (double X, double Y)[] _samples = [];
     private bool _selfSelecting;
@@ -39,11 +40,17 @@ public sealed partial class EasingPanelViewModel : ObservableObject
     private Easing? _curveAtBegin;
     private int _dragHandle;
 
-    public EasingPanelViewModel(DocumentSession session, TimelineViewModel timeline, EasingFavoritesStore favorites)
+    public EasingPanelViewModel(DocumentSession session, TimelineViewModel timeline, EasingFavoritesStore favorites,
+        UserPreferences? preferences = null)
     {
         Session = session;
         Timeline = timeline;
         _store = favorites;
+        _prefs = preferences ?? new UserPreferences();
+        _prefs.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(UserPreferences.MathEasingLimitFactor)) OnDefaultLimitChanged();
+        };
         X1 = new ControlPointValue(this, 0);
         Y1 = new ControlPointValue(this, 1);
         X2 = new ControlPointValue(this, 2);
@@ -101,8 +108,26 @@ public sealed partial class EasingPanelViewModel : ObservableObject
     public ControlPointValue X2 { get; }
     public ControlPointValue Y2 { get; }
 
-    /// <summary>曲线采样点 (t, 进度), 曲线变化时重新计算, 绘制时直接用。</summary>
+    /// <summary>曲线采样点 (t, 进度), 曲线变化时重新计算。</summary>
     public IReadOnlyList<(double X, double Y)> Samples => _samples;
+
+    private IReadOnlyList<(double X, double Y)[]> _segments = [];
+    private IReadOnlyList<CurveExit> _exits = [];
+
+    /// <summary>
+    /// 要画的曲线 (一段或几段折线, 绘制时直接用): 通常就是整条 <see cref="Samples"/>;
+    /// 被截取的公式曲线 (<see cref="IsViewCapped"/>) 在显示范围边上剪断成几段。
+    /// </summary>
+    public IReadOnlyList<(double X, double Y)[]> CurveSegments => _segments;
+
+    /// <summary>曲线飞出显示范围的地方 (画箭头); 只有 <see cref="IsViewCapped"/> 时才有。</summary>
+    public IReadOnlyList<CurveExit> CurveExits => _exits;
+
+    /// <summary>
+    /// 当前曲线是被截取的公式 (例如 1/x 在 [−1, 1] 上; 或值大到上百的公式, 见 <see cref="ClampedCurveView.Applies"/>): 纵向范围不跟着放大到装下截取后上万的值,
+    /// 只装下曲线正常的部分 (最多 [−1, 2]), 飞出去的部分剪掉并画箭头 (见 <see cref="ClampedCurveView"/>)。
+    /// </summary>
+    public bool IsViewCapped { get; private set; }
 
     /// <summary>纵向显示范围在 [0,1] (或曲线、控制点的范围) 之外留的余量。上下各 0.1, 与左右留白大致相等。</summary>
     public const double ViewMargin = 0.1;
@@ -145,8 +170,25 @@ public sealed partial class EasingPanelViewModel : ObservableObject
         Invalidate();
     }
 
+    /// <summary>被截取的公式曲线的采样数 (比平常密, 靠近奇点的地方很陡)。</summary>
+    private const int CappedSampleCount = 256;
+
     private void UpdateSamples()
     {
+        if (_curve is MathEasing formula && ClampedCurveView.Applies(formula))
+        {
+            var view = ClampedCurveView.Build(formula, CappedSampleCount, ViewMargin);
+            _samples = view.Samples;
+            _segments = view.Segments;
+            _exits = view.Exits;
+            IsViewCapped = true;
+            if (_editing) return;
+            ViewMinY = view.MinY;
+            ViewMaxY = view.MaxY;
+            return;
+        }
+        IsViewCapped = false;
+        _exits = [];
         var pts = new List<(double X, double Y)>(SampleCount + 2);
         double lo = 0, hi = 1;
         for (int i = 0; i <= SampleCount; i++)
@@ -160,6 +202,7 @@ public sealed partial class EasingPanelViewModel : ObservableObject
         // 定格等在终点处跳变到 1 的曲线, 补一段竖线
         if (Math.Abs(pts[^1].Y - 1) > 1e-9) pts.Add((1, 1));
         _samples = pts.ToArray();
+        _segments = [_samples];
 
         if (HandlePoints is { } b)
         {
@@ -591,7 +634,10 @@ public sealed partial class EasingPanelViewModel : ObservableObject
     private string _customFormula = "";
     private string _customStart = "0";
     private string _customEnd = "1";
+    private string _customLimit = "";
     private bool _settingFromCustom;
+    /// <summary>上一次由自定义栏的输入生成的曲线 (设置里的默认倍数变化时, 只有当前曲线仍是它才重新求值)。</summary>
+    private Easing? _customCurve;
     private bool _loadingCustom;
 
     /// <summary>当前选中的预设分栏 (与界面的分栏双向绑定)。</summary>
@@ -651,6 +697,41 @@ public sealed partial class EasingPanelViewModel : ObservableObject
         }
     }
 
+    /// <summary>
+    /// 截取倍数 (文本; 可写 1e6、10^6 这样的常量表达式)。空 = 用设置里新公式的默认倍数 (输入框里以灰色占位文字显示, 见 <see cref="CustomLimitPlaceholder"/>)。
+    /// 公式有值被截取时才显示 (见 <see cref="ShowCustomLimit"/>)。
+    /// </summary>
+    public string CustomLimit
+    {
+        get => _customLimit;
+        set
+        {
+            value ??= "";
+            if (value == _customLimit) return;
+            _customLimit = value;
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(ShowCustomLimit));
+            UpdateCustom(distribute: false);
+        }
+    }
+
+    /// <summary>倍数输入框为空时的占位文字: 设置里新公式的默认倍数, 例如 1e4。</summary>
+    public string CustomLimitPlaceholder => MathEasing.FactorText(_prefs.MathEasingLimitFactor);
+
+    /// <summary>
+    /// 显示倍数输入框: 公式有值被截取 (有黄色警告), 或倍数是自己填的 (改大到不再截取后输入框不会在手底下消失)。
+    /// 正常的公式不显示, 面板保持简洁。
+    /// </summary>
+    public bool ShowCustomLimit => HasCustomWarning || !string.IsNullOrWhiteSpace(_customLimit);
+
+    /// <summary>设置里的默认倍数变了: 倍数框为空 (用默认) 且当前曲线是自定义栏刚生成的, 按新的默认倍数重新求值。</summary>
+    private void OnDefaultLimitChanged()
+    {
+        OnPropertyChanged(nameof(CustomLimitPlaceholder));
+        if (string.IsNullOrWhiteSpace(_customLimit) && _customCurve is not null && _curve.Equals(_customCurve))
+            UpdateCustom(distribute: false);
+    }
+
     /// <summary>自定义输入的问题 (显示在输入框下面); 没有问题时为空。有问题时当前曲线保持上一条有效曲线。</summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasCustomError))]
@@ -673,6 +754,7 @@ public sealed partial class EasingPanelViewModel : ObservableObject
     /// </summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasCustomWarning))]
+    [NotifyPropertyChangedFor(nameof(ShowCustomLimit))]
     private string _customWarning = "";
 
     public bool HasCustomWarning => CustomWarning.Length > 0;
@@ -690,7 +772,18 @@ public sealed partial class EasingPanelViewModel : ObservableObject
     private void UpdateCustom(bool distribute)
     {
         if (_loadingCustom) return;
-        string formula = _customFormula.Trim(), startText = _customStart, endText = _customEnd;
+        string formula = _customFormula.Trim(), startText = _customStart, endText = _customEnd, limitText = _customLimit;
+        if (CustomEasingInput.TrySplitLimit(formula, out var withoutLimit, out var pastedLimit))
+        {
+            // 一行写法末尾带倍数: f(x); a, b; limit 1e6
+            formula = withoutLimit;
+            limitText = pastedLimit;
+            if (distribute)
+            {
+                SetCustomLimitField(pastedLimit);
+                if (!formula.Contains(';')) SetCustomFields(formula, startText, endText);
+            }
+        }
         if (formula.Contains(';'))
         {
             if (!CustomEasingInput.TrySplit(formula, out var f, out var sa, out var sb))
@@ -717,7 +810,13 @@ public sealed partial class EasingPanelViewModel : ObservableObject
             SetCustomStatus(string.IsNullOrWhiteSpace(endText) ? "请填写定义域终点 b" : $"定义域终点 b 不是数: {endText.Trim()}", "");
             return;
         }
-        var m = new MathEasing(formula, a, b);
+        double factor = _prefs.MathEasingLimitFactor;
+        if (!string.IsNullOrWhiteSpace(limitText) && !CustomEasingInput.TryParseNumber(limitText, out factor))
+        {
+            SetCustomStatus($"限制倍数不是数: {limitText.Trim()}", "");
+            return;
+        }
+        var m = new MathEasing(formula, a, b, factor);
         if (!m.IsValid)
         {
             SetCustomStatus(m.Error!, "");
@@ -727,6 +826,16 @@ public sealed partial class EasingPanelViewModel : ObservableObject
         _settingFromCustom = true;
         try { UseCurve(m); }
         finally { _settingFromCustom = false; }
+        _customCurve = _curve;
+    }
+
+    /// <summary>设置倍数输入框而不触发求值。</summary>
+    private void SetCustomLimitField(string text)
+    {
+        if (text == _customLimit) return;
+        _customLimit = text;
+        OnPropertyChanged(nameof(CustomLimit));
+        OnPropertyChanged(nameof(ShowCustomLimit));
     }
 
     private void SetCustomStatus(string error, string hint, string warning = "")
@@ -749,10 +858,15 @@ public sealed partial class EasingPanelViewModel : ObservableObject
         finally { _loadingCustom = false; }
     }
 
-    /// <summary>把公式曲线填回三个输入框 (定义域用精确形式, 可原样读回)。</summary>
+    /// <summary>
+    /// 把公式曲线填回输入框 (定义域用精确形式, 可原样读回)。倍数影响这条曲线 (有值被截取) 或不是默认值时填它自己的倍数,
+    /// 之后修改公式仍沿用 (例如为了不截取而改大的倍数不会丢); 否则倍数框留空 (之后按设置里的默认值)。
+    /// </summary>
     private void LoadCustomFields(MathEasing m)
     {
         SetCustomFields(m.Expression, CustomEasingInput.Exact(m.DomainStart), CustomEasingInput.Exact(m.DomainEnd));
+        SetCustomLimitField(m.StoresLimitFactor ? MathEasing.FactorText(m.LimitFactor) : "");
+        _customCurve = m;
         SetCustomStatus(m.Error ?? "", HintFor(m), m.Warning ?? "");
     }
 

@@ -110,16 +110,18 @@ public sealed record PresetEasing(EasingPreset Preset) : Easing
 /// 结果与旧版逐位相同; 默认定义域下两端值相等 (无法归一化) 时按原样求值 f(t), 与旧版一致。</para>
 /// <para>奇点 (例如 <c>1/x</c> 在 [-1, 1] 上): f 的值为 ±∞ 或绝对值超过 <see cref="ValueLimit"/> 时一律截到 ±<see cref="ValueLimit"/>
 /// (在归一化之前, 端点也一样), 求值时同样截取, 所以存下的曲线与面板上显示的一致。这不算错误, 只在 <see cref="Warning"/> 里提示。
-/// 界限相对于函数自身的尺度: <c>ValueLimit = <see cref="ValueLimitFactor"/> · max(1, |f(a)|, |f(b)|)</c> (只取有限的端点值),
-/// 所以 exp(x) 在 [0, 20] 上这种两端本来就很大的函数不受影响, 只有比两端大六个数量级以上的尖峰才被截。
+/// 界限相对于函数自身的尺度: <c>ValueLimit = <see cref="LimitFactor"/> · max(1, |f(a)|, |f(b)|)</c> (只取有限的端点值),
+/// 所以 exp(x) 在 [0, 20] 上这种两端本来就很大的函数不受影响, 只有比两端大很多倍的尖峰才被截。
+/// 倍数存在曲线自己身上 (工程文件的 <c>limit</c> 字段, 见 <see cref="StoresLimitFactor"/>), 不随本机设置变化, 分享工程时曲线不变。
 /// NaN (例如 sqrt(-1)) 仍是错误。</para>
 /// <para>编译成委托, 每次求值只是一次函数调用、一次截取加一次线性换算 (f(a) 与比例在构造时算好)。
-/// 表达式非法时退化为线性; 问题 (语法错误、定义域端点无效或 a = b、f(a) 和 f(b) 太接近 (<see cref="MinEndpointGap"/>)、定义域内有 NaN)
-/// 在 <see cref="Error"/> 里给出。</para>
+/// 表达式非法时退化为线性; 问题 (语法错误、定义域端点无效或 a = b、倍数超出范围、f(a) 和 f(b) 太接近 (<see cref="MinEndpointGap"/>)、
+/// 定义域内有 NaN) 在 <see cref="Error"/> 里给出。</para>
+/// <para>相等: 表达式、定义域相同, 且截取的效果相同 (见 <see cref="EffectiveLimitFactor"/>): 没有值被截取时倍数不影响曲线, 不参与比较。</para>
 /// </summary>
 public sealed record MathEasing : Easing
 {
-    /// <summary>检查定义域内有没有 NaN、有没有要截取的值时的采样数 (含两端)。</summary>
+    /// <summary>检查定义域内有没有 NaN、有没有要截取的值时的均匀采样数 (含两端 257 个点); 采样之间再细查 (见 <see cref="FindSpots"/>)。</summary>
     private const int CheckSamples = 256;
 
     /// <summary>
@@ -129,11 +131,19 @@ public sealed record MathEasing : Easing
     public const double MinEndpointGap = 1e-6;
 
     /// <summary>
-    /// 截取界限相对函数尺度的倍数: |f| 超过 <c>ValueLimitFactor · max(1, |f(a)|, |f(b)|)</c> 时截到这个界限 (见 <see cref="ValueLimit"/>)。
-    /// 取 1e6: 远大于正常缓动的任何过冲 (过冲到两端值的一百万倍时判定线早已飞出屏幕), 又远小于 double 的范围,
-    /// 归一化之后不会溢出; 与 <see cref="MinEndpointGap"/> 同为 6 个数量级。
+    /// 新公式默认的截取倍数: |f| 超过 <c>1e4 · max(1, |f(a)|, |f(b)|)</c> 时截取。
+    /// 一万倍远大于正常缓动的任何过冲, 又不至于让奇点附近的曲线在归一化后大得离谱。可在设置里改新公式的默认值。
     /// </summary>
-    public const double ValueLimitFactor = 1e6;
+    public const double DefaultLimitFactor = 1e4;
+
+    /// <summary>
+    /// 旧版 (曲线还不带倍数时) 固定用的倍数。工程文件里没有 <c>limit</c> 字段、而按默认倍数会被截取的曲线按它读,
+    /// 保证旧文件里的曲线不变 (见 <see cref="FromStored"/>)。
+    /// </summary>
+    public const double LegacyLimitFactor = 1e6;
+
+    /// <summary>倍数的允许范围。太小会截掉正常的过冲; 太大归一化后的值没有意义。</summary>
+    public const double MinLimitFactor = 10, MaxLimitFactor = 1e15;
 
     /// <summary>警告里最多列出几处截取的位置。</summary>
     private const int MaxReportedSpots = 3;
@@ -143,11 +153,12 @@ public sealed record MathEasing : Easing
 
     public MathEasing(string expression) : this(expression, 0, 1) { }
 
-    public MathEasing(string expression, double domainStart, double domainEnd)
+    public MathEasing(string expression, double domainStart, double domainEnd, double limitFactor = DefaultLimitFactor)
     {
         Expression = expression;
         DomainStart = domainStart;
         DomainEnd = domainEnd;
+        LimitFactor = limitFactor;
         _x0 = 0;
         _dx = 1;
         _offset = 0;
@@ -172,13 +183,20 @@ public sealed record MathEasing : Easing
             Error = "定义域两端不能相同 (a = b)";
             return;
         }
+        if (!(limitFactor is >= MinLimitFactor and <= MaxLimitFactor))
+        {
+            _fn = static t => t;
+            Error = $"限制倍数应在 {FactorText(MinLimitFactor)} ~ {FactorText(MaxLimitFactor)} 之间";
+            return;
+        }
 
         double rawA = fn(domainStart), rawB = fn(domainEnd);
-        double limit = LimitFor(rawA, rawB);
+        double limit = LimitFor(rawA, rawB, limitFactor);
         ValueLimit = limit;
         double fa = Clamp(rawA, limit), fb = Clamp(rawB, limit);
-        Error = Check(fn, domainStart, domainEnd, rawA, rawB, fa, fb, limit, out var warning);
+        Error = Check(fn, domainStart, domainEnd, rawA, rawB, fa, fb, limit, out var warning, out var spots);
         Warning = warning;
+        ClampedAt = spots;
         bool normalizable = !double.IsNaN(fa) && !double.IsNaN(fb) && !TooClose(fa, fb);
 
         // 截取后的 f (求值与检查、显示用同一个界限)
@@ -201,6 +219,24 @@ public sealed record MathEasing : Easing
         IsMirrored = fb < fa;
     }
 
+    /// <summary>
+    /// 从工程文件、收藏、剪贴板文字读回: 写了倍数就用它; 没写时, 按默认倍数不会被截取的曲线用默认倍数
+    /// (截不截取都一样), 会被截取的用旧版倍数 <see cref="LegacyLimitFactor"/> (旧文件里的曲线保持原样)。
+    /// 写出时有影响的倍数一定会写 (见 <see cref="StoresLimitFactor"/>), 所以读回的曲线与写出的相等。
+    /// </summary>
+    public static MathEasing FromStored(string expression, double domainStart, double domainEnd, double? limitFactor)
+    {
+        if (limitFactor is { } f) return new MathEasing(expression, domainStart, domainEnd, f);
+        var m = new MathEasing(expression, domainStart, domainEnd);
+        return m.IsClamped ? new MathEasing(expression, domainStart, domainEnd, LegacyLimitFactor) : m;
+    }
+
+    /// <summary>
+    /// 写出时要不要写倍数: 有值被截取 (倍数影响曲线), 或倍数不是默认值。
+    /// 没写的按 <see cref="FromStored"/> 读回 (不截取、默认倍数), 与原曲线相等。
+    /// </summary>
+    public bool StoresLimitFactor => IsClamped || LimitFactor != DefaultLimitFactor;
+
     /// <summary>用户写的 f(x) (原样保存, 例如 <c>Math.sin(x)</c>)。</summary>
     public string Expression { get; }
 
@@ -209,6 +245,9 @@ public sealed record MathEasing : Easing
 
     /// <summary>定义域终点 b (默认 1)。可以小于 a (倒着取)。</summary>
     public double DomainEnd { get; }
+
+    /// <summary>截取倍数 (见 <see cref="ValueLimit"/>), 默认 <see cref="DefaultLimitFactor"/>。</summary>
+    public double LimitFactor { get; }
 
     /// <summary>定义域不是默认的 [0, 1] (需要重映射)。</summary>
     public bool HasDomain => DomainStart != 0 || DomainEnd != 1;
@@ -220,15 +259,24 @@ public sealed record MathEasing : Easing
     public bool IsMirrored { get; }
 
     /// <summary>
-    /// f 的截取界限 (f 的单位, 归一化之前): <see cref="ValueLimitFactor"/> · max(1, |f(a)|, |f(b)|) (只取有限的端点值)。
+    /// f 的截取界限 (f 的单位, 归一化之前): <see cref="LimitFactor"/> · max(1, |f(a)|, |f(b)|) (只取有限的端点值)。
     /// 表达式或定义域非法时为 +∞ (不截取)。
     /// </summary>
     public double ValueLimit { get; }
 
+    /// <summary>有值被截取 (合法且有 <see cref="Warning"/>)。</summary>
+    public bool IsClamped => Warning is not null;
+
+    /// <summary>被截取的位置 (x, 每处一个, 按从 a 到 b 的顺序, 已取整到便于阅读的精度); 没有截取时为空。</summary>
+    public IReadOnlyList<double> ClampedAt { get; } = [];
+
+    /// <summary>参与相等比较的倍数: 合法且没有值被截取时为 +∞ (倍数不影响曲线), 否则为 <see cref="LimitFactor"/>。</summary>
+    public double EffectiveLimitFactor => IsValid && !IsClamped ? double.PositiveInfinity : LimitFactor;
+
     /// <summary>问题描述; 合法时为 null。</summary>
     public string? Error { get; }
 
-    /// <summary>不妨碍使用的警告: 有值被截取 (奇点附近), 例如 "在 x ≈ 0 附近取值过大, 已限制在 ±1e+6"。没有或有 <see cref="Error"/> 时为 null。</summary>
+    /// <summary>不妨碍使用的警告: 有值被截取 (奇点附近), 例如 "在 x ≈ 0 附近取值过大, 已限制在 ±1e+4"。没有或有 <see cref="Error"/> 时为 null。</summary>
     public string? Warning { get; }
 
     public bool IsValid => Error is null;
@@ -245,12 +293,12 @@ public sealed record MathEasing : Easing
         Math.Abs(fb - fa) <= MinEndpointGap * Math.Max(1, Math.Max(Math.Abs(fa), Math.Abs(fb)));
 
     /// <summary>截取界限 (见 <see cref="ValueLimit"/>): 按有限的端点值定尺度; 太大时取 double 最大值的千分之一 (归一化时不溢出)。</summary>
-    public static double LimitFor(double fa, double fb)
+    public static double LimitFor(double fa, double fb, double factor)
     {
         double scale = 1;
         if (double.IsFinite(fa)) scale = Math.Max(scale, Math.Abs(fa));
         if (double.IsFinite(fb)) scale = Math.Max(scale, Math.Abs(fb));
-        return Math.Min(ValueLimitFactor * scale, double.MaxValue / 1e3);
+        return Math.Min(factor * scale, double.MaxValue / 1e3);
     }
 
     /// <summary>把 f 的值截到 [−<paramref name="limit"/>, <paramref name="limit"/>] (±∞ 也截); NaN 原样。</summary>
@@ -258,64 +306,206 @@ public sealed record MathEasing : Easing
 
     /// <summary>
     /// 端点和定义域内的采样都不是 NaN、两端 (截取后) 不太接近。
-    /// 有值被截取时 (端点或定义域内) 在 <paramref name="warning"/> 里给出位置: 连续一段被截的采样算一处, 取其中 |f| 最大的点。
+    /// 有值被截取时 (端点或定义域内) 在 <paramref name="warning"/> 里给出位置 (见 <see cref="FindSpots"/>)。
     /// </summary>
     private static string? Check(Func<double, double> fn, double a, double b, double rawA, double rawB, double fa, double fb,
-        double limit, out string? warning)
+        double limit, out string? warning, out IReadOnlyList<double> spots)
     {
         warning = null;
+        spots = [];
         if (double.IsNaN(rawA)) return $"f(a) 无定义: f({Num(a)}) = NaN";
         if (double.IsNaN(rawB)) return $"f(b) 无定义: f({Num(b)}) = NaN";
 
-        var spots = new List<double>();
-        int spotCount = 0;
-        bool inSpot = false;
-        double spotX = 0, spotMag = 0;
+        var xs = new double[CheckSamples + 1];
+        var vs = new double[CheckSamples + 1];
         for (int i = 0; i <= CheckSamples; i++)
         {
             double x = i == 0 ? a : i == CheckSamples ? b : a + (b - a) * i / CheckSamples;
             double v = i == 0 ? rawA : i == CheckSamples ? rawB : fn(x);
             if (double.IsNaN(v)) return $"定义域内有无定义的值 (x = {Num(x)})";
-            double mag = Math.Abs(v);
-            if (mag > limit)
-            {
-                if (!inSpot || mag > spotMag) (spotX, spotMag) = (x, mag);
-                inSpot = true;
-            }
-            else if (inSpot)
-            {
-                EndSpot();
-            }
+            xs[i] = x;
+            vs[i] = v;
         }
-        if (inSpot) EndSpot();
 
         // 两端都被截到同一侧 (例如 1/x² 两端都是 +∞): 截取后相等, 不是"太接近"而是都太大
         if (Math.Abs(rawA) > limit && Math.Abs(rawB) > limit && fa == fb)
             return $"f(a) 和 f(b) 都取值过大 (同为 {(fa > 0 ? "+" : "−")}∞ 方向), 无法归一化";
         if (TooClose(fa, fb)) return "f(a) 和 f(b) 太接近, 无法归一化";
 
-        if (spotCount > 0)
+        var found = FindSpots(fn, a, b, xs, vs, limit, out int total);
+        if (total > 0)
         {
-            string where = string.Join("、", spots.Select(x => "x ≈ " + Num(x))) + (spotCount > spots.Count ? " 等" : "");
+            spots = found;
+            string where = string.Join("、", found.Take(MaxReportedSpots).Select(x => "x ≈ " + Num(x))) + (total > MaxReportedSpots ? " 等" : "");
             warning = $"在 {where} 附近取值过大, 已限制在 ±{LimitText(limit)}";
         }
         return null;
+    }
 
-        void EndSpot()
+    /// <summary>
+    /// 找出 |f| 超过界限的位置。均匀采样只能看到落在采样点上的值: 奇点正好在两个采样点之间时 (例如 1/x 在 [−1, 1.5] 上,
+    /// x = 0 不是采样点, 最近的采样只有 ±200 左右), 采样里看不出来, 但求值时离奇点足够近的地方照样会被截取。
+    /// 所以在采样之间再细查两类可疑的地方:
+    /// <list type="bullet">
+    /// <item>|f| 的局部最大 (例如 1/x²、1/(x² + ε) 的尖峰): 在它两侧的采样之间用黄金分割法找 |f| 的最大值;</item>
+    /// <item>相邻采样差的局部最大 (例如 1/x、tan 这种两侧异号的奇点, 或叠加在很陡的背景上的奇点): 二分, 每次留下差更大的一半。
+    /// 平滑函数每次二分差都减半, 一两步就停; 奇点处差越分越大, 一直追到奇点。</item>
+    /// </list>
+    /// 只有真的算出 |f| 超过界限才算, 所以 exp(x) 在 [0, 20] 上这种平滑但增长很快的函数不会误报。
+    /// 相距不到 1.5 个采样间隔的位置算同一处 (取 |f| 最大的点), 按从 a 到 b 的顺序返回 (位置已取整, 见 <see cref="RoundSpot"/>);
+    /// <paramref name="total"/> 为处数。
+    /// </summary>
+    private static List<double> FindSpots(Func<double, double> fn, double a, double b, double[] xs, double[] vs, double limit, out int total)
+    {
+        int n = xs.Length - 1;
+        var hits = new List<(double X, double Mag)>();
+        for (int i = 0; i <= n; i++)
+            if (Math.Abs(vs[i]) > limit) hits.Add((xs[i], Math.Abs(vs[i])));
+
+        // |f| 的局部最大 (至少一侧严格更大, 平台不算)。已经超过界限的采样也细查, 找出奇点的准确位置
+        for (int i = 0; i <= n; i++)
         {
-            spotCount++;
-            if (spots.Count < MaxReportedSpots) spots.Add(spotX);
-            inSpot = false;
+            double m = Math.Abs(vs[i]);
+            if (double.IsInfinity(m)) continue; // 正好落在奇点上: 位置就是它
+            double left = i > 0 ? Math.Abs(vs[i - 1]) : double.NegativeInfinity;
+            double right = i < n ? Math.Abs(vs[i + 1]) : double.NegativeInfinity;
+            if (m < left || m < right || (m == left && m == right)) continue;
+            int lo = Math.Max(0, i - 1), hi = Math.Min(n, i + 1);
+            if (GoldenMax(fn, xs[lo], xs[hi]) is { } peak && peak.Mag > limit) hits.Add(peak);
         }
+
+        // 相邻采样差的局部最大
+        for (int i = 0; i < n; i++)
+        {
+            if (!double.IsFinite(vs[i]) || !double.IsFinite(vs[i + 1])) continue;
+            double j = Math.Abs(vs[i + 1] - vs[i]);
+            double left = i > 0 ? Math.Abs(vs[i] - vs[i - 1]) : double.NegativeInfinity;
+            double right = i < n - 1 ? Math.Abs(vs[i + 2] - vs[i + 1]) : double.NegativeInfinity;
+            if (j == 0 || j < left || j < right || (j == left && j == right)) continue;
+            if (JumpBisect(fn, xs[i], vs[i], xs[i + 1], vs[i + 1]) is { } peak && peak.Mag > limit) hits.Add(peak);
+        }
+
+        // 合并相近的, 按从 a 到 b 排
+        double span = b - a, gap = 1.5 / n;
+        hits.Sort((p, q) => ((p.X - a) / span).CompareTo((q.X - a) / span));
+        var result = new List<double>();
+        int k = 0;
+        while (k < hits.Count)
+        {
+            var best = hits[k];
+            double lastT = (hits[k].X - a) / span;
+            int j = k + 1;
+            while (j < hits.Count && (hits[j].X - a) / span - lastT <= gap)
+            {
+                lastT = (hits[j].X - a) / span;
+                if (hits[j].Mag > best.Mag) best = hits[j];
+                j++;
+            }
+            result.Add(RoundSpot(best.X, a, b));
+            k = j;
+        }
+        total = result.Count;
+        return result;
+    }
+
+    /// <summary>
+    /// 在 [lo, hi] 上用黄金分割法找 |f| 的最大值, 返回算到的 |f| 最大的点 (全是 NaN 时为 null)。
+    /// 平滑的峰很快收敛 (每 10 步 |f| 的最大值几乎不再变大就停), 奇点处 |f| 一直变大, 一直追到区间缩到机器精度 (最多约 80 步)。
+    /// </summary>
+    private static (double X, double Mag)? GoldenMax(Func<double, double> fn, double lo, double hi)
+    {
+        const double R = 0.6180339887498949;
+        if (lo > hi) (lo, hi) = (hi, lo);
+        double c = hi - R * (hi - lo), d = lo + R * (hi - lo);
+        double fc = Mag(c), fd = Mag(d);
+        (double X, double Mag) best = fc >= fd ? (c, fc) : (d, fd);
+        double checkpoint = best.Mag;
+        for (int it = 1; it <= 200; it++)
+        {
+            if (fc >= fd)
+            {
+                hi = d; d = c; fd = fc;
+                c = hi - R * (hi - lo);
+                if (c <= lo || c >= d) break;
+                fc = Mag(c);
+                if (fc > best.Mag) best = (c, fc);
+            }
+            else
+            {
+                lo = c; c = d; fc = fd;
+                d = lo + R * (hi - lo);
+                if (d >= hi || d <= c) break;
+                fd = Mag(d);
+                if (fd > best.Mag) best = (d, fd);
+            }
+            if (double.IsPositiveInfinity(best.Mag)) break;
+            if (it % 10 == 0)
+            {
+                if (best.Mag <= checkpoint * (1 + 1e-9)) break; // 平滑的峰: 已收敛
+                checkpoint = best.Mag;
+            }
+        }
+        return best.Mag >= 0 ? best : null;
+
+        double Mag(double x)
+        {
+            double v = Math.Abs(fn(x));
+            return double.IsNaN(v) ? -1 : v;
+        }
+    }
+
+    /// <summary>
+    /// 在 [x0, x1] 上二分, 每次留下两端差更大的一半, 返回中点里 |f| 最大的点 (一步也没走时为 null)。
+    /// 差不再明显变大 (小于上一步的 3/4, 平滑函数每步约减半) 时停; 奇点处差越来越大, 一直追到区间缩到机器精度。
+    /// </summary>
+    private static (double X, double Mag)? JumpBisect(Func<double, double> fn, double x0, double f0, double x1, double f1)
+    {
+        double jump = Math.Abs(f1 - f0);
+        (double X, double Mag)? best = null;
+        for (int it = 0; it < 200; it++)
+        {
+            double m = x0 + (x1 - x0) / 2;
+            if (m == x0 || m == x1) break;
+            double fm = fn(m);
+            if (double.IsNaN(fm)) break;
+            if (best is not { } b || Math.Abs(fm) > b.Mag) best = (m, Math.Abs(fm));
+            if (double.IsInfinity(fm)) break;
+            double jl = Math.Abs(fm - f0), jr = Math.Abs(f1 - fm), next;
+            if (jl >= jr) { x1 = m; f1 = fm; next = jl; }
+            else { x0 = m; f0 = fm; next = jr; }
+            if (next < 0.75 * jump) break;
+            jump = next;
+        }
+        return best;
+    }
+
+    /// <summary>警告里的位置取整到定义域宽度的万分之一左右 (细查找到的点离奇点只差机器精度, 例如 1e-13 显示为 0)。</summary>
+    private static double RoundSpot(double x, double a, double b)
+    {
+        double step = Math.Pow(10, Math.Floor(Math.Log10(Math.Abs(b - a))) - 4);
+        double r = Math.Round(x / step) * step;
+        return r == 0 ? 0 : double.Parse(r.ToString("G6", System.Globalization.CultureInfo.InvariantCulture), System.Globalization.CultureInfo.InvariantCulture);
     }
 
     private static string Num(double v) => v.ToString("G6", System.Globalization.CultureInfo.InvariantCulture);
 
-    /// <summary>截取界限的显示形式, 例如 1e+6、4.852e+14。</summary>
+    /// <summary>截取界限的显示形式, 例如 1e+4、4.852e+14。</summary>
     public static string LimitText(double limit) => limit.ToString("0.###e+0", System.Globalization.CultureInfo.InvariantCulture);
 
+    /// <summary>倍数的显示形式: 10 的整数次幂写成 1e4, 其余写精确值 (可原样读回), 例如 25000。</summary>
+    public static string FactorText(double factor)
+    {
+        if (factor > 0 && double.IsFinite(factor))
+        {
+            double k = Math.Round(Math.Log10(factor));
+            if (k >= 1 && Math.Pow(10, k) == factor) return "1e" + k.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        }
+        return factor.ToString("R", System.Globalization.CultureInfo.InvariantCulture);
+    }
+
     public bool Equals(MathEasing? other) =>
-        other is not null && other.Expression == Expression && other.DomainStart.Equals(DomainStart) && other.DomainEnd.Equals(DomainEnd);
+        other is not null && other.Expression == Expression && other.DomainStart.Equals(DomainStart) && other.DomainEnd.Equals(DomainEnd)
+        && other.EffectiveLimitFactor.Equals(EffectiveLimitFactor);
 
     public override int GetHashCode() => HashCode.Combine(Expression, DomainStart, DomainEnd);
 }

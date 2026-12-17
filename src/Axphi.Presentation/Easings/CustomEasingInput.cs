@@ -1,10 +1,11 @@
 using System.Globalization;
+using System.Text.RegularExpressions;
 using Axphi.Core.Animation.Expressions;
 
 namespace Axphi.Presentation.Easings;
 
 /// <summary>
-/// 缓动面板"自定义"栏的文本处理: 拆分一行写法 <c>f(x); a, b</c> (或 <c>f(x); a; b</c>, 定义域可带方括号),
+/// 缓动面板"自定义"栏的文本处理: 拆分一行写法 <c>f(x); a, b</c> (或 <c>f(x); a; b</c>, 定义域可带方括号; 末尾可再加 <c>; limit 1e6</c>),
 /// 解析定义域的数 (也可以是常量表达式, 如 <c>pi/2</c>、<c>Math.PI</c>), 以及数的显示格式。
 /// </summary>
 public static class CustomEasingInput
@@ -27,6 +28,24 @@ public static class CustomEasingInput
         formula = text[..semi].Trim();
         start = a.Trim();
         end = b.Trim();
+        return true;
+    }
+
+    /// <summary>一行写法末尾的截取倍数 <c>; limit 1e4</c> (也接受 <c>limit=1e4</c>、<c>limit: 1e4</c>)。</summary>
+    private static readonly Regex LimitSuffix = new(@";\s*limit\s*[:=]?\s*([^;]*?)\s*$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    /// <summary>
+    /// 去掉末尾的 <c>; limit 倍数</c>: 有时返回 true, <paramref name="rest"/> 为前面的部分 (<c>f(x); a, b</c>),
+    /// <paramref name="limit"/> 为倍数的文字 (可能为空或不是数, 由调用方检查)。
+    /// </summary>
+    public static bool TrySplitLimit(string text, out string rest, out string limit)
+    {
+        rest = text;
+        limit = "";
+        var m = LimitSuffix.Match(text);
+        if (!m.Success) return false;
+        rest = text[..m.Index].Trim();
+        limit = m.Groups[1].Value.Trim();
         return true;
     }
 

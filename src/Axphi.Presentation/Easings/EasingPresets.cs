@@ -86,14 +86,18 @@ public static class EasingPresets
         return $"{name} {dir}";
     }
 
-    /// <summary>曲线的显示名: 预设用名字, 贝塞尔用 cubic-bezier(...) 形式, 表达式为 "自定义: sin(x), [5, 10]" (定义域 [0, 1] 时省略)。</summary>
+    /// <summary>
+    /// 曲线的显示名: 预设用名字, 贝塞尔用 cubic-bezier(...) 形式, 表达式为 "自定义: sin(x), [5, 10]" (定义域 [0, 1] 时省略;
+    /// 有值被截取且倍数不是默认值时加 ", 限制倍数 1e6")。
+    /// </summary>
     public static string DisplayName(Easing e)
     {
         foreach (var item in All)
             if (item.Easing.Equals(e)) return item.Name;
         return e switch
         {
-            MathEasing m => "自定义: " + m.Expression + (m.HasDomain ? $", [{CustomEasingInput.Short(m.DomainStart)}, {CustomEasingInput.Short(m.DomainEnd)}]" : ""),
+            MathEasing m => "自定义: " + m.Expression + (m.HasDomain ? $", [{CustomEasingInput.Short(m.DomainStart)}, {CustomEasingInput.Short(m.DomainEnd)}]" : "")
+                            + (m.IsClamped && m.LimitFactor != MathEasing.DefaultLimitFactor ? $", 限制倍数 {MathEasing.FactorText(m.LimitFactor)}" : ""),
             _ => EasingText.Format(e),
         };
     }
@@ -146,12 +150,14 @@ public static class EasingPresets
 /// <summary>
 /// 缓动的文本形式 (复制到系统剪贴板、从剪贴板粘贴):
 /// <c>cubic-bezier(x1, y1, x2, y2)</c>、<c>linear</c>、<c>hold</c>、CSS 关键字 (<c>ease</c>、<c>ease-in</c> …)、
-/// 预设名 (如 <c>cubicOut</c>, 同工程文件)、<c>math: 表达式</c> (有定义域时 <c>math: sin(x); 5, 10</c>)。
+/// 预设名 (如 <c>cubicOut</c>, 同工程文件)、<c>math: 表达式</c> (有定义域时 <c>math: sin(x); 5, 10</c>;
+/// 截取倍数影响曲线或不是默认值时再加 <c>; limit 1e4</c>, 规则同工程文件, 见 <see cref="MathEasing.FromStored"/>)。
 /// 也接受 4 个逗号分隔的数 (可带方括号)。
 /// </summary>
 public static class EasingText
 {
     private const string MathPrefix = "math:";
+    private const string LimitKeyword = "limit";
 
     public static string Format(Easing e) => e switch
     {
@@ -160,7 +166,8 @@ public static class EasingText
         BezierEasing b => $"cubic-bezier({N(b.X1)}, {N(b.Y1)}, {N(b.X2)}, {N(b.Y2)})",
         PresetEasing p => JsonNamingPolicy.CamelCase.ConvertName(p.Preset.ToString()),
         MathEasing m => MathPrefix + " " + m.Expression
-                        + (m.HasDomain ? $"; {CustomEasingInput.Exact(m.DomainStart)}, {CustomEasingInput.Exact(m.DomainEnd)}" : ""),
+                        + (m.HasDomain || m.StoresLimitFactor ? $"; {CustomEasingInput.Exact(m.DomainStart)}, {CustomEasingInput.Exact(m.DomainEnd)}" : "")
+                        + (m.StoresLimitFactor ? $"; {LimitKeyword} {MathEasing.FactorText(m.LimitFactor)}" : ""),
         _ => e.ToString(),
     };
 
@@ -176,6 +183,13 @@ public static class EasingText
         {
             var body = s[MathPrefix.Length..].Trim();
             double a = 0, b = 1;
+            double? limit = null;
+            if (CustomEasingInput.TrySplitLimit(body, out var rest, out var limitText))
+            {
+                if (!CustomEasingInput.TryParseNumber(limitText, out double f)) return false;
+                limit = f;
+                body = rest;
+            }
             if (body.Contains(';'))
             {
                 if (!CustomEasingInput.TrySplit(body, out var f, out var sa, out var sb)
@@ -183,7 +197,7 @@ public static class EasingText
                     return false;
                 body = f;
             }
-            var m = new MathEasing(body, a, b);
+            var m = MathEasing.FromStored(body, a, b, limit);
             if (!m.IsValid) return false;
             easing = m;
             return true;

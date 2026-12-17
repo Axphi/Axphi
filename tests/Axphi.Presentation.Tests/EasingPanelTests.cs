@@ -1030,7 +1030,7 @@ public sealed class EasingPanelTests
         e.P.CustomEnd = "1";
         Assert.IsFalse(e.P.HasCustomError, e.P.CustomError);
         Assert.IsTrue(e.P.HasCustomWarning);
-        Assert.AreEqual("在 x ≈ 0 附近取值过大, 已限制在 ±1e+6", e.P.CustomWarning);
+        Assert.AreEqual("在 x ≈ 0 附近取值过大, 已限制在 ±1e+4", e.P.CustomWarning);
         Assert.IsTrue(e.P.CanApply);
         Assert.IsTrue(e.P.ApplyCommand.CanExecute(null));
         var shown = e.P.Samples.ToArray();

@@ -308,7 +308,13 @@
                         </StackPanel>
                         <TextBlock Classes="customNote" Foreground="#E07070" Text="{Binding CustomError}" IsVisible="{Binding HasCustomError}" />
                         <TextBlock Classes="customNote" Foreground="#E0B050" Text="{Binding CustomWarning}" IsVisible="{Binding HasCustomWarning}"
-                                   ToolTip.Tip="奇点附近的值 (±∞ 或绝对值过大) 截到界限 = 1e6 × max(1, |f(a)|, |f(b)|); 应用后的曲线与这里显示的一致" />
+                                   ToolTip.Tip="奇点附近的值 (±∞ 或绝对值过大) 截到界限 = 限制倍数 × max(1, |f(a)|, |f(b)|); 应用后的曲线与这里显示的一致。曲线图上的黄色箭头表示值往那边飞出去了" />
+                        <!-- 限制倍数: 只在有值被截取 (或自己填过) 时出现; 空 = 设置里的默认值 (灰色占位文字) -->
+                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Spacing="4" IsVisible="{Binding ShowCustomLimit}">
+                            <TextBlock Classes="customLabel" Text="限制倍数" />
+                            <TextBox Classes="customInput domainInput" Text="{Binding CustomLimit}" PlaceholderText="{Binding CustomLimitPlaceholder}"
+                                     ToolTip.Tip="超过 倍数 × 两端值的大小 (至少按 1 算) 的值被截平。改大保留更高的尖峰 (例如 1e6)。倍数存在这条曲线里; 留空用设置里的默认值 (编辑 → 设置 → 编辑器)" />
+                        </StackPanel>
                         <TextBlock Classes="customNote" Foreground="{StaticResource AxTextBrush}" Text="{Binding CustomHint}" IsVisible="{Binding HasCustomHint}" />
                         <TextBlock Classes="customNote" Foreground="{StaticResource AxTextDimBrush}" Margin="0,2,0,0"
                                    Text="例: x^2 ; Math.sin(x) 定义域 [0, pi/2]" />

@@ -2,11 +2,16 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Media;
 using Avalonia.Media.Immutable;
+using Axphi.Core.Animation;
+using Axphi.Presentation.Easings;
 using CoreEasing = Axphi.Core.Animation.Easing;
 
 namespace Axphi.Controls.EasingEditor;
 
-/// <summary>缓动曲线的小缩略图 (预设、收藏列表里用)。曲线在 <see cref="Easing"/> 或尺寸变化时采样一次。</summary>
+/// <summary>
+/// 缓动曲线的小缩略图 (预设、收藏列表里用)。曲线在 <see cref="Easing"/> 或尺寸变化时采样一次。
+/// 被截取的公式曲线 (奇点) 同曲线编辑器: 纵向范围不放大, 飞出去的部分剪掉 (见 <see cref="ClampedCurveView"/>; 太小不画箭头)。
+/// </summary>
 public sealed class EasingThumbnail : Control
 {
     public static readonly StyledProperty<CoreEasing?> EasingProperty =
@@ -36,7 +41,26 @@ public sealed class EasingThumbnail : Control
     {
         _geometry = null;
         double w = Bounds.Width - 2 * Pad, h = Bounds.Height - 2 * Pad;
-        if (Easing is { } easing && w > 0 && h > 0)
+        if (Easing is MathEasing clamped && w > 0 && h > 0 && ClampedCurveView.Applies(clamped))
+        {
+            var view = ClampedCurveView.Build(clamped, 96, 0);
+            double lo = view.MinY, hi = view.MaxY;
+            double Y(double v) => Pad + (hi - v) / (hi - lo) * h;
+            _unit = new Rect(Pad, Y(1), w, Y(0) - Y(1));
+            var g = new StreamGeometry();
+            using (var ctx = g.Open())
+            {
+                foreach (var pts in view.Segments)
+                {
+                    if (pts.Length < 2) continue;
+                    ctx.BeginFigure(new Point(Pad + w * pts[0].X, Y(pts[0].Y)), false);
+                    for (int i = 1; i < pts.Length; i++) ctx.LineTo(new Point(Pad + w * pts[i].X, Y(pts[i].Y)));
+                    ctx.EndFigure(false);
+                }
+            }
+            _geometry = g;
+        }
+        else if (Easing is { } easing && w > 0 && h > 0)
         {
             var ys = new double[SampleCount + 1];
             double lo = 0, hi = 1;

@@ -501,7 +501,7 @@ public sealed partial class TimelineViewModel
     /// <summary>开关的提示 (说明两种设置, 当前是哪一种)。</summary>
     public static string HoldTailTooltip(HoldTailMode mode) =>
         (mode == HoldTailMode.Varying ? "Hold 尾部: 变化 (单击改成不变)" : "Hold 尾部: 不变 (单击改成变化)") + "\n"
-        + "不变: Hold 的长度在被打到之前固定不变 (按被打到那一刻的流速), 按住时匀速变短。和导出的官谱一模一样。\n"
+        + "不变: Hold 的长度在被打到之前固定不变 (= 从被打到到结束这段时间里线速的累积), 按住时剩下的部分按当前线速消耗, 结束时正好消耗完。和导出的官谱一模一样。\n"
         + "变化: Hold 的长度跟着当前流速一起伸缩。官谱做不到, 导出官谱时会提示, 并按\"不变\"导出。";
 
     /// <summary>切换判定线的 Hold 尾部 (不变 / 变化)。</summary>

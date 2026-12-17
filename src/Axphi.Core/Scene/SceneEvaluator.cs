@@ -13,8 +13,10 @@ namespace Axphi.Core.Scene;
 /// <para>判定线变换: 绕锚点缩放、旋转, 再平移到位置, 再乘父线的世界变换。不透明度不继承。
 /// note 在所属判定线的局部坐标里: 自然位置 = 位置偏移 + (0, 距离), 距离由流速决定:
 /// 实时模式 = 当前线速 × 当前 note 速 × 剩余时间; 积分模式 = 线速对时间的积分 × 当前 note 速。</para>
-/// <para>Hold 的长度: 积分模式 = 积分的差 (打击前不变, 按住期间随线速缩短)。实时模式看判定线的 <see cref="JudgeLine.HoldTail"/>:
-/// 不变 = 打击时刻的流速 (线速 × note 速) × Hold 时长, 打击前不随流速变化, 按住期间匀速缩短 (与官谱导出一致);
+/// <para>Hold 的长度 (官谱规则: 尾部固定在结束时刻的积分位置上): 积分模式 = 积分的差 (打击前不变, 按住期间按线的当前速度消耗)。
+/// 实时模式看判定线的 <see cref="JudgeLine.HoldTail"/>:
+/// 不变 = 从打击开始套用官谱规则: 长度 = 打击时刻的 note 速度 × 线速从打击到结束的积分, 打击前不随流速变化;
+/// 按住期间剩下 = 线速从当前到结束的积分 × 打击时刻的 note 速度, 按线的当前速度消耗, 结束时正好消耗完 (与官谱导出一致);
 /// 变化 = 当前流速 × 剩余时间, 跟着当前流速伸缩。</para>
 /// <para>非法模式关闭时忽略非法属性 (note 缩放、note 不透明度), 判定线缩放按正负号取 ±1 (翻转, 见 <see cref="SignScale"/>),
 /// 预览即导出效果。</para>
@@ -236,10 +238,14 @@ public sealed class SceneEvaluator(Chart chart)
         bool below = lineSpeed * noteSpeed < 0 || (lineSpeed * noteSpeed == 0 && head < 0);
         if (hold && !integral && (ForceFixedHoldTails || line.HoldTail == HoldTailMode.Fixed))
         {
-            // 实时模式, Hold 尾部不变: 长度按打击时刻的流速定下来, 按住期间匀速缩短; 身体朝向也按打击时刻
-            double rate = SceneMetrics.FlowPerSecond * line.Properties.Speed.Evaluate(hit, Time) * np.Speed.Evaluate(hit, Time) / 1000.0;
-            tail = holding ? rate * (end - ms) : head + rate * (end - hit);
-            below = rate < 0;
+            // 实时模式, Hold 尾部不变: 从打击开始按官谱规则 (尾部在结束时刻的积分位置上), note 速度取打击时刻的值。
+            // 打击前长度 = 打击到结束的线速积分 (不变); 按住期间剩下 = 当前到结束的线速积分, 按线的当前速度消耗。
+            // 身体朝向按整段长度的正负 (为 0 时按打击时刻的流速)
+            double k = SceneMetrics.FlowPerSecond * np.Speed.Evaluate(hit, Time);
+            double fEnd = prep.Integrator.Integral(end, Time);
+            double total = k * (fEnd - prep.Integrator.Integral(hit, Time));
+            tail = holding ? k * (fEnd - prep.Integrator.Integral(ms, Time)) : head + total;
+            below = total < 0 || total == 0 && line.Properties.Speed.Evaluate(hit, Time) * k < 0;
         }
 
         var pos = np.Position.Evaluate(ms, Time);

@@ -69,8 +69,14 @@ public sealed record OfficialExportStats
     public int CarriedNotes { get; init; }
     public int OmittedNotes { get; init; }
 
-    /// <summary>"Hold 尾部 = 变化"的线上, 按"不变"导出 (长度与预览不同) 的 Hold 数。</summary>
+    /// <summary>"Hold 尾部 = 变化"的线上, 按"不变"导出后与预览不同的 Hold 数 (下面两级之和)。</summary>
     public int BakedHoldTails { get; init; }
+
+    /// <summary>其中画面上看得出来的 (露在画面里的部分位置或长短不同)。</summary>
+    public int VisiblyDifferentHoldTails { get; init; }
+
+    /// <summary>其中只有贴图拉伸不同的 (露在画面里的部分一样, 整条长度不同)。</summary>
+    public int StretchOnlyHoldTails { get; init; }
 
     /// <summary>不做优化时需要的载体线数 (每个载体 note 一条)。</summary>
     public int CarriersBeforeOptimization { get; init; }

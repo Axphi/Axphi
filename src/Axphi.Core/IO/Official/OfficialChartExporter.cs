@@ -27,8 +27,11 @@ namespace Axphi.Core.IO.Official;
 /// 静态的翻转因此是精确的。官谱 note 的 positionX 和所在的侧是固定的, 所以按打击时刻的翻转状态放置;
 /// 翻转会变化时不走"无需校验"的捷径, 逐刻校验, note 在画面上时线翻转了就校验不过, 改用载体线 (载体线的变换就是 note 在预览里的变换, 也是精确的)。
 /// 载体线上的 Hold 按打击时刻的身体朝向放在线的上方或下方, 之后身体朝向翻转时载体线转 180° 补偿, 所以也精确。</para>
-/// <para><b>实时模式的 Hold 长度</b>: 官谱的 Hold 长度在打击前固定, 按住期间匀速缩短, 所以一律按"Hold 尾部 = 不变"求值
-/// (见 <see cref="SceneEvaluator.ForceFixedHoldTails"/>)。设为"变化"的线上, 长度会因此与预览不同的 Hold 给出提示。</para>
+/// <para><b>Hold 长度</b> (官谱规则): 尾部固定在结束时刻的 floorPosition 上, 打击前长度 = 打击到结束这段时间对线速的积分,
+/// 按住期间剩下的部分按线的当前速度消耗。载体线上的 Hold: 载体线打击前速度为 0, 打击后的 floorPosition 按预览里剩下的长度逐刻烘焙
+/// (实时模式下就是线速 × 打击时刻的 note 速度), 所以按住期间与预览一致。
+/// 实时模式一律按"Hold 尾部 = 不变"求值 (见 <see cref="SceneEvaluator.ForceFixedHoldTails"/>); 设为"变化"的线上与预览不同的 Hold 分两级提示:
+/// 画面上看得出来的, 和露在画面里的部分一样、只有整条长度 (贴图拉伸) 不同的。</para>
 /// </summary>
 public static class OfficialChartExporter
 {
@@ -77,7 +80,8 @@ public static class OfficialChartExporter
         public double HitMs;
         public double EndMs;
         public bool IsHold;
-        public double BodySpeed;
+        /// <summary>打击时刻 Hold 身体的长度 (floorPosition 单位)。</summary>
+        public double BodyLength;
         public bool Below;
         public double StartT;
         public double EndT => HitT + HoldT;
@@ -91,11 +95,13 @@ public static class OfficialChartExporter
         public required double EndT;
         public required double HitT;
         public required bool IsHold;
-        public required double BodySpeed;
+        public required double BodyLength;
         public required double[] T;
         public required double[] X;
         public required double[] Y;
         public required double[] R;
+        /// <summary>Hold 身体在各采样时刻的长度 (floorPosition 单位, 非 Hold 为 0)。</summary>
+        public required double[] Len;
         public required bool[] Shown;
     }
 
@@ -142,7 +148,7 @@ public static class OfficialChartExporter
             BuildChains();
             var notes = CollectExportedNotes(out int omitted);
             ChooseTimebase(notes);
-            int bakedHolds = WarnVaryingHoldTails(notes);
+            var (visibleHolds, stretchedHolds) = WarnVaryingHoldTails(notes);
             _total = lines.Count * 2L + notes.Count * 2L + 4;
 
             // 1. 判定线本身
@@ -207,7 +213,9 @@ public static class OfficialChartExporter
                 InlineNotes = inline,
                 CarriedNotes = carriers.Count,
                 OmittedNotes = omitted,
-                BakedHoldTails = bakedHolds,
+                BakedHoldTails = visibleHolds + stretchedHolds,
+                VisiblyDifferentHoldTails = visibleHolds,
+                StretchOnlyHoldTails = stretchedHolds,
                 CarriersBeforeOptimization = carriers.Count,
                 CarriersAfterGrouping = groups.Count,
                 CarrierLines = schedule.Count,
@@ -314,14 +322,21 @@ public static class OfficialChartExporter
         }
 
         /// <summary>
-        /// "Hold 尾部 = 变化"的实时线: 找出长度在画面上会与预览不同的 Hold (按"不变"导出), 有的话提示, 列出判定线。返回这样的 Hold 数。
+        /// "Hold 尾部 = 变化"的实时线: 按"不变"导出后与预览不同的 Hold, 分两级提示 (各列出判定线):
+        /// <list type="number">
+        /// <item>画面上看得出来: 某一时刻露在画面里的部分 (位置、长短、朝向) 不同。</item>
+        /// <item>只有贴图拉伸不同: 露在画面里的部分始终一样, 但有一部分在画面里时整条 Hold 的长度不同
+        /// (Hold 的身体是拉伸的贴图, 整条长度不同, 露出来的那段贴图拉伸的程度就不同; 多见于伸出画面边缘的 Hold)。</item>
+        /// </list>
+        /// 只在完全不在画面里时才不同的 Hold 不算。返回两级的个数。
         /// </summary>
-        private int WarnVaryingHoldTails(List<(int Line, int Note)> notes)
+        private (int Visible, int StretchOnly) WarnVaryingHoldTails(List<(int Line, int Note)> notes)
         {
-            if (!chart.Lines.Any(l => l.HasVaryingHoldTails)) return 0;
+            if (!chart.Lines.Any(l => l.HasVaryingHoldTails)) return (0, 0);
             var live = new SceneEvaluator(chart);
-            var lines = new SortedSet<int>();
-            int count = 0;
+            var visibleLines = new SortedSet<int>();
+            var stretchLines = new SortedSet<int>();
+            int visible = 0, stretch = 0;
             double coarse = CoarseTicks * _step;
             foreach (var (i, j) in notes)
             {
@@ -330,22 +345,66 @@ public static class OfficialChartExporter
                 if (!isHold) continue;
                 ct.ThrowIfCancellationRequested();
                 double endT = ToT(endMs);
-                for (double T = LineStartT(i); T < endT; T += coarse)
+                bool stretched = false, seen = false;
+                for (double T = LineStartT(i); T < endT && !seen; T += coarse)
                 {
                     double ms = ToMs(T);
                     if (!live.TryEvaluateNote(i, j, ms, out var a) || !_ev.TryEvaluateNote(i, j, ms, out var b)) continue;
-                    if (!OnScreen(a, true) && !OnScreen(b, true)) continue;
-                    if (Math.Abs(a.HoldLength - b.HoldLength) <= o.InlineTolerance && a.Below == b.Below) continue;
-                    lines.Add(i);
-                    count++;
-                    break;
+                    var va = VisiblePart(a);
+                    var vb = VisiblePart(b);
+                    if (va is null && vb is null) continue; // 都不在画面里
+                    if (va is null || vb is null || a.Below != b.Below
+                        || (va.Value.From - vb.Value.From).Length > o.InlineTolerance || (va.Value.To - vb.Value.To).Length > o.InlineTolerance)
+                        seen = true;
+                    else if (Math.Abs(a.HoldLength - b.HoldLength) > o.InlineTolerance)
+                        stretched = true;
+                }
+                if (seen)
+                {
+                    visible++;
+                    visibleLines.Add(i);
+                }
+                else if (stretched)
+                {
+                    stretch++;
+                    stretchLines.Add(i);
                 }
             }
-            if (count == 0) return 0;
+            const string prefix = "的 Hold 尾部设为\"变化\" (长度跟着流速变), 官谱表达不了, 已按\"不变\"导出";
+            if (visible > 0)
+                _warnings[$"判定线 {LineList(visibleLines)} {prefix}: {visible} 个 Hold 画面上看得出来不同 (露在画面里的部分位置或长短不一样)"] = 1;
+            if (stretch > 0)
+                _warnings[$"判定线 {LineList(stretchLines)} {prefix}: {stretch} 个 Hold 只有贴图拉伸不同 (露在画面里的部分一样, 但整条 Hold 的长度不同, 贴图拉伸得不一样)"] = 1;
+            return (visible, stretch);
+        }
+
+        private string LineList(IEnumerable<int> lines)
+        {
             var names = lines.Select(i => string.IsNullOrEmpty(chart.Lines[i].Name) ? $"#{i + 1}" : chart.Lines[i].Name).ToList();
-            string list = names.Count <= 5 ? string.Join("、", names) : string.Join("、", names.Take(5)) + $" 等 {names.Count} 条";
-            _warnings[$"判定线 {list} 的 Hold 尾部设为\"变化\" (长度跟着流速变), 官谱表达不了: {count} 个 Hold 已按\"不变\"导出 (长度按打击时刻的流速, 打击前不变)"] = 1;
-            return count;
+            return names.Count <= 5 ? string.Join("、", names) : string.Join("、", names.Take(5)) + $" 等 {names.Count} 条";
+        }
+
+        /// <summary>Hold (头到尾的线段) 露在画面里的部分的两端 (世界坐标); 完全不在画面里返回 null。</summary>
+        private static (Vec2 From, Vec2 To)? VisiblePart(in NoteState st)
+        {
+            var m = st.World;
+            var p0 = m.Transform(Vec2.Zero);
+            var p1 = m.Transform(new Vec2(0, st.HoldLength));
+            // Liang–Barsky: 线段与 (放宽 ScreenMargin 的) 画面矩形求交
+            double hw = SceneMetrics.Width / 2 + ScreenMargin, hh = SceneMetrics.Height / 2 + ScreenMargin;
+            double u0 = 0, u1 = 1;
+            var d = p1 - p0;
+            bool Clip(double p, double q)
+            {
+                if (p == 0) return q >= 0;
+                double u = q / p;
+                if (p < 0) { if (u > u1) return false; if (u > u0) u0 = u; }
+                else { if (u < u0) return false; if (u < u1) u1 = u; }
+                return true;
+            }
+            if (!(Clip(-d.X, p0.X + hw) && Clip(d.X, hw - p0.X) && Clip(-d.Y, p0.Y + hh) && Clip(d.Y, hh - p0.Y))) return null;
+            if (!double.IsFinite(u0 + u1)) return null;
+            return (p0 + d * u0, p0 + d * u1);
         }
 
         // ================= 判定线 =================
@@ -450,22 +509,14 @@ public static class OfficialChartExporter
             // 翻转按打击时刻: X 翻转 → positionX 取反, Y 翻转 → 换到线的另一侧
             var (fx, fy, _) = ChainFrame(i, hitMs);
             bool above = ns >= 0 == fy > 0;
-            double speed = Math.Abs(ns);
-            if (isHold)
-            {
-                // 身体长度 (与预览一致, 打击前不随时间变化): 积分模式 = 速度积分的差; 实时模式 (尾部不变) = 打击时刻的线速 × 时长
-                double integral = line.SpeedMode == SpeedMode.Integral
-                    ? _ev.SpeedIntegral(i, endMs) - _ev.SpeedIntegral(i, hitMs)
-                    : line.Properties.Speed.Evaluate(hitMs, _time) * (endMs - hitMs) / 1000.0;
-                speed = Math.Abs(ns) * integral / (holdT * _secPerT);
-            }
             var official = new OfficialNote
             {
                 Type = type,
                 Time = hitT,
                 HoldTime = holdT,
                 PositionX = Math.Round(fx * np.Position.InitialValue.X / OfficialLineEvaluator.PositionXUnit, 6),
-                Speed = speed,
+                // Hold 的长度由线速的积分决定, speed 不起作用; 同官方谱面写打击时刻的线速
+                Speed = isHold ? line.Properties.Speed.Evaluate(hitMs, _time) : Math.Abs(ns),
                 FloorPosition = _mainEval[i].FloorPosition(hitT),
             };
 
@@ -499,8 +550,6 @@ public static class OfficialChartExporter
             double ns = np.Speed.InitialValue, x = np.Position.InitialValue.X;
             bool integral = chart.Lines[i].SpeedMode == SpeedMode.Integral;
             double fHit = _ev.SpeedIntegral(i, hitMs), fEnd = _ev.SpeedIntegral(i, endMs);
-            // 实时模式的 Hold 长度按打击时刻的流速 (尾部不变, 同 _ev)
-            double holdRate = SceneMetrics.FlowPerSecond * chart.Lines[i].Properties.Speed.Evaluate(hitMs, _time) * ns / 1000.0;
             bool AxOnCoarse(int k)
             {
                 double ms = cache.Ms[k];
@@ -512,7 +561,10 @@ public static class OfficialChartExporter
                 var w = cache.World[k];
                 if (OnScreen(w.Transform(new Vec2(x, head)))) return true;
                 if (!isHold) return false;
-                double tail = integral ? Dist(endMs, fEnd) : ms >= hitMs ? holdRate * (endMs - ms) : head + holdRate * (endMs - hitMs);
+                // 尾部在结束时刻的积分位置上 (积分模式, 以及实时模式的"不变" — 同 _ev): 打击前 = 头 + 整段积分, 按住期间 = 剩下的积分
+                double tail = ms >= hitMs
+                    ? SceneMetrics.FlowPerSecond * ns * (fEnd - cache.F[k])
+                    : head + SceneMetrics.FlowPerSecond * ns * (fEnd - fHit);
                 for (int q = 1; q <= 4; q++)
                     if (OnScreen(w.Transform(new Vec2(x, head + (tail - head) * q / 4)))) return true;
                 return false;
@@ -618,7 +670,7 @@ public static class OfficialChartExporter
             c.LocalX = c.OffsetForm ? fx * ConstantX(np.Position)!.Value : 0;
             if (isHold && _ev.TryEvaluateNote(i, j, hitMs, out var atHit))
             {
-                c.BodySpeed = atHit.HoldLength / SceneMetrics.FlowPerSecond / (c.HoldT * _secPerT);
+                c.BodyLength = atHit.HoldLength / SceneMetrics.FlowPerSecond;
                 // 身体朝向: 载体线角度 = 线角度 (偏移形式) 时看 Y 翻转; 完整形式的载体角度 = note 的 X 轴方向, 看变换是否镜像
                 c.Below = c.OffsetForm ? atHit.Below != fy < 0 : Det(atHit.World) < 0;
             }
@@ -635,7 +687,7 @@ public static class OfficialChartExporter
         {
             var groups = new List<CarrierGroup>();
             IEnumerable<List<CarrierNote>> buckets = o.OptimizeCarriers
-                ? carriers.GroupBy(c => (c.Line, c.OffsetForm, c.HitT, c.HoldT, c.IsHold, c.Below, Math.Round(c.BodySpeed, 9)))
+                ? carriers.GroupBy(c => (c.Line, c.OffsetForm, c.HitT, c.HoldT, c.IsHold, c.Below, Math.Round(c.BodyLength, 9)))
                     .Select(g => g.ToList())
                 : carriers.Select(c => new List<CarrierNote> { c });
             foreach (var bucket in buckets)
@@ -660,13 +712,13 @@ public static class OfficialChartExporter
                 var times = SampleTimes(startT, head.EndT, bps);
                 double[] t = [.. times.Select(s => s.T)];
 
-                var clusters = new List<(List<CarrierNote> Notes, double[] X, double[] Y, double[] R, bool[] Shown)>();
+                var clusters = new List<(List<CarrierNote> Notes, double[] X, double[] Y, double[] R, double[] Len, bool[] Shown)>();
                 foreach (var c in bucket)
                 {
-                    SampleCarrier(c, times, out var x, out var y, out var r, out var shown);
-                    var match = clusters.FindIndex(k => Same(k.X, x) && Same(k.Y, y) && Same(k.R, r) && k.Shown.AsSpan().SequenceEqual(shown));
+                    SampleCarrier(c, times, out var x, out var y, out var r, out var len, out var shown);
+                    var match = clusters.FindIndex(k => Same(k.X, x) && Same(k.Y, y) && Same(k.R, r) && Same(k.Len, len) && k.Shown.AsSpan().SequenceEqual(shown));
                     if (match >= 0) clusters[match].Notes.Add(c);
-                    else clusters.Add(([c], x, y, r, shown));
+                    else clusters.Add(([c], x, y, r, len, shown));
                     Advance();
                 }
                 foreach (var k in clusters)
@@ -680,11 +732,12 @@ public static class OfficialChartExporter
                         EndT = head.EndT,
                         HitT = head.HitT,
                         IsHold = head.IsHold,
-                        BodySpeed = head.BodySpeed,
+                        BodyLength = head.BodyLength,
                         T = t[from..],
                         X = k.X[from..],
                         Y = k.Y[from..],
                         R = k.R[from..],
+                        Len = k.Len[from..],
                         Shown = k.Shown[from..],
                     });
                 }
@@ -692,12 +745,13 @@ public static class OfficialChartExporter
             return groups;
         }
 
-        private void SampleCarrier(CarrierNote c, List<SampleAt> times, out double[] x, out double[] y, out double[] r, out bool[] shown)
+        private void SampleCarrier(CarrierNote c, List<SampleAt> times, out double[] x, out double[] y, out double[] r, out double[] len, out bool[] shown)
         {
             int n = times.Count;
             x = new double[n];
             y = new double[n];
             r = new double[n];
+            len = new double[n];
             shown = new bool[n];
             var np = chart.Lines[c.Line].Notes[c.Note].Properties;
             double prevRot = double.NaN;
@@ -731,6 +785,7 @@ public static class OfficialChartExporter
                 x[k] = ScreenX(origin.X);
                 y[k] = ScreenY(origin.Y);
                 r[k] = rot;
+                len[k] = c.IsHold ? st.HoldLength / SceneMetrics.FlowPerSecond : 0;
             }
         }
 
@@ -805,7 +860,8 @@ public static class OfficialChartExporter
                 if (prevShown) Park(g.EndT);
             }
 
-            // 速度: 平时为 0 (note 停在线上); Hold 按住期间为身体流速; 两段之间 1 刻内抬高 LevelGap
+            // 速度: 平时为 0 (note 停在线上); 两段之间 1 刻内抬高 LevelGap;
+            // Hold 按住期间按官谱规则 (尾部在结束时刻的 floorPosition 上) 逐刻烘焙: floorPosition(T) - floorPosition(打击) = 打击时的长度 - T 时剩下的长度
             var changes = new List<(double T, double V)> { (0, 0) };
             double burst = LevelGap / (_step * _secPerT);
             for (int k = 0; k < seq.Count; k++)
@@ -817,11 +873,7 @@ public static class OfficialChartExporter
                     changes.Add((prevEnd, burst));
                     changes.Add((prevEnd + _step, 0));
                 }
-                if (g.IsHold && g.BodySpeed > 0)
-                {
-                    changes.Add((g.HitT, g.BodySpeed));
-                    changes.Add((g.EndT, 0));
-                }
+                if (g.IsHold && g.BodyLength > 0) AddHoldSpeed(changes, g);
             }
             var speed = new List<OfficialSpeedEvent>();
             foreach (var (T, V) in changes)
@@ -857,7 +909,8 @@ public static class OfficialChartExporter
                         Time = c.HitT,
                         HoldTime = c.HoldT,
                         PositionX = Math.Round(c.LocalX / OfficialLineEvaluator.PositionXUnit, 6),
-                        Speed = c.IsHold ? g.BodySpeed : 1,
+                        // Hold 的长度由速度积分决定, speed 不起作用; 同官方谱面写打击时刻的线速
+                        Speed = c.IsHold ? eval.Speed(c.HitT) : 1,
                         FloorPosition = eval.FloorPosition(c.HitT),
                     };
                     (c.IsHold && c.Below ? line.NotesBelow : line.NotesAbove).Add(n);
@@ -866,6 +919,28 @@ public static class OfficialChartExporter
             line.NotesAbove.Sort((a, b) => a.Time.CompareTo(b.Time));
             line.NotesBelow.Sort((a, b) => a.Time.CompareTo(b.Time));
             return line;
+        }
+
+        /// <summary>
+        /// 载体线上 Hold 按住期间 [打击, 结束] 的速度: 由预览里逐刻剩下的长度得到 floorPosition (结束时正好比打击时高出整段长度),
+        /// 再压成分段常值。打击前载体线速度为 0, 所以打击前的长度就是整段长度。
+        /// </summary>
+        private void AddHoldSpeed(List<(double T, double V)> changes, CarrierGroup g)
+        {
+            var t = new List<double> { g.HitT };
+            var f = new List<double> { 0 };
+            for (int k = 0; k < g.T.Length; k++)
+            {
+                double T = g.T[k];
+                if (T <= t[^1] + 1e-9 || T >= g.EndT - 1e-9 || !g.Shown[k]) continue;
+                t.Add(T);
+                f.Add(g.BodyLength - g.Len[k]);
+            }
+            t.Add(g.EndT);
+            f.Add(g.BodyLength);
+            foreach (var s in LinearEventFitter.Fit(t, f, o.FloorPositionTolerance))
+                changes.Add((t[s.From], (f[s.To] - f[s.From]) / ((t[s.To] - t[s.From]) * _secPerT)));
+            changes.Add((g.EndT, 0));
         }
 
         // ================= 事件 =================

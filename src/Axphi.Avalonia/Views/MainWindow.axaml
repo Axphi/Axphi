@@ -106,6 +106,8 @@
                 <Separator />
                 <MenuItem Header="上一个刻度" Command="{Binding Timeline.PreviousTickCommand}" Tag="time.prevTick" />
                 <MenuItem Header="下一个刻度" Command="{Binding Timeline.NextTickCommand}" Tag="time.nextTick" />
+                <MenuItem Header="往前 10 个刻度" Command="{Binding Timeline.PreviousTenTicksCommand}" Tag="time.prevTick10" />
+                <MenuItem Header="往后 10 个刻度" Command="{Binding Timeline.NextTenTicksCommand}" Tag="time.nextTick10" />
                 <MenuItem Header="上一个关键帧" Command="{Binding Timeline.PreviousKeyframeCommand}" Tag="time.prevKeyframe" />
                 <MenuItem Header="下一个关键帧" Command="{Binding Timeline.NextKeyframeCommand}" Tag="time.nextKeyframe" />
             </MenuItem>
@@ -113,6 +115,17 @@
                 <MenuItem Header="放大时间线" Command="{Binding Timeline.ZoomInCommand}" Tag="view.zoomIn" />
                 <MenuItem Header="缩小时间线" Command="{Binding Timeline.ZoomOutCommand}" Tag="view.zoomOut" />
                 <MenuItem Header="时间线适合窗口" Command="{Binding Timeline.ZoomToFitCommand}" Tag="view.zoomFit" />
+                <!-- 同 AE: 选中的判定线 (没选时所有判定线) 只显示某个属性, 再按一次折叠; Shift+键加入 / 移出 -->
+                <MenuItem Header="显示属性">
+                    <MenuItem Header="有动画的属性" Command="{Binding Timeline.RevealAnimatedPropertiesCommand}" Tag="view.revealAnimated" />
+                    <Separator />
+                    <MenuItem Header="只显示锚点" Command="{Binding Timeline.ShowOnlyPropertyCommand}" CommandParameter="anchor" Tag="view.revealAnchor" />
+                    <MenuItem Header="只显示位置" Command="{Binding Timeline.ShowOnlyPropertyCommand}" CommandParameter="position" Tag="view.revealPosition" />
+                    <MenuItem Header="只显示缩放" Command="{Binding Timeline.ShowOnlyPropertyCommand}" CommandParameter="scale" Tag="view.revealScale" />
+                    <MenuItem Header="只显示旋转" Command="{Binding Timeline.ShowOnlyPropertyCommand}" CommandParameter="rotation" Tag="view.revealRotation" />
+                    <MenuItem Header="只显示不透明度" Command="{Binding Timeline.ShowOnlyPropertyCommand}" CommandParameter="opacity" Tag="view.revealOpacity" />
+                    <MenuItem Header="只显示速度" Command="{Binding Timeline.ShowOnlyPropertyCommand}" CommandParameter="speed" Tag="view.revealSpeed" />
+                </MenuItem>
                 <Separator />
                 <MenuItem Header="重置预览视图" Command="{Binding Preview.ResetViewCommand}" Tag="view.resetPreview" />
                 <Separator />

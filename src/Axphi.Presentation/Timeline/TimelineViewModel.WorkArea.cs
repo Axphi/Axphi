@@ -58,7 +58,13 @@ public sealed partial class TimelineViewModel
         _workZone = zone;
         _workOrigStart = Session.Metadata.WorkAreaStart;
         _workOrigEnd = Session.Metadata.WorkAreaEnd;
-        _snapTargets = CollectSnapTargets();
+        // 吸附目标不含正在拖的端点自己 (整体移动时两端都不含); 合成结尾、另一端照样吸附
+        _snapTargets = CollectSnapTargets(excludeEdges: zone switch
+        {
+            WorkAreaZone.Start => SnapEdges.WorkAreaStart,
+            WorkAreaZone.End => SnapEdges.WorkAreaEnd,
+            _ => SnapEdges.WorkAreaStart | SnapEdges.WorkAreaEnd,
+        });
         _drag = DragKind.WorkArea;
     }
 
@@ -177,7 +183,7 @@ public sealed partial class TimelineViewModel
 
     /// <summary>合成结尾竖线的提示。</summary>
     public string DurationTooltip =>
-        $"合成结尾 (时长 {TimeFormat.Clock(DurationMs)}): 拖动修改时长 (吸附同关键帧, 也吸附音频结尾), 也可在工程信息里输入。\n" +
+        $"合成结尾 (时长 {TimeFormat.Clock(DurationMs)}): 拖动修改时长 (吸附同关键帧, 也吸附音频结尾、工作区两端), 也可在工程信息里输入。\n" +
         "右边变暗的部分在工作区以外 (工作区没设置终点时就到合成结尾为止)。";
 
     private void BeginDurationPress()
@@ -191,7 +197,7 @@ public sealed partial class TimelineViewModel
     {
         _drag = DragKind.DurationDrag;
         _tx = Session.BeginInteractiveEdit("修改时长");
-        _snapTargets = CollectSnapTargets();
+        _snapTargets = CollectSnapTargets(excludeEdges: SnapEdges.CompositionEnd);
         if (AudioBarSpan() is var (_, audioEnd) && double.IsFinite(audioEnd)) _snapTargets.Add(TimeRef.Ms(Math.Round(audioEnd)));
     }
 

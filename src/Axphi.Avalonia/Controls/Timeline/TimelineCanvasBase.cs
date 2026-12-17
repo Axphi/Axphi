@@ -24,7 +24,7 @@ public abstract class TimelineCanvasBase : Control, ICustomHitTest
         AddHandler(PointerTouchPadGestureMagnifyEvent, OnMagnify);
     }
 
-    /// <summary>触摸板双指捏合: 以指针为中心缩放时间 (同 Ctrl+滚轮)。</summary>
+    /// <summary>触摸板双指捏合: 以指针为中心缩放时间 (同 Alt+滚轮)。</summary>
     private void OnMagnify(object? sender, PointerDeltaEventArgs e)
     {
         if (_vm is null) return;

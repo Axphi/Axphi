@@ -105,7 +105,10 @@ public sealed class TimelineViewModelTests
     public void Rows_AudioThenLines_PropertiesWhenExpanded()
     {
         var (s, t) = Create();
-        // 音频折叠: 音量、BPM、拍号都藏在里面
+        // 新工程音频行默认展开; 先折叠: 音量、BPM、拍号都藏在里面
+        Assert.IsTrue(s.Metadata.AudioTrackExpanded);
+        Assert.IsTrue(t.Rows[0].IsExpanded);
+        t.ToggleExpand(t.Rows[0]);
         Assert.IsFalse(s.Metadata.AudioTrackExpanded);
         Assert.IsInstanceOfType<AudioRow>(t.Rows[0]);
         Assert.IsInstanceOfType<LineRow>(t.Rows[1]);

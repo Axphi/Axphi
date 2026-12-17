@@ -28,7 +28,7 @@ public sealed partial class KeybindingsViewModel : ObservableObject
     {
         _registry = registry;
         Items = registry.Commands
-            .Select(c => new KeybindingItemViewModel(this, c.Id, c.DisplayName, CategoryOf(c.Id), c.DefaultGestures, c.Gestures))
+            .Select(c => new KeybindingItemViewModel(this, c.Id, c.DisplayName, CategoryOf(c.Id), c.DefaultGestures, c.Gestures, c.Context))
             .OrderBy(i => CategoryOrder(i.Id))
             .ToArray();
         RefreshConflicts();
@@ -180,15 +180,16 @@ public sealed partial class KeybindingsViewModel : ObservableObject
                 if (!list.Contains(item)) list.Add(item);
             }
 
+        // 场合互斥的命令 (例如 R: 判定线编辑模式里的放置 Flick 和其他时候的显示旋转) 共用手势不算冲突
         foreach (var item in Items)
             foreach (var slot in item.Slots)
             {
                 string key = GestureText.Key(slot.Text);
                 slot.ConflictsWith = key.Length > 0 && owners.TryGetValue(key, out var list)
-                    ? list.Where(i => i != item).ToArray()
+                    ? list.Where(i => i != item && ShortcutContext.CanOverlap(i.Context, item.Context)).ToArray()
                     : [];
             }
-        ConflictCount = owners.Values.Count(l => l.Count > 1);
+        ConflictCount = owners.Values.Count(l => CommandRegistry.Overlapping(l, i => i.Context).Count > 1);
     }
 
     private void ApplyFilter()
@@ -215,10 +216,11 @@ public sealed partial class KeybindingItemViewModel : ObservableObject
     private readonly KeybindingsViewModel _owner;
 
     internal KeybindingItemViewModel(KeybindingsViewModel owner, string id, string displayName, string category,
-        IReadOnlyList<string> defaultGestures, IReadOnlyList<string> gestures)
+        IReadOnlyList<string> defaultGestures, IReadOnlyList<string> gestures, ShortcutContext? context = null)
     {
         _owner = owner;
         Id = id;
+        Context = context;
         DisplayName = displayName;
         Category = category;
         DefaultGestures = defaultGestures;
@@ -232,6 +234,14 @@ public sealed partial class KeybindingItemViewModel : ObservableObject
     public string DisplayName { get; }
     public string Category { get; }
     public IReadOnlyList<string> DefaultGestures { get; }
+
+    /// <summary>只在这个场合生效 (null 表示任何时候)。</summary>
+    public ShortcutContext? Context { get; }
+
+    /// <summary>场合说明 (显示在命令名下面), 不限场合时为空。</summary>
+    public string ContextText => Context is { } c ? "仅在" + c.Name : "";
+
+    public bool HasContext => Context is not null;
 
     public ObservableCollection<GestureSlotViewModel> Slots { get; } = [];
 

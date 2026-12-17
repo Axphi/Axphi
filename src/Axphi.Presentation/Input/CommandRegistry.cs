@@ -16,6 +16,36 @@ public sealed class AppCommand(string id, string displayName, ICommand command, 
 
     /// <summary>在文本框里输入时是否仍然响应 (带 Ctrl 的一般是, 单键的一般不是)。</summary>
     public bool WorksInTextInput { get; set; }
+
+    /// <summary>
+    /// 只在这个场合生效 (null 表示任何时候)。同一个手势可以分给场合互斥的几个命令 (见 <see cref="ShortcutContext"/>),
+    /// 按键时由当前生效的那个响应, 快捷键设置里也不算冲突。
+    /// </summary>
+    public ShortcutContext? Context { get; set; }
+
+    /// <summary>现在能否由按键触发: 没有场合限制, 或场合生效中。</summary>
+    public bool IsContextActive => Context?.IsActive != false;
+}
+
+/// <summary>
+/// 快捷键生效的场合, 例如"判定线编辑模式"和"预览模式"。同一 <see cref="Group"/> 里名字不同的场合互斥 (任何时候最多一个生效),
+/// 所以分给它们的同一个手势不冲突: 例如 R 在判定线编辑模式里放置 Flick, 其他时候显示旋转属性。
+/// </summary>
+public sealed class ShortcutContext(string group, string name, Func<bool> isActive)
+{
+    /// <summary>互斥的一组场合 (例如"中间区域": 预览 / 判定线编辑)。</summary>
+    public string Group { get; } = group;
+
+    /// <summary>显示给用户的名字 (快捷键设置里显示)。</summary>
+    public string Name { get; } = name;
+
+    public bool IsActive => isActive();
+
+    /// <summary>
+    /// 两个场合可能同时生效 (分给它们的同一个手势就冲突): 有一个不限场合, 或不是同一组互斥的场合, 或就是同一个场合。
+    /// </summary>
+    public static bool CanOverlap(ShortcutContext? a, ShortcutContext? b) =>
+        a is null || b is null || a.Group != b.Group || a.Name == b.Name;
 }
 
 /// <summary>
@@ -92,15 +122,34 @@ public sealed class CommandRegistry
         Changed?.Invoke(this, EventArgs.Empty);
     }
 
-    /// <summary>被多个命令同时使用的手势 (按 <see cref="GestureText"/> 规范化后比较), 按注册顺序。</summary>
+    /// <summary>
+    /// 被多个命令同时使用的手势 (按 <see cref="GestureText"/> 规范化后比较), 按注册顺序。
+    /// 场合互斥的命令 (<see cref="ShortcutContext.CanOverlap"/> 为 false) 共用一个手势不算冲突; 冲突里只列出会同时生效的那些命令。
+    /// </summary>
     public IReadOnlyList<GestureConflict> FindConflicts() =>
         _commands.Values
             .SelectMany(c => c.Gestures.Select(GestureText.Normalize).Where(g => g.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase)
                 .Select(g => (Gesture: g, Command: c)))
             .GroupBy(x => x.Gesture, StringComparer.OrdinalIgnoreCase)
-            .Where(g => g.Count() > 1)
-            .Select(g => new GestureConflict(g.Key, g.Select(x => x.Command).ToArray()))
+            .Select(g => (g.Key, Commands: Overlapping(g.Select(x => x.Command).ToList(), c => c.Context)))
+            .Where(g => g.Commands.Count > 1)
+            .Select(g => new GestureConflict(g.Key, g.Commands))
             .ToArray();
+
+    /// <summary>和其中别的项场合可能同时生效的那些项 (按原顺序)。</summary>
+    public static IReadOnlyList<T> Overlapping<T>(IReadOnlyList<T> items, Func<T, ShortcutContext?> contextOf) =>
+        items.Where((a, i) => items.Where((_, j) => j != i).Any(b => ShortcutContext.CanOverlap(contextOf(a), contextOf(b)))).ToArray();
+
+    /// <summary>
+    /// 一个手势对应的几个命令里, 这次按键该执行哪个: 场合不生效的跳过; 限定了场合 (且生效) 的优先于不限场合的;
+    /// <paramref name="inTextInput"/> (焦点在文本框里) 时跳过 <see cref="AppCommand.WorksInTextInput"/> 为 false 的; 跳过不能执行的。
+    /// 没有可执行的返回 null (按键交给别人处理)。
+    /// </summary>
+    public static AppCommand? Pick(IEnumerable<AppCommand> candidates, bool inTextInput) =>
+        candidates
+            .Where(c => c.IsContextActive && (!inTextInput || c.WorksInTextInput))
+            .OrderBy(c => c.Context is null ? 1 : 0)
+            .FirstOrDefault(c => c.Command.CanExecute(null));
 
     private void SetGesturesCore(AppCommand c, IReadOnlyList<string> gestures)
     {

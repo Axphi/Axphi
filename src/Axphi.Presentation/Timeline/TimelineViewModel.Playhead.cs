@@ -71,8 +71,8 @@ public sealed partial class TimelineViewModel
     }
 
     /// <summary>
-    /// 按住 Shift 拖动游标时的落点: 阈值 (<see cref="Snapper.DefaultThresholdPx"/>) 内有吸附目标 (可见的关键帧、note、
-    /// 图层入点/出点、拍号点) 时停在离指针最近的那个上 (精确地停在它的时刻, 不再取到最小单位, 否则不在单位上的关键帧吸不上);
+    /// 按住 Shift 拖动游标时的落点: 阈值 (<see cref="Snapper.DefaultThresholdPx"/>) 内有吸附目标 (所有关键帧 —— 包括折叠着看不见的、note、
+    /// 图层入点/出点、拍号点、工作区两端、合成结尾, 见 <see cref="CollectSnapTargets"/>) 时停在离指针最近的那个上 (精确地停在它的时刻, 不再取到最小单位, 否则不在单位上的关键帧吸不上);
     /// 否则吸到最近的网格线 (不限距离)。
     /// </summary>
     private double SnapPlayhead(double ms)

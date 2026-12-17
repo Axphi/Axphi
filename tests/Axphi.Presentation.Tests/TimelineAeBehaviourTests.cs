@@ -35,6 +35,10 @@ public sealed class TimelineAeBehaviourTests
     private static PropertyRow Row(TimelineViewModel t, JudgeLine line, string id) =>
         t.Rows.OfType<PropertyRow>().First(r => ReferenceEquals(r.Owner, line) && r.NoteOwner is null && r.Id == id);
 
+    /// <summary>判定线的属性行 Id (不含音频里的 BPM 行)。</summary>
+    private static string[] LineProps(TimelineViewModel t) =>
+        t.Rows.OfType<PropertyRow>().Where(r => r.Owner is not null).Select(r => r.Id).ToArray();
+
     private static void ExpandAll(TimelineViewModel t)
     {
         foreach (var r in t.Rows.OfType<LineRow>().ToList())
@@ -170,8 +174,8 @@ public sealed class TimelineAeBehaviourTests
         Assert.HasCount(2, t.SelectedKeyframes, "3000 和 5000ms, 随滚动立即更新");
         AssertMarqueeMatchesSelection(t);
 
-        // Ctrl+滚轮缩放也一样
-        t.Wheel(350, 0, 1, InputModifiers.Ctrl, overRuler: false);
+        // Alt+滚轮缩放也一样
+        t.Wheel(350, 0, 1, InputModifiers.Alt, overRuler: false);
         AssertMarqueeMatchesSelection(t);
         Assert.AreEqual(2500, t.XToMs(t.Marquee!.Value.X0), 1e-6);
 
@@ -344,7 +348,7 @@ public sealed class TimelineAeBehaviourTests
         t.RevealAnimatedPropertiesCommand.Execute(null);
         Assert.IsTrue(t.IsLineExpanded(a));
         Assert.IsFalse(t.IsLineExpanded(b), "只作用于选中的图层");
-        CollectionAssert.AreEqual(new[] { "position" }, t.Rows.OfType<PropertyRow>().Select(r => r.Id).ToArray());
+        CollectionAssert.AreEqual(new[] { "position" }, LineProps(t));
 
         // 点小三角: 筛选中的线折叠并清除筛选; 再点展开全部属性 (同 AE)
         var lineRow = t.Rows.OfType<LineRow>().First(r => ReferenceEquals(r.Line, a));
@@ -370,10 +374,10 @@ public sealed class TimelineAeBehaviourTests
         t.RevealClock = () => clock;
 
         t.RevealAnimatedPropertiesCommand.Execute(null);
-        CollectionAssert.AreEqual(new[] { "rotation" }, t.Rows.OfType<PropertyRow>().Select(r => r.Id).ToArray());
+        CollectionAssert.AreEqual(new[] { "rotation" }, LineProps(t));
         clock += 200; // 快速按第二下: UU
         t.RevealAnimatedPropertiesCommand.Execute(null);
-        CollectionAssert.AreEqual(new[] { "rotation", "opacity" }, t.Rows.OfType<PropertyRow>().Select(r => r.Id).ToArray());
+        CollectionAssert.AreEqual(new[] { "rotation", "opacity" }, LineProps(t));
 
         // 速度属性的流速模式改过也算
         t.ToggleSpeedMode(a);
@@ -395,7 +399,7 @@ public sealed class TimelineAeBehaviourTests
         t.RevealClock = () => 0;
         t.RevealProperties(RevealMode.Animated);
         t.ExpandLine(a, "opacity");
-        CollectionAssert.AreEqual(new[] { "rotation", "opacity" }, t.Rows.OfType<PropertyRow>().Select(r => r.Id).ToArray());
+        CollectionAssert.AreEqual(new[] { "rotation", "opacity" }, LineProps(t));
         t.ExpandLine(a);
         Assert.IsFalse(t.IsRevealFiltered(a), "不指定属性时显示全部");
     }

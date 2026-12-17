@@ -15,7 +15,7 @@ public enum RevealMode
 }
 
 /// <summary>
-/// 时间线: U / UU (同 AE)。选中的图层 (没选图层时所有图层) 只显示有动画的属性 (UU: 改过的属性), 其他属性隐藏;
+/// 时间线: U / UU 和 A P S R T (同 AE)。选中的图层 (没选图层时所有图层) 只显示有动画的属性 (UU: 改过的属性), 其他属性隐藏;
 /// 再按一次 U 折叠。点小三角展开/折叠会清除这个筛选 (展开后显示全部属性)。
 /// </summary>
 public sealed partial class TimelineViewModel
@@ -81,6 +81,73 @@ public sealed partial class TimelineViewModel
         _rowsDirty = true;
         Session.NotifyViewStateChanged();
         Invalidate();
+    }
+
+    // ================= A / P / S / R / T: 只显示某个属性 =================
+
+    /// <summary>
+    /// 菜单 "视图 → 显示属性": 只显示某个属性 (参数是属性 Id), 同 A P S R T。
+    /// 快捷键 (A P S R T 和 Shift+键; 速度没有 AE 的键, 可以在快捷键设置里绑定) 直接调用 <see cref="RevealProperty(string, bool)"/>。
+    /// </summary>
+    [RelayCommand]
+    private void ShowOnlyProperty(string? propertyId)
+    {
+        if (propertyId is not null) RevealProperty(propertyId, additive: false);
+    }
+
+    /// <summary>
+    /// 对 U 作用的判定线 (选中的; 没选图层时所有判定线) 显示属性 <paramref name="propertyId"/> (同 AE 的 P、Shift+P 等):
+    /// <list type="bullet">
+    /// <item>不加 Shift: 只显示这一个属性 (其他属性隐藏); 这些线都已经只显示它时折叠 (再按一次收起)。</item>
+    /// <item>Shift (<paramref name="additive"/>): 这些线都已经显示它时把它移出, 否则加入当前显示的属性 (折叠着的线算没有显示任何属性,
+    /// 展开且没筛选的线算显示全部属性); 一个都不剩时折叠。</item>
+    /// </list>
+    /// 和 U 用同一套筛选: 点小三角清除筛选, 再按 U 折叠。
+    /// </summary>
+    public void RevealProperty(string propertyId, bool additive)
+    {
+        var all = PropertyCatalog.Visible(PropertyCatalog.Line, Chart.IsIllegalMode).Select(d => d.Id).ToList();
+        if (!all.Contains(propertyId)) return;
+        var targets = RevealTargets();
+        if (targets.Count == 0) return;
+
+        IReadOnlySet<string> Shown(JudgeLine l) =>
+            !_expandedLines.Contains(l.Id) ? new HashSet<string>()
+            : _revealFilters.TryGetValue(l.Id, out var ids) ? ids
+            : all.ToHashSet();
+
+        if (additive)
+        {
+            bool remove = targets.All(l => Shown(l).Contains(propertyId));
+            foreach (var l in targets)
+            {
+                var ids = new HashSet<string>(Shown(l));
+                if (remove) ids.Remove(propertyId);
+                else ids.Add(propertyId);
+                SetRevealed(l, ids);
+            }
+        }
+        else
+        {
+            bool collapse = targets.All(l => Shown(l) is { Count: 1 } s && s.Contains(propertyId));
+            foreach (var l in targets) SetRevealed(l, collapse ? [] : [propertyId]);
+        }
+        _rowsDirty = true;
+        Session.NotifyViewStateChanged();
+        Invalidate();
+    }
+
+    /// <summary>判定线只显示 <paramref name="ids"/> 这些属性 (展开并筛选); 为空时折叠, 清除筛选。</summary>
+    private void SetRevealed(JudgeLine line, HashSet<string> ids)
+    {
+        if (ids.Count == 0)
+        {
+            _revealFilters.Remove(line.Id);
+            _expandedLines.Remove(line.Id);
+            return;
+        }
+        _revealFilters[line.Id] = ids;
+        _expandedLines.Add(line.Id);
     }
 
     /// <summary>U 作用的判定线: 选中的 (线组展开成里面的线), 都没选时所有线; 按时间线上的顺序。</summary>

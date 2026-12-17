@@ -110,7 +110,8 @@ public sealed partial class TimelineViewModel
 
     /// <summary>
     /// 拍号点的右键菜单 (指针在拍号行的拍号点上时; 否则返回 null, 用 <see cref="GraphContextActions"/>):
-    /// 选中这个拍号点 (没选中时只选它), 列出删除和拍号菜单。
+    /// 选中这个拍号点 (没选中时只选它), 只列出拍号相关的项: 删除选中的拍号点、拍号、连音 (没有图层菜单)。
+    /// 删除只删拍号点, 不会删掉同时选中的图层; 第 0 拍的拍号点不能删除 (菜单项禁用)。
     /// </summary>
     public IReadOnlyList<TimelineAction>? MeterPointContextActions(double x, double y)
     {
@@ -123,12 +124,46 @@ public sealed partial class TimelineViewModel
             _selectedMeterBeats.Add(beat);
             RaiseSelectionChanged();
         }
+        int deletable = DeletableSelectedMeters().Count;
+        string header = deletable > 1 ? $"删除 {deletable} 个拍号点"
+            : deletable == 0 && index == 0 ? "删除拍号点 (第 0 拍的基础拍号不能删除)"
+            : "删除拍号点";
         var list = new List<TimelineAction>
         {
-            new("删除", () => DeleteSelectionCommand.Execute(null), CanDeleteSelection()),
+            new(header, () => DeleteSelectedMeters(), deletable > 0),
             TimelineAction.Separator,
         };
-        list.AddRange(MeterActions(beat));
+        list.AddRange(MeterActions(beat, includeRemovePoint: false));
+        return list;
+    }
+
+    /// <summary>
+    /// 删除选中的拍号点 (第 0 拍的除外; 一步撤销), 不动关键帧和图层。返回是否删除了。
+    /// </summary>
+    public bool DeleteSelectedMeters()
+    {
+        var meters = DeletableSelectedMeters();
+        if (meters.Count == 0) return false;
+        Session.Execute(new SetMetersCommand(Meters, Meters.Points.Where((_, i) => !meters.Contains(i)).ToList(), "删除拍号点"));
+        _selectedMeterBeats.Clear();
+        RaiseSelectionChanged();
+        return true;
+    }
+
+    /// <summary>
+    /// 轨道头拍号行的右键菜单: 只有拍号相关的项 (游标处添加 / 删除拍号点, 游标所在小节的拍号、连音), 没有图层菜单。
+    /// </summary>
+    public IReadOnlyList<TimelineAction> MeterRowContextActions()
+    {
+        var list = new List<TimelineAction>();
+        // 同 ◇。游标在 (第 0 拍以外的) 拍号点上时, 下面的"删除第 N 小节的拍号点"就是删它
+        int at = MeterPointAtPlayhead();
+        if (at <= 0)
+        {
+            list.Add(new(at == 0 ? "在下一小节添加拍号点" : "在游标处 (最近的小节线) 添加拍号点", ToggleMeterAtPlayhead));
+            list.Add(TimelineAction.Separator);
+        }
+        list.AddRange(MeterActions(PlayheadBeatValue));
         return list;
     }
 
@@ -170,7 +205,13 @@ public sealed partial class TimelineViewModel
         return ApplyMeters(Meters.Without(index), "删除拍号点");
     }
 
-    /// <summary>轨道头的 ◆: 游标在拍号点上时删掉它, 否则在最近的小节线上加一个拍号点 (沿用那里的拍号)。</summary>
+    /// <summary>
+    /// 轨道头的 ◇ (同 BPM 行的 ◇ 添加 / 删除关键帧): 游标在拍号点上时删掉它;
+    /// 否则在最近的小节线上加一个拍号点, 沿用那里生效的拍号 (加上之后再改拍号)。
+    /// 第 0 拍的基础拍号不能删除: 游标在它上面, 或最近的小节线是第 0 拍 (第 1 小节前半) 时, 加在下一条小节线上。
+    /// 拍号点只能在小节线上, 所以游标随后移到这个拍号点上 (并选中它): 再按一次 ◇ 就删掉它, 轨道头的数值改的也是它。
+    /// 那条小节线上已经有拍号点时不再添加, 只把游标移过去。
+    /// </summary>
     public void ToggleMeterAtPlayhead()
     {
         int idx = MeterPointAtPlayhead();
@@ -179,10 +220,20 @@ public sealed partial class TimelineViewModel
             RemoveMeterPoint(idx);
             return;
         }
-        if (idx == 0) return;
-        double beat = Meters.NearestBarLine(PlayheadBeatValue);
+        double current = PlayheadBeatValue;
+        if (!double.IsFinite(current)) return;
+        // 第 0 拍的基础拍号不能删除: 游标在它上面 (或离它最近) 时加在下一条小节线上
+        double beat = idx == 0 ? 0 : Meters.NearestBarLine(current);
+        if (beat <= 0) beat = Meters.BarAt(Math.Max(0, current)).End;
+        beat = MeterMap.RoundToUnit(beat);
         if (beat <= 0) return;
-        ApplyMeters(Meters.With(beat, Meters.SignatureAt(beat)), "添加拍号点");
+        if (Meters.IndexOfPointAt(beat) < 0) ApplyMeters(Meters.With(beat, Meters.SignatureAt(beat)), "添加拍号点");
+        _selectedKeyframes.Clear();
+        _selectedMeterBeats.Clear();
+        _selectedMeterBeats.Add(beat);
+        RaiseSelectionChanged();
+        Playhead.Ms = ClampTime(Rulers.ToMs(TimeRef.Beat(beat)));
+        EnsurePlayheadVisible();
     }
 
     public bool TrySetMeterFromText(string text) =>
@@ -388,8 +439,11 @@ public sealed partial class TimelineViewModel
     public IReadOnlyList<TimelineAction> RulerContextActions(double x) =>
         MeterActions(Rulers.ToLocal(RulerId.Beat, XToMs(x)));
 
-    /// <summary>拍号和连音的菜单项: 针对第 <paramref name="beat"/> 拍所在的小节 (拍尺右键处, 或拍号行右键时的游标处)。</summary>
-    public IReadOnlyList<TimelineAction> MeterActions(double beat)
+    /// <summary>
+    /// 拍号和连音的菜单项: 针对第 <paramref name="beat"/> 拍所在的小节 (拍尺右键处, 或拍号行右键时的游标处)。
+    /// <paramref name="includeRemovePoint"/>: 列出"删除第 N 小节的拍号点" (拍号点自己的右键菜单已经有删除, 不重复)。
+    /// </summary>
+    public IReadOnlyList<TimelineAction> MeterActions(double beat, bool includeRemovePoint = true)
     {
         var list = new List<TimelineAction>();
         if (!double.IsFinite(beat)) return list;
@@ -408,7 +462,7 @@ public sealed partial class TimelineViewModel
         list.Add(TimelineAction.Submenu($"{barName}起的拍号 (当前 {current})", signatures, valid));
 
         int pointIdx = Meters.IndexOfPointAt(bar.Start);
-        list.Add(new($"删除{barName}的拍号点", () => RemoveMeterPoint(pointIdx), pointIdx > 0));
+        if (includeRemovePoint) list.Add(new($"删除{barName}的拍号点", () => RemoveMeterPoint(pointIdx), pointIdx > 0));
         list.Add(TimelineAction.Separator);
 
         list.Add(TimelineAction.Submenu($"{barName}变成连音", TupletActions(index, index + 1), valid));

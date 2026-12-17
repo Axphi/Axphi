@@ -72,6 +72,9 @@ public sealed class ProjectMetadata
     /// 可选字段: 旧文件没有它, 旧版程序读到也会忽略。
     /// </summary>
     public Dictionary<string, double>? NoteRowHeights { get; set; }
+
+    /// <summary>时间线的尺子道 (时间尺下面列出连音尺等派生尺子的那一条) 展开。默认展开; 可选字段, 旧文件没有它时展开。</summary>
+    public bool RulerLaneExpanded { get; set; } = true;
 }
 
 public sealed class Project

@@ -6,7 +6,7 @@
              x:Class="Axphi.Views.TimelineView"
              x:DataType="vm:TimelineViewModel">
 
-    <Grid x:Name="Root" ColumnDefinitions="330,*,12" RowDefinitions="46,*,12">
+    <Grid x:Name="Root" ColumnDefinitions="330,*,12" RowDefinitions="46,Auto,*,12">
         <!-- 左上: 当前时间 + 吸附设置 -->
         <Border Grid.Row="0" Grid.Column="0" Background="#262626" BorderBrush="#141414" BorderThickness="0,0,1,1">
             <DockPanel Margin="8,0" LastChildFill="False">
@@ -28,8 +28,11 @@
         <tl:TimelineRulerCanvas x:Name="Ruler" Grid.Row="0" Grid.Column="1" />
         <Border Grid.Row="0" Grid.Column="2" Background="#262626" />
 
+        <!-- 尺子道: 连音尺等派生尺子的横条 (可收起), 横跨轨道头和关键帧区域 -->
+        <tl:TimelineRulerLaneCanvas x:Name="RulerLane" Grid.Row="1" Grid.Column="0" Grid.ColumnSpan="3" />
+
         <!-- 轨道头 + 浮动输入框 -->
-        <Panel Grid.Row="1" Grid.Column="0">
+        <Panel Grid.Row="2" Grid.Column="0">
             <tl:TimelineHeaderCanvas x:Name="Header" />
             <Canvas x:Name="Overlay">
                 <TextBox x:Name="EditBox" Classes="inline" IsVisible="False" />
@@ -37,10 +40,10 @@
             <Border Width="1" Background="#141414" HorizontalAlignment="Right" />
         </Panel>
 
-        <tl:TimelineGraphCanvas x:Name="Graph" Grid.Row="1" Grid.Column="1" />
+        <tl:TimelineGraphCanvas x:Name="Graph" Grid.Row="2" Grid.Column="1" />
         <!-- 表达式编辑框 (盖在表达式行上, 带语法高亮): Ctrl+Enter、Tab 或失去焦点时提交, Esc 取消。
              高度随行数增长, 最高到整个编辑框刚好放进时间线可见区域 (再多就在框里滚动), 见 PlaceExpressionEditor -->
-        <Canvas x:Name="GraphOverlay" Grid.Row="1" Grid.Column="1" ClipToBounds="True">
+        <Canvas x:Name="GraphOverlay" Grid.Row="2" Grid.Column="1" ClipToBounds="True">
             <Border x:Name="ExprEditor" IsVisible="False" Background="#141414" BorderBrush="#4DA3FF" BorderThickness="1"
                     CornerRadius="2">
                 <StackPanel>
@@ -57,7 +60,7 @@
                 </StackPanel>
             </Border>
         </Canvas>
-        <ScrollBar x:Name="VScroll" Grid.Row="1" Grid.Column="2" Orientation="Vertical" AllowAutoHide="False" />
-        <ScrollBar x:Name="HScroll" Grid.Row="2" Grid.Column="1" Orientation="Horizontal" AllowAutoHide="False" />
+        <ScrollBar x:Name="VScroll" Grid.Row="2" Grid.Column="2" Orientation="Vertical" AllowAutoHide="False" />
+        <ScrollBar x:Name="HScroll" Grid.Row="3" Grid.Column="1" Orientation="Horizontal" AllowAutoHide="False" />
     </Grid>
 </UserControl>

@@ -260,6 +260,12 @@ public sealed partial class TimelineViewModel
             list.Add(TimelineAction.Separator);
             list.AddRange(exprActions);
         }
+        // BPM 关键帧: 烘焙 BPM 曲线 (到下一个 BPM 关键帧)
+        if (hit.Keyframe is Core.Timing.TempoKeyframe tempoKey)
+        {
+            list.Add(TimelineAction.Separator);
+            list.Add(BpmBakeAction(tempoKey));
+        }
         list.Add(TimelineAction.Separator);
         list.Add(new("删除", () => DeleteSelectionCommand.Execute(null), CanDeleteSelection()));
         return list;

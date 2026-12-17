@@ -137,18 +137,21 @@ public sealed class NoteLanesTests
     }
 
     [TestMethod]
-    public void Stack_CountAndAltClickCycles()
+    public void Stack_IsTheClusterUnderPointer_AltClickCycles()
     {
         var (s, t, line) = Create();
-        var h = new Note(NoteKind.Hold, TimeRef.Beat(2)) { HoldEnd = TimeRef.Beat(6) };   // x 100 .. 300
-        var a = new Note(NoteKind.Tap, TimeRef.Beat(4));                                 // x 200
-        var b = new Note(NoteKind.Tap, TimeRef.Beat(4));
-        s.Execute(new AddNotesCommand([(line, h), (line, a), (line, b)]));
-        double y = Row(t).Top + 3 - t.ScrollY;
+        var a = new Note(NoteKind.Tap, TimeRef.Beat(4));     // x 200
+        var b = new Note(NoteKind.Tap, TimeRef.Beat(4.1));   // x 205: 菱形和 a 叠在一起
+        var c = new Note(NoteKind.Tap, TimeRef.Beat(4.2));   // x 210: 离 a 不到一个菱形宽 (11px)
+        var d = new Note(NoteKind.Tap, TimeRef.Beat(4.25));  // x 212.5: 离 a 超过一个菱形宽, 开下一簇
+        s.Execute(new AddNotesCommand([(line, a), (line, b), (line, c), (line, d)]));
+        double y = Row(t).Top + 11 - t.ScrollY;
 
-        CollectionAssert.AreEqual(new[] { h, a, b }, t.NotesStackedAt(200, y).ToArray());
-        Assert.HasCount(1, t.NotesStackedAt(150, y), "Hold 身体上只有它自己");
+        CollectionAssert.AreEqual(new[] { a, b, c }, t.NotesStackedAt(200, y).ToArray());
+        CollectionAssert.AreEqual(new[] { d }, t.NotesStackedAt(215, y).ToArray());
         Assert.IsEmpty(t.NotesStackedAt(600, y));
+        // 簇画在最早的 note 处: 命中的是画在最上面的 (排在最后的)
+        Assert.AreEqual(new NoteHit(line, c, false), t.HitTestNote(200, y));
 
         void AltClick()
         {
@@ -156,14 +159,55 @@ public sealed class NoteLanesTests
             t.GraphPointerReleased(200, y, InputModifiers.Alt);
         }
         AltClick();
-        CollectionAssert.AreEquivalent(new[] { h }, t.Notes.Items.ToArray());
-        AltClick();
         CollectionAssert.AreEquivalent(new[] { a }, t.Notes.Items.ToArray());
+        Assert.AreEqual(new NoteHit(line, a, false), t.HitTestNote(200, y), "选中的画在最上面, 也优先命中");
         AltClick();
         CollectionAssert.AreEquivalent(new[] { b }, t.Notes.Items.ToArray());
         AltClick();
-        CollectionAssert.AreEquivalent(new[] { h }, t.Notes.Items.ToArray());
+        CollectionAssert.AreEquivalent(new[] { c }, t.Notes.Items.ToArray());
+        AltClick();
+        CollectionAssert.AreEquivalent(new[] { a }, t.Notes.Items.ToArray());
         Assert.AreEqual(TimeRef.Beat(4), a.HitTime, "Alt+单击不会拖动");
+
+        // 放大后不再叠在一起: 各是各的
+        t.ZoomAt(10, 0);
+        t.ScrollTo(ms: 1900);
+        double xa = t.MsToX(2000), xb = t.MsToX(2050);
+        CollectionAssert.AreEqual(new[] { a }, t.NotesStackedAt(xa, y).ToArray());
+        CollectionAssert.AreEqual(new[] { b }, t.NotesStackedAt(xb, y).ToArray());
+    }
+
+    [TestMethod]
+    public void Stack_OnlyWithinTheSameLane()
+    {
+        var (s, t, line) = Create();
+        var h = new Note(NoteKind.Hold, TimeRef.Beat(2)) { HoldEnd = TimeRef.Beat(6) };   // x 100 .. 300, 第 0 道
+        var a = new Note(NoteKind.Tap, TimeRef.Beat(4));                                 // x 200, 第 1 道
+        var b = new Note(NoteKind.Tap, TimeRef.Beat(4));                                 // x 200, 第 2 道
+        s.Execute(new AddNotesCommand([(line, h), (line, a), (line, b)]));
+        // 分了道就不叠在一起: Hold 的身体上没有簇, 每道的 note 各自一簇
+        Assert.IsEmpty(t.NotesStackedAt(200, LaneY(t, h)));
+        CollectionAssert.AreEqual(new[] { a }, t.NotesStackedAt(200, LaneY(t, a)).ToArray());
+        CollectionAssert.AreEqual(new[] { b }, t.NotesStackedAt(200, LaneY(t, b)).ToArray());
+        Assert.IsTrue(t.NoteClustersOf(Row(t)).All(c => c.Count == 1));
+    }
+
+    [TestMethod]
+    public void Clusters_LabelCountEqualsHoverCount()
+    {
+        var (s, t, line) = Create();
+        AddStack(s, line, 8, 5);                     // 收起的 5 个 (x 400)
+        AddStack(s, line, 8.1, 1);                   // x 405: 叠进同一簇
+        AddStack(s, line, 12, 2);                    // x 600: 分两道
+        var row = Row(t);
+        foreach (var c in t.NoteClustersOf(row))
+        {
+            double y = row.Top + c.BandOffset + c.BandHeight / 2 - t.ScrollY;
+            Assert.HasCount(c.Count, t.NotesStackedAt(t.MsToX(c.AnchorMs), y), $"{c.AnchorMs}ms 的簇");
+        }
+        var big = t.NoteClustersOf(row).Single(c => c.AnchorMs == 4000);
+        Assert.AreEqual(6, big.Count);
+        Assert.AreEqual(1.0, big.Scale);
     }
 
     [TestMethod]

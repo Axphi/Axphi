@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Axphi.Core.Animation;
 using Axphi.Presentation.Timeline;
 using CommunityToolkit.Mvvm.ComponentModel;
 
@@ -110,6 +111,31 @@ public sealed class UserPreferences : ObservableObject
         }
     }
 
+    /// <summary>
+    /// 缓动面板"自定义"栏新输入的公式用的截取倍数 (奇点附近 |f| 超过 倍数 × max(1, |f(a)|, |f(b)|) 时截取), 默认 1e4。
+    /// 只决定新公式的初始值: 倍数存在每条曲线自己身上 (工程文件里), 改这里不会改变已有的曲线, 分享工程也不受本机设置影响。
+    /// 超出范围时夹到 <see cref="MathEasing.MinLimitFactor"/>~<see cref="MathEasing.MaxLimitFactor"/>。
+    /// </summary>
+    public double MathEasingLimitFactor
+    {
+        get => _data.MathEasingLimitFactor;
+        set
+        {
+            value = ClampFactor(value);
+            if (_data.MathEasingLimitFactor == value)
+            {
+                OnPropertyChanged();
+                return;
+            }
+            _data.MathEasingLimitFactor = value;
+            Save();
+            OnPropertyChanged();
+        }
+    }
+
+    private static double ClampFactor(double value) =>
+        double.IsFinite(value) ? Math.Clamp(value, MathEasing.MinLimitFactor, MathEasing.MaxLimitFactor) : MathEasing.DefaultLimitFactor;
+
     /// <summary>夹到范围内并取 <paramref name="digits"/> 位小数; 不是有限数时用默认值。</summary>
     private static double ClampOr(double value, double min, double max, double fallback, int digits) =>
         double.IsFinite(value) ? Math.Round(Math.Clamp(value, min, max), digits) : fallback;
@@ -198,6 +224,7 @@ public sealed class UserPreferences : ObservableObject
             _data.LineEditorWheelStep = ClampOr(_data.LineEditorWheelStep, MinLineEditorWheelStep, MaxLineEditorWheelStep, DefaultLineEditorWheelStep, 1);
             _data.LineEditorZoomStep = ClampOr(_data.LineEditorZoomStep, MinLineEditorZoomStep, MaxLineEditorZoomStep, DefaultLineEditorZoomStep, 3);
             _data.ShiftStepTicks = Math.Clamp(_data.ShiftStepTicks, MinShiftStepTicks, MaxShiftStepTicks);
+            _data.MathEasingLimitFactor = ClampFactor(_data.MathEasingLimitFactor);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
         {
@@ -258,6 +285,9 @@ internal sealed class PreferencesDto
 
     [JsonPropertyName("parentingBehavior")]
     public ParentingBehavior ParentingBehavior { get; set; }
+
+    [JsonPropertyName("mathEasingLimitFactor")]
+    public double MathEasingLimitFactor { get; set; } = MathEasing.DefaultLimitFactor;
 }
 
 /// <remarks>枚举存成名字 ("Screen"、"Pixels"), 方便手改。</remarks>

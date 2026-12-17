@@ -41,7 +41,7 @@ public sealed class Vec2JsonConverter : JsonConverter<Vec2>
 /// <summary>
 /// 缓动的紧凑形式: <c>"linear"</c>, <c>"hold"</c>, 预设名 (如 <c>"cubicOut"</c>),
 /// 贝塞尔 <c>[x1, y1, x2, y2]</c>, 数学表达式 <c>{"math": "t*t"}</c>
-/// (定义域不是 [0, 1] 时加 <c>"domain": [a, b]</c>, 格式版本 4 起)。
+/// (定义域不是 [0, 1] 时加 <c>"domain": [a, b]</c>; 截取倍数影响曲线或不是默认值时加 <c>"limit": 10000</c>, 见 <see cref="MathEasing.FromStored"/>; 都是格式版本 4 起)。
 /// </summary>
 public sealed class EasingJsonConverter : JsonConverter<Easing>
 {
@@ -66,6 +66,7 @@ public sealed class EasingJsonConverter : JsonConverter<Easing>
             case JsonTokenType.StartObject:
                 string? expr = null;
                 double a = 0, b = 1;
+                double? limit = null;
                 while (reader.Read() && reader.TokenType != JsonTokenType.EndObject)
                 {
                     var name = reader.GetString();
@@ -79,9 +80,11 @@ public sealed class EasingJsonConverter : JsonConverter<Easing>
                         reader.Read();
                         if (reader.TokenType != JsonTokenType.EndArray) throw new JsonException("domain 应为 2 个数。");
                     }
+                    else if (name == "limit") limit = reader.GetDouble();
                     else reader.Skip();
                 }
-                return expr is null ? throw new JsonException("缺少 math 字段。") : new MathEasing(expr, a, b);
+                // 没有 limit 的 (旧文件, 或倍数不影响曲线时省略) 见 MathEasing.FromStored
+                return expr is null ? throw new JsonException("缺少 math 字段。") : MathEasing.FromStored(expr, a, b, limit);
 
             default:
                 throw new JsonException("无法识别的缓动。");
@@ -111,6 +114,7 @@ public sealed class EasingJsonConverter : JsonConverter<Easing>
                     writer.WriteNumberValue(m.DomainEnd);
                     writer.WriteEndArray();
                 }
+                if (m.StoresLimitFactor) writer.WriteNumber("limit", m.LimitFactor);
                 writer.WriteEndObject();
                 break;
             default: throw new JsonException($"不支持的缓动类型 {value.GetType().Name}。");

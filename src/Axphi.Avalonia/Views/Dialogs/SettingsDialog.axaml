@@ -132,6 +132,16 @@
                             <TextBlock Classes="hint" Margin="28,-6,0,6"
                                        Text="打开后预览里双指滑动是平移, Ctrl (mac 上 ⌘) + 滑动缩放; 关闭时滚轮缩放 (适合鼠标)。双指捏合缩放、双指左右滑动在时间轴、判定线编辑区、预览里总是可用。macOS 上默认打开。" />
 
+                            <TextBlock Classes="section" Text="缓动面板: 自定义公式" />
+                            <Grid ColumnDefinitions="Auto,*">
+                                <TextBlock Classes="label" Text="新公式的限制倍数" Margin="0,0,10,0" VerticalAlignment="Center" />
+                                <ComboBox Grid.Column="1" HorizontalAlignment="Stretch"
+                                          ItemsSource="{x:Static vm:SettingsViewModel.MathEasingLimitChoices}"
+                                          SelectedItem="{Binding SelectedMathEasingLimit}" />
+                            </Grid>
+                            <TextBlock Classes="hint"
+                                       Text="公式在奇点附近 (例如 1/x 在 x = 0 附近) 会变得极大, 超过 倍数 × 两端值的大小 (至少按 1 算) 的部分被截平, 并显示黄色提示。倍数越大, 保留的尖峰越高。这里只决定之后新输入的公式用多少: 每条曲线把自己的倍数存在工程里, 改这里不会改变已有的曲线, 把工程发给别人也不会因为对方的设置不同而变样。单条曲线的倍数可以在缓动面板的自定义栏里改。" />
+
                             <TextBlock Classes="section" Text="坐标" />
                             <Grid ColumnDefinitions="Auto,*" RowDefinitions="Auto,6,Auto">
                                 <TextBlock Classes="label" Text="坐标系" Margin="0,0,10,0" />

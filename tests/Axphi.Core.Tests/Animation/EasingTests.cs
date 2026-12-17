@@ -189,18 +189,18 @@ public sealed class EasingTests
     [TestMethod]
     public void MathEasing_Singularity_ClampsAndWarns()
     {
-        // 1/x 在 [-1, 1] 上: x = 0 处 ±∞, 截到 ±ValueLimit (= 1e6 · max(1, |f(a)|, |f(b)|) = 1e6), 只是警告
+        // 1/x 在 [-1, 1] 上: x = 0 处 ±∞, 截到 ±ValueLimit (= 默认倍数 1e4 · max(1, |f(a)|, |f(b)|) = 1e4), 只是警告
         var e = new MathEasing("1/x", -1, 1);
         Assert.IsTrue(e.IsValid, e.Error);
-        Assert.AreEqual(1e6, e.ValueLimit);
+        Assert.AreEqual(1e4, e.ValueLimit);
         Assert.IsNotNull(e.Warning);
-        Assert.AreEqual("在 x ≈ 0 附近取值过大, 已限制在 ±1e+6", e.Warning);
+        Assert.AreEqual("在 x ≈ 0 附近取值过大, 已限制在 ±1e+4", e.Warning);
         // 求值时同样截取: g(t) = (clamp(f(x)) − f(a)) / (f(b) − f(a)), 端点仍是 0 和 1
         Assert.AreEqual(0, e.Evaluate(0), 1e-12);
         Assert.AreEqual(1, e.Evaluate(1), 1e-12);
-        Assert.AreEqual((1e6 + 1) / 2, e.Evaluate(0.5), 1e-6, "x = 0 处是 +∞ (1/+0), 截到 +1e6");
-        Assert.AreEqual((1e6 + 1) / 2, e.Evaluate(0.5 + 1e-12), 1e-6, "离奇点很近 (|f| > 界限) 也截");
-        Assert.AreEqual((-1e6 + 1) / 2, e.Evaluate(0.5 - 1e-12), 1e-6);
+        Assert.AreEqual((1e4 + 1) / 2, e.Evaluate(0.5), 1e-6, "x = 0 处是 +∞ (1/+0), 截到 +1e4");
+        Assert.AreEqual((1e4 + 1) / 2, e.Evaluate(0.5 + 1e-12), 1e-6, "离奇点很近 (|f| > 界限) 也截");
+        Assert.AreEqual((-1e4 + 1) / 2, e.Evaluate(0.5 - 1e-12), 1e-6);
         double near = 0.5 + 0.01 / 2; // x = 0.01, f = 100, 在界限内不截
         Assert.AreEqual((1 / (-1 + 2 * near) + 1) / 2, e.Evaluate(near), 1e-9);
         for (int i = 0; i <= 1000; i++) Assert.IsTrue(double.IsFinite(e.Evaluate(i / 1000.0)));
@@ -210,16 +210,16 @@ public sealed class EasingTests
     [TestMethod]
     public void MathEasing_Singularity_EndpointClampedStillNormalizes()
     {
-        // 1/x 在 [0, 1] 上: f(0) = +∞ 截到 1e6 (尺度只看有限的端点 f(1) = 1), 归一化照常: g(0) = 0, g(1) = 1
+        // 1/x 在 [0, 1] 上: f(0) = +∞ 截到 1e4 (尺度只看有限的端点 f(1) = 1), 归一化照常: g(0) = 0, g(1) = 1
         var e = new MathEasing("1/x", 0, 1);
         Assert.IsTrue(e.IsValid, e.Error);
-        Assert.AreEqual("在 x ≈ 0 附近取值过大, 已限制在 ±1e+6", e.Warning);
+        Assert.AreEqual("在 x ≈ 0 附近取值过大, 已限制在 ±1e+4", e.Warning);
         Assert.AreEqual(0, e.Evaluate(0), 1e-12);
         Assert.AreEqual(1, e.Evaluate(1), 1e-12);
-        Assert.AreEqual((2 - 1e6) / (1 - 1e6), e.Evaluate(0.5), 1e-12);
-        Assert.IsTrue(e.IsMirrored, "f(a) 截到 +1e6 > f(b) = 1, 上下翻转");
+        Assert.AreEqual((2 - 1e4) / (1 - 1e4), e.Evaluate(0.5), 1e-12);
+        Assert.IsTrue(e.IsMirrored, "f(a) 截到 +1e4 > f(b) = 1, 上下翻转");
 
-        // 两端异号无穷 (tan 式): 截到 ∓1e6, 不太接近, 合法
+        // 两端异号无穷 (tan 式): 截到 ∓1e4, 不太接近, 合法
         var tanLike = new MathEasing("-1/x + 1/(1 - x)", 0, 1); // f(0) = −∞, f(1) = +∞
         Assert.IsTrue(tanLike.IsValid, tanLike.Error);
         Assert.AreEqual(0, tanLike.Evaluate(0), 1e-12);
@@ -231,11 +231,11 @@ public sealed class EasingTests
     [TestMethod]
     public void MathEasing_Singularity_LimitIsRelativeToEndpoints()
     {
-        // 两端本来就很大的函数不截: exp(20) ≈ 4.85e8, 界限 = 1e6 · 4.85e8
+        // 两端本来就很大的函数不截: exp(20) ≈ 4.85e8, 界限 = 1e4 · 4.85e8
         var big = new MathEasing("exp(x)", 0, 20);
         Assert.IsTrue(big.IsValid, big.Error);
         Assert.IsNull(big.Warning);
-        Assert.AreEqual(1e6 * Math.Exp(20), big.ValueLimit, 1);
+        Assert.AreEqual(1e4 * Math.Exp(20), big.ValueLimit, 1);
         // 正常的曲线没有警告
         Assert.IsNull(new MathEasing("sin(x)", 5, 10).Warning);
         Assert.IsNull(new MathEasing("t^3").Warning);
@@ -243,11 +243,140 @@ public sealed class EasingTests
         var spike = new MathEasing("1/(x^2 + 1e-8)", -1, 3);
         Assert.IsTrue(spike.IsValid);
         StringAssert.StartsWith(spike.Warning, "在 x ≈ ");
-        Assert.AreEqual(1e6 * 1, spike.ValueLimit, 1e-6);
+        Assert.AreEqual(1e4 * 1, spike.ValueLimit, 1e-6);
         // 多处奇点: 最多列 3 处, 其余用"等" (采样正好落在 x = 1, 2, 3, 4 上, sin(πx) ≈ 1e-16)
         var many = new MathEasing("1/sin(pi * x) + x", 0.5, 4.5);
         Assert.IsTrue(many.IsValid, many.Error);
         StringAssert.Contains(many.Warning, "x ≈ 1、x ≈ 2、x ≈ 3 等");
+    }
+
+    [TestMethod]
+    [DataRow("1/x", -1, 1.5, "0", DisplayName = "1/x: 奇点 x = 0 在两个采样之间, 最近的采样只有 ±200 左右")]
+    [DataRow("1/(x - 0.3)", 0, 1, "0.3", DisplayName = "奇点不在采样上")]
+    [DataRow("tan(x)", 0, 3, "1.5708", DisplayName = "tan: 两侧异号")]
+    [DataRow("1/(x - 0.3)^2", 0, 1, "0.3", DisplayName = "偶数阶奇点: 两侧同号")]
+    [DataRow("1/(x - 0.3) + 1e5 * x", 0, 1, "0.3", DisplayName = "叠加在很陡的背景上的奇点")]
+    [DataRow("1e5 / (1 + ((x - 0.3) / 1e-4)^2)", 0, 1, "0.3", DisplayName = "有限但很窄的尖峰")]
+    [DataRow("1/(x - 0.3)", 1, 0, "0.3", DisplayName = "a > b")]
+    public void MathEasing_Singularity_BetweenSamples_Detected(string expr, double a, double b, string where)
+    {
+        var e = new MathEasing(expr, a, b);
+        Assert.IsTrue(e.IsValid, e.Error);
+        Assert.IsTrue(e.IsClamped, "均匀采样看不到, 细查要找出来");
+        StringAssert.StartsWith(e.Warning, $"在 x ≈ {where} 附近取值过大");
+        Assert.HasCount(1, e.ClampedAt);
+        // 求值时离奇点足够近的地方确实被截取 (警告与实际一致)
+        double xs = double.Parse(where, System.Globalization.CultureInfo.InvariantCulture);
+        bool clampedSomewhere = false;
+        for (int i = -2000; i <= 2000; i++)
+        {
+            double x = xs + i * 1e-9, t = (x - a) / (b - a);
+            if (t is < 0 or > 1) continue;
+            double v = e.Evaluate(t);
+            Assert.IsTrue(double.IsFinite(v));
+            double raw = Math.Abs(new MathEasing(expr, a, b, MathEasing.MaxLimitFactor).Evaluate(t));
+            clampedSomewhere |= Math.Abs(v) < raw * 0.999;
+        }
+        Assert.IsTrue(clampedSomewhere || e.ClampedAt.Count == 1);
+    }
+
+    [TestMethod]
+    public void MathEasing_Singularity_OldSamplingMissed_1xOnMinus1To1_5()
+    {
+        // 说明为什么要细查: 257 个均匀采样里 |1/x| 最大只有约 200 (远小于界限 1e4), 但求值时离 0 足够近就被截
+        double maxSampled = 0;
+        for (int i = 0; i <= 256; i++) maxSampled = Math.Max(maxSampled, Math.Abs(1 / (-1 + 2.5 * i / 256)));
+        Assert.IsLessThan(1e3, maxSampled);
+        var e = new MathEasing("1/x", -1, 1.5);
+        double t0 = 1 / 2.5; // x = 0
+        Assert.AreEqual(e.Evaluate(t0 + 1e-9), e.Evaluate(t0 + 1e-10), 1e-9, "离 0 很近的地方都截到同一个界限");
+        Assert.AreEqual("在 x ≈ 0 附近取值过大, 已限制在 ±1e+4", e.Warning);
+    }
+
+    [TestMethod]
+    [DataRow("exp(x)", 0, 20)]
+    [DataRow("sin(50 * x)", 0, 10)]
+    [DataRow("tanh(1000 * (x - 0.5))", 0, 1)]
+    [DataRow("x^9", -3, 3)]
+    [DataRow("1/x", 1, 5)]
+    [DataRow("1/(x^2 + 0.01)", -1, 2)]
+    [DataRow("Math.sin(x) * Math.exp(-0.3 * x) + 0.25 * x", 0, 12.5)]
+    [DataRow("max(0, x - 0.5)", 0, 1)]
+    public void MathEasing_Singularity_SmoothFunctions_NoFalseWarning(string expr, double a, double b)
+    {
+        var e = new MathEasing(expr, a, b);
+        Assert.IsTrue(e.IsValid, e.Error);
+        Assert.IsNull(e.Warning, e.Warning);
+        Assert.IsFalse(e.IsClamped);
+        Assert.IsEmpty(e.ClampedAt);
+    }
+
+    [TestMethod]
+    public void MathEasing_Singularity_SeveralPolesBetweenSamples_ListedInOrder()
+    {
+        // tan 在 [0, 10] 上有 π/2、3π/2、5π/2 三个奇点 (都不在采样上)
+        var e = new MathEasing("tan(x)", 0, 10);
+        Assert.IsTrue(e.IsValid, e.Error);
+        CollectionAssert.AreEqual(new[] { 1.571, 4.712, 7.854 }, e.ClampedAt.ToArray());
+        StringAssert.StartsWith(e.Warning, "在 x ≈ 1.571、x ≈ 4.712、x ≈ 7.854 附近");
+        // a > b: 按从 a 到 b 的顺序
+        var rev = new MathEasing("tan(x)", 10, 0);
+        CollectionAssert.AreEqual(new[] { 7.854, 4.712, 1.571 }, rev.ClampedAt.ToArray());
+    }
+
+    [TestMethod]
+    public void MathEasing_LimitFactor_StoredOnCurve()
+    {
+        var def = new MathEasing("1/x", -1, 1);
+        Assert.AreEqual(1e4, def.LimitFactor);
+        var big = new MathEasing("1/x", -1, 1, 1e6);
+        Assert.AreEqual(1e6, big.ValueLimit);
+        Assert.AreEqual("在 x ≈ 0 附近取值过大, 已限制在 ±1e+6", big.Warning);
+        Assert.AreEqual((1e6 + 1) / 2, big.Evaluate(0.5), 1e-6);
+        // 尖峰 1e8: 倍数改大到 1e9 就不截了
+        Assert.IsTrue(new MathEasing("1/(x^2 + 1e-8)", -1, 3).IsClamped);
+        Assert.IsFalse(new MathEasing("1/(x^2 + 1e-8)", -1, 3, 1e9).IsClamped);
+        // 范围外是错误
+        StringAssert.Contains(new MathEasing("1/x", -1, 1, 5).Error, "限制倍数");
+        StringAssert.Contains(new MathEasing("1/x", -1, 1, 1e16).Error, "限制倍数");
+        StringAssert.Contains(new MathEasing("x", 0, 1, double.NaN).Error, "限制倍数");
+        Assert.IsTrue(new MathEasing("1/x", -1, 1, 10).IsValid);
+        Assert.AreEqual("1e4", MathEasing.FactorText(1e4));
+        Assert.AreEqual("1e15", MathEasing.FactorText(1e15));
+        Assert.AreEqual("25000", MathEasing.FactorText(25000));
+    }
+
+    [TestMethod]
+    public void MathEasing_LimitFactor_Equality_OnlyWhenItMatters()
+    {
+        // 有截取: 倍数不同曲线不同
+        Assert.AreNotEqual(new MathEasing("1/x", -1, 1), new MathEasing("1/x", -1, 1, 1e6));
+        Assert.AreEqual(new MathEasing("1/x", -1, 1, 1e6), new MathEasing("1/x", -1, 1, 1e6));
+        // 没有截取: 倍数不影响曲线, 视为相同 (哈希也相同)
+        var a = new MathEasing("sin(x)", 5, 10);
+        var b = new MathEasing("sin(x)", 5, 10, 1e8);
+        Assert.AreEqual(a, b);
+        Assert.AreEqual(a.GetHashCode(), b.GetHashCode());
+        // 非法的倍数不与合法曲线相等
+        Assert.AreNotEqual(new MathEasing("x^2"), new MathEasing("x^2", 0, 1, 5));
+    }
+
+    [TestMethod]
+    public void MathEasing_LimitFactor_FromStored_KeepsOldCurvesIdentical()
+    {
+        // 写了倍数就用它
+        Assert.AreEqual(1e5, MathEasing.FromStored("1/x", -1, 1, 1e5).LimitFactor);
+        // 没写、会被截取: 旧版的 1e6 (旧文件里的曲线不变)
+        var legacy = MathEasing.FromStored("1/x", -1, 1, null);
+        Assert.AreEqual(MathEasing.LegacyLimitFactor, legacy.LimitFactor);
+        Assert.AreEqual(1e6, legacy.LimitFactor);
+        Assert.AreEqual((1e6 + 1) / 2, legacy.Evaluate(0.5), 1e-6);
+        // 没写、不会被截取: 默认倍数 (截不截都一样)
+        Assert.AreEqual(1e4, MathEasing.FromStored("sin(x)", 5, 10, null).LimitFactor);
+        // 写出规则: 影响曲线或不是默认值时才写
+        Assert.IsTrue(new MathEasing("1/x", -1, 1).StoresLimitFactor);
+        Assert.IsFalse(new MathEasing("sin(x)", 5, 10).StoresLimitFactor);
+        Assert.IsTrue(new MathEasing("sin(x)", 5, 10, 1e6).StoresLimitFactor);
     }
 
     [TestMethod]

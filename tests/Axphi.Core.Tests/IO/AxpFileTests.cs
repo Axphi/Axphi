@@ -251,6 +251,36 @@ public sealed class AxpFileTests
     }
 
     [TestMethod]
+    public void MathEasing_LimitFactor_Json()
+    {
+        var opts = new System.Text.Json.JsonSerializerOptions { Converters = { new EasingJsonConverter() } };
+        string Write(Easing e) => System.Text.Json.JsonSerializer.Serialize(e, opts);
+        Easing Read(string json) => System.Text.Json.JsonSerializer.Deserialize<Easing>(json, opts)!;
+
+        // 有截取: 总是写倍数 (默认值也写), 读回相同
+        var clamped = new MathEasing("1/x", -1, 1);
+        Assert.AreEqual("{\"math\":\"1/x\",\"domain\":[-1,1],\"limit\":10000}", Write(clamped));
+        var back = (MathEasing)Read(Write(clamped));
+        Assert.AreEqual(clamped, back);
+        Assert.AreEqual(1e4, back.LimitFactor);
+        var big = new MathEasing("1/x", -1, 1, 1e6);
+        Assert.AreEqual(big, Read(Write(big)));
+
+        // 没有截取且是默认值: 不写; 不是默认值: 写 (改大到不截取的倍数不丢)
+        Assert.AreEqual("{\"math\":\"t*t\"}", Write(new MathEasing("t*t")));
+        var raised = new MathEasing("1/(x^2 + 1e-8)", -1, 3, 1e9);
+        StringAssert.Contains(Write(raised), "\"limit\":1000000000");
+        Assert.AreEqual(1e9, ((MathEasing)Read(Write(raised))).LimitFactor);
+
+        // 旧文件 (没有 limit): 会被截取的按旧版的 1e6 读, 曲线与以前完全相同; 不会被截取的按默认值
+        var legacy = (MathEasing)Read("{\"math\":\"1/x\",\"domain\":[-1,1]}");
+        Assert.AreEqual(1e6, legacy.LimitFactor);
+        Assert.AreEqual((1e6 + 1) / 2, legacy.Evaluate(0.5), 1e-6);
+        Assert.AreEqual(legacy, Read(Write(legacy)), "再存一次也不变");
+        Assert.AreEqual(1e4, ((MathEasing)Read("{\"math\":\"sin(x)\",\"domain\":[5,10]}")).LimitFactor);
+    }
+
+    [TestMethod]
     public void MathEasing_Domain_ProjectRoundTrip()
     {
         var project = new Project();

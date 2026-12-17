@@ -208,6 +208,19 @@ public sealed class UserPreferences : ObservableObject
         }
     }
 
+    /// <summary>拖动 BPM 关键帧时时间线怎么动 (见 <see cref="Timeline.TempoDragMode"/>)。</summary>
+    public TempoDragMode TempoDragMode
+    {
+        get => _data.TempoDragMode;
+        set
+        {
+            if (_data.TempoDragMode == value || !Enum.IsDefined(value)) return;
+            _data.TempoDragMode = value;
+            Save();
+            OnPropertyChanged();
+        }
+    }
+
     private CoordinateDisplay? _coordinates;
 
     /// <summary>当前的坐标写法 (显示、输入、拖动数值时的换算)。设置变化时一起通知。</summary>
@@ -224,6 +237,7 @@ public sealed class UserPreferences : ObservableObject
             if (!Enum.IsDefined(_data.CoordinateConvention)) _data.CoordinateConvention = default;
             if (!Enum.IsDefined(_data.CoordinateUnit)) _data.CoordinateUnit = default;
             if (!Enum.IsDefined(_data.ParentingBehavior)) _data.ParentingBehavior = default;
+            if (!Enum.IsDefined(_data.TempoDragMode)) _data.TempoDragMode = default;
             _data.LineEditorWheelTicks = Math.Clamp(_data.LineEditorWheelTicks, MinLineEditorWheelTicks, MaxLineEditorWheelTicks);
             _data.LineEditorZoomStep = ClampOr(_data.LineEditorZoomStep, MinLineEditorZoomStep, MaxLineEditorZoomStep, DefaultLineEditorZoomStep, 3);
             _data.ShiftStepTicks = Math.Clamp(_data.ShiftStepTicks, MinShiftStepTicks, MaxShiftStepTicks);
@@ -289,6 +303,9 @@ internal sealed class PreferencesDto
 
     [JsonPropertyName("parentingBehavior")]
     public ParentingBehavior ParentingBehavior { get; set; }
+
+    [JsonPropertyName("tempoDragMode")]
+    public TempoDragMode TempoDragMode { get; set; }
 
     [JsonPropertyName("mathEasingLimitFactor")]
     public double MathEasingLimitFactor { get; set; } = MathEasing.DefaultLimitFactor;

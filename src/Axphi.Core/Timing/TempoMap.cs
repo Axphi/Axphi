@@ -150,32 +150,14 @@ public sealed class TempoMap
     public int IndexOf(TempoKeyframe keyframe) => _keyframes.FindIndex(k => ReferenceEquals(k, keyframe));
 
     /// <summary>
-    /// 暂时拿掉一些关键帧 (Dispose 时原样放回, 不记撤销)。拖动 BPM 关键帧时用:
-    /// 目标位置要按"没有它们"的节拍换算, 否则被拖的关键帧会影响自己的落点。
+    /// 现在的样子的副本 (同样的初始 BPM 和关键帧), 之后对这一份的修改不影响它。<see cref="Version"/> 与现在相同 (映射相同)。
+    /// 见 <see cref="RulerGraph.Snapshot"/>。
     /// </summary>
-    public IDisposable Suspend(IReadOnlyCollection<TempoKeyframe> keyframes)
+    public TempoMap Snapshot()
     {
-        var removed = new List<(int Index, TempoKeyframe Keyframe)>();
-        for (int i = 0; i < _keyframes.Count; i++)
-            if (keyframes.Any(k => ReferenceEquals(k, _keyframes[i]))) removed.Add((i, _keyframes[i]));
-        if (removed.Count == 0) return new Restore(null);
-        for (int i = removed.Count - 1; i >= 0; i--) _keyframes.RemoveAt(removed[i].Index);
-        Invalidate();
-        return new Restore(() =>
-        {
-            foreach (var (index, k) in removed) _keyframes.Insert(index, k);
-            Invalidate();
-        });
-    }
-
-    private sealed class Restore(Action? action) : IDisposable
-    {
-        private Action? _action = action;
-        public void Dispose()
-        {
-            _action?.Invoke();
-            _action = null;
-        }
+        var copy = new TempoMap(_initialBpm) { Version = Version };
+        copy._keyframes.AddRange(_keyframes);
+        return copy;
     }
 
     public double BpmAtMs(double ms)

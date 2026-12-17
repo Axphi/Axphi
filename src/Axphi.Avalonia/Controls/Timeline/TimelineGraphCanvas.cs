@@ -2,6 +2,7 @@ using Avalonia;
 using Avalonia.Input;
 using Avalonia.Media;
 using Axphi.Core.Animation;
+using Axphi.Input;
 using Axphi.Presentation.Audio;
 using Axphi.Presentation.Timeline;
 using P = Axphi.Controls.Timeline.TimelinePalette;
@@ -485,6 +486,7 @@ public sealed class TimelineGraphCanvas : TimelineCanvasBase
         if (vm is null || TryPan(e)) return;
         var p = e.GetPosition(this);
         vm.GraphPointerMoved(p.X, p.Y, Mods(e.KeyModifiers));
+        WarpPointer(vm, p);
         if (vm.IsInteracting)
         {
             SetStackBadge(null);
@@ -531,6 +533,19 @@ public sealed class TimelineGraphCanvas : TimelineCanvasBase
         // 拍号行的空白处: 指针处的小节 (被截短的小节写出它有几拍)
         if (row is MeterRow) tip ??= vm.MeterRowTooltip(p.X);
         SetTip(tip);
+    }
+
+    /// <summary>
+    /// 拖动 BPM 关键帧 (实时 A: 鼠标跟着关键帧) 时网格在鼠标下移动了: 把系统光标横向移到被拖的关键帧上。
+    /// 不能移动光标的系统上什么都不做 (下一次移动照常按鼠标处计算)。
+    /// </summary>
+    private void WarpPointer(TimelineViewModel vm, Point p)
+    {
+        double dx = vm.TakePointerCorrection();
+        if (dx == 0 || !CursorWarp.IsSupported) return;
+        var screen = this.PointToScreen(p);
+        if (CursorWarp.AreaAt(this, screen) is null) return; // macOS: 先定出坐标换算比例
+        CursorWarp.TryMoveTo(this.PointToScreen(new Point(p.X + dx, p.Y)), out _);
     }
 
     protected override void OnPointerExited(PointerEventArgs e)

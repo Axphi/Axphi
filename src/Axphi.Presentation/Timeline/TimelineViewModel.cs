@@ -116,7 +116,11 @@ public sealed partial class TimelineViewModel : ObservableObject
     public CoordinateDisplay Coordinates => Preferences.Coordinates;
 
     public Chart Chart => Session.Chart;
-    public RulerGraph Rulers => Chart.Rulers;
+    /// <summary>
+    /// 时间线换算时间、画网格和所有东西用的尺子。平时就是谱面的尺子; 拖动 BPM 关键帧时是拖动开始时的副本 (见 <see cref="FreezeTempo"/>),
+    /// 网格和画出来的东西都不动, 被拖的关键帧沿着这个网格移动、吸附。
+    /// </summary>
+    public RulerGraph Rulers => _frozenRulers ?? Chart.Rulers;
 
     /// <summary>需要重绘。</summary>
     public event EventHandler? Invalidated;
@@ -185,7 +189,7 @@ public sealed partial class TimelineViewModel : ObservableObject
         {
             double beat = Rulers.ToLocal(RulerId.Beat, Playhead.Ms);
             if (!double.IsFinite(beat)) return "拍 " + TimeFormat.Beat(beat);
-            var bar = Chart.Meters.BarAt(beat);
+            var bar = Meters.BarAt(beat);
             long pulse = (long)Math.Floor((beat - bar.Start) / bar.Signature.PulseBeats + 1e-9) + 1;
             return $"小节 {bar.Index + 1}.{pulse} · 拍 {TimeFormat.Beat(beat)}";
         }
@@ -526,7 +530,7 @@ public sealed partial class TimelineViewModel : ObservableObject
         double beatPx = (MsToX(Rulers.ToMs(TimeRef.Beat(b1))) - MsToX(Rulers.ToMs(TimeRef.Beat(b0)))) / (b1 - b0);
         if (!double.IsFinite(beatPx) || beatPx <= 0) return result;
 
-        foreach (var g in MeterGrid.Build(Chart.Meters, b0, b1, beatPx, Snapper.BeatDivision, UnitsPerBeat, MinGridPx, MinLabelPx))
+        foreach (var g in MeterGrid.Build(Meters, b0, b1, beatPx, Snapper.BeatDivision, UnitsPerBeat, MinGridPx, MinLabelPx))
         {
             double x = MsToX(Rulers.ToMs(TimeRef.Beat(g.Beat)));
             if (x < -1 || x > ViewportWidth + 1) continue;

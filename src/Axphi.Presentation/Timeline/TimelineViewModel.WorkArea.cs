@@ -41,7 +41,7 @@ public sealed partial class TimelineViewModel
     private TimeRef? _workOrigStart, _workOrigEnd;
 
     /// <summary>工作区 (毫秒)。</summary>
-    public (double Start, double End) WorkAreaMs => WorkArea.Resolve(Session.Project);
+    public (double Start, double End) WorkAreaMs => WorkArea.Resolve(Session.Project, Rulers);
 
     public WorkAreaZone HitTestWorkArea(double x)
     {

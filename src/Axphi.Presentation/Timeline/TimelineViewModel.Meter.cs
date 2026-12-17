@@ -37,7 +37,8 @@ public sealed partial class TimelineViewModel
     private static readonly int[] PulseTuplets = [3, 5, 6, 7];
     private static readonly int[] BarTuplets = [2, 3, 4, 5, 6];
 
-    public MeterMap Meters => Chart.Meters;
+    /// <summary>时间线用的拍号表: 平时是谱面的; 拖动 BPM 关键帧时是按冻结的尺子 (<see cref="Rulers"/>) 解析的副本。</summary>
+    public MeterMap Meters => _frozenMeters ?? Chart.Meters;
 
     /// <summary>请求视图显示输入框 (输入拍号、连音的等分数)。</summary>
     public event EventHandler<TimelinePrompt>? PromptRequested;

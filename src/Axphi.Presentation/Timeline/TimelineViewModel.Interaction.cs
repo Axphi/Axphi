@@ -862,6 +862,7 @@ public sealed partial class TimelineViewModel
             case DragKind.PendingKeyframeDrag when Math.Abs(x - _pressX) > 2:
                 _drag = DragKind.KeyframeDrag;
                 _tx = Session.BeginInteractiveEdit("移动关键帧");
+                BeginTempoDrag();
                 _snapTargets = CollectSnapTargets(
                     excludeKeyframes: _dragItems.Select(d => d.Original).ToHashSet<IKeyframe>(ReferenceEqualityComparer.Instance));
                 goto case DragKind.KeyframeDrag;
@@ -929,7 +930,12 @@ public sealed partial class TimelineViewModel
 
     public void GraphPointerReleased(double x, double y, InputModifiers mods)
     {
-        if (_drag == DragKind.KeyframeDrag) ResolveKeyframeCollisions();
+        if (_drag == DragKind.KeyframeDrag)
+        {
+            // 拖的是 BPM 关键帧 (冻结网格): 按新的 BPM 重新排布, 抓着的关键帧留在指针下
+            EndTempoDrag();
+            ResolveKeyframeCollisions();
+        }
         if (_drag is DragKind.MeterDrag or DragKind.PendingMeterDrag) EndMeterPress();
         if (_drag is DragKind.KeyframeDrag or DragKind.AudioDrag or DragKind.LayerMove or DragKind.Trim or DragKind.NoteDrag or DragKind.HoldTail
             or DragKind.DurationDrag) _tx?.Commit();
@@ -982,28 +988,32 @@ public sealed partial class TimelineViewModel
         }
     }
 
+    /// <summary>
+    /// 拖动关键帧。拖的有 BPM 关键帧时按设置 (<see cref="TempoDragMode"/>):
+    /// 冻结网格时 <see cref="Rulers"/> 是拖动开始时的网格, 指针位置、吸附、整体平移都按画出来的网格算, 落点存成拍
+    /// (例如放在第 4 小节线上就是第 4 小节的那一拍); 实时 A 按当前画出来的网格; 实时 B 解出"放上去以后画在指针下"的位置 (<see cref="SolveAnchorUnderPointer"/>)。
+    /// </summary>
     private void DragKeyframesTo(double x, bool snap)
     {
         if (_dragAnchor is null) return;
-        double ms = _dragAnchorMs + XToMs(x) - _pressTimeMs;
-        var targets = new List<(DragItem Item, TimeRef Time)>();
-
-        // 拖的是 BPM 关键帧时, 目标位置按"没有它们"的节拍换算 (否则被拖的 BPM 会改变自己的落点, 来回跳)
-        var tempo = _dragItems.Select(d => d.Current).OfType<TempoKeyframe>().ToList();
-        using (Chart.Tempo.Suspend(tempo))
+        _pointerCorrection = 0;
+        bool live = _tempoDrag && _tempoDragMode != TempoDragMode.FrozenGrid;
+        // 实时 B 按拖动开始时的映射试放, 其他一起拖的关键帧也按它平移 (和试放一致); 其他情况按当前的网格
+        var rulers = _tempoDrag && _tempoDragMode == TempoDragMode.KeyframeFollowsPointer ? _dragStartRulers! : Rulers;
+        TimeRef anchorTo;
+        if (_tempoDrag && _tempoDragMode == TempoDragMode.KeyframeFollowsPointer) anchorTo = SolveAnchorUnderPointer(x - _grabPx, snap);
+        else
         {
-            var anchorTo = snap ? Snapper.Snap(ms, Rulers, PxPerMs, Playhead.Ms, targets: _snapTargets) : Snapper.Place(ms, Rulers);
-            var anchorFrom = _dragAnchor.Original.Time;
-            foreach (var d in _dragItems)
-            {
-                var t = ReferenceEquals(d, _dragAnchor) ? anchorTo : Snapper.Shift(d.Original.Time, anchorFrom, anchorTo, Rulers);
-                targets.Add((d, d.Property.CoerceTime(t)));
-            }
+            // 实时 A: 网格会移动, 按关键帧和指针的像素距离; 其他情况按按下以来指针移动的时间
+            double ms = live ? XToMs(x - _grabPx) : _dragAnchorMs + XToMs(x) - _pressTimeMs;
+            anchorTo = snap ? Snapper.Snap(ms, Rulers, PxPerMs, Playhead.Ms, targets: _snapTargets) : Snapper.Place(ms, Rulers);
         }
-
+        var anchorFrom = _dragAnchor.Original.Time;
         var changes = new List<KeyframeChange>();
-        foreach (var (d, t) in targets)
+        foreach (var d in _dragItems)
         {
+            var t = CoerceDragTime(d.Property,
+                ReferenceEquals(d, _dragAnchor) ? anchorTo : Snapper.Shift(d.Original.Time, anchorFrom, anchorTo, rulers), rulers);
             if (t == d.Current.Time) continue;
             var nk = d.Current.WithTime(t);
             changes.Add(new KeyframeChange(d.Property, d.Current, nk));
@@ -1011,6 +1021,7 @@ public sealed partial class TimelineViewModel
             d.Current = nk;
         }
         if (changes.Count > 0) Session.Execute(new KeyframesCommand("移动关键帧", changes, "kf-drag"));
+        AfterTempoDragMove(x);
     }
 
     /// <summary>
@@ -1153,6 +1164,7 @@ public sealed partial class TimelineViewModel
             foreach (var d in _dragItems) ReplaceSelected(d.Property, d.Current, d.Original);
             _tx.Rollback();
         }
+        CancelTempoDrag();
         EndInteraction();
     }
 
@@ -1177,6 +1189,7 @@ public sealed partial class TimelineViewModel
         _pressCycleStack = null;
         _resizeLine = null;
         UnfreezeNoteLanes();
+        ResetTempoDrag();
         PickWhip = null;
         CurrentDrop = null;
         if (!double.IsNaN(_scrollExtentHoldMs))

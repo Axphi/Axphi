@@ -6,10 +6,10 @@ namespace Axphi.Presentation.Timeline;
 /// <summary>工作区 (循环播放的区间, 存在工程元数据里)。没设置的一端取合成的开头 / 结尾。</summary>
 public static class WorkArea
 {
-    /// <summary>工作区的毫秒区间 (保证 Start ≤ End)。</summary>
-    public static (double Start, double End) Resolve(Project project)
+    /// <summary>工作区的毫秒区间 (保证 Start ≤ End)。<paramref name="rulers"/>: 按哪份尺子换算 (默认谱面的; 时间线拖动 BPM 关键帧时用冻结的)。</summary>
+    public static (double Start, double End) Resolve(Project project, RulerGraph? rulers = null)
     {
-        var rulers = project.Chart.Rulers;
+        rulers ??= project.Chart.Rulers;
         var m = project.Metadata;
         double duration = rulers.ToMs(project.Chart.Duration);
         double s = m.WorkAreaStart is { } a ? rulers.ToMs(a) : 0;

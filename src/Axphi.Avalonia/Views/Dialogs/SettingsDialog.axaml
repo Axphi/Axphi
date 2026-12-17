@@ -129,6 +129,15 @@
                             <TextBlock Classes="hint"
                                        Text="Shift+← / → (或 Shift+PageUp / PageDown) 一次把游标移动多少个刻度; ← / → 一次移动一个。刻度是时间线吸附的细分, 例如细分为 1/4 拍时 16 个刻度 = 4 拍。" />
 
+                            <Grid ColumnDefinitions="Auto,*">
+                                <TextBlock Classes="label" Text="拖动 BPM 关键帧时" Margin="0,0,10,0" VerticalAlignment="Center" />
+                                <ComboBox Grid.Column="1" HorizontalAlignment="Stretch"
+                                          ItemsSource="{x:Static vm:SettingsViewModel.TempoDragModes}"
+                                          SelectedItem="{Binding SelectedTempoDragMode}" />
+                            </Grid>
+                            <TextBlock Classes="hint"
+                                       Text="拖动 BPM 关键帧会改变它前后的速度, 小节线、拍线、note、其他关键帧都会跟着移动。实时 B: 一边拖一边按新的速度重新排布, 时间游标跟着小节走, 关键帧一直在鼠标下 (吸附到 “放上去以后” 小节线所在的位置)。实时 A: 一样实时排布, 程序把鼠标移到关键帧上 (网格在鼠标下移动)。冻结网格: 拖动中时间线不动, 关键帧沿着拖动前的网格移动、吸附, 松开后再按新的速度重新排布 (视图滚动, 让关键帧留在鼠标下)。" />
+
                             <CheckBox Content="触摸板: 预览里双指滑动平移" IsChecked="{Binding TrackpadMode}" />
                             <TextBlock Classes="hint" Margin="28,-6,0,6"
                                        Text="打开后预览里双指滑动是平移, Ctrl (mac 上 ⌘) + 滑动缩放; 关闭时滚轮缩放 (适合鼠标)。双指捏合缩放、双指左右滑动在时间轴、判定线编辑区、预览里总是可用。macOS 上默认打开。" />

@@ -37,6 +37,20 @@ public sealed class RulerGraph : ITimeResolver
 
     public TempoMap Tempo => _tempo;
 
+    /// <summary>
+    /// 现在的时间映射的副本: BPM 表的副本 (<see cref="TempoMap.Snapshot"/>) 和同样的尺子、缓动方向, 之后对谱面的修改不影响它。
+    /// 时间线拖动 BPM 关键帧时按它画, 网格不动。<see cref="Version"/> 与现在相同: 映射相同, 按版本号的缓存可以共用;
+    /// 原来的这一份之后只会递增, 不会再和它相同。
+    /// </summary>
+    public RulerGraph Snapshot()
+    {
+        var copy = new RulerGraph(_tempo.Snapshot()) { _ownVersion = _ownVersion, _easingDirection = _easingDirection };
+        copy._rulers.Clear();
+        copy._order.Clear();
+        foreach (var id in _order) copy.AddUnchecked(_rulers[id]);
+        return copy;
+    }
+
     public long Version => _ownVersion + _tempo.Version;
 
     private Axphi.Core.Animation.EasingDirection _easingDirection;

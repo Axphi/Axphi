@@ -201,11 +201,20 @@ public sealed class TempoCurveTests
     }
 
     [TestMethod]
-    public void Suspend_RemovesRampWhileDragging()
+    public void Snapshot_KeepsRampWhileOriginalChanges()
     {
         var (tempo, a, b) = Ramp(Easing.Linear);
-        using (tempo.Suspend([b])) Assert.IsEmpty(tempo.Ramps);
-        Assert.AreSame(a, tempo.Ramps.Single().From);
+        var rulers = new RulerGraph(tempo);
+        double end = rulers.ToMs(TimeRef.Beat(12));
+        var frozen = rulers.Snapshot();
+        Assert.AreEqual(rulers.Version, frozen.Version, "映射相同, 版本号相同");
+
+        tempo.RemoveKeyframe(b);
+        Assert.IsEmpty(tempo.Ramps);
+        Assert.AreSame(a, frozen.Tempo.Ramps.Single().From, "副本不受影响");
+        Assert.AreEqual(end, frozen.ToMs(TimeRef.Beat(12)), 1e-9);
+        Assert.AreNotEqual(end, rulers.ToMs(TimeRef.Beat(12)), 1e-9);
+        Assert.AreNotEqual(rulers.Version, frozen.Version);
     }
 
     // ================= 撤销 =================

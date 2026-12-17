@@ -65,6 +65,9 @@ public sealed partial class SettingsViewModel : ObservableObject
                 case nameof(UserPreferences.ParentingBehavior):
                     OnPropertyChanged(nameof(SelectedParentingBehavior));
                     break;
+                case nameof(UserPreferences.TempoDragMode):
+                    OnPropertyChanged(nameof(SelectedTempoDragMode));
+                    break;
             }
         };
         _editKeybindings = editKeybindings;
@@ -289,6 +292,23 @@ public sealed partial class SettingsViewModel : ObservableObject
         set
         {
             if (value is not null) Preferences.CoordinateUnit = value.Value;
+        }
+    }
+
+    public static IReadOnlyList<ChoiceOption<TempoDragMode>> TempoDragModes { get; } =
+    [
+        new(TempoDragMode.KeyframeFollowsPointer, "实时 B: 关键帧贴着鼠标"),
+        new(TempoDragMode.PointerFollowsKeyframe, "实时 A: 鼠标跟着关键帧"),
+        new(TempoDragMode.FrozenGrid, "冻结网格, 松开后重新排布"),
+    ];
+
+    /// <summary>拖动 BPM 关键帧时时间线怎么动 (本机)。</summary>
+    public ChoiceOption<TempoDragMode>? SelectedTempoDragMode
+    {
+        get => TempoDragModes.FirstOrDefault(o => o.Value == Preferences.TempoDragMode);
+        set
+        {
+            if (value is not null) Preferences.TempoDragMode = value.Value;
         }
     }
 

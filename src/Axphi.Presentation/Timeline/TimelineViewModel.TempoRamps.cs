@@ -89,7 +89,7 @@ public sealed partial class TimelineViewModel
         var active = RampOf(_blendDragKey) ?? RampOf(_rampEditor);
         foreach (var ramp in Chart.Tempo.Ramps)
         {
-            double x0 = MsToX(ramp.StartMs), x1 = MsToX(ramp.EndMs);
+            double x0 = MsToX(RampBoundaryMs(ramp, 0)), x1 = MsToX(RampBoundaryMs(ramp, ramp.Steps));
             if (!double.IsFinite(x0) || !double.IsFinite(x1) || x1 < -2 || x0 > ViewportWidth + 2) continue;
             string label = ramp.Steps.ToString(CultureInfo.InvariantCulture);
             double lw = MeasureText(label, 10) + 8;
@@ -105,14 +105,30 @@ public sealed partial class TimelineViewModel
     private List<double> RampTicks(TempoRamp ramp)
     {
         var ticks = new List<double>();
+        var bounds = Enumerable.Range(0, ramp.Steps + 1).Select(i => RampBoundaryMs(ramp, i)).ToArray();
         for (int i = 0; i < ramp.Steps; i++)
-            if ((ramp.BoundaryMs[i + 1] - ramp.BoundaryMs[i]) * PxPerMs < BpmRampMinTickPx) return ticks;
+            if (!((bounds[i + 1] - bounds[i]) * PxPerMs >= BpmRampMinTickPx)) return ticks;
         for (int i = 1; i < ramp.Steps; i++)
         {
-            double tx = MsToX(ramp.BoundaryMs[i]);
+            double tx = MsToX(bounds[i]);
             if (tx >= -1 && tx <= ViewportWidth + 1) ticks.Add(tx);
         }
         return ticks;
+    }
+
+    /// <summary>
+    /// 曲线段第 <paramref name="i"/> 个等分点 (0 和 N 是两端) 在时间线上的毫秒。
+    /// 拖动 BPM 关键帧时 (网格冻结, 见 <see cref="FreezeTempo"/>) 按冻结的网格换算: 两端在两个关键帧画出来的位置上,
+    /// 等分点在它的拍在冻结网格上的位置 (和拍线对得上), 这样连接条跟着被拖的关键帧伸缩, 别处不动。
+    /// </summary>
+    private double RampBoundaryMs(TempoRamp ramp, int i)
+    {
+        if (!IsTempoFrozen) return ramp.BoundaryMs[i];
+        if (i == 0) return Rulers.ToMs(ramp.From.Time);
+        if (i == ramp.Steps) return Rulers.ToMs(ramp.To.Time);
+        double beat = ramp.StartBeat + (ramp.EndBeat - ramp.StartBeat) * i / ramp.Steps;
+        double a = Rulers.ToMs(ramp.From.Time), b = Rulers.ToMs(ramp.To.Time);
+        return Math.Clamp(Rulers.ToMs(TimeRef.Beat(beat)), Math.Min(a, b), Math.Max(a, b));
     }
 
     /// <summary>命中的连接条: 在数字上是 <see cref="BpmRampZone.Number"/>, 否则条身。关键帧优先 (调用方先判断关键帧)。</summary>
@@ -174,7 +190,7 @@ public sealed partial class TimelineViewModel
         var ramp = RampOf(_blendDragKey) ?? RampOf(_rampEditor) ?? RampOf(_rampHover);
         if (ramp is null || BpmRow is not { } row) return null;
         double w = BpmRampPopupWidth, h = BpmRampPopupHeight;
-        double cx = (MsToX(ramp.StartMs) + MsToX(ramp.EndMs)) / 2;
+        double cx = (MsToX(RampBoundaryMs(ramp, 0)) + MsToX(RampBoundaryMs(ramp, ramp.Steps))) / 2;
         double x = Math.Clamp(cx - w / 2, 2, Math.Max(2, ViewportWidth - w - 2));
         double rowTop = row.Top - ScrollY;
         double y = rowTop - 4 - h;
@@ -323,7 +339,7 @@ public sealed partial class TimelineViewModel
         if (BpmRampEditorRamp is not { } ramp || BpmRow is not { } row) return null;
         double y = row.Top - ScrollY + row.Height;
         if (BpmRampPopupView() is { } popup && popup.Y > y - row.Height) y = popup.Y + popup.Height;
-        return ((MsToX(ramp.StartMs) + MsToX(ramp.EndMs)) / 2, y + 2);
+        return ((MsToX(RampBoundaryMs(ramp, 0)) + MsToX(RampBoundaryMs(ramp, ramp.Steps))) / 2, y + 2);
     }
 
     // ---------------- 等分数输入框 ----------------
@@ -400,7 +416,7 @@ public sealed partial class TimelineViewModel
         if (row < 0) return result;
         foreach (var ramp in Chart.Tempo.Ramps)
         {
-            double x0 = MsToX(ramp.StartMs), x1 = MsToX(ramp.EndMs);
+            double x0 = MsToX(RampBoundaryMs(ramp, 0)), x1 = MsToX(RampBoundaryMs(ramp, ramp.Steps));
             if (!double.IsFinite(x0) || !double.IsFinite(x1) || x1 < -2 || x0 > ViewportWidth + 2) continue;
             result.Add(new GeneratedRulerBar(ramp, row, x0, x1, $"BPM 曲线 · {ramp.Steps} 等分", RampTicks(ramp)));
         }

@@ -24,7 +24,7 @@ public sealed class LineEditorExtrasTests
     {
         var s = new DocumentSession();
         var t = Fakes.CreateTimeline(s);
-        var sel = new NoteSelection(s);
+        var sel = t.Notes; // 同应用里: 时间线、预览、判定线编辑区共用一份 note 选择
         var p = new PreviewViewModel(s, t.Playhead, t.Cache, t, sel);
         p.SetViewport(1700, 1000);
         var e = new LineEditorViewModel(s, t.Playhead, t, sel, p);
@@ -145,12 +145,19 @@ public sealed class LineEditorExtrasTests
     }
 
     [TestMethod]
-    public void Wheel_StepsMatchOldVersion()
+    public void Wheel_MouseNotchIsTicks_SmoothScrollMatchesOldVersion()
     {
         var (_, e, _, _) = Create();
-        e.Wheel(1, ctrl: false);                 // 一格 = 24 像素的时间 (向上滚 = 往后; 游标落在最小单位 1/128 小节上)
-        Assert.AreEqual(24 / 0.25, e.Playhead.Ms, 2000.0 / 128 / 2 + 1e-9);
+        int div = e.Timeline.Snapper.BeatDivision;
+        e.Wheel(1, ctrl: false);                 // 鼠标一格 = 2 个刻度 (向上滚 = 往后)
+        Assert.AreEqual(2 * 500.0 / div, e.Playhead.Ms, 1e-9);
         e.Wheel(-1, ctrl: false);
+        Assert.AreEqual(0, e.Playhead.Ms, 1e-9);
+        e.Wheel(0.5, ctrl: false);               // 平滑滚动 (触摸板): 同旧版, 每单位 24 像素的时间 (游标落在最小单位 1/128 小节上)
+        e.Wheel(0.5, ctrl: false);
+        Assert.AreEqual(24 / 0.25, e.Playhead.Ms, 2000.0 / 128 / 2 + 1e-9);
+        e.Wheel(-0.5, ctrl: false);
+        e.Wheel(-0.5, ctrl: false);
         Assert.AreEqual(0, e.Playhead.Ms, 1e-9);
 
         e.Wheel(1, ctrl: false, shift: true);    // Shift: 横向平移 24 像素

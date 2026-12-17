@@ -62,6 +62,8 @@ public enum PropertyRole
     Anchor,
     /// <summary>note 位置: 相对自然下落位置的偏移, 在所属判定线的局部坐标里 (X 沿线, Y 垂直于线、指向 note 来的一侧)。</summary>
     NotePosition,
+    /// <summary>判定线流速 (距离 / 时间): 速度 1 时 note 每秒走 <see cref="Scene.SceneMetrics.FlowPerSecond"/> 单位。note 的速度倍率不是它。</summary>
+    LineSpeed,
 }
 
 /// <summary>不带泛型的可动画属性视图。关键帧以引用区分 (记录类型的值相等不代表是同一个关键帧)。</summary>

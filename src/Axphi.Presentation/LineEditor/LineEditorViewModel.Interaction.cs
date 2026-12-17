@@ -336,13 +336,15 @@ public sealed partial class LineEditorViewModel
         return true;
     }
 
-    /// <summary>删除选中的 note (编辑区获得焦点时 Delete / X)。</summary>
+    /// <summary>
+    /// 删除选中的 note (编辑区获得焦点时 Delete / X), 同时选中的关键帧一起删 (一步撤销), 和主窗口的删除一样
+    /// (见 <see cref="TimelineViewModel.DeleteSelectedItems"/>)。
+    /// </summary>
     [RelayCommand]
     private void DeleteSelected()
     {
         if (IsInteracting) return;
-        var notes = Selection.WithLines();
-        if (notes.Count > 0) Session.Execute(new RemoveNotesCommand(notes));
+        Timeline.DeleteSelectedItems();
     }
 
     /// <summary>
@@ -485,6 +487,7 @@ public sealed partial class LineEditorViewModel
 
     private void StartMarquee(double x, double y, bool keep)
     {
+        _marqueeKeep = keep;
         _marqueeBase = keep ? [.. Selection.Items] : new(ReferenceEqualityComparer.Instance);
         if (!keep) Selection.Clear();
         _drag = DragKind.Marquee;
@@ -502,6 +505,6 @@ public sealed partial class LineEditorViewModel
             if (cx >= left && cx <= right && headY >= top && tailY <= bottom) picked.Add(n.Note);
             else if (cx >= left && cx <= right && headY >= top && headY <= bottom) picked.Add(n.Note);
         }
-        Selection.Set(picked);
+        Selection.Set(picked, additive: _marqueeKeep);
     }
 }

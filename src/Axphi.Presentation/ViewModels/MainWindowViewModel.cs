@@ -120,7 +120,20 @@ public sealed partial class MainWindowViewModel : ObservableObject
     /// <summary>快捷键场合: 不在判定线编辑模式 (中间只有预览)。与 <see cref="EditingLine"/> 互斥。</summary>
     public ShortcutContext NotEditingLine => _notEditingLine ??= new("中间区域", "非判定线编辑模式", () => LineEditor.Layout == CenterLayout.Preview);
 
-    private ShortcutContext? _editingLine, _notEditingLine;
+    /// <summary>
+    /// 快捷键场合: 判定线编辑模式, 且时间线上没有选中图层 (判定线或线组)。R 在这时放置 Flick。
+    /// 与 <see cref="RevealRotationKey"/> 互斥。
+    /// </summary>
+    public ShortcutContext FlickKey => _flickKey ??= new("R 键", "判定线编辑模式 (时间线上没有选中图层)",
+        () => Timeline.SelectedNodes.Count == 0, parent: EditingLine);
+
+    /// <summary>
+    /// 快捷键场合: 不在判定线编辑模式, 或者在判定线编辑模式但时间线上选中了图层 (与 <see cref="FlickKey"/> 互斥)。R 在这时显示旋转。
+    /// </summary>
+    public ShortcutContext RevealRotationKey => _revealRotationKey ??= new("R 键", "非判定线编辑模式, 或时间线上选中了图层",
+        () => !FlickKey.IsActive);
+
+    private ShortcutContext? _editingLine, _notEditingLine, _flickKey, _revealRotationKey;
 
     private void RegisterCommands()
     {
@@ -173,7 +186,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         Registry.Register("view.zoomFit", "时间线适合窗口", t.ZoomToFitCommand, "OemSemicolon");
         Registry.Register("view.revealAnimated", "显示有动画的属性 (UU: 改过的属性)", t.RevealAnimatedPropertiesCommand, "U");
         // A P S R T (同 AE): 只显示某个属性, 再按一次折叠; Shift+键 把它加入 / 移出当前显示的属性。速度 AE 里没有, 用 V (velocity)
-        // R 在判定线编辑模式里是放置 Flick (见下面), 其他时候是显示旋转
+        // R 在判定线编辑模式里 (时间线上没有选中图层时) 是放置 Flick (见下面), 其他时候是显示旋转
         foreach (var (id, name, key) in new[]
                  {
                      ("anchor", "锚点", "A"), ("position", "位置", "P"), ("scale", "缩放", "S"), ("rotation", "旋转", "R"),
@@ -184,7 +197,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
             var solo = Registry.Register("view.reveal" + suffix, $"只显示{name}", new RelayCommand(() => t.RevealProperty(id, additive: false)), key);
             var add = Registry.Register("view.reveal" + suffix + "Add", $"显示/隐藏{name} (加入当前显示的属性)",
                 new RelayCommand(() => t.RevealProperty(id, additive: true)), "Shift+" + key);
-            if (id == "rotation") solo.Context = add.Context = NotEditingLine;
+            if (id == "rotation") solo.Context = add.Context = RevealRotationKey;
         }
         Registry.Register("view.resetPreview", "重置预览视图", Preview.ResetViewCommand, "Ctrl+D0");
         Registry.Register("view.clearCache", "清除帧缓存", Preview.ClearCacheCommand);
@@ -193,11 +206,15 @@ public sealed partial class MainWindowViewModel : ObservableObject
         Registry.Register("view.editorOverlay", "叠加判定线编辑区", le.ToggleOverlayCommand, "Ctrl+E");
         Registry.Register("view.editorSplit", "并排判定线编辑区", le.ToggleSplitCommand, "Ctrl+Shift+E");
         Registry.Register("view.editorWaveform", "判定线编辑区显示波形", le.ToggleWaveformCommand, "Ctrl+Shift+W");
-        // 放置 note 的键只在判定线编辑模式里有用; R 和显示旋转共用, 按当前模式分开 (快捷键设置里不算冲突)
+        // 放置 note 的键只在判定线编辑模式里有用; R 和显示旋转共用, 按当前模式和图层选择分开 (快捷键设置里不算冲突):
+        // 判定线编辑模式里时间线上选中了图层时 R 仍是显示旋转, 没选中图层时才是放置 Flick
         Registry.Register("note.tap", "放置 Tap", le.PlaceTapCommand, "Q").Context = EditingLine;
         Registry.Register("note.hold", "放置 Hold", le.PlaceHoldCommand, "W").Context = EditingLine;
         Registry.Register("note.drag", "放置 Drag", le.PlaceDragCommand, "E").Context = EditingLine;
-        Registry.Register("note.flick", "放置 Flick", le.PlaceFlickCommand, "R").Context = EditingLine;
+        Registry.Register("note.flick", "放置 Flick", le.PlaceFlickCommand, "R").Context = FlickKey;
+        // 判定线编辑模式里 ↑ / ↓ 移动一个刻度 (同 ← / → 的刻度), 方向同滚轮 (默认向上 = 往后, 设置里可反转)。单键, 打字时不响应
+        Registry.Register("time.editorTickUp", "判定线编辑区: 向上一个刻度 (方向同滚轮向上)", le.TickUpCommand, "Up").Context = EditingLine;
+        Registry.Register("time.editorTickDown", "判定线编辑区: 向下一个刻度 (方向同滚轮向下)", le.TickDownCommand, "Down").Context = EditingLine;
         Registry.Register("playback.stop", "停止 (回到开始播放处)", Playback.StopCommand, "Shift+Space");
         Registry.Register("playback.metronome", "节拍器", Playback.ToggleMetronomeCommand);
         Registry.Register("view.auxUi", "显示辅助 UI", Preview.ToggleAuxiliaryUiCommand);
@@ -578,22 +595,13 @@ public sealed partial class MainWindowViewModel : ObservableObject
     // ---------------- 编辑 ----------------
 
     /// <summary>
-    /// 删除: 选中了关键帧就删关键帧, 否则选中了 note 就删 note, 否则删时间线上选中的拍号点或图层 (与复制的优先级一致, 见 <see cref="ClipboardController"/>)。
+    /// 删除: 选中的关键帧和 note 一起删 (一步撤销), 都没选时删时间线上选中的拍号点或图层 (与复制一致, 见 <see cref="ClipboardController"/>)。
+    /// 选中的关键帧在某个选中的 note 自己的属性上时, 那个 note 不删 (见 <see cref="TimelineViewModel.SelectedItemNotes"/>)。
     /// </summary>
     [RelayCommand]
     private void Delete()
     {
-        if (Timeline.SelectedKeyframes.Count > 0)
-        {
-            Timeline.DeleteSelectionCommand.Execute(null);
-            return;
-        }
-        var notes = Preview.Notes.WithLines();
-        if (notes.Count > 0)
-        {
-            Session.Execute(new Core.Editing.RemoveNotesCommand(notes));
-            return;
-        }
+        if (Timeline.DeleteSelectedItems()) return;
         if (Timeline.DeleteSelectionCommand.CanExecute(null)) Timeline.DeleteSelectionCommand.Execute(null);
     }
 

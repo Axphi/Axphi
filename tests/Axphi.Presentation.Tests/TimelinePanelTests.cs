@@ -198,21 +198,32 @@ public sealed class TimelinePanelTests
     // ================= 5. 滚轮 =================
 
     [TestMethod]
-    public void Wheel_CtrlDoesNothing_AltZooms_ShiftScrolls_PlainScrollsVertically()
+    public void Wheel_CtrlIgnored_AltZooms_ShiftScrolls_PlainScrollsVertically()
     {
         var (s, t) = Create();
         for (int i = 0; i < 20; i++) AddLine(s, "L" + i); // 能纵向滚动
-        t.ScrollTo(ms: 3000, y: 50);
-        // Ctrl (macOS 上 ⌘) + 滚轮: 什么都不做 (AE 没有), 在关键帧区域、时间尺、轨道头上都一样, 和别的修饰键一起按也一样
-        foreach (var mods in new[] { InputModifiers.Ctrl, InputModifiers.Ctrl | InputModifiers.Shift, InputModifiers.Ctrl | InputModifiers.Alt })
+        // Ctrl (macOS 上 ⌘) 没有特殊作用: 当作没按, 在关键帧区域、时间尺、轨道头上都一样, 和别的修饰键一起按也一样
+        foreach (var mods in new[] { InputModifiers.None, InputModifiers.Shift, InputModifiers.Alt })
             foreach (bool ruler in new[] { false, true })
-            {
-                t.Wheel(500, 0, -1, mods, overRuler: ruler);
-                t.Wheel(500, -1, 0, mods, overRuler: ruler);
-                Assert.AreEqual(0.1, t.PxPerMs, 1e-12, $"{mods} 不缩放");
-                Assert.AreEqual(3000, t.ScrollMs, 1e-9, $"{mods} 不横向滚动");
-                Assert.AreEqual(50, t.ScrollY, 1e-9, $"{mods} 不纵向滚动");
-            }
+                foreach (var (dx, dy) in new[] { (0.0, -1.0), (-1.0, 0.0), (0.0, 2.0) })
+                {
+                    (double PxPerMs, double Ms, double Y) After(InputModifiers m)
+                    {
+                        t.PxPerMs = 0.1;
+                        t.ScrollTo(ms: 3000, y: 50);
+                        t.Wheel(500, dx, dy, m, overRuler: ruler);
+                        return (t.PxPerMs, t.ScrollMs, t.ScrollY);
+                    }
+                    var plain = After(mods);
+                    var ctrl = After(mods | InputModifiers.Ctrl);
+                    Assert.AreEqual(plain, ctrl, $"Ctrl+{mods} = {mods} (时间尺上: {ruler}, 滚动 {dx}, {dy})");
+                }
+        t.PxPerMs = 0.1;
+        t.ScrollTo(ms: 3000, y: 50);
+        t.Wheel(500, 0, -1, InputModifiers.Ctrl, overRuler: false);
+        Assert.IsGreaterThan(50, t.ScrollY, "Ctrl+滚轮: 和不按一样纵向滚动");
+        Assert.AreEqual(0.1, t.PxPerMs, 1e-12, "Ctrl+滚轮不缩放");
+        t.ScrollTo(ms: 3000, y: 50);
         t.Wheel(500, 0, -1, InputModifiers.None, overRuler: false);
         Assert.IsGreaterThan(50, t.ScrollY, "不按修饰键: 纵向滚动");
         t.ScrollTo(ms: 0, y: 0);

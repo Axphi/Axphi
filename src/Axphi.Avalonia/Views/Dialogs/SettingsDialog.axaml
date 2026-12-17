@@ -96,7 +96,7 @@
                         <StackPanel Spacing="8" IsVisible="{Binding IsEditorPage}">
                             <CheckBox Content="判定线编辑区: 反转滚轮方向 (向下滚 = 往后)" IsChecked="{Binding ReverseLineEditorWheel}" />
                             <TextBlock Classes="hint" Margin="28,-6,0,6"
-                                       Text="在判定线编辑区里滚动滚轮拖动时间时, 默认向上滚 = 往后。不影响 Ctrl / Alt + 滚轮缩放和 Shift + 滚轮横向平移。" />
+                                       Text="在判定线编辑区里滚动滚轮拖动时间时, 默认向上滚 = 往后。↑ / ↓ 键跟着滚轮的方向。不影响 Ctrl / Alt + 滚轮缩放和 Shift + 滚轮横向平移。" />
 
                             <Grid ColumnDefinitions="*,Auto">
                                 <TextBlock Classes="section" Text="判定线编辑区: 滚轮幅度" VerticalAlignment="Center" />
@@ -104,10 +104,11 @@
                             </Grid>
                             <Grid ColumnDefinitions="Auto,140,Auto" RowDefinitions="Auto,6,Auto">
                                 <TextBlock Classes="label" Text="每格滚动" Margin="0,0,10,0" VerticalAlignment="Center" />
-                                <NumericUpDown Grid.Column="1" Value="{Binding LineEditorWheelStep}" Increment="4" FormatString="0.#"
-                                               Minimum="2" Maximum="240" ClipValueToMinMax="True"
-                                               ToolTip.Tip="2~240 像素, 默认 24" />
-                                <TextBlock Grid.Column="2" Classes="label" Text="像素" Margin="8,0,0,0" VerticalAlignment="Center" />
+                                <ComboBox Grid.Column="1" HorizontalAlignment="Stretch" IsEditable="True"
+                                          ItemsSource="{x:Static vm:SettingsViewModel.LineEditorWheelTickChoices}"
+                                          Text="{Binding LineEditorWheelTicksText, Mode=TwoWay}"
+                                          ToolTip.Tip="1~256 个刻度, 默认 2。下拉里是 2 的幂, 也可以直接输入别的整数" />
+                                <TextBlock Grid.Column="2" Classes="label" Text="个刻度" Margin="8,0,0,0" VerticalAlignment="Center" />
                                 <TextBlock Grid.Row="2" Classes="label" Text="每格缩放" Margin="0,0,10,0" VerticalAlignment="Center" />
                                 <NumericUpDown Grid.Row="2" Grid.Column="1" Value="{Binding LineEditorZoomStep}" Increment="0.05" FormatString="0.0##"
                                                Minimum="1.01" Maximum="2" ClipValueToMinMax="True"
@@ -115,7 +116,7 @@
                                 <TextBlock Grid.Row="2" Grid.Column="2" Classes="label" Text="倍" Margin="8,0,0,0" VerticalAlignment="Center" />
                             </Grid>
                             <TextBlock Classes="hint"
-                                       Text="每格滚动: 滚轮拖动时间、Shift + 滚轮 (或横向滚动) 平移时每格移动的像素, 默认 24。每格缩放: Ctrl + 滚轮整体缩放、Alt + 滚轮缩放时间时每格的倍数, 默认 1.1。触摸板捏合不受影响。" />
+                                       Text="每格滚动: 鼠标滚轮每格拖动时间多少个刻度, 默认 2。刻度是时间线吸附的细分 (同 ← / → 一次移动的量, 例如细分为 1/16 拍时 4 个刻度 = 1/4 拍), 建议用 2 的幂。↑ / ↓ 一次一个刻度。触摸板双指滑动仍按像素平滑滚动, Shift + 滚轮 (或横向滚动) 平移每格 24 像素。每格缩放: Ctrl + 滚轮整体缩放、Alt + 滚轮缩放时间时每格的倍数, 默认 1.1。触摸板捏合不受影响。" />
 
                             <TextBlock Classes="section" Text="时间线" />
                             <Grid ColumnDefinitions="Auto,140,Auto">
@@ -155,7 +156,7 @@
                             </Grid>
                             <TextBlock Classes="hint" Text="{Binding CoordinateExample}" />
                             <TextBlock Classes="hint"
-                                       Text="只改界面上显示和输入的数 (时间线的位置、锚点、旋转, 属性面板的 note 位置、锚点、角度): 工程里存的数据、预览、导出, 以及表达式里的值仍是 Axphi 的坐标 (画面中心为原点, Y 向上, 单位, 逆时针为正)。有父线的判定线的位置、锚点和 note 位置是局部坐标里的偏移, 只翻转 Y、换单位, 不换原点。" />
+                                       Text="只改界面上显示和输入的数 (时间线的位置、锚点、旋转, 属性面板的 note 位置、锚点、角度; 像素单位下时间线上判定线的速度显示为 像素/秒, 速度 1 = 648 像素/秒, 即每秒 0.6 个画面高, note 的速度倍率不变): 工程里存的数据、预览、导出, 以及表达式里的值仍是 Axphi 的坐标 (画面中心为原点, Y 向上, 单位, 逆时针为正)。有父线的判定线的位置、锚点和 note 位置是局部坐标里的偏移, 只翻转 Y、换单位, 不换原点。" />
 
                             <TextBlock Classes="section" Text="父级" />
                             <Grid ColumnDefinitions="Auto,*">

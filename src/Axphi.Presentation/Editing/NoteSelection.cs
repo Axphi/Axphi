@@ -21,10 +21,14 @@ public sealed class NoteSelection
             if (_notes.Count == 0) return;
             int before = _notes.Count;
             _notes.RemoveWhere(n => Locate(n) is null);
-            if (_notes.Count != before) RaiseChanged();
+            if (_notes.Count != before) RaiseChanged(additive: true);
         };
     }
 
+    /// <summary>
+    /// 选择变化。参数是 <see cref="NoteSelectionChangedEventArgs"/>: 是加选 (保留原来的选择, 如 Ctrl / Shift 单击、按住修饰键框选)
+    /// 还是换成新的选择 (不按修饰键单击、框选、放置)。时间线据此决定是否取消选中关键帧。
+    /// </summary>
     public event EventHandler? Changed;
 
     public int Count => _notes.Count;
@@ -33,33 +37,37 @@ public sealed class NoteSelection
 
     public bool Contains(Note note) => _notes.Contains(note);
 
-    public void Set(IEnumerable<Note> notes)
+    /// <summary>
+    /// 换成这些 note。<paramref name="additive"/>: 这是在原来的选择上加选 (例如按住 Ctrl / Shift 框选, 新的选择包含原来的),
+    /// 同时选中的关键帧不受影响; 否则是新的选择, 时间线会取消选中关键帧 (见 TimelineViewModel)。
+    /// </summary>
+    public void Set(IEnumerable<Note> notes, bool additive = false)
     {
         var next = new HashSet<Note>(notes, ReferenceEqualityComparer.Instance);
         if (next.SetEquals(_notes)) return;
         _notes.Clear();
         _notes.UnionWith(next);
-        RaiseChanged();
+        RaiseChanged(additive);
     }
 
     public void Add(IEnumerable<Note> notes)
     {
         bool changed = false;
         foreach (var n in notes) changed |= _notes.Add(n);
-        if (changed) RaiseChanged();
+        if (changed) RaiseChanged(additive: true);
     }
 
     public void Toggle(Note note)
     {
         if (!_notes.Remove(note)) _notes.Add(note);
-        RaiseChanged();
+        RaiseChanged(additive: true);
     }
 
     public void Clear()
     {
         if (_notes.Count == 0) return;
         _notes.Clear();
-        RaiseChanged();
+        RaiseChanged(additive: false);
     }
 
     /// <summary>note 所在的判定线及下标 (谱面变化前缓存)。不在谱面里返回 null。</summary>
@@ -83,5 +91,16 @@ public sealed class NoteSelection
               .Select(x => (x.Located!.Value.Line, x.Note))
               .ToList();
 
-    private void RaiseChanged() => Changed?.Invoke(this, EventArgs.Empty);
+    private void RaiseChanged(bool additive) => Changed?.Invoke(this, additive ? NoteSelectionChangedEventArgs.Additive : NoteSelectionChangedEventArgs.Replaced);
+}
+
+/// <summary><see cref="NoteSelection.Changed"/> 的参数。</summary>
+public sealed class NoteSelectionChangedEventArgs : EventArgs
+{
+    public static readonly NoteSelectionChangedEventArgs Additive = new(true), Replaced = new(false);
+
+    private NoteSelectionChangedEventArgs(bool isAdditive) => IsAdditive = isAdditive;
+
+    /// <summary>在原来的选择上加选 / 减选 (而不是换成新的选择)。</summary>
+    public bool IsAdditive { get; }
 }

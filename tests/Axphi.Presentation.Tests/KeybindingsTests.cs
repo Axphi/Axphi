@@ -838,7 +838,7 @@ public sealed class KeybindingsTests
         r.Commands.Where(c => c.Gestures.Any(g => GestureText.AreEqual(g, gesture)));
 
     [TestMethod]
-    public void MainWindow_R_FlickInLineEditor_RevealRotationOtherwise_NotAConflict()
+    public void MainWindow_R_FlickInLineEditorWithoutLayerSelection_RevealRotationOtherwise_NotAConflict()
     {
         var main = CreateMainWindow(new NullDialogs());
         var r = main.Registry;
@@ -850,11 +850,28 @@ public sealed class KeybindingsTests
         Assert.IsTrue(main.Timeline.IsLineExpanded(main.Session.Chart.Lines[0]), "R: 只显示旋转");
         Assert.IsTrue(main.Timeline.Rows.OfType<Axphi.Presentation.Timeline.PropertyRow>().Any(p => p.Owner is not null && p.Id == "rotation"));
 
+        main.Timeline.ClearLayerSelection();
         main.LineEditor.Layout = Axphi.Presentation.LineEditor.CenterLayout.Overlay;
-        Assert.AreEqual("note.flick", CommandRegistry.Pick(WithGesture(r, "R"), inTextInput: false)?.Id);
+        Assert.AreEqual("note.flick", CommandRegistry.Pick(WithGesture(r, "R"), inTextInput: false)?.Id, "编辑模式, 没选中图层: Flick");
         main.LineEditor.Layout = Axphi.Presentation.LineEditor.CenterLayout.Split;
         Assert.AreEqual("note.flick", CommandRegistry.Pick(WithGesture(r, "R"), inTextInput: false)?.Id);
         Assert.IsNull(CommandRegistry.Pick(WithGesture(r, "R"), inTextInput: true), "打字时不响应");
+
+        // 编辑模式里时间线上选中了图层 (一个或多个, 线组也算): R 显示旋转
+        var second = new Axphi.Core.Model.JudgeLine { Name = "2" };
+        main.Session.Chart.AddLine(second);
+        main.Session.NotifyViewStateChanged();
+        main.Timeline.SelectLine(main.Session.Chart.Lines[0], toggle: false);
+        Assert.AreEqual("view.revealRotation", CommandRegistry.Pick(WithGesture(r, "R"), inTextInput: false)?.Id, "选中一个图层");
+        main.Timeline.SelectLine(second, toggle: true);
+        Assert.AreEqual("view.revealRotation", CommandRegistry.Pick(WithGesture(r, "R"), inTextInput: false)?.Id, "选中多个图层");
+        var group = new Axphi.Core.Model.LineGroup { Name = "组" };
+        main.Session.Chart.Layout.Add(group);
+        main.Session.NotifyViewStateChanged();
+        main.Timeline.SelectNodes([group]);
+        Assert.AreEqual("view.revealRotation", CommandRegistry.Pick(WithGesture(r, "R"), inTextInput: false)?.Id, "选中线组");
+        main.Timeline.ClearLayerSelection();
+        Assert.AreEqual("note.flick", CommandRegistry.Pick(WithGesture(r, "R"), inTextInput: false)?.Id, "取消选中图层: 又是 Flick");
 
         // A P S T、Shift+键、速度 V
         CollectionAssert.AreEqual(new[] { "A" }, r.Find("view.revealAnchor")!.Gestures.ToArray());
@@ -870,7 +887,12 @@ public sealed class KeybindingsTests
         var vm = new KeybindingsViewModel(r);
         Assert.AreEqual(0, vm.ConflictCount);
         Assert.IsFalse(vm.Find("note.flick")!.Slots[0].HasConflict);
-        Assert.AreEqual("仅在判定线编辑模式", vm.Find("note.flick")!.ContextText);
+        Assert.AreEqual("仅在判定线编辑模式 (时间线上没有选中图层)", vm.Find("note.flick")!.ContextText);
+        Assert.AreEqual("仅在非判定线编辑模式, 或时间线上选中了图层", vm.Find("view.revealRotation")!.ContextText);
+        // 放置 Tap (判定线编辑模式) 和显示旋转可能同时生效 (编辑模式里选中了图层时): 分给同一个键算冲突; 和 Flick 也算
+        Assert.IsTrue(ShortcutContext.CanOverlap(r.Find("note.tap")!.Context, r.Find("view.revealRotation")!.Context));
+        Assert.IsTrue(ShortcutContext.CanOverlap(r.Find("note.tap")!.Context, r.Find("note.flick")!.Context));
+        Assert.IsFalse(ShortcutContext.CanOverlap(r.Find("note.flick")!.Context, main.NotEditingLine), "Flick 只在编辑模式里");
         Assert.AreEqual("", vm.Find("view.revealPosition")!.ContextText);
         // 把 R 再分给一个不限场合的命令: 和两个都冲突
         vm.Find("view.revealPosition")!.Slots[0].Text = "R";
@@ -933,6 +955,35 @@ public sealed class KeybindingsTests
         main.Settings.ShiftStepTicks = 8; // 设置 → 编辑器
         CommandRegistry.Pick(WithGesture(r, "Shift+Left"), inTextInput: false)!.Command.Execute(null);
         Assert.AreEqual(8 * 125, t.Playhead.Ms, 1e-9);
+    }
+
+    [TestMethod]
+    public void MainWindow_UpDown_InLineEditMode_StepOneTick_LikeWheel()
+    {
+        var main = CreateMainWindow(new NullDialogs());
+        var r = main.Registry;
+        CollectionAssert.AreEqual(new[] { "time.editorTickUp" }, WithGesture(r, "Up").Select(c => c.Id).ToArray(), "↑ 没有别的用处");
+        CollectionAssert.AreEqual(new[] { "time.editorTickDown" }, WithGesture(r, "Down").Select(c => c.Id).ToArray());
+        Assert.AreSame(main.EditingLine, r.Find("time.editorTickUp")!.Context);
+        Assert.IsFalse(r.Find("time.editorTickUp")!.WorksInTextInput);
+        Assert.IsEmpty(r.FindConflicts());
+        Assert.AreEqual("时间导航", KeybindingsViewModel.CategoryOf("time.editorTickUp"), "在快捷键设置里显示");
+
+        var t = main.Timeline;
+        t.Snapper.BeatDivision = 4;
+        main.LineEditor.Layout = Axphi.Presentation.LineEditor.CenterLayout.Preview;
+        Assert.IsNull(CommandRegistry.Pick(WithGesture(r, "Up"), inTextInput: false), "不在判定线编辑模式: 不响应");
+
+        main.LineEditor.Layout = Axphi.Presentation.LineEditor.CenterLayout.Overlay;
+        main.Settings.LineEditorWheelTicksText = "8"; // 滚轮每格的刻度数不影响方向键
+        CommandRegistry.Pick(WithGesture(r, "Up"), inTextInput: false)!.Command.Execute(null);
+        Assert.AreEqual(125, t.Playhead.Ms, 1e-9, "↑ = 滚轮向上 = 往后一个刻度");
+        CommandRegistry.Pick(WithGesture(r, "Down"), inTextInput: false)!.Command.Execute(null);
+        Assert.AreEqual(0, t.Playhead.Ms, 1e-9);
+        main.Settings.ReverseLineEditorWheel = true;
+        CommandRegistry.Pick(WithGesture(r, "Down"), inTextInput: false)!.Command.Execute(null);
+        Assert.AreEqual(125, t.Playhead.Ms, 1e-9, "反转滚轮方向后 ↓ = 往后");
+        Assert.IsNull(CommandRegistry.Pick(WithGesture(r, "Up"), inTextInput: true), "打字时不响应");
     }
 
     [TestMethod]
@@ -1002,22 +1053,36 @@ public sealed class KeybindingsTests
     }
 
     [TestMethod]
-    public void MainWindow_Delete_KeyframesBeforeStaleNotes()
+    public void MainWindow_Delete_NotesAndKeyframesTogether_OneUndo()
     {
         var main = CreateMainWindow(new NullDialogs());
         var line = main.Session.Chart.Lines[0];
         var note = new Axphi.Core.Model.Note(Axphi.Core.Model.NoteKind.Tap, Axphi.Core.Timing.TimeRef.Beat(1));
+        var other = new Axphi.Core.Model.Note(Axphi.Core.Model.NoteKind.Tap, Axphi.Core.Timing.TimeRef.Beat(2));
         line.AddNote(note);
+        line.AddNote(other);
         var rot = line.Properties.Rotation;
         rot.Add(new Axphi.Core.Animation.Keyframe<double>(Axphi.Core.Timing.TimeRef.Ms(1000), 10));
+        rot.Add(new Axphi.Core.Animation.Keyframe<double>(Axphi.Core.Timing.TimeRef.Ms(3000), 20));
         main.Session.MarkDirty();
-        main.Timeline.Notes.Set([note]);                       // 之前选的 note 还选着
+        int undo = main.Session.History.UndoCount;
+        main.Timeline.Notes.Set([note]);
         main.Timeline.SelectKeyframes([new Axphi.Presentation.Timeline.KeyframeRef(rot, rot.Keyframes[0])]);
         main.DeleteCommand.Execute(null);
-        Assert.IsEmpty(rot.Keyframes, "删的是选中的关键帧");
-        Assert.HasCount(1, line.Notes, "note 不动");
+        CollectionAssert.AreEqual(new[] { 20.0 }, rot.Keyframes.Select(k => k.Value).ToArray(), "删了选中的关键帧");
+        CollectionAssert.AreEqual(new[] { other }, line.Notes.ToArray(), "也删了选中的 note");
+        Assert.HasCount(1, line.Notes);
+        Assert.AreEqual(undo + 1, main.Session.History.UndoCount, "一步撤销");
+        Assert.AreEqual("删除关键帧和 note", main.Session.History.UndoDescription);
+        main.Session.History.Undo();
+        Assert.HasCount(2, rot.Keyframes);
+        Assert.HasCount(2, line.Notes);
+
+        // 只选中了 note: 只删 note
+        main.Timeline.Notes.Set([other]);
         main.DeleteCommand.Execute(null);
-        Assert.IsEmpty(line.Notes, "没有选中的关键帧了: 删 note");
+        CollectionAssert.AreEqual(new[] { note }, line.Notes.ToArray());
+        Assert.HasCount(2, rot.Keyframes);
     }
 
     // ---------------- 分析 BPM ----------------

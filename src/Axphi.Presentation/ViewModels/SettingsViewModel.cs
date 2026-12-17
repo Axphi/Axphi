@@ -38,8 +38,9 @@ public sealed partial class SettingsViewModel : ObservableObject
                 case nameof(UserPreferences.ReverseLineEditorWheel):
                     OnPropertyChanged(nameof(ReverseLineEditorWheel));
                     break;
-                case nameof(UserPreferences.LineEditorWheelStep):
-                    OnPropertyChanged(nameof(LineEditorWheelStep));
+                case nameof(UserPreferences.LineEditorWheelTicks):
+                    OnPropertyChanged(nameof(LineEditorWheelTicks));
+                    OnPropertyChanged(nameof(LineEditorWheelTicksText));
                     break;
                 case nameof(UserPreferences.LineEditorZoomStep):
                     OnPropertyChanged(nameof(LineEditorZoomStep));
@@ -203,11 +204,31 @@ public sealed partial class SettingsViewModel : ObservableObject
         set => Preferences.ReverseLineEditorWheel = value;
     }
 
-    /// <summary>判定线编辑区: 滚轮每格滚动的像素 (拖动时间、横向平移)。</summary>
-    public double LineEditorWheelStep
+    /// <summary>判定线编辑区: 鼠标滚轮每格拖动时间的刻度数 (1~256, 默认 2)。</summary>
+    public int LineEditorWheelTicks
     {
-        get => Preferences.LineEditorWheelStep;
-        set => Preferences.LineEditorWheelStep = value;
+        get => Preferences.LineEditorWheelTicks;
+        set => Preferences.LineEditorWheelTicks = value;
+    }
+
+    /// <summary>每格刻度数下拉框里的选项 (2 的幂; 也可以直接输入 1~256 的任意整数)。</summary>
+    public static IReadOnlyList<string> LineEditorWheelTickChoices { get; } = ["1", "2", "4", "8", "16", "32", "64"];
+
+    /// <summary>
+    /// 每格刻度数的输入框文本 (可编辑的下拉框): 输入整数即生效 (超出范围夹到 1~256);
+    /// 空的或不是整数时 (正在输入) 不改设置, 失去焦点后显示回当前值。
+    /// </summary>
+    public string LineEditorWheelTicksText
+    {
+        get => LineEditorWheelTicks.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        set
+        {
+            if (int.TryParse(value?.Trim(), System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out int n))
+                LineEditorWheelTicks = n;
+            else if (double.TryParse(value?.Trim(), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double d)
+                     && double.IsFinite(d))
+                LineEditorWheelTicks = (int)Math.Clamp(Math.Round(d), int.MinValue, int.MaxValue);
+        }
     }
 
     /// <summary>判定线编辑区: Ctrl / Alt + 滚轮每格缩放的倍数。</summary>
@@ -217,11 +238,11 @@ public sealed partial class SettingsViewModel : ObservableObject
         set => Preferences.LineEditorZoomStep = value;
     }
 
-    /// <summary>两项滚轮设置恢复默认 (24 像素, 1.1 倍)。</summary>
+    /// <summary>两项滚轮设置恢复默认 (2 个刻度, 1.1 倍)。</summary>
     [RelayCommand]
     private void ResetLineEditorWheel()
     {
-        Preferences.LineEditorWheelStep = UserPreferences.DefaultLineEditorWheelStep;
+        Preferences.LineEditorWheelTicks = UserPreferences.DefaultLineEditorWheelTicks;
         Preferences.LineEditorZoomStep = UserPreferences.DefaultLineEditorZoomStep;
     }
 
@@ -296,7 +317,10 @@ public sealed partial class SettingsViewModel : ObservableObject
             string P(double x, double y) =>
                 $"({TimeFormat.Number(c.ToDisplay(CoordinateKind.Point, 0, x))}, {TimeFormat.Number(c.ToDisplay(CoordinateKind.Point, 1, y))})";
             double w = Core.Scene.SceneMetrics.Width / 2, h = Core.Scene.SceneMetrics.Height / 2;
-            return $"画面中心 {P(0, 0)} · 左上角 {P(-w, h)} · 右下角 {P(w, -h)} · 逆时针转 30° 显示为 {TimeFormat.Number(c.ToDisplay(CoordinateKind.Angle, 0, 30))}°";
+            string speed = c.Unit == CoordinateUnit.Pixels
+                ? $" · 判定线速度 1 显示为 {TimeFormat.Number(c.ToDisplay(CoordinateKind.Speed, 0, 1))} (像素/秒)"
+                : "";
+            return $"画面中心 {P(0, 0)} · 左上角 {P(-w, h)} · 右下角 {P(w, -h)} · 逆时针转 30° 显示为 {TimeFormat.Number(c.ToDisplay(CoordinateKind.Angle, 0, 30))}°{speed}";
         }
     }
 

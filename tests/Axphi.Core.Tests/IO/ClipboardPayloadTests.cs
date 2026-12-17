@@ -244,4 +244,36 @@ public sealed class ClipboardPayloadTests
         Assert.AreEqual("晚", l.Name);
         Assert.AreEqual(TimeRef.Ms(11000), l.HitTime, "毫秒时间按毫秒偏移: 拍 10 = 10000ms, 再加 1000ms");
     }
+
+    [TestMethod]
+    public void KeyframesAndNotes_Mixed_RelativeToEarliestOfBoth()
+    {
+        var chart = new Chart(120);
+        var line = new JudgeLine();
+        chart.AddLine(line);
+        var k = new Keyframe<double>(TimeRef.Beat(3), 10);  // 1500ms
+        line.Properties.Rotation.Add(k);
+        var note = new Note(NoteKind.Tap, TimeRef.Beat(2)); // 1000ms, 最早
+        line.AddNote(note);
+
+        Assert.AreEqual(ClipboardKind.Keyframes, ClipboardPayload.FromItems(chart,
+            [new(KeyframeOwnerKind.Line, line.Id, null, "rotation", line.Properties.Rotation, k)], []).Kind, "只有关键帧");
+        Assert.AreEqual(ClipboardKind.Notes, ClipboardPayload.FromItems(chart, [], [note]).Kind, "只有 note");
+
+        var payload = ClipboardPayload.TryParse(ClipboardPayload.FromItems(chart,
+            [new(KeyframeOwnerKind.Line, line.Id, null, "rotation", line.Properties.Rotation, k)], [note]).Serialize())!;
+        Assert.AreEqual(ClipboardKind.Mixed, payload.Kind);
+        Assert.AreEqual(2, payload.Count);
+        Assert.IsTrue(payload.HasKeyframes);
+        Assert.IsTrue(payload.HasNotes);
+        CollectionAssert.AreEqual(new[] { line.Id }, payload.KeyframeSourceLayers.ToArray());
+        var kf = payload.GetKeyframeTracks().Single().Keyframes.Single();
+        Assert.AreEqual(1, kf.DeltaBeat, 1e-9, "关键帧相对最早的 note");
+        Assert.AreEqual(500, kf.DeltaMs, 1e-9);
+
+        var target = new Chart(60);
+        var n = payload.InstantiateNotes(target.Rulers, TimeRef.Beat(10)).Single();
+        Assert.AreEqual(TimeRef.Beat(10), n.HitTime, "最早的落在锚点上");
+        Assert.AreEqual(TimeRef.Beat(11), kf.Place(10000, 10));
+    }
 }

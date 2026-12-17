@@ -14,15 +14,16 @@ namespace Axphi.Presentation.Editing;
 /// <summary>
 /// 复制、剪切、粘贴、重复图层 (Ctrl+D)。数据经系统剪贴板以 JSON 文本传递 (<see cref="ClipboardPayload"/>),
 /// 所以可以在多开的窗口 (不同进程、不同工程) 之间复制。
-/// <para>复制什么: 选中了关键帧就复制关键帧, 否则选中了 note 就复制 note, 否则复制选中的图层 (与删除的优先级一致)。
-/// 关键帧优先: 选中关键帧时 note 的选择可能还留着 (之前在预览、判定线编辑区选的, 或框选关键帧时顺带框到了 note 行),
-/// 那时要复制的是关键帧; 反过来, 选中新的 note 时时间线会取消选中关键帧 (见 TimelineViewModel), 不会留下旧的关键帧选择。</para>
+/// <para>复制什么: 选中的关键帧和 note (两者同等, 可以一起选中、一起复制), 都没选时复制选中的图层 (与删除的优先级一致)。
+/// 不按修饰键选中 note 会取消选中关键帧, 反之亦然 (见 TimelineViewModel), 所以不会留下旧的另一种选择;
+/// 选中的关键帧在某个选中的 note 自己的属性上时, 那个 note 只算关键帧的主人, 不作为 note 复制 (见 <see cref="TimelineViewModel.SelectedItemNotes"/>)。</para>
 /// <para>粘贴到哪:</para>
 /// <list type="bullet">
 /// <item>图层: 换新 Id, 插在选中项之后, 粘贴后选中它们。</item>
 /// <item>关键帧 (同 AE): 最早的一个落在游标上, 其余保持相对时间; 放进目标图层的同名属性 (同一时刻已有关键帧则替换);
 /// BPM 关键帧放回 BPM 图层。从多个图层复制的按图层对应, 规则见 <see cref="MapSourceLayers"/>; 选中了属性时优先粘到选中的属性上。</item>
 /// <item>note: 放到判定线编辑区正在编辑的判定线 (或时间线上唯一选中的判定线) 上, 最早的一个落在游标上, 粘贴后选中它们。</item>
+/// <item>关键帧和 note 一起: 两者中最早的一个落在游标上, 彼此的相对时间不变; 关键帧和 note 各按上面的规则放 (同一步撤销)。</item>
 /// </list>
 /// 每次粘贴是一步撤销。
 /// </summary>
@@ -154,13 +155,12 @@ public sealed partial class ClipboardController
 
     // ================= 复制 =================
 
-    /// <summary>按选择生成剪贴板数据: 关键帧 > note > 图层。什么都没选时返回 null。</summary>
+    /// <summary>按选择生成剪贴板数据: 关键帧和 note (一起), 都没选时图层。什么都没选时返回 null。</summary>
     public ClipboardPayload? CreatePayload()
     {
-        if (Timeline.SelectedKeyframes.Count > 0)
-            return ClipboardPayload.FromKeyframes(Chart, KeyframeSources(Timeline.SelectedKeyframes));
-        if (Notes.Count > 0)
-            return ClipboardPayload.FromNotes(Chart, Notes.WithLines().Select(x => x.Note));
+        var notes = Timeline.SelectedItemNotes();
+        if (Timeline.SelectedKeyframes.Count > 0 || notes.Count > 0)
+            return ClipboardPayload.FromItems(Chart, KeyframeSources(Timeline.SelectedKeyframes), notes.Select(x => x.Note));
         var nodes = Timeline.TopLevelSelected();
         return nodes.Count > 0 ? ClipboardPayload.FromLayers(Chart, nodes) : null;
     }
@@ -191,20 +191,28 @@ public sealed partial class ClipboardController
     {
         switch (kind)
         {
-            case ClipboardKind.Notes:
-            {
-                var notes = Notes.WithLines();
-                Notes.Clear(); // 先改选择
-                using var tx = Session.BeginTransaction("剪切 note");
-                Session.Execute(new RemoveNotesCommand(notes));
-                tx.Commit();
-                break;
-            }
-            case ClipboardKind.Keyframes:
+            case ClipboardKind.Notes or ClipboardKind.Keyframes or ClipboardKind.Mixed:
             {
                 var keyframes = Timeline.SelectedKeyframes.ToList();
-                Timeline.ClearKeyframeSelection();
-                Session.Execute(new KeyframesCommand("剪切关键帧", keyframes.Select(k => new KeyframeChange(k.Property, k.Keyframe, null))));
+                var notes = Timeline.SelectedItemNotes();
+                string description = kind switch
+                {
+                    ClipboardKind.Notes => "剪切 note",
+                    ClipboardKind.Keyframes => "剪切关键帧",
+                    _ => "剪切关键帧和 note",
+                };
+                // 先改选择
+                if (keyframes.Count > 0) Timeline.ClearKeyframeSelection();
+                if (notes.Count > 0)
+                {
+                    var removed = notes.Select(x => x.Note).ToHashSet<Note>(ReferenceEqualityComparer.Instance);
+                    Notes.Set(Notes.Items.Where(n => !removed.Contains(n)).ToList(), additive: true);
+                }
+                using var tx = Session.BeginTransaction(description); // 一步撤销
+                if (keyframes.Count > 0)
+                    Session.Execute(new KeyframesCommand(description, keyframes.Select(k => new KeyframeChange(k.Property, k.Keyframe, null))));
+                if (notes.Count > 0) Session.Execute(new RemoveNotesCommand(notes));
+                tx.Commit();
                 break;
             }
             case ClipboardKind.Layers:
@@ -225,8 +233,31 @@ public sealed partial class ClipboardController
         ClipboardKind.Layers => PasteLayers(payload, "粘贴图层", keepExternalParents: false),
         ClipboardKind.Keyframes => PasteKeyframes(payload),
         ClipboardKind.Notes => PasteNotes(payload),
+        ClipboardKind.Mixed => PasteMixed(payload),
         _ => false,
     };
+
+    /// <summary>
+    /// 关键帧和 note 一起粘贴 (一步撤销): 游标是同一个锚点, 所以两者的相对时间不变。
+    /// 先粘关键帧 (note 属性上的关键帧粘到粘贴前选中的 note 上), 再粘 note; 粘贴后选中新的关键帧和 note。
+    /// </summary>
+    private bool PasteMixed(ClipboardPayload payload)
+    {
+        IReadOnlyList<KeyframeRef> keyframes = [];
+        IReadOnlyList<JudgeLine> layers = [];
+        IReadOnlyList<Note> notes = [];
+        using (var tx = Session.BeginTransaction("粘贴关键帧和 note"))
+        {
+            if (PlaceKeyframes(payload, "粘贴关键帧") is { } k) (keyframes, layers) = k;
+            if (PlaceNotes(payload) is { } n) notes = n;
+            tx.Commit();
+        }
+        if (keyframes.Count == 0 && notes.Count == 0) return false;
+        Notes.Set(notes); // 换成新的选择: 时间线会取消选中旧的关键帧, 下面再选中新的
+        Timeline.SelectKeyframes(keyframes);
+        if (layers.Count > 0) Timeline.SelectLayersOf(layers);
+        return true;
+    }
 
     private bool PasteLayers(ClipboardPayload payload, string description, bool keepExternalParents, bool renumber = false)
     {
@@ -273,8 +304,20 @@ public sealed partial class ClipboardController
 
     private bool PasteKeyframes(ClipboardPayload payload)
     {
+        if (PlaceKeyframes(payload, "粘贴关键帧") is not var (keyframes, layers)) return false;
+        Timeline.SelectKeyframes(keyframes);
+        // 粘贴后的关键帧所在的图层也选中 (同 AE 选中关键帧即选中图层)
+        if (layers.Count > 0) Timeline.SelectLayersOf(layers);
+        return true;
+    }
+
+    /// <summary>
+    /// 放下剪贴板里的关键帧 (一条命令), 返回放下的关键帧和它们所在的判定线; 没有可放的返回 null。不改选择 (除了取消选中关键帧)。
+    /// </summary>
+    private (IReadOnlyList<KeyframeRef> Keyframes, IReadOnlyList<JudgeLine> Layers)? PlaceKeyframes(ClipboardPayload payload, string description)
+    {
         var tracks = payload.GetKeyframeTracks();
-        if (tracks.Count == 0) return false;
+        if (tracks.Count == 0) return null;
 
         var anchor = Timeline.PlayheadTimeRef();
         double anchorMs = Rulers.ToMs(anchor), anchorBeat = Rulers.ToBeat(anchor);
@@ -332,16 +375,12 @@ public sealed partial class ClipboardController
                 if (line is not null) expand.Add((line, propId));
             }
         }
-        if (changes.Count == 0) return false;
+        if (changes.Count == 0) return null;
 
         Timeline.ClearKeyframeSelection(); // 被替换的关键帧可能正被选中
-        Session.Execute(new KeyframesCommand("粘贴关键帧", changes)); // 一步撤销
+        Session.Execute(new KeyframesCommand(description, changes)); // 一步撤销
         foreach (var (line, propId) in expand) Timeline.ExpandLine(line, propId);
-        Timeline.SelectKeyframes(changes.Select(c => new KeyframeRef(c.Property, c.New!)));
-        // 粘贴后的关键帧所在的图层也选中 (同 AE 选中关键帧即选中图层)
-        var lines = expand.Select(x => x.Line).Distinct().ToList();
-        if (lines.Count > 0) Timeline.SelectLayersOf(lines);
-        return true;
+        return (changes.Select(c => new KeyframeRef(c.Property, c.New!)).ToList(), expand.Select(x => x.Line).Distinct().ToList());
     }
 
     /// <summary>
@@ -461,18 +500,28 @@ public sealed partial class ClipboardController
 
     private bool PasteNotes(ClipboardPayload payload)
     {
+        if (PlaceNotes(payload) is not { } notes) return false;
+        Notes.Set(notes);
+        return true;
+    }
+
+    /// <summary>
+    /// 放下剪贴板里的 note (一条命令): 判定线编辑区正在编辑的判定线, 没有时时间线上唯一选中的判定线; 最早的落在游标上。
+    /// 没有目标或没有 note 时返回 null。不改选择。
+    /// </summary>
+    private IReadOnlyList<Note>? PlaceNotes(ClipboardPayload payload)
+    {
         var line = LineEditor.ActiveLine;
         if (line is null || Chart.FindLine(line.Id) is null)
         {
             var selected = Timeline.SelectedLines.Take(2).ToList();
             line = selected.Count == 1 ? selected[0] : null;
         }
-        if (line is null) return false;
+        if (line is null) return null;
 
         var notes = payload.InstantiateNotes(Rulers, Timeline.PlayheadTimeRef());
-        if (notes.Count == 0) return false;
+        if (notes.Count == 0) return null;
         Session.Execute(new AddNotesCommand(notes.Select(n => (line, n)).ToList(), "粘贴 note"));
-        Notes.Set(notes);
-        return true;
+        return notes;
     }
 }

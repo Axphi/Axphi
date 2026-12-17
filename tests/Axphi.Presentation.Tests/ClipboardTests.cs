@@ -613,7 +613,8 @@ public sealed class ClipboardTests
 
     /// <summary>
     /// 用户报告: 在一条判定线上选中关键帧, Ctrl+C, 选中另一条判定线, Ctrl+V, 结果粘贴出一堆 note。
-    /// 原因: 复制时 note 优先于关键帧, 而选中关键帧不会取消 note 的选择 (之前在预览、判定线编辑区选的 note 还选着)。
+    /// 原因: 当时复制时 note 优先于关键帧, 而选中关键帧不会取消 note 的选择 (之前在预览、判定线编辑区选的 note 还选着)。
+    /// 现在 note 和关键帧同等, 不按修饰键单击关键帧会取消选中 note, 所以只复制、粘贴关键帧。
     /// </summary>
     [TestMethod]
     public async Task CopyKeyframes_WhileOldNotesStillSelected_PastesKeyframesNotNotes()
@@ -652,7 +653,7 @@ public sealed class ClipboardTests
     }
 
     [TestMethod]
-    public async Task MarqueeOverKeyframesAndNoteRow_CopiesKeyframes()
+    public async Task MarqueeOverKeyframesAndNoteRow_CopiesBoth_PasteKeepsRelativeTiming()
     {
         var clipboard = new FakeClipboard();
         var e = Create(clipboard);
@@ -674,11 +675,24 @@ public sealed class ClipboardTests
         Assert.AreEqual(1, e.Notes.Count, "note 也框到了");
 
         await e.C.CopyCommand.ExecuteAsync(null);
-        Assert.AreEqual(ClipboardKind.Keyframes, ClipboardPayload.TryParse(clipboard.Text)!.Kind, "关键帧优先");
+        var payload = ClipboardPayload.TryParse(clipboard.Text)!;
+        Assert.AreEqual(ClipboardKind.Mixed, payload.Kind, "关键帧和 note 一起复制");
+        Assert.AreEqual(3, payload.Count);
         e.T.SelectLine(b, toggle: false);
+        Assert.AreSame(b, e.Editor.ActiveLine);
+        e.T.Playhead.Ms = 4000;
         await e.C.PasteCommand.ExecuteAsync(null);
-        Assert.HasCount(2, b.Properties.Opacity.Keyframes);
+        CollectionAssert.AreEqual(new[] { 4000.0, 5000.0 }, b.Properties.Opacity.Keyframes.Select(k => e.Chart.Rulers.ToMs(k.Time)).ToArray(),
+            "最早的 (关键帧, 1000ms) 落在游标上");
+        Assert.AreEqual(4500, e.Chart.Rulers.ToMs(b.Notes.Single().HitTime), 1e-6, "note 和关键帧的相对时间不变");
+        Assert.HasCount(1, a.Notes);
+        Assert.AreEqual("粘贴关键帧和 note", e.S.History.UndoDescription);
+        Assert.HasCount(2, e.T.SelectedKeyframes, "粘贴后选中新的关键帧和 note");
+        CollectionAssert.AreEqual(b.Notes.ToArray(), e.Notes.Items.ToArray());
+
+        e.S.History.Undo(); // 一步撤销
         Assert.IsEmpty(b.Notes);
+        Assert.IsEmpty(b.Properties.Opacity.Keyframes);
     }
 
     [TestMethod]
@@ -709,6 +723,119 @@ public sealed class ClipboardTests
         CollectionAssert.AreEqual(new[] { own }, e.T.SelectedKeyframes.ToArray());
         await e.C.CopyCommand.ExecuteAsync(null);
         Assert.AreEqual(ClipboardKind.Keyframes, ClipboardPayload.TryParse(clipboard.Text)!.Kind, "选中了 note 的关键帧: 复制关键帧");
+    }
+
+    [TestMethod]
+    public async Task NotesAndKeyframesSelectedTogether_CopyPasteToOtherAndSameLine_KeepsRelativeTiming()
+    {
+        var clipboard = new FakeClipboard();
+        var e = Create(clipboard); // 120 BPM: 1 拍 = 500ms
+        var a = e.Chart.Lines[0];
+        var b = AddLine(e, "B");
+        var note = new Note(NoteKind.Hold, TimeRef.Beat(2)) { HoldEnd = TimeRef.Beat(3) };
+        a.AddNote(note);
+        a.Properties.Rotation.Add(new Keyframe<double>(TimeRef.Beat(3), 10));
+        a.Properties.Rotation.Add(new Keyframe<double>(TimeRef.Beat(5), 20));
+        a.Properties.Rotation.Add(new Keyframe<double>(TimeRef.Beat(9), 30)); // 不选
+        e.S.MarkDirty();
+
+        // 单击关键帧, Shift+单击另一个; 然后加选 note (Shift / Ctrl+单击): 关键帧保留, 两者同时选中
+        e.T.ExpandLine(a, "rotation");
+        double y = RowY(e, a, "rotation");
+        e.T.GraphPointerPressed(e.T.MsToX(1500), y, InputModifiers.None, PointerButton.Left, 1);
+        e.T.GraphPointerReleased(e.T.MsToX(1500), y, InputModifiers.None);
+        e.T.GraphPointerPressed(e.T.MsToX(2500), y, InputModifiers.Shift, PointerButton.Left, 1);
+        e.T.GraphPointerReleased(e.T.MsToX(2500), y, InputModifiers.Shift);
+        e.Notes.Add([note]);
+        Assert.HasCount(2, e.T.SelectedKeyframes, "加选 note 不取消选中关键帧");
+        Assert.AreEqual(1, e.Notes.Count);
+
+        await e.C.CopyCommand.ExecuteAsync(null);
+        Assert.AreEqual(ClipboardKind.Mixed, ClipboardPayload.TryParse(clipboard.Text)!.Kind);
+
+        // 粘到另一条线: 最早的 (note, 第 2 拍) 落在游标上, 关键帧在同名属性上, note 在目标线上
+        e.T.SelectLine(b, toggle: false);
+        e.T.Playhead.Ms = 2000; // 第 4 拍
+        int undo = e.S.History.UndoCount;
+        await e.C.PasteCommand.ExecuteAsync(null);
+        Assert.AreEqual(undo + 1, e.S.History.UndoCount, "一步撤销");
+        var pasted = b.Notes.Single();
+        Assert.AreEqual(4, e.Chart.Rulers.ToBeat(pasted.HitTime), 1e-6);
+        Assert.AreEqual(5, e.Chart.Rulers.ToBeat(pasted.HoldEnd!.Value), 1e-6);
+        CollectionAssert.AreEqual(new[] { 5.0, 7.0 }, b.Properties.Rotation.Keyframes.Select(k => e.Chart.Rulers.ToBeat(k.Time)).ToArray());
+        CollectionAssert.AreEqual(new[] { 10.0, 20.0 }, b.Properties.Rotation.Keyframes.Select(k => k.Value).ToArray());
+        Assert.HasCount(1, a.Notes, "来源不变");
+        Assert.HasCount(3, a.Properties.Rotation.Keyframes);
+
+        // 粘回同一条线 (第 12 拍)
+        e.T.SelectLine(a, toggle: false);
+        e.T.Playhead.Ms = 6000;
+        await e.C.PasteCommand.ExecuteAsync(null);
+        Assert.HasCount(2, a.Notes);
+        Assert.AreEqual(12, e.Chart.Rulers.ToBeat(a.Notes.Single(n => n != note).HitTime), 1e-6);
+        CollectionAssert.AreEqual(new[] { 3.0, 5.0, 9.0, 13.0, 15.0 },
+            a.Properties.Rotation.Keyframes.Select(k => e.Chart.Rulers.ToBeat(k.Time)).ToArray());
+        Assert.IsEmpty(b.Notes.Skip(1));
+    }
+
+    [TestMethod]
+    public async Task CutNotesAndKeyframes_RemovesBoth_OneUndoStep()
+    {
+        var clipboard = new FakeClipboard();
+        var e = Create(clipboard);
+        var a = e.Chart.Lines[0];
+        var note = new Note(NoteKind.Tap, TimeRef.Beat(1));
+        a.AddNote(note);
+        var k = new Keyframe<double>(TimeRef.Ms(1000), 10);
+        a.Properties.Rotation.Add(k);
+        e.S.MarkDirty();
+        e.T.SelectKeyframes([new KeyframeRef(a.Properties.Rotation, k)]);
+        e.Notes.Add([note]);
+        int undo = e.S.History.UndoCount;
+
+        await e.C.CutCommand.ExecuteAsync(null);
+        Assert.AreEqual(ClipboardKind.Mixed, ClipboardPayload.TryParse(clipboard.Text)!.Kind);
+        Assert.IsEmpty(a.Notes);
+        Assert.IsEmpty(a.Properties.Rotation.Keyframes);
+        Assert.AreEqual(undo + 1, e.S.History.UndoCount);
+        Assert.AreEqual("剪切关键帧和 note", e.S.History.UndoDescription);
+        e.S.History.Undo();
+        CollectionAssert.AreEqual(new[] { note }, a.Notes.ToArray());
+        Assert.AreSame(k, a.Properties.Rotation.Keyframes.Single());
+    }
+
+    [TestMethod]
+    public void PlainClickOnKeyframe_DropsNotes_ShiftClickKeepsThem()
+    {
+        var e = Create(new FakeClipboard());
+        var a = e.Chart.Lines[0];
+        var note = new Note(NoteKind.Tap, TimeRef.Beat(1));
+        a.AddNote(note);
+        a.Properties.Rotation.Add(new Keyframe<double>(TimeRef.Ms(1000), 10));
+        a.Properties.Rotation.Add(new Keyframe<double>(TimeRef.Ms(2000), 20));
+        e.S.MarkDirty();
+        e.T.ExpandLine(a, "rotation");
+        double y = RowY(e, a, "rotation");
+
+        e.Notes.Set([note]);
+        e.T.GraphPointerPressed(e.T.MsToX(1000), y, InputModifiers.Shift, PointerButton.Left, 1);
+        e.T.GraphPointerReleased(e.T.MsToX(1000), y, InputModifiers.Shift);
+        Assert.HasCount(1, e.T.SelectedKeyframes);
+        Assert.AreEqual(1, e.Notes.Count, "Shift+单击关键帧: note 保留");
+
+        y = RowY(e, a, "rotation");
+        e.T.GraphPointerPressed(e.T.MsToX(2000), y, InputModifiers.None, PointerButton.Left, 1);
+        e.T.GraphPointerReleased(e.T.MsToX(2000), y, InputModifiers.None);
+        Assert.HasCount(1, e.T.SelectedKeyframes);
+        Assert.AreEqual(0, e.Notes.Count, "不按修饰键单击关键帧: 只选它, note 取消选中");
+
+        e.Notes.Add([note]);
+        Assert.HasCount(1, e.T.SelectedKeyframes, "加选 note: 关键帧保留");
+        var other = new Note(NoteKind.Tap, TimeRef.Beat(2));
+        a.AddNote(other);
+        e.S.MarkDirty();
+        e.Notes.Set([other]);
+        Assert.IsEmpty(e.T.SelectedKeyframes, "换成新的 note 选择: 关键帧取消选中");
     }
 
     [TestMethod]

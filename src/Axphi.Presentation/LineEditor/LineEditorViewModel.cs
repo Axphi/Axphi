@@ -246,8 +246,14 @@ public sealed partial class LineEditorViewModel : ObservableObject
     /// <summary>视图缩放 (相对默认时间密度), 显示在工具条上。</summary>
     public string ViewZoomText => $"{PxPerMs / DefaultPxPerMs * 100:0}%";
 
-    /// <summary>每格滚轮滚动 / 横向平移的像素 (设置里可改, 默认 24, 同旧版: WPF 的一格 120 × 0.2)。</summary>
-    public double WheelStepPx => Preferences.LineEditorWheelStep;
+    /// <summary>鼠标滚轮每格拖动时间的刻度数 (设置里可改, 默认 2; 刻度同时间线 ← / → 一次移动的量)。</summary>
+    public int WheelTicks => Preferences.LineEditorWheelTicks;
+
+    /// <summary>
+    /// 平滑滚动 (触摸板双指滑动等, 滚动量不是整格) 拖动时间时每单位滚动量移动的像素, 以及 Shift + 滚轮 / 横向滚动平移时每格的像素
+    /// (同旧版的默认值: WPF 的一格 120 × 0.2)。
+    /// </summary>
+    public const double SmoothScrollPx = 24;
 
     /// <summary>Ctrl / Alt + 滚轮每格的缩放倍数 (设置里可改, 默认 1.1, 同旧版)。</summary>
     public double WheelZoomStep => Preferences.LineEditorZoomStep;
@@ -386,9 +392,11 @@ public sealed partial class LineEditorViewModel : ObservableObject
     }
 
     /// <summary>
-    /// 滚轮 (同旧版, 每格 <see cref="WheelStepPx"/> 像素, 缩放每格 <see cref="WheelZoomStep"/> 倍; 两者都在设置里): Ctrl 以指针为中心整体缩放 (横向与时间一起),
-    /// Alt 以指针为中心只缩放时间密度, Shift 横向平移, 否则拖动时间 (移动游标, 向上滚 = 往后;
-    /// 设置里打开 <see cref="UserPreferences.ReverseLineEditorWheel"/> 后反过来)。
+    /// 滚轮 (缩放每格 <see cref="WheelZoomStep"/> 倍, 在设置里): Ctrl 以指针为中心整体缩放 (横向与时间一起),
+    /// Alt 以指针为中心只缩放时间密度, Shift 横向平移 (每格 <see cref="SmoothScrollPx"/> 像素), 否则拖动时间 (移动游标, 向上滚 = 往后;
+    /// 设置里打开 <see cref="UserPreferences.ReverseLineEditorWheel"/> 后反过来):
+    /// 鼠标滚轮 (滚动量是整格) 每格移动 <see cref="WheelTicks"/> 个刻度; 触摸板等平滑滚动 (不是整格) 按像素连续移动,
+    /// 每单位滚动量 <see cref="SmoothScrollPx"/> 像素 (同以前)。
     /// </summary>
     public void Wheel(double deltaY, bool ctrl, bool shift = false, bool alt = false, double? anchorX = null, double? anchorY = null)
     {
@@ -408,11 +416,41 @@ public sealed partial class LineEditorViewModel : ObservableObject
         }
         if (shift)
         {
-            PanX(deltaY * WheelStepPx);
+            PanX(deltaY * SmoothScrollPx);
             return;
         }
-        ScrollTime((Preferences.ReverseLineEditorWheel ? -deltaY : deltaY) * WheelStepPx);
+        int sign = Preferences.ReverseLineEditorWheel ? -1 : 1;
+        if (WholeNotches(deltaY) is { } notches) StepTicks(sign * notches * WheelTicks);
+        else ScrollTime(sign * deltaY * SmoothScrollPx);
     }
+
+    /// <summary>
+    /// 滚动量是整格 (鼠标滚轮: 一格 = 1, 快速滚动时一次可能是几格) 时返回格数, 否则 (触摸板等平滑滚动的小数) 返回 null。
+    /// </summary>
+    internal static int? WholeNotches(double delta)
+    {
+        double r = Math.Round(delta);
+        return r != 0 && Math.Abs(delta - r) < 1e-6 && Math.Abs(r) <= 1000 ? (int)r : null;
+    }
+
+    /// <summary>
+    /// 时间移动 <paramref name="ticks"/> 个刻度 (正数 = 往后; 刻度同时间线 ← / →, 不在刻度上时第一步先落到刻度上)。播放中先暂停。
+    /// </summary>
+    private void StepTicks(int ticks)
+    {
+        if (ticks == 0) return;
+        if (Timeline.Playback.IsPlaying) Timeline.Playback.Pause();
+        Timeline.StepTick(ticks);
+        RefreshGhost();
+    }
+
+    /// <summary>↑: 时间移动一个刻度, 方向同滚轮向上一格 (默认往后; 打开"反转滚轮方向"后往前)。只在判定线编辑模式里 (快捷键)。</summary>
+    [RelayCommand]
+    private void TickUp() => StepTicks(Preferences.ReverseLineEditorWheel ? -1 : 1);
+
+    /// <summary>↓: 同 <see cref="TickUpCommand"/> 反方向 (同滚轮向下一格)。</summary>
+    [RelayCommand]
+    private void TickDown() => StepTicks(Preferences.ReverseLineEditorWheel ? 1 : -1);
 
     /// <summary>
     /// 中键拖动 (同旧版): 平移视图, 内容跟着指针走, 与缩放无关 (1 像素对 1 像素)。
@@ -428,7 +466,7 @@ public sealed partial class LineEditorViewModel : ObservableObject
 
     /// <summary>游标移动 <paramref name="px"/> 像素对应的时间 (正数 = 往后)。播放中先暂停。</summary>
     /// <summary>横向滚动 (触摸板双指左右滑、鼠标的横向滚轮): 横向平移视图, 方向同时间轴。</summary>
-    public void HorizontalWheel(double deltaX) => PanX(deltaX * WheelStepPx);
+    public void HorizontalWheel(double deltaX) => PanX(deltaX * SmoothScrollPx);
 
     /// <summary>触摸板双指捏合: 以指针为中心缩放 (同 Ctrl+滚轮)。</summary>
     public void Magnify(double factor, double anchorX, double anchorY) => ZoomView(factor, anchorX, anchorY);

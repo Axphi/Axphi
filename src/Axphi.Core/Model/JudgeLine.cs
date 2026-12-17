@@ -14,7 +14,7 @@ public sealed class LineProperties
     public AnimatedProperty<double> Opacity { get; } = new(1) { Role = PropertyRole.Opacity };
 
     /// <summary>流速。可为负, 不单独设"下落方向"。</summary>
-    public AnimatedProperty<double> Speed { get; } = new(1);
+    public AnimatedProperty<double> Speed { get; } = new(1) { Role = PropertyRole.LineSpeed };
 }
 
 /// <summary>判定线 = 一个图层。Note 是它的子对象, 渲染时继承它的变换。</summary>

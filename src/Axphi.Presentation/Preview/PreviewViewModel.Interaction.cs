@@ -36,6 +36,9 @@ public sealed partial class PreviewViewModel
     private List<DragItem> _dragItems = [];
     private Transaction? _tx;
     private HashSet<Note> _marqueeBase = new(ReferenceEqualityComparer.Instance);
+
+    /// <summary>按着 Ctrl / Shift 框选: 加选 (同时选中的关键帧保留)。</summary>
+    private bool _marqueeAdditive;
     private int _selectionVersion;
     private (int Version, IReadOnlySet<int> Lines, IReadOnlySet<(int, int)> Notes)? _selectionKeys;
 
@@ -126,6 +129,7 @@ public sealed partial class PreviewViewModel
             }
             default:
                 _marqueeBase = toggle || add ? [.. Notes.Items] : new(ReferenceEqualityComparer.Instance);
+                _marqueeAdditive = toggle || add;
                 if (!toggle && !add)
                 {
                     Notes.Clear();
@@ -239,7 +243,7 @@ public sealed partial class PreviewViewModel
             var c = Vector2.Transform(Vector2.Zero, frame.NoteWorld(n));
             if (c.X >= a.X && c.X <= b.X && c.Y >= a.Y && c.Y <= b.Y) picked.Add(lines[n.LineIndex].Notes[n.NoteIndex]);
         }
-        Notes.Set(picked);
+        Notes.Set(picked, additive: _marqueeAdditive);
     }
 
     // ================= 选中的绘制信息 =================

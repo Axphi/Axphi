@@ -43,25 +43,28 @@ public sealed class UserPreferences : ObservableObject
         }
     }
 
-    public const double DefaultLineEditorWheelStep = 24, MinLineEditorWheelStep = 2, MaxLineEditorWheelStep = 240;
+    public const int DefaultLineEditorWheelTicks = 2, MinLineEditorWheelTicks = 1, MaxLineEditorWheelTicks = 256;
     public const double DefaultLineEditorZoomStep = 1.1, MinLineEditorZoomStep = 1.01, MaxLineEditorZoomStep = 2;
 
     /// <summary>
-    /// 判定线编辑区里滚轮每格滚动多少像素 (拖动时间、Shift + 滚轮 / 横向滚动平移都按它), 默认 24 (同旧版: WPF 的一格 120 × 0.2)。
-    /// 超出范围时夹到 <see cref="MinLineEditorWheelStep"/>~<see cref="MaxLineEditorWheelStep"/>。
+    /// 判定线编辑区里鼠标滚轮每格拖动时间多少个刻度 (刻度 = 时间线吸附的细分, 同 ← / → 一次移动的量), 默认 2。
+    /// 超出范围时夹到 <see cref="MinLineEditorWheelTicks"/>~<see cref="MaxLineEditorWheelTicks"/>。
+    /// 触摸板等平滑滚动仍按像素 (见 LineEditorViewModel.SmoothScrollPx), 不受它影响。
+    /// <para>以前这里是"每格滚动的像素" (存在 "lineEditorWheelStep" 里)。换了字段名 ("lineEditorWheelTicks"), 旧文件里的像素值不再读取,
+    /// 不会被当成刻度数; 升级后回到默认的 2 个刻度。</para>
     /// </summary>
-    public double LineEditorWheelStep
+    public int LineEditorWheelTicks
     {
-        get => _data.LineEditorWheelStep;
+        get => _data.LineEditorWheelTicks;
         set
         {
-            value = ClampOr(value, MinLineEditorWheelStep, MaxLineEditorWheelStep, DefaultLineEditorWheelStep, 1);
-            if (_data.LineEditorWheelStep == value)
+            value = Math.Clamp(value, MinLineEditorWheelTicks, MaxLineEditorWheelTicks);
+            if (_data.LineEditorWheelTicks == value)
             {
                 OnPropertyChanged(); // 超出范围被夹住时, 让输入框显示夹住后的值
                 return;
             }
-            _data.LineEditorWheelStep = value;
+            _data.LineEditorWheelTicks = value;
             Save();
             OnPropertyChanged();
         }
@@ -221,7 +224,7 @@ public sealed class UserPreferences : ObservableObject
             if (!Enum.IsDefined(_data.CoordinateConvention)) _data.CoordinateConvention = default;
             if (!Enum.IsDefined(_data.CoordinateUnit)) _data.CoordinateUnit = default;
             if (!Enum.IsDefined(_data.ParentingBehavior)) _data.ParentingBehavior = default;
-            _data.LineEditorWheelStep = ClampOr(_data.LineEditorWheelStep, MinLineEditorWheelStep, MaxLineEditorWheelStep, DefaultLineEditorWheelStep, 1);
+            _data.LineEditorWheelTicks = Math.Clamp(_data.LineEditorWheelTicks, MinLineEditorWheelTicks, MaxLineEditorWheelTicks);
             _data.LineEditorZoomStep = ClampOr(_data.LineEditorZoomStep, MinLineEditorZoomStep, MaxLineEditorZoomStep, DefaultLineEditorZoomStep, 3);
             _data.ShiftStepTicks = Math.Clamp(_data.ShiftStepTicks, MinShiftStepTicks, MaxShiftStepTicks);
             _data.MathEasingLimitFactor = ClampFactor(_data.MathEasingLimitFactor);
@@ -274,8 +277,9 @@ internal sealed class PreferencesDto
     [JsonPropertyName("coordinateUnit")]
     public CoordinateUnit CoordinateUnit { get; set; }
 
-    [JsonPropertyName("lineEditorWheelStep")]
-    public double LineEditorWheelStep { get; set; } = UserPreferences.DefaultLineEditorWheelStep;
+    /// <summary>鼠标滚轮每格的刻度数。旧版本的 "lineEditorWheelStep" (像素) 不再读取, 见 <see cref="UserPreferences.LineEditorWheelTicks"/>。</summary>
+    [JsonPropertyName("lineEditorWheelTicks")]
+    public int LineEditorWheelTicks { get; set; } = UserPreferences.DefaultLineEditorWheelTicks;
 
     [JsonPropertyName("lineEditorZoomStep")]
     public double LineEditorZoomStep { get; set; } = UserPreferences.DefaultLineEditorZoomStep;

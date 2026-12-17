@@ -361,7 +361,7 @@ public sealed partial class TimelineViewModel
         }
         if (!touched && !_marqueeTouchedNotes) return;
         _marqueeTouchedNotes = true;
-        Notes.Set(picked);
+        Notes.Set(picked, additive: _marqueeAdditive);
     }
 
     // ================= note 行的高度 =================

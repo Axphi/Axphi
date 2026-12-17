@@ -82,6 +82,9 @@ public sealed class CoordinateDisplayTests
         Assert.AreEqual(CoordinateKind.None, CoordinateDisplay.KindOf(PropertyRole.Opacity, parented: false));
         Assert.AreEqual(CoordinateKind.None, CoordinateDisplay.KindOf(PropertyRole.LineScale, parented: false));
         Assert.AreEqual(CoordinateKind.None, CoordinateDisplay.KindOf(PropertyRole.None, parented: false));
+        Assert.AreEqual(CoordinateKind.Speed, CoordinateDisplay.KindOf(PropertyRole.LineSpeed, parented: true));
+        Assert.AreEqual(PropertyRole.LineSpeed, new JudgeLine().Properties.Speed.Role);
+        Assert.AreEqual(PropertyRole.None, new Note(NoteKind.Tap, TimeRef.Beat(0)).Properties.Speed.Role, "note 的速度倍率不是流速");
 
         // 父线 Id 指向不存在的线: 按没有父线算 (同求值)
         var chart = new Chart();
@@ -197,7 +200,7 @@ public sealed class CoordinateDisplayTests
         Assert.AreEqual("-30", rot.Number);
         Assert.AreEqual("°", rot.Unit);
         CollectionAssert.AreEqual(new[] { "50" }, Numbers(t, Row(t, line, "opacity")), "百分比不变");
-        CollectionAssert.AreEqual(new[] { "1.5" }, Numbers(t, Row(t, line, "speed")), "速度不变");
+        CollectionAssert.AreEqual(new[] { "972" }, Numbers(t, Row(t, line, "speed")), "判定线速度: 像素/秒 (1.5 × 648)");
         Assert.AreEqual("300", t.ComponentText(Row(t, line, "position"), t.CurrentValue(Row(t, line, "position")), 1));
 
         // 换回 Axphi 写法: 数据没动, 显示回到内部值
@@ -309,6 +312,59 @@ public sealed class CoordinateDisplayTests
         x0 = ValueX(t, row, HeaderZone.Value1);
         Drag(t, x0, x0 + 10, y);
         Assert.AreEqual(before - 0.2, line.Properties.Position.InitialValue.Y, 1e-9);
+    }
+
+    [TestMethod]
+    public void LineSpeed_PixelsAsPixelsPerSecond_UnitsRaw()
+    {
+        Assert.AreEqual(648, ScreenPixels.ToDisplay(CoordinateKind.Speed, 0, 1), "速度 1 = 每秒 0.6 个画面高 = 1080 × 0.6");
+        Assert.AreEqual(648, AxphiPixels.ToDisplay(CoordinateKind.Speed, 0, 1), "与坐标系无关");
+        Assert.AreEqual(-324, AxphiPixels.ToDisplay(CoordinateKind.Speed, 0, -0.5), "负的速度照样换算");
+        Assert.AreEqual(1.5, ScreenUnits.ToDisplay(CoordinateKind.Speed, 0, 1.5), "单位: 原值");
+        Assert.AreEqual(2, AxphiPixels.FromDisplay(CoordinateKind.Speed, 0, 1296));
+
+        var (s, t) = CreateTimeline(CoordinateConvention.Axphi, CoordinateUnit.Pixels);
+        var line = s.Chart.Lines[0];
+        var row = Row(t, line, "speed");
+        var slot = t.ValueSlots(row).Single();
+        Assert.AreEqual("648", slot.Number);
+        Assert.AreEqual("", slot.Unit, "同像素单位的坐标: 不带单位符号");
+        Assert.IsTrue(t.TrySetValueFromText(row, "1296"));
+        Assert.AreEqual(2.0, line.Properties.Speed.InitialValue, 1e-12, "输入 1296 = 速度 2");
+        Assert.AreEqual("1296", t.ValueSlots(row).Single().Number);
+        Assert.IsTrue(t.TrySetValueFromText(row, "+=324"));
+        Assert.AreEqual(2.5, line.Properties.Speed.InitialValue, 1e-12);
+        Assert.AreEqual("1620", t.ComponentText(row, t.CurrentValue(row), 0), "输入框里也是 像素/秒");
+
+        // 拖动: 每像素 10 像素/秒
+        double x0 = ValueX(t, row, HeaderZone.Value0);
+        Drag(t, x0, x0 + 30, CenterY(t, row));
+        Assert.AreEqual("1920", t.ValueSlots(row).Single().Number);
+
+        // 关键帧上也一样; 换回单位: 原值
+        line.Properties.Speed.Add(new Keyframe<double>(TimeRef.Ms(0), 0.25));
+        s.MarkDirty();
+        Assert.AreEqual("162", t.ValueSlots(row).Single().Number);
+        t.Preferences.CoordinateUnit = CoordinateUnit.Units;
+        Assert.AreEqual("0.25", t.ValueSlots(row).Single().Number);
+        Assert.IsTrue(t.TrySetValueFromText(row, "3"));
+        Assert.AreEqual(3.0, line.Properties.Speed.Keyframes.Single().Value);
+    }
+
+    [TestMethod]
+    public void NoteSpeedMultiplier_NotConverted()
+    {
+        var s = new DocumentSession();
+        var t = Fakes.CreateTimeline(s);
+        var sel = new NoteSelection(s);
+        var i = new NoteInspectorViewModel(s, t, sel);
+        var a = new Note(NoteKind.Tap, TimeRef.Beat(1));
+        a.Properties.Speed.InitialValue = 1.5;
+        s.Execute(new AddNotesCommand([(s.Chart.Lines[0], a)]));
+        sel.Set([a]);
+        t.Preferences.CoordinateUnit = CoordinateUnit.Pixels;
+        Assert.AreEqual("1.5", i.Speed.X.DisplayText, "note 的速度倍率不换算");
+        Assert.AreEqual(0.02, i.Speed.X.ScrubStep);
     }
 
     [TestMethod]
@@ -499,7 +555,8 @@ public sealed class CoordinateDisplayTests
         CollectionAssert.Contains(changed, nameof(SettingsViewModel.SelectedCoordinateConvention));
         CollectionAssert.Contains(changed, nameof(SettingsViewModel.SelectedCoordinateUnit));
         CollectionAssert.Contains(changed, nameof(SettingsViewModel.CoordinateExample));
-        Assert.AreEqual("画面中心 (960, 540) · 左上角 (0, 0) · 右下角 (1920, 1080) · 逆时针转 30° 显示为 -30°", vm.CoordinateExample);
+        Assert.AreEqual("画面中心 (960, 540) · 左上角 (0, 0) · 右下角 (1920, 1080) · 逆时针转 30° 显示为 -30° · 判定线速度 1 显示为 648 (像素/秒)",
+            vm.CoordinateExample);
 
         vm.SelectedCoordinateConvention = null; // 下拉框取消选中
         Assert.AreEqual(CoordinateConvention.Screen, prefs.CoordinateConvention);

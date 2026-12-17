@@ -770,6 +770,7 @@ public sealed partial class TimelineViewModel
                 }
                 _selectedKeyframes.Add(hit);
                 if (owner is not null) SelectOwnerLayers([owner], add ? _selectedNodes.ToList() : []);
+                if (!add) DropNotesForNewKeyframes(); // note 和关键帧同等: 不按修饰键单击换成只选这个关键帧
                 RaiseSelectionChanged();
             }
             _dragItems = _selectedKeyframes.Select(k => new DragItem(k.Property, k.Keyframe)).ToList();
@@ -825,8 +826,8 @@ public sealed partial class TimelineViewModel
             ClearKeyframeSelection();
         }
         BeginNoteMarquee(keep: toggle || add);
-        // 在 note 行的空白处按下: 取消选中 note
-        if (!toggle && !add && row is NoteRow) Notes.Clear();
+        // 不按修饰键在空白处按下: 取消选中 note (和关键帧一样; 否则之前在预览、判定线编辑区选的 note 会和框到的关键帧一起被复制)
+        if (!toggle && !add) Notes.Clear();
         _drag = DragKind.Marquee;
         _marqueeAnchorMs = XToMs(x);
         _marqueeAnchorY = y + ScrollY;
@@ -921,6 +922,7 @@ public sealed partial class TimelineViewModel
                 _selectedKeyframes.Add(h);
                 _selectedProperties.Clear();
                 if ((RowAtY(y) as PropertyRow)?.Owner is { } owner) SelectOwnerLayers([owner], []);
+                DropNotesForNewKeyframes();
                 RaiseSelectionChanged();
             }
         }
@@ -1165,12 +1167,12 @@ public sealed partial class TimelineViewModel
 
     /// <summary>
     /// 滚轮 (同 AE 的时间轴面板): Alt (或在时间尺上) → 以鼠标处为中心缩放时间; Shift → 横向滚动; 不按修饰键 → 纵向滚动。
-    /// 按着 Ctrl (macOS 上是 ⌘) 时什么都不做 (AE 的时间轴面板里 Ctrl+滚轮没有作用), 和别的修饰键一起按也一样。
+    /// Ctrl (macOS 上是 ⌘) 没有特殊作用: 当作没按 (Ctrl+滚轮 = 滚轮, Ctrl+Shift+滚轮 = Shift+滚轮, ...)。
     /// 横向滚动用纵向的滚动量; 没有时 (例如 macOS 把 Shift+滚轮变成横向滚动) 用横向的。
     /// </summary>
     public void Wheel(double x, double deltaX, double deltaY, InputModifiers mods, bool overRuler)
     {
-        if (mods.HasFlag(InputModifiers.Ctrl)) return;
+        mods &= ~InputModifiers.Ctrl;
         if (mods.HasFlag(InputModifiers.Alt) || overRuler && !mods.HasFlag(InputModifiers.Shift))
             ZoomAt(Math.Pow(1.2, deltaY != 0 ? deltaY : deltaX), x);
         else if (mods.HasFlag(InputModifiers.Shift))

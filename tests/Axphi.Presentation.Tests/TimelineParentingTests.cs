@@ -179,6 +179,126 @@ public sealed class TimelineParentingTests
         Assert.AreEqual(warning, t.LastParentWarning);
     }
 
+    // ---------------- 删除父级 ----------------
+
+    /// <summary>世界变换的原点和一个方向向量 (看位置、旋转、缩放是否都不变)。</summary>
+    private static (Vec2 Origin, Vec2 Axis) Placement(DocumentSession s, JudgeLine line, double ms)
+    {
+        var m = ParentConversion.WorldAt(s.Chart, line, ms);
+        return (m.Transform(Vec2.Zero), m.Transform(new Vec2(1, 0)) - m.Transform(Vec2.Zero));
+    }
+
+    [TestMethod]
+    public void DeleteParent_ChildStaysInPlace_GetsGrandparent_OneUndoRestoresExactly()
+    {
+        var (s, t, parent, child) = Create();
+        // 祖父 → 父 → 子 (还有一个孙线跟着子线, 不用换); 父级有动画: 游标时刻不动
+        t.NewLineCommand.Execute(null);
+        var grand = s.Chart.Lines[^1];
+        grand.Properties.Position.InitialValue = new Vec2(-3, 2);
+        grand.Properties.Scale.InitialValue = new Vec2(1, -1); // 翻转
+        t.NewLineCommand.Execute(null);
+        var grandchild = s.Chart.Lines[^1];
+        grandchild.Properties.Position.InitialValue = new Vec2(0.5, 0.5);
+        parent.ParentId = grand.Id;
+        child.ParentId = parent.Id;
+        grandchild.ParentId = child.Id;
+        parent.Properties.Rotation.Add(new Keyframe<double>(TimeRef.Ms(0), 0));
+        parent.Properties.Rotation.Add(new Keyframe<double>(TimeRef.Ms(4000), 180));
+        child.Properties.Position.Add(new Keyframe<Vec2>(TimeRef.Ms(1000), new Vec2(1, 0)));
+        child.Properties.Position.Add(new Keyframe<Vec2>(TimeRef.Ms(3000), new Vec2(2, 1)));
+        s.MarkDirty();
+        t.Playhead.Ms = 2000;
+        var childBefore = Placement(s, child, 2000);
+        var grandchildBefore = Placement(s, grandchild, 2000);
+        var oldPositionKeys = child.Properties.Position.Keyframes.ToList();
+        var oldRotation = child.Properties.Rotation.InitialValue;
+        var oldScale = child.Properties.Scale.InitialValue;
+        int undo = s.History.UndoCount;
+
+        t.SelectLine(parent, toggle: false);
+        t.DeleteSelectionCommand.Execute(null);
+        Assert.IsNull(s.Chart.FindLine(parent.Id));
+        Assert.AreEqual(grand.Id, child.ParentId, "子线改以被删的线的父级为父级");
+        Assert.AreEqual(child.Id, grandchild.ParentId, "孙线不变");
+        var after = Placement(s, child, 2000);
+        AssertNear(childBefore.Origin, after.Origin);
+        AssertNear(childBefore.Axis, after.Axis);
+        AssertNear(grandchildBefore.Origin, Placement(s, grandchild, 2000).Origin);
+        Assert.AreEqual(undo + 1, s.History.UndoCount, "一步撤销");
+        Assert.AreEqual("删除图层", s.History.UndoDescription);
+        Assert.IsNull(t.LastParentWarning);
+
+        s.History.Undo();
+        Assert.AreSame(parent, s.Chart.FindLine(parent.Id));
+        Assert.AreEqual(parent.Id, child.ParentId);
+        CollectionAssert.AreEqual(oldPositionKeys, child.Properties.Position.Keyframes.ToList(), "撤销后关键帧原样恢复");
+        Assert.AreEqual(oldRotation, child.Properties.Rotation.InitialValue);
+        Assert.AreEqual(oldScale, child.Properties.Scale.InitialValue);
+        AssertNear(childBefore.Origin, Placement(s, child, 2000).Origin);
+    }
+
+    [TestMethod]
+    public void DeleteParent_WithoutGrandparent_ChildBecomesRootInPlace()
+    {
+        var (s, t, parent, child) = Create();
+        t.SetParent(child, parent);
+        var before = WorldOrigin(s, child);
+        t.SelectLine(parent, toggle: false);
+        t.DeleteSelectionCommand.Execute(null);
+        Assert.IsNull(child.ParentId);
+        AssertNear(before, WorldOrigin(s, child));
+        AssertNear(new Vec2(1, 0), child.Properties.Position.InitialValue);
+        Assert.AreEqual(0, child.Properties.Rotation.InitialValue, 1e-9);
+    }
+
+    [TestMethod]
+    public void DeleteParentAndChildTogether_OrGroup_NoConversionNeeded()
+    {
+        var (s, t, parent, child) = Create();
+        t.SetParent(child, parent);
+        t.SelectLine(parent, toggle: false);
+        t.SelectLine(child, toggle: true);
+        t.DeleteSelectionCommand.Execute(null);
+        Assert.HasCount(0, s.Chart.Lines);
+        s.History.Undo();
+        Assert.HasCount(2, s.Chart.Lines);
+        Assert.AreEqual(parent.Id, child.ParentId);
+        Assert.AreEqual(-90, child.Properties.Rotation.InitialValue, 1e-9, "撤销后数值原样");
+    }
+
+    [TestMethod]
+    public void DeleteParent_PreferenceKeepValues_ChildJumpsAsBefore()
+    {
+        var (s, t, parent, child) = Create();
+        t.SetParent(child, parent);
+        var values = child.Properties.Position.InitialValue;
+        t.Preferences.ParentingBehavior = ParentingBehavior.KeepValues;
+        t.SelectLine(parent, toggle: false);
+        t.DeleteSelectionCommand.Execute(null);
+        Assert.IsNull(child.ParentId, "同以前: 变成无父级");
+        Assert.AreEqual(values, child.Properties.Position.InitialValue, "数值不变 (线会跳)");
+        s.History.Undo();
+        Assert.AreEqual(parent.Id, child.ParentId);
+    }
+
+    [TestMethod]
+    public void DeleteParent_PropertyExpressionOnChild_RaisesWarning()
+    {
+        var (s, t, parent, child) = Create();
+        t.SetParent(child, parent);
+        child.Properties.Rotation.ExpressionEnabled = true;
+        child.Properties.Rotation.ExpressionText = "time * 10";
+        s.MarkDirty();
+        string? warning = null;
+        t.ParentWarningRaised += (_, w) => warning = w;
+        t.SelectLine(parent, toggle: false);
+        t.DeleteSelectionCommand.Execute(null);
+        Assert.IsNotNull(warning);
+        StringAssert.Contains(warning, "删除父级");
+        StringAssert.Contains(warning, "旋转带有表达式");
+    }
+
     [TestMethod]
     public void Settings_ParentingBehaviorChoice()
     {

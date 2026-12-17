@@ -423,7 +423,7 @@ public sealed partial class TimelineViewModel
         if (warnings.Count > 0)
         {
             LastParentWarning = "设置父级时无法完全保持位置:\n" + string.Join("\n", warnings);
-            ParentWarningRaised?.Invoke(this, LastParentWarning);
+            RaiseParentWarning(LastParentWarning);
         }
         else LastParentWarning = null;
         return changed;
@@ -432,8 +432,12 @@ public sealed partial class TimelineViewModel
     /// <summary>最近一次设置父级的提示 (没有提示时为 null)。</summary>
     public string? LastParentWarning { get; private set; }
 
-    /// <summary>设置父级时无法完全保持位置 (属性表达式、关键帧表达式、锚点动画等), 请求视图提示用户。</summary>
+    /// <summary>
+    /// 设置父级 (或删除父级时换算子线) 时无法完全保持位置 (属性表达式、关键帧表达式、锚点动画等), 请求视图提示用户。
+    /// </summary>
     public event EventHandler<string>? ParentWarningRaised;
+
+    private void RaiseParentWarning(string message) => ParentWarningRaised?.Invoke(this, message);
 
     /// <summary>
     /// 父级菜单里选择时是否按住了 Shift (视图在菜单项被点击前设置, 用一次就清掉): 按住时与设置相反 (同 AE)。

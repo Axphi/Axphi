@@ -66,10 +66,10 @@ public sealed partial class TimelineViewModel : ObservableObject
         Playback = playback;
         Notes = notes;
         // 只选中一个 note 时, 它的属性显示在所属判定线下
-        notes.Changed += (_, _) =>
+        notes.Changed += (_, e) =>
         {
             _rowsDirty = true;
-            DropKeyframesForNewNotes();
+            DropKeyframesForNewNotes(e is NoteSelectionChangedEventArgs { IsAdditive: true });
             Invalidate();
         };
         session.ChartChanged += (_, _) =>
@@ -702,6 +702,7 @@ public sealed partial class TimelineViewModel : ObservableObject
             _selectedProperties.Add(prop);
             foreach (var k in prop.KeyframeList) _selectedKeyframes.Add(new KeyframeRef(prop, k));
             if (row.Owner is { } line) SelectOwnerLayers([line], toggle ? _selectedNodes.ToList() : []);
+            if (!toggle) DropNotesForNewKeyframes();
         }
         else
         {
@@ -743,19 +744,80 @@ public sealed partial class TimelineViewModel : ObservableObject
     private HashSet<Note> _knownSelectedNotes = new(ReferenceEqualityComparer.Instance);
 
     /// <summary>
-    /// 新选中了 note (预览、判定线编辑区、时间线的 note 行) 时取消选中关键帧 (选中的 note 自己的属性上的除外):
-    /// 复制、删除时关键帧优先于 note, 留着之前的关键帧选择就会复制成关键帧而不是刚选的 note。
-    /// 框选同时框到关键帧和 note 时两者都保留; 只是去掉了 note (撤销、取消选中) 时也不动。
+    /// note 和关键帧是同等的选择对象 (复制、剪切、删除一起处理两者), 和别的软件里选择多个对象一样:
+    /// 不按修饰键选中新的 note (单击、框选、放置; 预览、判定线编辑区、时间线的 note 行) 时取消选中关键帧
+    /// (选中的 note 自己的属性上的除外); 按着 Ctrl / Shift 加选 (<paramref name="additive"/>) 时关键帧保留。
+    /// 时间线上的框选同时框到关键帧和 note 时两者都保留; 只是去掉了 note (撤销、取消选中) 时也不动。
+    /// 反过来见 <see cref="DropNotesForNewKeyframes"/>。
     /// </summary>
-    private void DropKeyframesForNewNotes()
+    private void DropKeyframesForNewNotes(bool additive)
     {
         var now = Notes.Items.ToHashSet<Note>(ReferenceEqualityComparer.Instance);
         bool added = now.Any(n => !_knownSelectedNotes.Contains(n));
         _knownSelectedNotes = now;
-        if (!added || _drag == DragKind.Marquee || _selectedKeyframes.Count == 0) return;
+        if (!added || additive || _drag == DragKind.Marquee || _selectedKeyframes.Count == 0) return;
         var own = now.SelectMany(n => PropertyCatalog.Note.Select(d => d.Get(n)))
             .ToHashSet<IAnimatedProperty>(ReferenceEqualityComparer.Instance);
         if (_selectedKeyframes.RemoveWhere(k => !own.Contains(k.Property)) > 0) RaiseSelectionChanged();
+    }
+
+    /// <summary>
+    /// 不按修饰键选中关键帧 (单击关键帧、单击属性名) 时取消选中 note, 同 <see cref="DropKeyframesForNewNotes"/> 反过来。
+    /// 选中的关键帧所在属性的 note (只选中一个 note 时它的属性显示在时间线上) 保留, 否则它的属性行会消失。
+    /// </summary>
+    private void DropNotesForNewKeyframes()
+    {
+        if (Notes.Count == 0) return;
+        var owners = KeyframeOwnerNotes();
+        var keep = Notes.Items.Where(owners.Contains).ToList();
+        if (keep.Count != Notes.Count) Notes.Set(keep, additive: true);
+    }
+
+    /// <summary>选中的关键帧所在属性属于的那些 note (选中的 note 里的)。</summary>
+    private HashSet<Note> KeyframeOwnerNotes()
+    {
+        var owners = new HashSet<Note>(ReferenceEqualityComparer.Instance);
+        if (_selectedKeyframes.Count == 0 || Notes.Count == 0) return owners;
+        var props = _selectedKeyframes.Select(k => k.Property).ToHashSet(ReferenceEqualityComparer.Instance);
+        foreach (var n in Notes.Items)
+            if (PropertyCatalog.Note.Any(d => props.Contains(d.Get(n)))) owners.Add(n);
+        return owners;
+    }
+
+    /// <summary>
+    /// 复制、剪切、删除时作为对象处理的 note (连同所在判定线): 选中的 note, 但不包括选中的关键帧所在属性的 note
+    /// (那时 note 只是关键帧的主人, 要处理的是它属性上的关键帧, 不是整个 note)。
+    /// </summary>
+    public List<(JudgeLine Line, Note Note)> SelectedItemNotes()
+    {
+        var owners = KeyframeOwnerNotes();
+        return Notes.WithLines().Where(x => !owners.Contains(x.Note)).ToList();
+    }
+
+    /// <summary>
+    /// 删除选中的关键帧 (连同拍号点) 和 note (<see cref="SelectedItemNotes"/>), 两者都有时一步撤销。
+    /// 都没选中时返回 false (这时 Delete 删的是选中的图层)。主窗口的 Delete 和判定线编辑区里的 Delete 都走这里。
+    /// </summary>
+    public bool DeleteSelectedItems()
+    {
+        var notes = SelectedItemNotes();
+        bool keyframes = _selectedKeyframes.Count > 0 || _selectedMeterBeats.Count > 0;
+        if (notes.Count == 0)
+        {
+            if (!keyframes) return false;
+            DeleteSelection(); // 选中了关键帧 / 拍号点时只删它们, 不删图层
+            return true;
+        }
+        if (!keyframes)
+        {
+            Session.Execute(new RemoveNotesCommand(notes));
+            return true;
+        }
+        using var tx = Session.BeginTransaction("删除关键帧和 note");
+        DeleteSelection();
+        Session.Execute(new RemoveNotesCommand(notes));
+        tx.Commit();
+        return true;
     }
 
     /// <summary>删掉指向已不存在对象的选择 (撤销、删除之后)。</summary>
@@ -904,11 +966,19 @@ public sealed partial class TimelineViewModel : ObservableObject
 
         var nodes = TopLevelSelected();
         if (nodes.Count == 0) return;
+        var deleting = nodes.SelectMany(n => n is LineGroup g ? g.Descendants().Prepend(g) : [n]).OfType<LineTrack>()
+            .Select(t => t.LineId).ToHashSet();
+        var warnings = new List<string>();
         using var tx = Session.BeginTransaction("删除图层");
-        foreach (var n in nodes) DeleteNode(n);
+        foreach (var n in nodes) DeleteNode(n, deleting, warnings);
         tx.Commit();
         _selectedNodes.Clear();
         RaiseSelectionChanged();
+        if (warnings.Count > 0)
+        {
+            LastParentWarning = "删除父级时无法完全保持子线的位置:\n" + string.Join("\n", warnings);
+            RaiseParentWarning(LastParentWarning);
+        }
     }
 
     /// <summary>能否删除: 有选中的关键帧; 或选中了拍号点且其中有能删的 (不是第 0 拍的); 都没选中时看有没有选中的图层。</summary>
@@ -916,17 +986,40 @@ public sealed partial class TimelineViewModel : ObservableObject
         _selectedKeyframes.Count > 0
         || (_selectedMeterBeats.Count > 0 ? DeletableSelectedMeters().Count > 0 : _selectedNodes.Count > 0);
 
-    private void DeleteNode(TrackNode node)
+    /// <summary>
+    /// 删除一个图层 / 线组。删除的线有子线 (不在 <paramref name="deleting"/> 里的) 时, 子线改以被删的线的父级 (没有则无父级) 为父级:
+    /// 设置是"保持位置不动"时按游标时刻换算, 子线在画面上不动 (同 SetParent 改为"无"); 设置是"保留数值"时同以前,
+    /// 子线变成无父级、数值不变 (线会跳)。无法完全保持位置的提示加进 <paramref name="warnings"/>。
+    /// </summary>
+    private void DeleteNode(TrackNode node, IReadOnlySet<string> deleting, List<string> warnings)
     {
         switch (node)
         {
             case LineTrack t when Chart.FindLine(t.LineId) is { } line:
-                Session.Execute(new RemoveLineCommand(Chart, line));
+                if (Preferences.ParentingBehavior == ParentingBehavior.KeepPlacement) ReparentChildrenKeepingPlacement(line, deleting, warnings);
+                Session.Execute(new RemoveLineCommand(Chart, line)); // 剩下的子线 (保留数值时) 变成无父级, 撤销时恢复
                 break;
             case LineGroup g:
-                foreach (var c in g.Children.ToList()) DeleteNode(c);
+                foreach (var c in g.Children.ToList()) DeleteNode(c, deleting, warnings);
                 Session.Execute(new RemoveEmptyGroupCommand(g));
                 break;
+        }
+    }
+
+    /// <summary>要删除的线的子线 (同一次删除的除外) 换到它的父级下, 按游标时刻换算保持画面不动。</summary>
+    private void ReparentChildrenKeepingPlacement(JudgeLine line, IReadOnlySet<string> deleting, List<string> warnings)
+    {
+        string? grandparent = line.ParentId is { } gp && Chart.FindLine(gp) is not null ? gp : null;
+        foreach (var child in Chart.Lines.Where(l => l.ParentId == line.Id && !deleting.Contains(l.Id)).ToList())
+        {
+            var plan = ParentConversion.Plan(Chart, child, grandparent, Playhead.Ms);
+            var reselect = plan.New is { } n
+                ? LineTransformState.KeyframePairs(child, plan.Old, n).Where(x => IsSelected(new KeyframeRef(x.Property, x.From))).ToList()
+                : [];
+            Session.Execute(new SetParentCommand(child, grandparent, plan.Old, plan.New, "删除图层"));
+            foreach (var (prop, _, to) in reselect) _selectedKeyframes.Add(new KeyframeRef(prop, to));
+            string name = string.IsNullOrEmpty(child.Name) ? "判定线" : child.Name;
+            warnings.AddRange(plan.Warnings.Select(w => $"{name}: {w}"));
         }
     }
 
@@ -1071,8 +1164,9 @@ public sealed partial class TimelineViewModel : ObservableObject
 
     /// <summary>
     /// 游标移动 <paramref name="steps"/> 个网格刻度: 不在刻度上时第一步先落到前/后一个刻度上。不超出合成 (0 ~ 合成结尾)。
+    /// 刻度是吸附的节拍细分 (← / → 一次移动一个); 判定线编辑区的滚轮和 ↑ / ↓ 也按它移动。
     /// </summary>
-    private void StepTick(int steps)
+    public void StepTick(int steps)
     {
         if (steps == 0) return;
         int div = Math.Max(1, Snapper.BeatDivision);

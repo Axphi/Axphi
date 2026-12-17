@@ -29,9 +29,10 @@ public sealed class AppCommand(string id, string displayName, ICommand command, 
 
 /// <summary>
 /// 快捷键生效的场合, 例如"判定线编辑模式"和"预览模式"。同一 <see cref="Group"/> 里名字不同的场合互斥 (任何时候最多一个生效),
-/// 所以分给它们的同一个手势不冲突: 例如 R 在判定线编辑模式里放置 Flick, 其他时候显示旋转属性。
+/// 所以分给它们的同一个手势不冲突: 例如 R 在判定线编辑模式里 (时间线上没有选中图层时) 放置 Flick, 其他时候显示旋转属性。
+/// <para>场合可以是另一个场合的细分 (<see cref="Parent"/>): 只在上级场合生效时才可能生效, 所以和上级场合互斥的场合也和它互斥。</para>
 /// </summary>
-public sealed class ShortcutContext(string group, string name, Func<bool> isActive)
+public sealed class ShortcutContext(string group, string name, Func<bool> isActive, ShortcutContext? parent = null)
 {
     /// <summary>互斥的一组场合 (例如"中间区域": 预览 / 判定线编辑)。</summary>
     public string Group { get; } = group;
@@ -39,13 +40,23 @@ public sealed class ShortcutContext(string group, string name, Func<bool> isActi
     /// <summary>显示给用户的名字 (快捷键设置里显示)。</summary>
     public string Name { get; } = name;
 
-    public bool IsActive => isActive();
+    /// <summary>上级场合 (这个场合是它的细分), 没有时为 null。</summary>
+    public ShortcutContext? Parent { get; } = parent;
+
+    public bool IsActive => Parent?.IsActive != false && isActive();
+
+    private IEnumerable<ShortcutContext> SelfAndParents()
+    {
+        for (var c = this; c is not null; c = c.Parent) yield return c;
+    }
 
     /// <summary>
-    /// 两个场合可能同时生效 (分给它们的同一个手势就冲突): 有一个不限场合, 或不是同一组互斥的场合, 或就是同一个场合。
+    /// 两个场合可能同时生效 (分给它们的同一个手势就冲突): 有一个不限场合; 或者它们 (连同各自的上级场合) 之间
+    /// 没有同一组里名字不同 (互斥) 的一对。
     /// </summary>
     public static bool CanOverlap(ShortcutContext? a, ShortcutContext? b) =>
-        a is null || b is null || a.Group != b.Group || a.Name == b.Name;
+        a is null || b is null
+        || !a.SelfAndParents().Any(x => b.SelfAndParents().Any(y => x.Group == y.Group && x.Name != y.Name));
 }
 
 /// <summary>

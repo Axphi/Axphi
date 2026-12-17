@@ -181,19 +181,43 @@ public sealed class LineEditorRangeTests
     // ================= 滚轮幅度设置 =================
 
     [TestMethod]
-    public void WheelStep_FromPreferences()
+    public void WheelTicks_FromPreferences_MouseNotchesStepTicks_SmoothScrollStaysPixels()
     {
-        var (_, e, _, prefs) = Create();
-        Assert.AreEqual(24, e.WheelStepPx);
+        var (_, e, _, prefs) = Create(); // 120 BPM, 默认细分 1/4 拍: 一个刻度 125ms
+        e.Timeline.Snapper.BeatDivision = 4;
+        Assert.AreEqual(2, e.WheelTicks, "默认每格 2 个刻度");
         Assert.AreEqual(1.1, e.WheelZoomStep);
 
-        prefs.LineEditorWheelStep = 48;
-        e.Wheel(1, ctrl: false, shift: true);   // Shift: 横向平移 48 像素
-        Assert.AreEqual(850 + 48, e.XToScreen(0), 1e-9);
+        e.Wheel(1, ctrl: false);                // 鼠标一格: 2 个刻度, 向上 = 往后
+        Assert.AreEqual(250, e.Playhead.Ms, 1e-9);
+        e.Wheel(-3, ctrl: false);               // 快速滚动一次 3 格: 6 个刻度 (不超出 0)
+        Assert.AreEqual(0, e.Playhead.Ms, 1e-9);
+        prefs.LineEditorWheelTicks = 8;
+        e.Wheel(1, ctrl: false);
+        Assert.AreEqual(1000, e.Playhead.Ms, 1e-9, "8 个刻度 = 2 拍");
+        e.Timeline.Snapper.BeatDivision = 16;
+        e.Wheel(1, ctrl: false);
+        Assert.AreEqual(1000 + 8 * 31.25, e.Playhead.Ms, 1e-9, "刻度跟着吸附的细分");
+        e.Playhead.Ms = 1010;                   // 不在刻度上: 第一步先落到刻度上 (同 ← / →)
+        e.Wheel(-1, ctrl: false);
+        Assert.AreEqual(1000 - 7 * 31.25, e.Playhead.Ms, 1e-9);
+
+        prefs.ReverseLineEditorWheel = true;    // 反转: 向上 = 往前
+        e.Playhead.Ms = 2000;
+        e.Wheel(1, ctrl: false);
+        Assert.AreEqual(2000 - 8 * 31.25, e.Playhead.Ms, 1e-9);
+        prefs.ReverseLineEditorWheel = false;
+
+        // 触摸板 (滚动量不是整格): 仍按像素平滑滚动, 每单位 24 像素, 与刻度设置无关
+        e.Playhead.Ms = 2000;
+        for (int i = 0; i < 10; i++) e.Wheel(0.1, ctrl: false);
+        Assert.AreEqual(2000 + 24 / 0.25, e.Playhead.Ms, 2000.0 / 128 / 2 + 1e-9, "10 × 0.1 = 24 像素 = 96ms (游标落在最小单位上)");
+
+        // Shift + 滚轮 / 横向滚动: 每格 24 像素
+        e.Wheel(1, ctrl: false, shift: true);
+        Assert.AreEqual(850 + 24, e.XToScreen(0), 1e-9);
         e.HorizontalWheel(-1);
         Assert.AreEqual(850, e.XToScreen(0), 1e-9);
-        e.Wheel(1, ctrl: false);                // 拖动时间: 48 像素 = 192ms (游标落在最小单位上)
-        Assert.AreEqual(48 / 0.25, e.Playhead.Ms, 2000.0 / 128 / 2 + 1e-9);
 
         prefs.LineEditorZoomStep = 1.5;
         e.Wheel(1, ctrl: true);
@@ -204,45 +228,76 @@ public sealed class LineEditorRangeTests
     }
 
     [TestMethod]
-    public void WheelPreferences_ClampAndPersist_AndToleratesBadValues()
+    public void WholeNotches_MouseVsSmooth()
+    {
+        Assert.AreEqual(1, LineEditorViewModel.WholeNotches(1));
+        Assert.AreEqual(-2, LineEditorViewModel.WholeNotches(-2));
+        Assert.IsNull(LineEditorViewModel.WholeNotches(0.1));
+        Assert.IsNull(LineEditorViewModel.WholeNotches(-1.5));
+        Assert.IsNull(LineEditorViewModel.WholeNotches(0));
+    }
+
+    [TestMethod]
+    public void ArrowCommands_OneTick_FollowWheelDirection()
+    {
+        var (_, e, _, prefs) = Create();
+        e.Timeline.Snapper.BeatDivision = 4;
+        prefs.LineEditorWheelTicks = 8; // ↑ / ↓ 总是一个刻度
+        e.TickUpCommand.Execute(null);
+        Assert.AreEqual(125, e.Playhead.Ms, 1e-9, "↑ = 滚轮向上 = 往后");
+        e.TickUpCommand.Execute(null);
+        e.TickDownCommand.Execute(null);
+        Assert.AreEqual(125, e.Playhead.Ms, 1e-9);
+        prefs.ReverseLineEditorWheel = true;
+        e.TickUpCommand.Execute(null);
+        Assert.AreEqual(0, e.Playhead.Ms, 1e-9, "反转后 ↑ = 往前");
+        e.TickDownCommand.Execute(null);
+        Assert.AreEqual(125, e.Playhead.Ms, 1e-9);
+    }
+
+    [TestMethod]
+    public void WheelPreferences_ClampAndPersist_OldPixelValueNotReadAsTicks()
     {
         var path = Path.Combine(Path.GetTempPath(), $"axphi-prefs-{Guid.NewGuid():N}.json");
         try
         {
             var p = new UserPreferences(path);
-            Assert.AreEqual(UserPreferences.DefaultLineEditorWheelStep, p.LineEditorWheelStep);
+            Assert.AreEqual(UserPreferences.DefaultLineEditorWheelTicks, p.LineEditorWheelTicks);
             Assert.AreEqual(UserPreferences.DefaultLineEditorZoomStep, p.LineEditorZoomStep);
             var changed = new List<string?>();
             p.PropertyChanged += (_, a) => changed.Add(a.PropertyName);
 
-            p.LineEditorWheelStep = 40;
+            p.LineEditorWheelTicks = 16;
             p.LineEditorZoomStep = 1.25;
-            CollectionAssert.Contains(changed, nameof(UserPreferences.LineEditorWheelStep));
+            CollectionAssert.Contains(changed, nameof(UserPreferences.LineEditorWheelTicks));
             CollectionAssert.Contains(changed, nameof(UserPreferences.LineEditorZoomStep));
             var reloaded = new UserPreferences(path);
-            Assert.AreEqual(40, reloaded.LineEditorWheelStep);
+            Assert.AreEqual(16, reloaded.LineEditorWheelTicks);
             Assert.AreEqual(1.25, reloaded.LineEditorZoomStep);
             Assert.IsFalse(reloaded.ReverseLineEditorWheel, "其他设置不受影响");
+            StringAssert.Contains(File.ReadAllText(path), "\"lineEditorWheelTicks\": 16");
+            Assert.DoesNotContain("lineEditorWheelStep", File.ReadAllText(path), "旧的像素字段不再写入");
 
-            // 超出范围夹住; 不是数时不改
-            p.LineEditorWheelStep = 10_000;
-            Assert.AreEqual(UserPreferences.MaxLineEditorWheelStep, p.LineEditorWheelStep);
-            p.LineEditorWheelStep = 0;
-            Assert.AreEqual(UserPreferences.MinLineEditorWheelStep, p.LineEditorWheelStep);
+            // 超出范围夹住
+            p.LineEditorWheelTicks = 10_000;
+            Assert.AreEqual(256, p.LineEditorWheelTicks);
+            p.LineEditorWheelTicks = 0;
+            Assert.AreEqual(1, p.LineEditorWheelTicks);
             p.LineEditorZoomStep = 1;
             Assert.AreEqual(UserPreferences.MinLineEditorZoomStep, p.LineEditorZoomStep);
             p.LineEditorZoomStep = double.NaN;
             Assert.AreEqual(UserPreferences.DefaultLineEditorZoomStep, p.LineEditorZoomStep);
 
-            // 旧文件没有这两项: 用默认值; 手改成离谱的值: 夹住
-            File.WriteAllText(path, "{ \"reverseLineEditorWheel\": true }");
+            // 旧版本的文件: 每格滚动存的是像素 (lineEditorWheelStep), 不能当成刻度数 → 用默认的 2 个刻度
+            File.WriteAllText(path, "{ \"reverseLineEditorWheel\": true, \"lineEditorWheelStep\": 48 }");
             var old = new UserPreferences(path);
-            Assert.AreEqual(24, old.LineEditorWheelStep);
+            Assert.AreEqual(2, old.LineEditorWheelTicks);
             Assert.AreEqual(1.1, old.LineEditorZoomStep);
             Assert.IsTrue(old.ReverseLineEditorWheel);
-            File.WriteAllText(path, "{ \"lineEditorWheelStep\": -5, \"lineEditorZoomStep\": 99 }");
+            // 手改成离谱的值: 夹住
+            File.WriteAllText(path, "{ \"lineEditorWheelTicks\": -5, \"lineEditorZoomStep\": 99 }");
             var bad = new UserPreferences(path);
-            Assert.AreEqual(UserPreferences.MinLineEditorWheelStep, bad.LineEditorWheelStep);
+            Assert.AreEqual(1, bad.LineEditorWheelTicks);
             Assert.AreEqual(UserPreferences.MaxLineEditorZoomStep, bad.LineEditorZoomStep);
         }
         finally
@@ -257,25 +312,34 @@ public sealed class LineEditorRangeTests
         var s = new DocumentSession();
         var prefs = new UserPreferences();
         var vm = new ViewModels.SettingsViewModel(s, Fakes.CreatePreview(s), preferences: prefs);
-        Assert.AreEqual(24, vm.LineEditorWheelStep);
+        Assert.AreEqual(2, vm.LineEditorWheelTicks);
+        Assert.AreEqual("2", vm.LineEditorWheelTicksText);
         Assert.AreEqual(1.1, vm.LineEditorZoomStep);
+        CollectionAssert.AreEqual(new[] { "1", "2", "4", "8", "16", "32", "64" }, ViewModels.SettingsViewModel.LineEditorWheelTickChoices.ToArray(),
+            "下拉里是 2 的幂");
         var changed = new List<string?>();
         vm.PropertyChanged += (_, a) => changed.Add(a.PropertyName);
 
-        vm.LineEditorWheelStep = 60;
+        vm.LineEditorWheelTicksText = "32";
         vm.LineEditorZoomStep = 1.3;
-        Assert.AreEqual(60, prefs.LineEditorWheelStep);
+        Assert.AreEqual(32, prefs.LineEditorWheelTicks);
         Assert.AreEqual(1.3, prefs.LineEditorZoomStep);
-        CollectionAssert.Contains(changed, nameof(ViewModels.SettingsViewModel.LineEditorWheelStep));
+        CollectionAssert.Contains(changed, nameof(ViewModels.SettingsViewModel.LineEditorWheelTicksText));
         CollectionAssert.Contains(changed, nameof(ViewModels.SettingsViewModel.LineEditorZoomStep));
 
+        vm.LineEditorWheelTicksText = "12"; // 不是 2 的幂也可以
+        Assert.AreEqual(12, prefs.LineEditorWheelTicks);
+        vm.LineEditorWheelTicksText = "";   // 正在输入 (清空了): 不改
+        vm.LineEditorWheelTicksText = "abc";
+        Assert.AreEqual(12, prefs.LineEditorWheelTicks);
         changed.Clear();
-        vm.LineEditorWheelStep = 999; // 夹住后输入框也要显示夹住后的值
-        Assert.AreEqual(240, vm.LineEditorWheelStep);
-        CollectionAssert.Contains(changed, nameof(ViewModels.SettingsViewModel.LineEditorWheelStep));
+        vm.LineEditorWheelTicksText = "999"; // 夹住后输入框也要显示夹住后的值
+        Assert.AreEqual(256, vm.LineEditorWheelTicks);
+        Assert.AreEqual("256", vm.LineEditorWheelTicksText);
+        CollectionAssert.Contains(changed, nameof(ViewModels.SettingsViewModel.LineEditorWheelTicksText));
 
         vm.ResetLineEditorWheelCommand.Execute(null);
-        Assert.AreEqual(24, prefs.LineEditorWheelStep);
+        Assert.AreEqual(2, prefs.LineEditorWheelTicks);
         Assert.AreEqual(1.1, prefs.LineEditorZoomStep);
         Assert.IsFalse(s.History.CanUndo); // 本机设置, 不进撤销栈
     }

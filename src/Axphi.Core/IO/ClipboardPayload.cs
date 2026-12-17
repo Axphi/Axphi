@@ -18,6 +18,9 @@ public enum ClipboardKind
 
     /// <summary>若干 note。</summary>
     Notes,
+
+    /// <summary>关键帧和 note 一起 (同时选中了两者): 时间都相对其中最早的一个, 粘贴后保持彼此的相对时间。</summary>
+    Mixed,
 }
 
 /// <summary>关键帧所属对象的种类。</summary>
@@ -73,6 +76,7 @@ public sealed record ClipGroupNode(string Name, bool IsExpanded, IReadOnlyList<C
 /// <item>关键帧: 相对最早一个关键帧的偏移 (见 <see cref="ClipKeyframe"/>)。</item>
 /// <item>note: 所有时间 (打击、Hold 结束、属性关键帧) 写成相对最早打击时间的偏移,
 /// <c>B0:x</c> 表示 x 拍, <c>T0:x</c> 表示 x 毫秒。</item>
+/// <item>关键帧和 note 一起: 两者的时间都相对其中最早的一个 (关键帧的时刻、note 的打击时间)。</item>
 /// </list>
 /// </summary>
 public sealed class ClipboardPayload
@@ -100,14 +104,21 @@ public sealed class ClipboardPayload
 
     public ClipboardKind Kind => _dto.Kind;
 
-    /// <summary>判定线数 / 关键帧数 / note 数。</summary>
+    /// <summary>判定线数 / 关键帧数 / note 数 (关键帧和 note 一起时为两者之和)。</summary>
     public int Count => _dto.Kind switch
     {
         ClipboardKind.Layers => _dto.Lines?.Count ?? 0,
         ClipboardKind.Keyframes => _dto.Tracks?.Sum(t => t.KeyframeCount) ?? 0,
         ClipboardKind.Notes => _dto.Notes?.Count ?? 0,
+        ClipboardKind.Mixed => (_dto.Tracks?.Sum(t => t.KeyframeCount) ?? 0) + (_dto.Notes?.Count ?? 0),
         _ => 0,
     };
+
+    /// <summary>含有关键帧 (<see cref="ClipboardKind.Keyframes"/> 或 <see cref="ClipboardKind.Mixed"/>)。</summary>
+    public bool HasKeyframes => Kind is ClipboardKind.Keyframes or ClipboardKind.Mixed;
+
+    /// <summary>含有 note (<see cref="ClipboardKind.Notes"/> 或 <see cref="ClipboardKind.Mixed"/>)。</summary>
+    public bool HasNotes => Kind is ClipboardKind.Notes or ClipboardKind.Mixed;
 
     public string Serialize() => _json;
 
@@ -150,15 +161,45 @@ public sealed class ClipboardPayload
     public static ClipboardPayload FromKeyframes(Chart chart, IEnumerable<KeyframeSource> keyframes)
     {
         var list = keyframes.ToList();
-        var time = chart.Rulers;
-        double anchorMs = 0, anchorBeat = 0;
-        if (list.Count > 0)
-        {
-            var first = list.MinBy(k => time.ToMs(k.Keyframe.Time));
-            anchorMs = time.ToMs(first.Keyframe.Time);
-            anchorBeat = time.ToBeat(first.Keyframe.Time);
-        }
+        var (anchorMs, anchorBeat) = Earliest(chart, list.Select(k => k.Keyframe.Time));
+        var (tracks, layers) = KeyframeDtos(chart, list, anchorMs, anchorBeat);
+        return new ClipboardPayload(new ClipboardDto { Kind = ClipboardKind.Keyframes, Tracks = tracks, Layers = layers });
+    }
 
+    /// <summary>
+    /// 复制关键帧和 note (同时选中了两者)。只有一种时同 <see cref="FromKeyframes"/> / <see cref="FromNotes"/>;
+    /// 两种都有时 (<see cref="ClipboardKind.Mixed"/>) 时间都相对其中最早的一个 (关键帧的时刻、note 的打击时间),
+    /// 粘贴时最早的落在游标上, 关键帧和 note 之间的相对时间不变。
+    /// </summary>
+    public static ClipboardPayload FromItems(Chart chart, IEnumerable<KeyframeSource> keyframes, IEnumerable<Note> notes)
+    {
+        var kfs = keyframes.ToList();
+        var ns = notes.ToList();
+        if (ns.Count == 0) return FromKeyframes(chart, kfs);
+        if (kfs.Count == 0) return FromNotes(chart, ns);
+        var (anchorMs, anchorBeat) = Earliest(chart, kfs.Select(k => k.Keyframe.Time).Concat(ns.Select(n => n.HitTime)));
+        var (tracks, layers) = KeyframeDtos(chart, kfs, anchorMs, anchorBeat);
+        return new ClipboardPayload(new ClipboardDto
+        {
+            Kind = ClipboardKind.Mixed, Tracks = tracks, Layers = layers, Notes = NoteDtos(chart, ns, anchorMs, anchorBeat),
+        });
+    }
+
+    /// <summary>最早的时刻 (毫秒和拍); 没有时为 0。</summary>
+    private static (double Ms, double Beat) Earliest(Chart chart, IEnumerable<TimeRef> times)
+    {
+        var time = chart.Rulers;
+        var list = times.ToList();
+        if (list.Count == 0) return (0, 0);
+        var first = list.MinBy(time.ToMs);
+        return (time.ToMs(first), time.ToBeat(first));
+    }
+
+    /// <summary>关键帧 → 按属性分组的 DTO (时间相对锚点), 以及来源判定线 (按叠放顺序)。</summary>
+    private static (List<KeyframeTrackDto> Tracks, List<string> Layers) KeyframeDtos(
+        Chart chart, List<KeyframeSource> list, double anchorMs, double anchorBeat)
+    {
+        var time = chart.Rulers;
         var tracks = new List<KeyframeTrackDto>();
         foreach (var group in list.GroupBy(k => (k.Owner, k.LineId, k.NoteId, k.PropertyId)))
         {
@@ -193,31 +234,31 @@ public sealed class ClipboardPayload
         var lineIds = list.Where(k => k.Owner == KeyframeOwnerKind.Line && k.LineId is not null).Select(k => k.LineId!).ToHashSet();
         var layers = chart.Layout.Descendants().OfType<LineTrack>().Select(t => t.LineId).Where(lineIds.Remove).ToList();
         layers.AddRange(lineIds.Order(StringComparer.Ordinal)); // 不在布局里的 (不应出现) 放到最后
-        return new ClipboardPayload(new ClipboardDto { Kind = ClipboardKind.Keyframes, Tracks = tracks, Layers = layers });
+        return (tracks, layers);
     }
 
     /// <summary>复制 note。所有时间相对最早的打击时间。</summary>
     public static ClipboardPayload FromNotes(Chart chart, IEnumerable<Note> notes)
     {
+        var list = notes.ToList();
+        var (anchorMs, anchorBeat) = Earliest(chart, list.Select(n => n.HitTime));
+        return new ClipboardPayload(new ClipboardDto { Kind = ClipboardKind.Notes, Notes = NoteDtos(chart, list, anchorMs, anchorBeat) });
+    }
+
+    /// <summary>note → DTO, 按打击时间排序, 所有时间 (打击、Hold 结束、属性关键帧) 相对锚点。</summary>
+    private static List<NoteDto> NoteDtos(Chart chart, IEnumerable<Note> notes, double anchorMs, double anchorBeat)
+    {
         var time = chart.Rulers;
-        var list = notes.OrderBy(n => time.ToMs(n.HitTime)).ToList();
-        double anchorMs = 0, anchorBeat = 0;
-        if (list.Count > 0)
-        {
-            anchorMs = time.ToMs(list[0].HitTime);
-            anchorBeat = time.ToBeat(list[0].HitTime);
-        }
         TimeRef Relative(TimeRef t) => IsBeatLike(chart, t)
             ? TimeRef.Beat(time.ToBeat(t) - anchorBeat)
             : TimeRef.Ms(time.ToMs(t) - anchorMs);
 
-        var dtos = list.Select(n =>
+        return notes.OrderBy(n => time.ToMs(n.HitTime)).Select(n =>
         {
             var dto = ChartMapper.ToDto(n);
             MapTimes(dto, Relative);
             return dto;
         }).ToList();
-        return new ClipboardPayload(new ClipboardDto { Kind = ClipboardKind.Notes, Notes = dtos });
     }
 
     /// <summary>B0, 或在拍空间等分的派生尺子。</summary>
@@ -243,6 +284,7 @@ public sealed class ClipboardPayload
                 ClipboardKind.Layers => dto.Lines is not null,
                 ClipboardKind.Keyframes => dto.Tracks is not null,
                 ClipboardKind.Notes => dto.Notes is not null,
+                ClipboardKind.Mixed => dto.Tracks is not null && dto.Notes is not null,
                 _ => false,
             };
             if (!valid) return null;
@@ -307,7 +349,7 @@ public sealed class ClipboardPayload
     {
         get
         {
-            if (Kind != ClipboardKind.Keyframes) return [];
+            if (!HasKeyframes) return [];
             var fromTracks = _dto.Tracks!.Where(t => t.Owner == KeyframeOwnerKind.Line && t.Line is not null).Select(t => t.Line!).Distinct().ToList();
             if (_dto.Layers is not { } layers) return fromTracks;
             var ordered = layers.Where(fromTracks.Contains).Distinct().ToList();
@@ -319,7 +361,7 @@ public sealed class ClipboardPayload
     /// <summary>剪贴板里的关键帧, 按属性分组。</summary>
     public IReadOnlyList<ClipKeyframeTrack> GetKeyframeTracks()
     {
-        if (Kind != ClipboardKind.Keyframes) return [];
+        if (!HasKeyframes) return [];
         return _dto.Tracks!.Select(t =>
         {
             var (type, kfs) = t switch
@@ -345,7 +387,7 @@ public sealed class ClipboardPayload
     /// <summary>生成要粘贴的 note (新的 Id), 最早的一个落在 <paramref name="anchor"/> 上。</summary>
     public IReadOnlyList<Note> InstantiateNotes(ITimeResolver target, TimeRef anchor)
     {
-        if (Kind != ClipboardKind.Notes) return [];
+        if (!HasNotes) return [];
         double anchorMs = target.ToMs(anchor), anchorBeat = target.ToBeat(anchor);
         return Clone().Notes!.Select(dto =>
         {
@@ -460,7 +502,7 @@ internal sealed class ClipboardDto
     public List<LineDto>? Lines { get; set; }
     public List<LayoutNodeDto>? Layout { get; set; }
 
-    // 关键帧
+    // 关键帧 (关键帧和 note 一起时 Tracks 和 Notes 都有, 时间相对同一个锚点)
     public List<KeyframeTrackDto>? Tracks { get; set; }
 
     /// <summary>关键帧的来源判定线 Id, 按复制时的叠放顺序 (从上到下)。可省略 (旧数据), 旧版本读取时忽略。</summary>

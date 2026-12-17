@@ -54,6 +54,165 @@ public sealed class RemoveRulerCommand(RulerGraph graph, Ruler ruler, string des
     public void Undo() => graph.Add(ruler);
 }
 
+/// <summary>
+/// 修改一把派生尺子的定义 (起止、等分数), 一步撤销。用到这把尺子的时间 (note、关键帧、图层起止、合成时长、别的尺子的端点)
+/// 都保持原来的位置不动: 新尺子上恰好有刻度的, 换成新尺子上的那个刻度 (仍挂在这把尺子上); 没有的 (等分数变了对不上,
+/// 或者范围缩小后落在尺子外面) 改为挂在拍子 (B0) 上的同一位置 (BPM 为 0 的冻结中改为毫秒)。
+/// </summary>
+public sealed class EditRulerCommand : IUndoableCommand
+{
+    private readonly RulerGraph _graph;
+    private readonly Model.Chart _chart;
+    private readonly Ruler _old;
+    private readonly Ruler _new;
+    private readonly List<(Ruler Old, Ruler New)> _dependents = [];
+    private readonly List<(Model.JudgeLine Line, TimeRef? Start, TimeRef? End, TimeRef? NewStart, TimeRef? NewEnd)> _lines = [];
+    private readonly TimeRef _oldDuration;
+    private readonly TimeRef _newDuration;
+    private readonly KeyframesCommand? _keyframes;
+    private readonly SetNoteTimesCommand? _notes;
+
+    public EditRulerCommand(Model.Chart chart, Ruler newDefinition, string description)
+    {
+        _chart = chart;
+        _graph = chart.Rulers;
+        _old = _graph.Find(newDefinition.Id) ?? throw new InvalidOperationException($"尺子 {newDefinition.Id} 不存在。");
+        if (_old.IsRoot) throw new InvalidOperationException("根尺子不能修改。");
+        if (_graph.Validate(newDefinition) is { } error) throw new InvalidOperationException(error);
+        _new = newDefinition;
+        Description = description;
+        var id = _old.Id;
+
+        // 先按旧定义解析出所有用到它的时间, 再换上新定义求新的写法 (最后换回去)
+        var refs = new HashSet<TimeRef>();
+        void Collect(TimeRef? t)
+        {
+            if (t is { } v && v.Ruler == id) refs.Add(v);
+        }
+        Collect(chart.Duration);
+        foreach (var r in _graph.Rulers)
+            if (!r.IsRoot && r.Id != id) { Collect(r.Start); Collect(r.End); }
+        foreach (var line in chart.Lines)
+        {
+            Collect(line.Start);
+            Collect(line.End);
+            foreach (var p in Model.PropertyCatalog.Line) foreach (var k in p.Get(line).KeyframeList) Collect(k.Time);
+            foreach (var note in line.Notes)
+            {
+                Collect(note.HitTime);
+                Collect(note.HoldEnd);
+                foreach (var p in Model.PropertyCatalog.Note) foreach (var k in p.Get(note).KeyframeList) Collect(k.Time);
+            }
+        }
+
+        var old = refs.ToDictionary(t => t, t => (Ms: _graph.ToMs(t), Beat: _graph.ToBeat(t)));
+        var map = new Dictionary<TimeRef, TimeRef>();
+        _graph.Replace(_new);
+        try
+        {
+            foreach (var (t, (ms, beat)) in old) map[t] = Rebase(t, ms, beat);
+        }
+        finally
+        {
+            _graph.Replace(_old);
+        }
+        TimeRef Map(TimeRef t) => t.Ruler == id ? map[t] : t;
+        TimeRef? MapN(TimeRef? t) => t is { } v ? Map(v) : null;
+
+        _oldDuration = chart.Duration;
+        _newDuration = Map(chart.Duration);
+        foreach (var r in _graph.Rulers)
+        {
+            if (r.IsRoot || r.Id == id || (r.Start.Ruler != id && r.End.Ruler != id)) continue;
+            _dependents.Add((r, r with { Start = Map(r.Start), End = Map(r.End) }));
+        }
+
+        var keyframes = new List<KeyframeChange>();
+        var notes = new List<(Model.Note, TimeRef, TimeRef?)>();
+        void Keys(Animation.IAnimatedProperty p)
+        {
+            foreach (var k in p.KeyframeList)
+                if (k.Time.Ruler == id && Map(k.Time) != k.Time) keyframes.Add(new KeyframeChange(p, k, k.WithTime(Map(k.Time))));
+        }
+        foreach (var line in chart.Lines)
+        {
+            if (line.Start?.Ruler == id || line.End?.Ruler == id)
+                _lines.Add((line, line.Start, line.End, MapN(line.Start), MapN(line.End)));
+            foreach (var p in Model.PropertyCatalog.Line) Keys(p.Get(line));
+            foreach (var note in line.Notes)
+            {
+                if (note.HitTime.Ruler == id || note.HoldEnd?.Ruler == id)
+                    notes.Add((note, Map(note.HitTime), MapN(note.HoldEnd)));
+                foreach (var p in Model.PropertyCatalog.Note) Keys(p.Get(note));
+            }
+        }
+        if (keyframes.Count > 0) _keyframes = new KeyframesCommand(description, keyframes);
+        if (notes.Count > 0) _notes = new SetNoteTimesCommand(notes, description);
+        MovedReferences = map.Count(kv => kv.Value.Ruler != id);
+    }
+
+    /// <summary>
+    /// 一个时间在新定义下的写法 (位置不变): 原来在刻度上的, 新尺子上同一位置也有刻度 (且在范围内) 时用那个刻度;
+    /// 原来是尺子上的小数位置的, 在范围内时仍用尺子上的小数位置; 否则换成 B0 的拍 (冻结中换成 T0 的毫秒)。
+    /// </summary>
+    private TimeRef Rebase(TimeRef t, double ms, double beat)
+    {
+        int n = _new.Segments;
+        if (double.IsFinite(ms))
+        {
+            double local = _graph.ToLocal(_new.Id, ms);
+            double rounded = Math.Round(local);
+            if (t.IsOnTick)
+            {
+                if (Math.Abs(local - rounded) < 1e-6 && rounded >= 0 && rounded <= n) return new TimeRef(_new.Id, rounded);
+            }
+            else if (local >= 0 && local <= n) return new TimeRef(_new.Id, local);
+        }
+        if (double.IsFinite(beat) && Math.Abs(_graph.ToMs(TimeRef.Beat(beat)) - ms) < 0.01) return TimeRef.Beat(beat);
+        return TimeRef.Ms(ms);
+    }
+
+    public string Description { get; }
+
+    public Ruler OldDefinition => _old;
+
+    public Ruler NewDefinition => _new;
+
+    /// <summary>因为新尺子上没有对应刻度而改挂到拍子 (或毫秒) 上的时间个数 (位置都不变)。</summary>
+    public int MovedReferences { get; }
+
+    /// <summary>新定义和旧定义是否不同。</summary>
+    public bool ChangesAnything => !_old.SameDefinition(_new) || _old.Name != _new.Name;
+
+    public void Execute()
+    {
+        _graph.Replace(_new);
+        foreach (var (_, d) in _dependents) _graph.Replace(d);
+        foreach (var (line, _, _, s, e) in _lines)
+        {
+            line.Start = s;
+            line.End = e;
+        }
+        _chart.Duration = _newDuration;
+        _keyframes?.Execute();
+        _notes?.Execute();
+    }
+
+    public void Undo()
+    {
+        _notes?.Undo();
+        _keyframes?.Undo();
+        _chart.Duration = _oldDuration;
+        foreach (var (line, s, e, _, _) in _lines)
+        {
+            line.Start = s;
+            line.End = e;
+        }
+        foreach (var (d, _) in _dependents) _graph.Replace(d);
+        _graph.Replace(_old);
+    }
+}
+
 /// <summary>替换整张 BPM 表 (初始 BPM + 全部 BPM 关键帧), 例如应用 BPM 分析的结果。撤销时原样放回原来的关键帧。</summary>
 public sealed class SetTempoCommand(TempoMap tempo, double initialBpm, IEnumerable<TempoKeyframe> keyframes, string description) : IUndoableCommand
 {

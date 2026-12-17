@@ -113,8 +113,8 @@ public sealed partial class TimelineViewModel
     private const double TailHitPx = 4;
 
     /// <summary>
-    /// note 行上命中的 note: 菱形 ±6px, Hold 尾巴 ±4px (尾巴优先, 方便短 Hold 也能拉长); 分道时只算指针所在那一道的 note。
-    /// 重叠时取画在最上面的那个: 选中的 (后画), 否则排在后面的。
+    /// note 行上命中的 note: Hold 尾巴 ±4px 优先 (方便短 Hold 也能拉长), 否则是指针处的簇 (见 <see cref="ClusterAt"/>) 画在最上面的那个
+    /// (<see cref="ClusterTop"/>: 选中的, 否则排在最后的)。分道时只算指针所在那一道。
     /// </summary>
     public NoteHit? HitTestNote(double x, double y)
     {
@@ -135,14 +135,7 @@ public sealed partial class TimelineViewModel
             }
         }
         if (hit is not null) return hit;
-        for (int i = last; i >= first; i--)
-        {
-            var s = spans[i];
-            if (!InBand(row, s, ly) || Math.Abs(MsToX(s.HitMs) - x) > NoteHitPx) continue;
-            if (Notes.Contains(s.Note)) return new NoteHit(row.Line, s.Note, false);
-            hit ??= new NoteHit(row.Line, s.Note, false);
-        }
-        return hit;
+        return ClusterAt(row, x, ly) is { } c ? new NoteHit(row.Line, ClusterTop(row, c), false) : null;
     }
 
     private static bool InBand(TimelineRow row, in NoteSpan s, double ly)
@@ -152,25 +145,75 @@ public sealed partial class TimelineViewModel
         return ly >= off && ly < off + h;
     }
 
+    // ================= 簇 (叠成一个图形的 note) =================
+
+    private readonly Dictionary<JudgeLine, (NoteSpan[] Spans, double PxPerMs, double Height, NoteCluster[] Clusters)> _noteClusters =
+        new(ReferenceEqualityComparer.Instance);
+
     /// <summary>
-    /// 指针处叠在一起的 note (不分道, 按排序先后): 菱形 ±6px 或 Hold 的整段 (含尾巴) 盖住指针所在时刻的。
-    /// 不在 note 行上时为空。两个以上时视图显示 "×N", Alt+单击在它们之间轮流选中。
+    /// note 行的簇 (见 <see cref="NoteClusters"/>), 按开始时间排序。绘制、命中、悬停的 "×N"、轮流选中都用它。
+    /// 按 (note 区间, 缩放, 行高) 缓存: 和横向滚动无关。
+    /// </summary>
+    public NoteCluster[] NoteClustersOf(NoteRow row)
+    {
+        var spans = NoteSpansOf(row.Line);
+        if (_noteClusters.TryGetValue(row.Line, out var c) && ReferenceEquals(c.Spans, spans) && c.PxPerMs == PxPerMs && c.Height == row.Height)
+            return c.Clusters;
+        var clusters = NoteClusters.Build(spans, row.Height, PxPerMs);
+        _noteClusters[row.Line] = (spans, PxPerMs, row.Height, clusters);
+        return clusters;
+    }
+
+    /// <summary>簇里画在最上面的 note: 选中的 (有几个时取排在最后的), 否则排在最后的。单击命中的就是它。</summary>
+    public Note ClusterTop(NoteRow row, NoteCluster cluster)
+    {
+        var spans = NoteSpansOf(row.Line);
+        for (int k = cluster.Members.Length - 1; k >= 0; k--)
+            if (Notes.Contains(spans[cluster.Members[k]].Note)) return spans[cluster.Members[k]].Note;
+        return spans[cluster.Members[^1]].Note;
+    }
+
+    /// <summary>
+    /// 行内坐标 (<paramref name="x"/> 视图 x, <paramref name="ly"/> 相对行顶) 处的簇: 指针在簇所在的道里, 横向在菱形 ±6px 以内
+    /// (叠放的两个菱形再往右多算错开的那一点)。几个都沾边时取顶上是选中 note 的, 再取最近的。
+    /// </summary>
+    public NoteCluster? ClusterAt(NoteRow row, double x, double ly)
+    {
+        var clusters = NoteClustersOf(row);
+        int i = NoteClusters.LowerBound(clusters, XToMs(x - NoteHitPx - NoteClusters.StackOffset - 1));
+        NoteCluster? best = null;
+        bool bestSelected = false;
+        double bestDist = double.PositiveInfinity;
+        for (; i < clusters.Length; i++)
+        {
+            var c = clusters[i];
+            double cx = MsToX(c.AnchorMs);
+            if (cx > x + NoteHitPx + 1) break;
+            if (ly < c.BandOffset || ly >= c.BandOffset + c.BandHeight) continue;
+            double d = x - cx;
+            if (d < -NoteHitPx || d > NoteHitPx + c.StackOffset) continue;
+            bool selected = Notes.Contains(ClusterTop(row, c));
+            double dist = Math.Abs(d);
+            if (best is null || (selected && !bestSelected) || (selected == bestSelected && dist <= bestDist))
+            {
+                best = c;
+                bestSelected = selected;
+                bestDist = dist;
+            }
+        }
+        return best;
+    }
+
+    /// <summary>
+    /// 指针处叠在一起的 note: 指针处的簇 (<see cref="ClusterAt"/>) 里的所有 note, 按时间先后; 不在簇上或不在 note 行上时为空。
+    /// 两个以上时视图显示 "×N" (和簇旁边的个数标签是同一个数), Alt+单击 (或再次单击已选中的) 在它们之间轮流选中。
     /// </summary>
     public IReadOnlyList<Note> NotesStackedAt(double x, double y)
     {
         if (RowAtY(y) is not NoteRow row) return [];
+        if (ClusterAt(row, x, y + ScrollY - row.Top) is not { } c) return [];
         var spans = NoteSpansOf(row.Line);
-        int first = FirstNoteReaching(row.Line, XToMs(x - NoteHitPx - 1));
-        int end = LowerBoundHit(spans, XToMs(x + NoteHitPx + 1));
-        List<Note>? stack = null;
-        for (int i = first; i < end; i++)
-        {
-            var s = spans[i];
-            double hx = MsToX(s.HitMs);
-            double right = s.IsHold ? Math.Max(hx, MsToX(s.EndMs)) + TailHitPx : hx + NoteHitPx;
-            if (x >= hx - NoteHitPx && x <= right) (stack ??= []).Add(s.Note);
-        }
-        return stack ?? (IReadOnlyList<Note>)[];
+        return c.Members.Select(m => spans[m].Note).ToArray();
     }
 
     /// <summary>Alt+单击叠在一起的 note: 选中上次选中的那个的下一个 (都没选中时选第一个)。</summary>
@@ -221,9 +264,7 @@ public sealed partial class TimelineViewModel
             return;
         }
         _pressCycleStack = null;
-        if (Notes.Contains(hit.Note) && !hit.Tail && !add && RowAtY(y) is NoteRow row
-            && NoteSpansOf(row.Line).Any(s => ReferenceEquals(s.Note, hit.Note) && IsCollapsed(row, s))
-            && NotesStackedAt(x, y) is { Count: >= 2 } stack)
+        if (Notes.Contains(hit.Note) && !hit.Tail && !add && NotesStackedAt(x, y) is { Count: >= 2 } stack)
             _pressCycleStack = stack;
         if (!Notes.Contains(hit.Note))
         {
@@ -285,7 +326,7 @@ public sealed partial class TimelineViewModel
     }
 
     /// <summary>
-    /// 单击 (没有拖动) 已选中的 note: 只选它 (同关键帧); 已经只选中它、而它在收起的簇里叠着别的 note 时, 轮流选中下一个。
+    /// 单击 (没有拖动) 已选中的 note: 只选它 (同关键帧); 已经只选中它、而它的簇里叠着别的 note 时, 轮流选中下一个。
     /// </summary>
     private void ClickNoteWithoutDrag(InputModifiers mods)
     {

@@ -80,6 +80,7 @@ public partial class TimelineView : UserControl
             _vm.ExpressionEditRequested -= OnExpressionEditRequested;
             _vm.KeyframeExpressionEditRequested -= OnKeyframeExpressionEditRequested;
             _vm.PromptRequested -= OnPromptRequested;
+            _vm.BpmBakeRequested -= OnBpmBakeRequested;
         }
         CancelExpressionEdit();
         _vm = DataContext as TimelineViewModel;
@@ -97,6 +98,7 @@ public partial class TimelineView : UserControl
         _vm.ExpressionEditRequested += OnExpressionEditRequested;
         _vm.KeyframeExpressionEditRequested += OnKeyframeExpressionEditRequested;
         _vm.PromptRequested += OnPromptRequested;
+        _vm.BpmBakeRequested += OnBpmBakeRequested;
         ExprHelp.Text = TimelineViewModel.ExpressionHelp;
         SnapToggle.IsChecked = _vm.Snapper.Enabled;
         DivisionCombo.SelectedIndex = Array.IndexOf(Divisions, _vm.Snapper.BeatDivision);
@@ -193,6 +195,13 @@ public partial class TimelineView : UserControl
         ShowEditBox(l.ValueX - 4, prompt.Row, l.ValueWidth, prompt.Text, prompt.Commit, fitText: true);
         ToolTip.SetTip(EditBox, prompt.Hint);
         ToolTip.SetIsOpen(EditBox, true);
+    }
+
+    /// <summary>烘焙 BPM 曲线: 显示对话框, 确定后烘焙 (一步撤销)。</summary>
+    private async void OnBpmBakeRequested(object? sender, BpmBakeRequest request)
+    {
+        if (_vm is not { } vm || TopLevel.GetTopLevel(this) is not Window owner) return;
+        if (await Dialogs.BpmBakeDialog.ShowAsync(owner, request) is { } r) vm.BakeBpm(request.From, request.To, r.TargetBpm, r.Curve, r.Steps);
     }
 
     /// <param name="fitText">输入数值: 输入框跟着文字宽 (最宽 <paramref name="width"/>), 不盖住旁边的分量; 否则 (改名) 占满 <paramref name="width"/>。</param>
@@ -487,7 +496,7 @@ public partial class TimelineView : UserControl
     private void ShowMenu(IReadOnlyList<TimelineAction> actions, bool radio, Control? target = null) =>
         new ContextMenu { ItemsSource = MenuItems(actions, radio) }.Open(target ?? Header);
 
-    private static List<Control> MenuItems(IReadOnlyList<TimelineAction> actions, bool radio)
+    internal static List<Control> MenuItems(IReadOnlyList<TimelineAction> actions, bool radio)
     {
         var items = new List<Control>();
         foreach (var a in actions)

@@ -149,7 +149,7 @@ public sealed class TimelineGraphCanvas : TimelineCanvasBase
     /// <summary>
     /// note 行: 判定线上的所有 note (同旧版)。打击时刻画菱形 (颜色按种类: Tap / Hold 青, Drag 黄, Flick 红), Hold 画出持续区间和尾巴把手;
     /// 选中的高亮。重叠的 note 分道: 每道变细, 菱形和 Hold 条跟着缩小 (行拉高时最多到默认大小, 整簇居中)。
-    /// 道太细的簇收起: 按整行画, 同一位置叠着的 note 只看得见最上面一个, 旁边标出个数。只画可见时间范围内的。
+    /// 道太细的簇收起: 按整行画。菱形按簇画 (挨得太近、会叠在一起的 note 画成一个叠放的图形, 见 <see cref="DrawClusters"/>)。只画可见时间范围内的。
     /// </summary>
     private static void DrawNotes(DrawingContext dc, TimelineViewModel vm, NoteRow row, double y, double width, double msL, double msR)
     {
@@ -175,69 +175,107 @@ public sealed class TimelineGraphCanvas : TimelineCanvasBase
             }
         }
 
-        // 菱形: 选中的后画, 压在上面
-        int firstHit = first;
-        while (firstHit < spans.Length && spans[firstHit].HitMs < msL) firstHit++;
-        for (int pass = 0; pass < 2; pass++)
-        {
-            for (int i = firstHit; i < spans.Length && spans[i].HitMs <= msR; i++)
-            {
-                var s = spans[i];
-                bool selected = selection.Contains(s.Note);
-                if (selected != (pass == 1)) continue;
-                var (cy, scale) = NoteLane(row, s, y);
-                double x = Math.Round(vm.MsToX(s.HitMs)) + 0.5;
-                using (dc.PushTransform(Matrix.CreateScale(scale, scale) * Matrix.CreateTranslation(x, cy)))
-                {
-                    if (!selected)
-                    {
-                        dc.DrawGeometry(P.NoteFill(s.Kind, s.IsFake), P.KeyframeOutline, P.Diamond);
-                        continue;
-                    }
-                    // 选中: 绿色加白边, 中间是本色的小菱形
-                    dc.DrawGeometry(P.NoteDiamondSelected, P.NoteSelectedOutline, P.Diamond);
-                    using (dc.PushTransform(Matrix.CreateScale(SelectedCoreScale, SelectedCoreScale)))
-                        dc.DrawGeometry(P.NoteFill(s.Kind, false), P.NoteCoreOutline, P.Diamond);
-                }
-            }
-        }
-
-        DrawCollapsedCounts(dc, vm, row, spans, firstHit, y, msR);
+        DrawClusters(dc, vm, row, spans, y, width, selection);
     }
 
     /// <summary>选中的 note 中间本色小菱形的大小 (相对整个菱形)。</summary>
     private const double SelectedCoreScale = 0.5;
 
     /// <summary>
-    /// 收起的簇: 同一位置 (相差不到 2 像素) 叠着两个以上 note 时, 在菱形右边标出个数。标签放不下 (会盖住前一个标签) 时不画。
+    /// 菱形: 每簇 (见 <see cref="NoteClusters"/>) 画一个图形, 在簇里最早的 note 处; 两个以上时画成向右上错开叠放的两个菱形,
+    /// 前面是画在最上面的 note (选中的优先), 后面是簇里的另一个 (簇里还有别的选中 note 时是选中色)。顶上是选中 note 的簇后画, 压在上面。
+    /// 两个以上的簇在右边标出个数 (同悬停的 "×N"), 但只在放得下时: 标签不能盖住任何菱形, 也不和别的标签重叠, 放不下就不画 (悬停可以看到)。
     /// </summary>
-    private static void DrawCollapsedCounts(DrawingContext dc, TimelineViewModel vm, NoteRow row, Presentation.Timeline.NoteSpan[] spans,
-        int firstHit, double y, double msR)
+    private static void DrawClusters(DrawingContext dc, TimelineViewModel vm, NoteRow row, Presentation.Timeline.NoteSpan[] spans, double y,
+        double width, Presentation.Editing.NoteSelection selection)
     {
-        double cy = Math.Round(y + row.Height / 2) + 0.5;
-        double lastRight = double.NegativeInfinity;
-        for (int i = firstHit; i < spans.Length && spans[i].HitMs <= msR;)
+        var clusters = vm.NoteClustersOf(row);
+        double pad = Presentation.Timeline.NoteClusters.DiamondSize + Presentation.Timeline.NoteClusters.StackOffset + 2;
+        int first = Presentation.Timeline.NoteClusters.LowerBound(clusters, vm.XToMs(-pad));
+        int end = Presentation.Timeline.NoteClusters.LowerBound(clusters, vm.XToMs(width + pad));
+        // 标签要避开的菱形: 右边看不见的地方多算一些 (标签可能伸到那里)
+        int endForLabels = Presentation.Timeline.NoteClusters.LowerBound(clusters, vm.XToMs(width + 80));
+
+        for (int pass = 0; pass < 2; pass++)
         {
-            if (!TimelineViewModel.IsCollapsed(row, spans[i]))
+            for (int i = first; i < end; i++)
             {
-                i++;
-                continue;
+                var c = clusters[i];
+                var top = vm.ClusterTop(row, c);
+                bool selected = selection.Contains(top);
+                if (selected != (pass == 1)) continue;
+                var (x, cy) = ClusterCentre(vm, c, y);
+                double scale = c.Scale;
+                var topSpan = SpanOfMember(spans, c, top);
+                if (c.Count >= 2)
+                {
+                    // 后面那个: 簇里另一个 note (排在顶上那个之前的, 顶上是第一个时取第二个)
+                    int k = Array.FindIndex(c.Members, m => ReferenceEquals(spans[m].Note, top));
+                    var back = spans[c.Members[k > 0 ? k - 1 : 1]];
+                    bool otherSelected = c.Members.Any(m => !ReferenceEquals(spans[m].Note, top) && selection.Contains(spans[m].Note));
+                    double off = c.StackOffset;
+                    using (dc.PushTransform(Matrix.CreateScale(scale, scale) * Matrix.CreateTranslation(x + off, cy - off)))
+                        dc.DrawGeometry(otherSelected ? P.NoteDiamondSelected : P.NoteFill(back.Kind, back.IsFake), P.KeyframeOutline, P.Diamond);
+                }
+                using (dc.PushTransform(Matrix.CreateScale(scale, scale) * Matrix.CreateTranslation(x, cy)))
+                {
+                    if (!selected)
+                    {
+                        dc.DrawGeometry(P.NoteFill(topSpan.Kind, topSpan.IsFake), P.KeyframeOutline, P.Diamond);
+                        continue;
+                    }
+                    // 选中: 绿色加白边, 中间是本色的小菱形
+                    dc.DrawGeometry(P.NoteDiamondSelected, P.NoteSelectedOutline, P.Diamond);
+                    using (dc.PushTransform(Matrix.CreateScale(SelectedCoreScale, SelectedCoreScale)))
+                        dc.DrawGeometry(P.NoteFill(topSpan.Kind, false), P.NoteCoreOutline, P.Diamond);
+                }
             }
-            double gx = vm.MsToX(spans[i].HitMs);
-            int j = i + 1;
-            while (j < spans.Length && TimelineViewModel.IsCollapsed(row, spans[j]) && vm.MsToX(spans[j].HitMs) - gx < 2) j++;
-            int count = j - i;
-            i = j;
-            if (count < 2) continue;
-            var text = P.TextOf(count.ToString(System.Globalization.CultureInfo.InvariantCulture), P.NoteCountText, 10);
+        }
+
+        // 个数标签
+        var labels = new List<Rect>();
+        for (int i = first; i < end; i++)
+        {
+            var c = clusters[i];
+            if (c.Count < 2) continue;
+            var (x, cy) = ClusterCentre(vm, c, y);
+            var text = P.TextOf(c.Count.ToString(System.Globalization.CultureInfo.InvariantCulture), P.NoteCountText, 10);
             double w = Math.Ceiling(text.Width) + 4, h = Math.Ceiling(text.Height);
-            double left = Math.Round(gx) + 7;
-            if (left < lastRight + 1) continue;
+            double left = Math.Round(x + c.StackOffset + c.DiamondSize / 2) + 2;
             var rect = new Rect(left, Math.Round(cy - h / 2), w, h);
+            if (labels.Any(r => r.Intersects(rect))) continue;
+            bool blocked = false;
+            int j = Presentation.Timeline.NoteClusters.LowerBound(clusters, vm.XToMs(rect.X - pad));
+            for (; j < endForLabels && !blocked; j++)
+                if (j != i && DiamondBounds(vm, clusters[j], y).Intersects(rect)) blocked = true;
+            if (blocked) continue;
             dc.DrawRectangle(P.NoteCountBg, null, rect, 2, 2);
             dc.DrawText(text, new Point(left + 2, rect.Y));
-            lastRight = rect.Right;
+            labels.Add(rect);
         }
+    }
+
+    /// <summary>簇的菱形中心 (视图坐标; 叠放时是前面那个菱形)。整行的簇取行的中线 (对齐像素)。</summary>
+    private static (double X, double Cy) ClusterCentre(TimelineViewModel vm, Presentation.Timeline.NoteCluster c, double rowY)
+    {
+        double x = Math.Round(vm.MsToX(c.AnchorMs)) + 0.5;
+        double cy = c.Scale >= 1 && c.BandOffset == 0 ? Math.Round(rowY + c.BandHeight / 2) + 0.5 : rowY + c.BandOffset + c.BandHeight / 2;
+        return (x, cy);
+    }
+
+    /// <summary>簇画出来占的矩形 (两个菱形都算)。</summary>
+    private static Rect DiamondBounds(TimelineViewModel vm, Presentation.Timeline.NoteCluster c, double rowY)
+    {
+        var (x, cy) = ClusterCentre(vm, c, rowY);
+        double half = c.DiamondSize / 2, off = c.StackOffset;
+        return new Rect(x - half, cy - half - off, 2 * half + off, 2 * half + off);
+    }
+
+    private static Presentation.Timeline.NoteSpan SpanOfMember(Presentation.Timeline.NoteSpan[] spans, Presentation.Timeline.NoteCluster c, Core.Model.Note note)
+    {
+        foreach (int m in c.Members)
+            if (ReferenceEquals(spans[m].Note, note)) return spans[m];
+        return spans[c.Members[^1]];
     }
 
     /// <summary>note 所在道的中线 (视图 y) 和图形的缩放 (整行 / 收起的簇为 1; 分道时按道高缩小, 最大 1)。</summary>

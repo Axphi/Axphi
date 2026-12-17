@@ -59,7 +59,36 @@
                     <TextBlock x:Name="ExprHelp" Foreground="#8A8A8A" FontSize="10.5" Margin="6,2,6,3" TextWrapping="Wrap" />
                 </StackPanel>
             </Border>
+            <!-- BPM 曲线的等分数输入框 (盖在连接条中间的数字上): 数字键输入, 上下方向键 ±1, Enter / 失去焦点提交, Esc 取消 -->
+            <TextBox x:Name="StepsBox" Classes="inline" IsVisible="False" HorizontalContentAlignment="Center" />
+            <!-- BPM 曲线的采样方式 (右键连接条 "下和 ↔ 上和…" 或双击连接条): 积分相等, 或下和 ↔ 上和之间的滑条 -->
+            <Border x:Name="RampEditor" IsVisible="False" Width="250" Background="#1E2224" BorderBrush="#6FC2B2" BorderThickness="1"
+                    CornerRadius="3" Padding="8,4,4,6">
+                <StackPanel Spacing="3">
+                    <DockPanel>
+                        <Button x:Name="RampEditorClose" DockPanel.Dock="Right" Content="✕" Padding="5,0" FontSize="11" Focusable="False"
+                                Background="Transparent" ToolTip.Tip="关闭 (Esc)" />
+                        <TextBlock x:Name="RampEditorTitle" FontSize="11" Foreground="#C8C8C8" VerticalAlignment="Center"
+                                   TextTrimming="CharacterEllipsis" />
+                    </DockPanel>
+                    <RadioButton x:Name="RampEqual" GroupName="BpmRampSampling" FontSize="11"
+                                 Content="积分相等 (每个等分点的时刻与曲线相同)"
+                                 ToolTip.Tip="每一份取曲线在这一份上的调和平均: 这一份走完的时间和平滑曲线一样, 所以之后的 note、关键帧的时刻都和平滑曲线相同" />
+                    <RadioButton x:Name="RampBlendMode" GroupName="BpmRampSampling" FontSize="11" Content="下和 ↔ 上和"
+                                 ToolTip.Tip="每一份取曲线在这一份上的最小值 (下和, 0%) 到最大值 (上和, 100%) 之间的比例" />
+                    <Grid ColumnDefinitions="Auto,*,Auto,40" Margin="20,0,4,0">
+                        <TextBlock Grid.Column="0" Text="下和" FontSize="10.5" Foreground="#8A8A8A" VerticalAlignment="Center" />
+                        <Slider x:Name="RampBlendSlider" Grid.Column="1" Minimum="0" Maximum="100" Value="50" SmallChange="1" LargeChange="10"
+                                Margin="6,0" VerticalAlignment="Center" />
+                        <TextBlock Grid.Column="2" Text="上和" FontSize="10.5" Foreground="#8A8A8A" VerticalAlignment="Center" />
+                        <TextBlock x:Name="RampBlendValue" Grid.Column="3" FontSize="11" Foreground="#4FE0C8" TextAlignment="Right"
+                                   VerticalAlignment="Center" />
+                    </Grid>
+                </StackPanel>
+            </Border>
         </Canvas>
+        <!-- BPM 曲线的浮出小图: 盖住时间尺、尺子道和关键帧区域 (不接收指针) -->
+        <tl:BpmRampPopupLayer x:Name="RampPopup" Grid.Row="0" Grid.RowSpan="3" Grid.Column="1" />
         <ScrollBar x:Name="VScroll" Grid.Row="2" Grid.Column="2" Orientation="Vertical" AllowAutoHide="False" />
         <ScrollBar x:Name="HScroll" Grid.Row="3" Grid.Column="1" Orientation="Horizontal" AllowAutoHide="False" />
     </Grid>

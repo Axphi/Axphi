@@ -380,7 +380,7 @@ public sealed partial class EasingPanelViewModel : ObservableObject
 
     // ================= 选中的关键帧 =================
 
-    /// <summary>选中且支持缓动的关键帧个数 (BPM、离散属性的关键帧不计)。</summary>
+    /// <summary>选中且支持缓动的关键帧个数 (离散属性的关键帧不计)。</summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasKeyframes))]
     [NotifyPropertyChangedFor(nameof(HasPendingChange))]
@@ -406,9 +406,12 @@ public sealed partial class EasingPanelViewModel : ObservableObject
     /// <summary>当前曲线与选中关键帧的缓动不同 (点"应用"会有变化)。</summary>
     public bool HasPendingChange => EligibleCount > 0 && (IsMixed || SelectedEasing is null || !SelectedEasing.Equals(_curve));
 
-    /// <summary>这个属性的关键帧能否设置缓动: BPM 固定为定格, 离散值 (种类、开关) 不插值。</summary>
+    /// <summary>
+    /// 这个属性的关键帧能否设置缓动: 数值属性可以 (包括 BPM: 缓动不是定格时到下一个 BPM 关键帧之间是 BPM 曲线, 见 <see cref="Core.Timing.TempoCurve"/>);
+    /// 离散值 (种类、开关) 不插值。
+    /// </summary>
     public static bool SupportsEasing(IAnimatedProperty property) =>
-        property is not TempoProperty && (property.ValueType == typeof(double) || property.ValueType == typeof(Vec2));
+        property.ValueType == typeof(double) || property.ValueType == typeof(Vec2);
 
     /// <summary>选择或谱面变化: 只更新选中信息, 不改当前曲线 (面板是刷子, 不载入关键帧的缓动)。</summary>
     private void OnSelectionChanged()
@@ -436,7 +439,7 @@ public sealed partial class EasingPanelViewModel : ObservableObject
         SelectedEasing = distinct.Count == 1 ? distinct[0] : null;
         string text = eligible.Count == 0
             ? flips > 0 ? "合法模式下缩放只能是 ±100% (翻转), 关键帧固定为定格"
-                : ignored > 0 ? "选中的关键帧不支持缓动 (BPM、离散属性)" : "未选中关键帧"
+                : ignored > 0 ? "选中的关键帧不支持缓动 (离散属性)" : "未选中关键帧"
             : $"{eligible.Count} 个关键帧: {(IsMixed ? "多个" : EasingPresets.DisplayName(distinct[0]))}";
         if (eligible.Count > 0 && ignored > 0) text += $" (另有 {ignored} 个不支持缓动)";
         if (eligible.Count > 0 && flips > 0) text += $" (另有 {flips} 个缩放关键帧: 合法模式下只能定格)";

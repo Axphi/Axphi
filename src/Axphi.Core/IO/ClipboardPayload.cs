@@ -51,6 +51,12 @@ public sealed record ClipKeyframe(double DeltaMs, double DeltaBeat, bool UseBeat
     /// <summary>双向关键帧进入值的表达式; 常量为 null。</summary>
     public string? InValueExpression { get; init; }
 
+    /// <summary>BPM 关键帧的曲线等分数 (从 BPM 复制的才有); 其他关键帧为 null。</summary>
+    public int? TempoSteps { get; init; }
+
+    /// <summary>BPM 关键帧的采样方式 (null = 积分相等, 否则下和 → 上和的比例), 只在 <see cref="TempoSteps"/> 不为 null 时有意义。</summary>
+    public double? TempoBlend { get; init; }
+
     /// <summary>以 (<paramref name="anchorMs"/>, <paramref name="anchorBeat"/>) 为起点放置。</summary>
     public TimeRef Place(double anchorMs, double anchorBeat) =>
         UseBeat ? TimeRef.Beat(anchorBeat + DeltaBeat) : TimeRef.Ms(anchorMs + DeltaMs);
@@ -219,6 +225,10 @@ public sealed class ClipboardPayload
                     case Vec2 v:
                         (dto.Vec2 ??= []).Add(new() { DMs = dMs, DBeat = dBeat, Beat = beat, V = v, In = (Vec2?)k.Keyframe.BoxedInValue, E = e, Expr = expr, InExpr = inExpr });
                         break;
+                    case double v when k.Keyframe is TempoKeyframe tk:
+                        // BPM: 曲线设置跟着走 (缓动写在 E 里, 定格也写出)
+                        (dto.Number ??= []).Add(new() { DMs = dMs, DBeat = dBeat, Beat = beat, V = v, E = e, Steps = tk.Steps, Blend = tk.Blend });
+                        break;
                     case double v:
                         (dto.Number ??= []).Add(new() { DMs = dMs, DBeat = dBeat, Beat = beat, V = v, In = (double?)k.Keyframe.BoxedInValue, E = e, Expr = expr, InExpr = inExpr });
                         break;
@@ -381,6 +391,8 @@ public sealed class ClipboardPayload
                 InValue = k.In is { } i ? i : null,
                 ValueExpression = KeyframeExpressions.Normalize(k.Expr),
                 InValueExpression = k.In is null ? null : KeyframeExpressions.Normalize(k.InExpr),
+                TempoSteps = k.Steps,
+                TempoBlend = k.Steps is null ? null : k.Blend,
             }).ToList();
     }
 
@@ -414,7 +426,7 @@ public sealed class ClipboardPayload
     {
         if (_sourceTime is not null) return _sourceTime;
         var tempo = new TempoMap(_dto.Tempo?.InitialBpm ?? 120);
-        tempo.SetKeyframes((_dto.Tempo?.Keyframes ?? []).Select(k => new TempoKeyframe(k.T, k.Bpm)));
+        tempo.SetKeyframes((_dto.Tempo?.Keyframes ?? []).Select(ChartMapper.FromDto));
         var graph = new RulerGraph(tempo);
         ChartMapper.LoadRulers(graph, _dto.Rulers ?? []);
         return _sourceTime = graph;
@@ -547,6 +559,12 @@ internal sealed class ClipKeyframeDto<T> where T : struct
 
     /// <summary>进入值的表达式; 省略表示常量。</summary>
     public string? InExpr { get; set; }
+
+    /// <summary>BPM 关键帧的曲线等分数; 只有 BPM 关键帧写出。</summary>
+    public int? Steps { get; set; }
+
+    /// <summary>BPM 关键帧的采样方式: 省略表示积分相等, 否则下和 (0) → 上和 (1) 的比例。</summary>
+    public double? Blend { get; set; }
 }
 
 [JsonSourceGenerationOptions(

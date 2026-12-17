@@ -5,7 +5,7 @@ namespace Axphi.Core.Animation;
 /// <summary>
 /// 把谱面的 <see cref="TempoMap"/> 包装成可动画属性, 让时间线的 BPM 图层直接复用关键帧的选择、拖动、删除和数值编辑。
 /// <list type="bullet">
-/// <item>值是 BPM (非负); 关键帧固定为定格 (常值) 插值。</item>
+/// <item>值是 BPM (非负)。新建的关键帧是定格 (常值); 缓动可以改 (缓动面板), 不是定格时到下一个关键帧之间是 BPM 曲线 (按阶梯生效, 见 <see cref="TempoCurve"/>)。</item>
 /// <item>没有关键帧时改的是初始 BPM; 第一个关键帧之前也是初始 BPM (与普通属性不同)。</item>
 /// <item>关键帧只能在 B0 / T0 上: 其他尺子上的时间会被换成 B0 (见 <see cref="CoerceTime"/>)。</item>
 /// </list>

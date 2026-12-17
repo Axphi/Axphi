@@ -248,11 +248,12 @@ public sealed partial class TimelineViewModel
     }
 
     /// <summary>
-    /// 关键帧区域的右键菜单: 指针在关键帧上时 (没选中的先单独选中它), 列出关键帧的操作; 不在关键帧上时没有菜单。
+    /// 关键帧区域的右键菜单: 指针在关键帧上时 (没选中的先单独选中它), 列出关键帧的操作; 在 BPM 曲线的连接条上时是曲线的菜单;
+    /// 都不在时没有菜单。
     /// </summary>
     public IReadOnlyList<TimelineAction> GraphContextActions(double x, double y)
     {
-        if (HitTestKeyframe(x, y) is not { } hit) return [];
+        if (HitTestKeyframe(x, y) is not { } hit) return BpmRampContextActions(x, y) ?? [];
         if (!_selectedKeyframes.Contains(hit))
         {
             _selectedKeyframes.Clear();
@@ -274,12 +275,6 @@ public sealed partial class TimelineViewModel
         {
             list.Add(TimelineAction.Separator);
             list.AddRange(exprActions);
-        }
-        // BPM 关键帧: 烘焙 BPM 曲线 (到下一个 BPM 关键帧)
-        if (hit.Keyframe is Core.Timing.TempoKeyframe tempoKey)
-        {
-            list.Add(TimelineAction.Separator);
-            list.Add(BpmBakeAction(tempoKey));
         }
         list.Add(TimelineAction.Separator);
         list.Add(new("删除", () => DeleteSelectionCommand.Execute(null), CanDeleteSelection()));

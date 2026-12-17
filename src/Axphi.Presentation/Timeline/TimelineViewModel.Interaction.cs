@@ -792,6 +792,9 @@ public sealed partial class TimelineViewModel
             return;
         }
 
+        // BPM 曲线的连接条: 单击数字改等分数, 双击条身改采样方式
+        if (PressBpmRamp(x, y, mods, clickCount)) return;
+
         if (!toggle && !add && HitTestDurationEnd(x, y))
         {
             BeginDurationPress();

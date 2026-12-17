@@ -22,7 +22,7 @@ public readonly record struct RulerBarHit(Ruler Ruler, RulerBarZone Zone);
 public sealed record RulerLaneBar(Ruler Ruler, int Row, double X0, double X1, string Label, bool CanResize, bool IsPreview);
 
 /// <summary>
-/// 尺子道: 时间尺下面一条可以收起的窄道, 把每把派生尺子 (连音尺、BPM 烘焙加的等分尺) 画成一根橙色横条,
+/// 尺子道: 时间尺下面一条可以收起的窄道, 把每把派生尺子 (连音尺等) 画成一根橙色横条,
 /// 重叠的往下一排落 (见 <see cref="RulerLanePacking"/>)。悬停显示范围和等分方式; 右键改等分数、删除; 拖两端改范围 (吸附到小节线)。
 /// 修改都是一步撤销, 用到这把尺子的 note、关键帧保持原位 (见 <see cref="EditRulerCommand"/>)。
 /// 展开 / 收起存在工程的编辑器元数据里 (<see cref="Core.Model.ProjectMetadata.RulerLaneExpanded"/>), 不进撤销栈。
@@ -83,10 +83,20 @@ public sealed partial class TimelineViewModel
     /// <summary>派生尺子的把数。</summary>
     public int DerivedRulerCount => LaneLayout().Rulers.Length;
 
-    /// <summary>尺子道的高度 (像素): 收起时 <see cref="RulerLaneCollapsedHeight"/>; 展开时按排数, 至少一排。</summary>
-    public double RulerLaneHeight => RulerLaneExpanded
-        ? 2 * RulerLanePadding + Math.Max(1, LaneLayout().RowCount) * RulerLaneRowPitch - (RulerLaneRowPitch - RulerLaneBarHeight)
-        : RulerLaneCollapsedHeight;
+    /// <summary>
+    /// 尺子道的高度 (像素): 收起时 <see cref="RulerLaneCollapsedHeight"/>; 展开时按排数, 至少一排
+    /// (有 BPM 曲线时最下面多一排, 画生成的等分尺, 见 <see cref="GeneratedRulerBars"/>)。
+    /// </summary>
+    public double RulerLaneHeight
+    {
+        get
+        {
+            if (!RulerLaneExpanded) return RulerLaneCollapsedHeight;
+            int rows = LaneLayout().RowCount;
+            if (GeneratedRulerRow(rows) >= 0) rows++;
+            return 2 * RulerLanePadding + Math.Max(1, rows) * RulerLaneRowPitch - (RulerLaneRowPitch - RulerLaneBarHeight);
+        }
+    }
 
     /// <summary>第 <paramref name="row"/> 排横条的顶边 (相对尺子道顶边)。</summary>
     public static double RulerLaneRowTop(int row) => RulerLanePadding + row * RulerLaneRowPitch;
@@ -151,9 +161,10 @@ public sealed partial class TimelineViewModel
         {
             double ms = XToMs(x);
             var here = LaneLayout().Rulers.Select(r => Rulers.Find(r.Id)).OfType<Ruler>().Where(r => Covers(r, ms)).Select(DescribeRuler).ToList();
+            here.AddRange(Chart.Tempo.Ramps.Where(r => ms >= r.StartMs && ms <= r.EndMs).Select(r => DescribeGeneratedRuler(r).Split('\n')[0]));
             return here.Count == 0 ? "尺子道 (收起): 点左边的 ▸ 展开" : string.Join("\n", here) + "\n点左边的 ▸ 展开后可以编辑";
         }
-        if (HitTestRulerLane(x, ly) is not { } hit) return null;
+        if (HitTestRulerLane(x, ly) is not { } hit) return HitTestGeneratedRuler(x, ly) is { } g ? DescribeGeneratedRuler(g.Ramp) : null;
         string tip = DescribeRuler(hit.Ruler);
         tip += CanResizeRuler(hit.Ruler)
             ? "\n拖两端改范围 (吸附到小节线); 右键: 改等分数、删除"
@@ -198,7 +209,7 @@ public sealed partial class TimelineViewModel
 
     /// <summary>
     /// 等分方式: 按拍号能对上 "每拍 N 等分" (格数 = 拍数 × N) 或 "每小节 N 等分" 时用连音的说法 (同"变成连音"菜单),
-    /// 否则是 "整段 N 等分" (BPM 烘焙加的尺子) 或 "N × M 等分"。
+    /// 否则是 "整段 N 等分" 或 "N × M 等分"。
     /// </summary>
     public string RulerDivisionName(Ruler r)
     {
@@ -225,14 +236,10 @@ public sealed partial class TimelineViewModel
         return r.Beats == 1 ? $"整段 {n} 等分" : $"{n} × {r.Beats} 等分";
     }
 
-    /// <summary>新定义的尺子名称: 等分方式 + 范围 (BPM 烘焙的尺子保留 "BPM 烘焙" 前缀)。</summary>
-    private string RulerNameFor(Ruler r, Ruler? old = null)
-    {
-        string name = $"{RulerDivisionName(r)} {RulerRangeName(r)}";
-        return old?.Name.StartsWith(BpmBakeRulerPrefix, StringComparison.Ordinal) == true ? BpmBakeRulerPrefix + name : name;
-    }
+    /// <summary>新定义的尺子名称: 等分方式 + 范围。</summary>
+    private string RulerNameFor(Ruler r, Ruler? old = null) => $"{RulerDivisionName(r)} {RulerRangeName(r)}";
 
-    /// <summary>能拖两端改范围: 拍域, 起止都直接在拍子 (B0) 上 (连音尺、BPM 烘焙的尺子都是)。</summary>
+    /// <summary>能拖两端改范围: 拍域, 起止都直接在拍子 (B0) 上 (连音尺都是)。</summary>
     public static bool CanResizeRuler(Ruler r) =>
         !r.IsRoot && r.Domain == RulerDomain.Beat && r.Start.Ruler == RulerId.Beat && r.End.Ruler == RulerId.Beat;
 
@@ -241,7 +248,7 @@ public sealed partial class TimelineViewModel
     /// <summary>把尺子改成每份 <paramref name="divisions"/> 等分 (格数 = 等分数 × 拍数 / 小节数不变的那部分)。一步撤销; 返回是否改了。</summary>
     public bool SetRulerDivision(Ruler ruler, int divisions)
     {
-        if (divisions < TempoBake.MinSteps || divisions > TempoBake.MaxSteps || Rulers.Find(ruler.Id) is not { } current) return false;
+        if (divisions < TempoCurve.MinSteps || divisions > TempoCurve.MaxSteps || Rulers.Find(ruler.Id) is not { } current) return false;
         if (current.DivisionsPerBeat == divisions) return false;
         var changed = current with { DivisionsPerBeat = divisions };
         changed = changed with { Name = RulerNameFor(changed, current) };
@@ -252,7 +259,8 @@ public sealed partial class TimelineViewModel
     /// <summary>尺子道上的右键菜单: 横条上是这把尺子的操作 (改等分数、删除); 空白处同时间尺的右键菜单 (拍号、变成连音)。</summary>
     public IReadOnlyList<TimelineAction> RulerLaneContextActions(double x, double ly)
     {
-        if (HitTestRulerLane(x, ly) is not { } hit) return RulerContextActions(x);
+        if (HitTestRulerLane(x, ly) is not { } hit)
+            return HitTestGeneratedRuler(x, ly) is { } g ? BpmRampActions(g.Ramp) : RulerContextActions(x);
         var r = hit.Ruler;
         var list = new List<TimelineAction>
         {
@@ -264,7 +272,7 @@ public sealed partial class TimelineViewModel
                 n == r.DivisionsPerBeat)).ToList();
         divisions.Add(TimelineAction.Separator);
         divisions.Add(new("自定义…", () => RequestPrompt(r.DivisionsPerBeat.ToString(System.Globalization.CultureInfo.InvariantCulture),
-            $"等分数 ({TempoBake.MinSteps}~{TempoBake.MaxSteps})",
+            $"等分数 ({TempoCurve.MinSteps}~{TempoCurve.MaxSteps})",
             t => { if (int.TryParse(t.Trim(), out int n)) SetRulerDivision(r, n); })));
         list.Add(TimelineAction.Submenu($"等分数 (当前 {r.DivisionsPerBeat})", divisions));
         list.Add(TimelineAction.Separator);

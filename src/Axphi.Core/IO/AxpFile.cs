@@ -23,9 +23,12 @@ public static class AxpFile
     /// 不再是 B0 的拍 <c>"beat"</c>。版本 2~4 的文件照常读 (拍号点按旧规则整理到小节线上, 小节和原来一样)。
     /// (2) 判定线的 Hold 尾部 <c>holdTail</c> (<c>Fixed</c> = 不变, <c>Varying</c> = 变化; 省略 = 不变, 所以旧文件的线都是不变)。
     /// 旧程序读不到 <c>t</c>、会忽略 <c>holdTail</c> (再保存就把"变化"悄悄丢掉), 所以提升版本让它拒绝打开。</item>
+    /// <item>6: BPM 关键帧可以带 BPM 曲线: 缓动 <c>e</c> (省略 = 定格)、等分数 <c>steps</c> (省略 = 16)、
+    /// 采样方式 <c>blend</c> (省略 = 积分相等, 否则下和 0 → 上和 1 的比例)。版本 2~5 的文件照常读 (BPM 关键帧都是定格, 和原来一样);
+    /// 旧程序会忽略这些字段, 把曲线当成定格 (之后所有 note 的时刻都变了), 所以提升版本让它拒绝打开。</item>
     /// </list>
     /// </summary>
-    public const int CurrentFormatVersion = 5;
+    public const int CurrentFormatVersion = 6;
 
     /// <summary>能读取的最低版本; 更低的是旧版 (WPF) 工程。</summary>
     public const int MinSupportedFormatVersion = 2;

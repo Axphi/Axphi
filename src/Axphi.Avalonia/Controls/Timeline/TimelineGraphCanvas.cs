@@ -70,7 +70,11 @@ public sealed class TimelineGraphCanvas : TimelineCanvasBase
             {
                 case LineRow l: DrawLineBar(dc, vm, l, y, b.Width, msL, msR); break;
                 case NoteRow n: DrawNotes(dc, vm, n, y, b.Width, msL, msR); break;
-                case PropertyRow p: DrawKeyframes(dc, vm, p, y + row.Height / 2, msL, msR); break;
+                case PropertyRow p:
+                    // BPM 行: 先画 BPM 曲线的连接条, 关键帧压在上面
+                    if (ReferenceEquals(p.Property, vm.Chart.TempoProperty)) DrawBpmRamps(dc, vm);
+                    DrawKeyframes(dc, vm, p, y + row.Height / 2, msL, msR);
+                    break;
                 case AudioRow: DrawAudio(dc, vm, row, y, b.Width); break;
                 case AudioVolumeRow: DrawAudioWaveform(dc, vm, row, y, b.Width); break;
                 case MeterRow: DrawMeters(dc, vm, row, y, b.Width); break;
@@ -317,6 +321,29 @@ public sealed class TimelineGraphCanvas : TimelineCanvasBase
         }
     }
 
+    /// <summary>
+    /// BPM 曲线的连接条 (缓动不是定格的两个 BPM 关键帧之间): 圆角横条, 上面是生成的等分尺的刻度 (等分点),
+    /// 中间一个小牌子写着等分数 N。悬停 / 正在编辑的亮一些。
+    /// </summary>
+    private static void DrawBpmRamps(DrawingContext dc, TimelineViewModel vm)
+    {
+        foreach (var bar in vm.BpmRampBars())
+        {
+            var r = new Rect(bar.X0, Math.Round(bar.Top) + 0.5, Math.Max(1, bar.X1 - bar.X0), bar.Height);
+            dc.DrawRectangle(bar.Hovered || bar.Active ? P.BpmRampBarHot : P.BpmRampBar, bar.Active ? P.BpmRampActivePen : null, r, 2, 2);
+            foreach (double tx in bar.Ticks)
+            {
+                double x = Math.Round(tx) + 0.5;
+                dc.DrawLine(P.BpmRampTick, new Point(x, r.Top + 2), new Point(x, r.Bottom - 2));
+            }
+            if (!bar.ShowLabel) continue;
+            var label = new Rect(Math.Round(bar.LabelX) + 0.5, r.Top - 1.5, Math.Round(bar.LabelWidth), r.Height + 3);
+            dc.DrawRectangle(P.BpmRampLabelBg, P.BpmRampLabelPen, label, 3, 3);
+            var text = P.TextOf(bar.Label, P.BpmRampLabelText, 10);
+            dc.DrawText(text, new Point(Math.Round(label.X + (label.Width - text.Width) / 2), Math.Round(label.Y + (label.Height - text.Height) / 2)));
+        }
+    }
+
     /// <summary>拍号行: 每个拍号点一面小旗 + 拍号文字 (选中的小旗同选中的关键帧, 游标处的文字高亮); 左边看不见的点的拍号贴在左边缘。</summary>
     private static void DrawMeters(DrawingContext dc, TimelineViewModel vm, TimelineRow row, double y, double width)
     {
@@ -444,6 +471,7 @@ public sealed class TimelineGraphCanvas : TimelineCanvasBase
         Focus();
         var p = e.GetPosition(this);
         SetStackBadge(null);
+        vm.ClearBpmRampHover(); // 按下后 (框选、拖动) 不再显示悬停的小图
         vm.GraphPointerPressed(p.X, p.Y, Mods(e.KeyModifiers), ButtonOf(e), e.ClickCount);
         e.Pointer.Capture(this);
         StartAutoScroll();
@@ -463,6 +491,7 @@ public sealed class TimelineGraphCanvas : TimelineCanvasBase
             return;
         }
         var row = vm.RowAtY(p.Y);
+        vm.UpdateBpmRampHover(p.X, p.Y);
         string? tip = row is ExpressionRow er ? vm.ExpressionTooltip(er) : null;
         // note 行上叠在一起的 note: 显示个数, Alt+单击轮流选中
         int stacked = row is NoteRow ? vm.NotesStackedAt(p.X, p.Y).Count : 0;
@@ -480,6 +509,12 @@ public sealed class TimelineGraphCanvas : TimelineCanvasBase
             Cursor = HandCursor;
             // 带表达式的关键帧: 提示里是表达式、存的值和错误
             if (row is PropertyRow kr) tip ??= vm.KeyframeExpressionTooltip(kr, kh.Keyframe);
+        }
+        else if (vm.HitTestBpmRamp(p.X, p.Y) is { } rampHit)
+        {
+            // BPM 曲线的连接条: 数字上是手形 (单击输入等分数); 曲线本身看浮出的小图
+            Cursor = rampHit.Zone == BpmRampZone.Number ? HandCursor : Cursor.Default;
+            tip ??= vm.BpmRampTooltip(p.X, p.Y);
         }
         else if (row is MeterRow && vm.MeterMarkerAt(p.X) >= 0)
         {
@@ -502,6 +537,7 @@ public sealed class TimelineGraphCanvas : TimelineCanvasBase
     {
         base.OnPointerExited(e);
         SetStackBadge(null);
+        ViewModel?.ClearBpmRampHover();
     }
 
     protected override void OnPointerReleased(PointerReleasedEventArgs e)

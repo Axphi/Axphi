@@ -136,7 +136,7 @@ public sealed class LegacyAxpImporterTests
         Assert.AreEqual(0.5, l.Properties.Opacity.InitialValue);
         Assert.AreEqual(1.5, l.Properties.Speed.InitialValue);
         Assert.AreEqual(SpeedMode.Realtime, l.SpeedMode);
-        Assert.AreEqual("判定线 1", l.Name); // 旧版名字为空
+        Assert.AreEqual("1", l.Name); // 旧版名字为空
         var n = l.Notes[0];
         Assert.AreEqual(new Vec2(1, -0.5), n.Properties.Position.InitialValue);
         Assert.AreEqual(new Vec2(0.2, -0.1), n.Properties.Anchor.InitialValue);

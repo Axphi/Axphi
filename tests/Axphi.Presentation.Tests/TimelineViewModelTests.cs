@@ -294,10 +294,10 @@ public sealed class TimelineViewModelTests
     public void DragRowIntoGroupAndReorder()
     {
         var (s, t) = Create();
-        t.NewLineCommand.Execute(null); // 判定线 2, 选中
+        t.NewLineCommand.Execute(null); // "2", 选中
         t.NewGroupCommand.Execute(null); // 线组, 在判定线 2 之后
         var rows = t.Rows;
-        var line1 = rows.OfType<LineRow>().First(r => r.Line.Name == "判定线 1");
+        var line1 = rows.OfType<LineRow>().First(r => r.Line.Name == "1");
         var groupRow = rows.OfType<GroupRow>().Single();
 
         // 把判定线 1 拖进线组 (线组行的中间)

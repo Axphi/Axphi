@@ -341,7 +341,7 @@ public static class RpeChartImporter
             var src = rpe.Lines[index];
             var line = new JudgeLine
             {
-                Name = string.IsNullOrWhiteSpace(src.Name) || src.Name == "Untitled" ? $"判定线 {index}" : src.Name,
+                Name = string.IsNullOrWhiteSpace(src.Name) || src.Name == "Untitled" ? $"{index + 1}" : src.Name,
                 SpeedMode = SpeedMode.Integral,
             };
             var p = line.Properties;

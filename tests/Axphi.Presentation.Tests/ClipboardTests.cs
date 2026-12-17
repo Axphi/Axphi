@@ -82,7 +82,7 @@ public sealed class ClipboardTests
 
         Assert.HasCount(4, b.Chart.Lines);
         var order = b.Chart.Layout.Children.OfType<LineTrack>().Select(t => b.Chart.FindLine(t.LineId)!.Name).ToList();
-        CollectionAssert.AreEqual(new[] { "判定线 1", "父", "子", "最后" }, order, "插在选中项之后");
+        CollectionAssert.AreEqual(new[] { "1", "父", "子", "最后" }, order, "插在选中项之后");
         var p = b.Chart.Lines.Single(l => l.Name == "父");
         var c = b.Chart.Lines.Single(l => l.Name == "子");
         Assert.AreNotEqual(parent.Id, p.Id);

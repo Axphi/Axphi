@@ -28,6 +28,113 @@ public sealed class TimelineLayerTests
     // ================= 图层条 =================
 
     [TestMethod]
+    public void TrimToPlayhead_SetsInAndOut_SkipsLinesThePlayheadWouldCross_OneUndo()
+    {
+        var (s, t, line) = Create();
+        line.Start = TimeRef.Beat(2);
+        line.End = TimeRef.Beat(6);
+        var other = new JudgeLine { Name = "x", Start = TimeRef.Beat(5) }; // 出点无限
+        s.Chart.AddLine(other);
+        t.SelectLine(line, toggle: false);
+        t.SelectLine(other, toggle: true);
+
+        t.Playhead.Ms = 1500; // 拍 3
+        t.TrimInToPlayheadCommand.Execute(null);
+        Assert.AreEqual(TimeRef.Beat(3), line.Start);
+        Assert.AreEqual(TimeRef.Beat(3), other.Start, "游标在入点之前也可以: 入点往前延长到游标处 (同 AE)");
+        Assert.AreEqual("修剪入点", s.History.UndoDescription);
+
+        t.Playhead.Ms = 3500; // 拍 7: 出点往后延长; 只要求在入点之后
+        t.TrimOutToPlayheadCommand.Execute(null);
+        Assert.AreEqual(TimeRef.Beat(7), line.End);
+        Assert.AreEqual(TimeRef.Beat(7), other.End);
+        s.History.Undo();
+        Assert.AreEqual(TimeRef.Beat(6), line.End);
+        Assert.IsNull(other.End);
+
+        t.Playhead.Ms = 4000; // 拍 8: 在 line 的出点之后, 不能修剪入点
+        t.TrimInToPlayheadCommand.Execute(null);
+        Assert.AreEqual(TimeRef.Beat(3), line.Start);
+    }
+
+    [TestMethod]
+    public void TrimInToPlayhead_SkipsLineWhenPlayheadAtOrAfterOut()
+    {
+        var (s, t, line) = Create();
+        line.Start = TimeRef.Beat(2);
+        line.End = TimeRef.Beat(4);
+        t.SelectLine(line, toggle: false);
+        t.Playhead.Ms = 2000; // 拍 4 = 出点
+        t.TrimInToPlayheadCommand.Execute(null);
+        Assert.AreEqual(TimeRef.Beat(2), line.Start);
+        t.Playhead.Ms = 500; // 拍 1 <= 入点 2: 修剪出点跳过
+        t.TrimOutToPlayheadCommand.Execute(null);
+        Assert.AreEqual(TimeRef.Beat(4), line.End);
+    }
+
+    [TestMethod]
+    public void MoveInOutToPlayhead_ShiftsSpanKeyframesAndNotes_OneUndo()
+    {
+        var (s, t, line) = Create();
+        line.Start = TimeRef.Beat(2);
+        line.End = TimeRef.Beat(6);
+        line.Properties.Rotation.Add(new Keyframe<double>(TimeRef.Beat(3), 90));
+        var note = new Note(NoteKind.Hold, TimeRef.Beat(4)) { HoldEnd = TimeRef.Beat(5) };
+        note.Properties.Position.Add(new Keyframe<Core.Mathematics.Vec2>(TimeRef.Beat(4), default));
+        line.AddNote(note);
+        t.SelectLine(line, toggle: false);
+
+        t.Playhead.Ms = 2500; // 拍 5: 入点到这里 => +3 拍
+        t.MoveInToPlayheadCommand.Execute(null);
+        Assert.AreEqual(TimeRef.Beat(5), line.Start);
+        Assert.AreEqual(TimeRef.Beat(9), line.End);
+        Assert.AreEqual(TimeRef.Beat(6), line.Properties.Rotation.Keyframes[0].Time);
+        Assert.AreEqual(TimeRef.Beat(7), note.HitTime);
+        Assert.AreEqual(TimeRef.Beat(8), note.HoldEnd);
+        Assert.AreEqual(TimeRef.Beat(7), note.Properties.Position.Keyframes[0].Time);
+        Assert.AreEqual("移动图层", s.History.UndoDescription);
+
+        t.Playhead.Ms = 3000; // 拍 6: 出点到这里 => -3 拍
+        t.MoveOutToPlayheadCommand.Execute(null);
+        Assert.AreEqual(TimeRef.Beat(2), line.Start);
+        Assert.AreEqual(TimeRef.Beat(6), line.End);
+        Assert.AreEqual(TimeRef.Beat(4), note.HitTime);
+
+        s.History.Undo();
+        Assert.AreEqual(TimeRef.Beat(5), line.Start);
+        Assert.AreEqual(TimeRef.Beat(7), note.HitTime);
+    }
+
+    [TestMethod]
+    public void MoveInToPlayhead_InfiniteIn_TreatedAsZero_BecomesPlayhead_OutStaysInfinite()
+    {
+        var (s, t, line) = Create();
+        line.Properties.Rotation.Add(new Keyframe<double>(TimeRef.Beat(1), 90));
+        t.SelectLine(line, toggle: false);
+        t.Playhead.Ms = 1000; // 拍 2
+        t.MoveInToPlayheadCommand.Execute(null);
+        Assert.AreEqual(TimeRef.Beat(2), line.Start);
+        Assert.IsNull(line.End);
+        Assert.AreEqual(TimeRef.Beat(3), line.Properties.Rotation.Keyframes[0].Time);
+    }
+
+    [TestMethod]
+    public void NewLine_NamedWithNextNumber()
+    {
+        var (s, t, line) = Create();
+        Assert.AreEqual("1", line.Name);
+        t.NewLineCommand.Execute(null);
+        Assert.AreEqual("2", s.Chart.Lines[^1].Name);
+        line.Name = "10";
+        t.NewLineCommand.Execute(null);
+        Assert.AreEqual("11", s.Chart.Lines[^1].Name, "取现有纯数字名字的最大值 + 1");
+        foreach (var l in s.Chart.Lines) l.Name = "abc";
+        t.NewLineCommand.Execute(null);
+        Assert.AreEqual("4", s.Chart.Lines[^1].Name, "没有纯数字名字时为线数 + 1");
+    }
+
+
+    [TestMethod]
     public void DragLayerBar_MovesSpanKeyframesAndNotes_Snapped_OneUndo()
     {
         var (s, t, line) = Create();
@@ -476,7 +583,7 @@ public sealed class TimelineLayerTests
         Assert.IsNotNull(t.PickWhip);
         t.HeaderPointerReleased(100, CenterY(t, row1), InputModifiers.None);
         Assert.AreEqual(line1.Id, line2.ParentId);
-        Assert.AreEqual("判定线 1", t.ParentName(line2));
+        Assert.AreEqual("1", t.ParentName(line2));
         Assert.AreEqual("设置父级", s.History.UndoDescription);
 
         // 成环: 拒绝
@@ -485,7 +592,7 @@ public sealed class TimelineLayerTests
         Assert.IsNull(line1.ParentId);
         var choices = t.ParentChoices(line1);
         Assert.IsTrue(choices[0].IsChecked);
-        Assert.IsFalse(choices.Single(c => c.Header == "判定线 2").IsEnabled);
+        Assert.IsFalse(choices.Single(c => c.Header == "2").IsEnabled);
 
         // 点击父级列 (松开时) 请求下拉; 选 "无"
         LineRow? requested = null;

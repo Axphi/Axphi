@@ -25,7 +25,11 @@ public partial class MainWindow : Window
         // 难度 (可输入的下拉框) 平时失去焦点才提交, 回车也提交
         DifficultyCombo.AddHandler(KeyDownEvent, (_, e) =>
         {
-            if (e.Key == Key.Enter) BindingOperations.GetBindingExpressionBase(DifficultyCombo, ComboBox.TextProperty)?.UpdateSource();
+            if (e.Key != Key.Enter) return;
+            // 回车提交并移开焦点 (同工程信息里的其他输入框, 见 TextBoxCommit)
+            BindingOperations.GetBindingExpressionBase(DifficultyCombo, ComboBox.TextProperty)?.UpdateSource();
+            e.Handled = true;
+            FocusManager?.Focus(null);
         }, RoutingStrategies.Bubble, handledEventsToo: true);
     }
 

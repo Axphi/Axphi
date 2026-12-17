@@ -490,7 +490,7 @@ public static class OfficialChartImporter
             double lineBpm = src.Bpm > 0 && double.IsFinite(src.Bpm) ? src.Bpm : chartBpm;
             // 1 T = 1/32 拍 (线自己的 BPM) = chartBpm / (32 · lineBpm) 拍 (谱面 BPM)
             var tick = new TickConverter(lineBpm == chartBpm ? 1 / TicksPerBeat : chartBpm / (TicksPerBeat * lineBpm), lineBpm);
-            var line = new JudgeLine { Name = $"判定线 {li}", SpeedMode = SpeedMode.Integral };
+            var line = new JudgeLine { Name = $"{li + 1}", SpeedMode = SpeedMode.Integral };
             var p = line.Properties;
 
             ImportSpeed(src.SpeedEvents, p.Speed, tick, report);

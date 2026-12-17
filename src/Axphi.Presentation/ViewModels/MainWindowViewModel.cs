@@ -138,7 +138,11 @@ public sealed partial class MainWindowViewModel : ObservableObject
         Registry.Register("layer.newGroup", "新建线组", t.NewGroupCommand, "Ctrl+Shift+Y");
         Registry.Register("layer.group", "编组", t.GroupSelectionCommand, "Ctrl+G");
         Registry.Register("layer.ungroup", "解散线组", t.UngroupCommand, "Ctrl+Shift+G");
-        Registry.Register("layer.rename", "重命名", t.RenameSelectionCommand, "Enter");
+        Registry.Register("layer.rename", "重命名", t.RenameSelectionCommand, "Enter", "F2");
+        Registry.Register("layer.trimIn", "入点修剪到游标", t.TrimInToPlayheadCommand, "Alt+OemOpenBrackets");
+        Registry.Register("layer.trimOut", "出点修剪到游标", t.TrimOutToPlayheadCommand, "Alt+OemCloseBrackets");
+        Registry.Register("layer.moveIn", "移动图层: 入点到游标", t.MoveInToPlayheadCommand, "OemOpenBrackets");
+        Registry.Register("layer.moveOut", "移动图层: 出点到游标", t.MoveOutToPlayheadCommand, "OemCloseBrackets");
         Registry.Register("playback.toggle", "播放/暂停", Playback.TogglePlayCommand, "Space");
         Registry.Register("time.start", "跳到开头", t.GoToStartCommand, "Home");
         Registry.Register("time.end", "跳到结尾", t.GoToEndCommand, "End");

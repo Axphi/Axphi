@@ -759,11 +759,21 @@ public sealed partial class TimelineViewModel : ObservableObject
         return (Chart.Layout, Chart.Layout.Children.Count);
     }
 
+    /// <summary>新判定线的名字: 现有纯数字名字的最大值 + 1; 没有纯数字名字时为线数 + 1。</summary>
+    internal int NextLineNumber()
+    {
+        int max = 0;
+        foreach (var l in Chart.Lines)
+            if (int.TryParse(l.Name, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out int n) && n > max)
+                max = n;
+        return max > 0 ? max + 1 : Chart.Lines.Count + 1;
+    }
+
     [RelayCommand]
     private void NewLine()
     {
         var (parent, index) = InsertionPoint();
-        var line = new JudgeLine { Name = $"判定线 {Chart.Lines.Count + 1}" };
+        var line = new JudgeLine { Name = NextLineNumber().ToString(System.Globalization.CultureInfo.InvariantCulture) };
         Session.Execute(new AddLineCommand(Chart, line, parent, index));
         _selectedNodes.Clear();
         if (Chart.Layout.FindTrack(line.Id) is { } t) _selectedNodes.Add(t);

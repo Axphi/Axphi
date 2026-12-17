@@ -195,7 +195,7 @@ public sealed partial class DocumentSession : ObservableObject
     public static Project CreateDefaultProject()
     {
         var chart = new Chart(120) { Duration = TimeRef.Ms(120_000) };
-        chart.AddLine(new JudgeLine { Name = "判定线 1" });
+        chart.AddLine(new JudgeLine { Name = "1" });
         return new Project { Chart = chart };
     }
 }

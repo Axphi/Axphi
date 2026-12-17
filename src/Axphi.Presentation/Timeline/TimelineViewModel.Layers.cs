@@ -3,6 +3,7 @@ using Axphi.Core.Editing;
 using Axphi.Core.History;
 using Axphi.Core.Model;
 using Axphi.Core.Timing;
+using CommunityToolkit.Mvvm.Input;
 
 namespace Axphi.Presentation.Timeline;
 
@@ -176,6 +177,72 @@ public sealed partial class TimelineViewModel
 
     /// <summary>把入点或出点恢复为无限 (从头开始 / 持续到结尾)。</summary>
     public void ResetLineEdge(JudgeLine line, bool start) => SetLineEdge(line, start, null);
+
+    // ================= 修剪 / 移动到游标 (同 AE 的快捷键) =================
+
+    /// <summary>Alt+[: 选中判定线的入点修剪到游标处 (同 AE)。游标在出点或之后的线不改。一步撤销。</summary>
+    [RelayCommand]
+    private void TrimInToPlayhead() => TrimSelectedToPlayhead(start: true);
+
+    /// <summary>Alt+]: 选中判定线的出点修剪到游标处 (同 AE)。游标在入点或之前的线不改。一步撤销。</summary>
+    [RelayCommand]
+    private void TrimOutToPlayhead() => TrimSelectedToPlayhead(start: false);
+
+    private void TrimSelectedToPlayhead(bool start)
+    {
+        var lines = SelectedLines.ToList();
+        if (lines.Count == 0) return;
+        var to = PlayheadTimeRef();
+        double ms = Rulers.ToMs(to);
+        using var tx = Session.BeginTransaction(start ? "修剪入点" : "修剪出点");
+        foreach (var line in lines)
+        {
+            var (es, ee) = EdgesOf(line);
+            if (start ? ms >= ee : ms <= es) continue; // 不能越过另一端
+            SetLineEdge(line, start, to);
+        }
+        tx.Commit();
+    }
+
+    /// <summary>[: 移动选中的判定线, 使入点落在游标处 (同 AE); 关键帧、note 一起平移。入点无限的线按 0 算, 移动后入点变为游标处。</summary>
+    [RelayCommand]
+    private void MoveInToPlayhead() => MoveSelectedToPlayhead(start: true);
+
+    /// <summary>]: 移动选中的判定线, 使出点落在游标处 (同 AE); 出点无限的线按合成结尾算, 移动后出点变为游标处。</summary>
+    [RelayCommand]
+    private void MoveOutToPlayhead() => MoveSelectedToPlayhead(start: false);
+
+    private void MoveSelectedToPlayhead(bool start)
+    {
+        var lines = SelectedLines.ToList();
+        if (lines.Count == 0) return;
+        var to = PlayheadTimeRef();
+        const string desc = "移动图层";
+        using var tx = Session.BeginTransaction(desc);
+        foreach (var line in lines)
+        {
+            var from = (start ? line.Start : line.End) ?? Snapper.Place(start ? 0 : DurationMs, Rulers);
+            if (Math.Abs(Rulers.ToMs(from) - Rulers.ToMs(to)) < 1e-9) continue;
+            TimeRef Shift(TimeRef t) => Snapper.Shift(t, from, to, Rulers);
+
+            // 被移动的那一端无限时变为游标处; 另一端无限时仍然无限
+            TimeRef? newStart = line.Start is { } s ? Shift(s) : start ? to : null;
+            TimeRef? newEnd = line.End is { } e ? Shift(e) : start ? null : to;
+            var changes = new List<KeyframeChange>();
+            foreach (var p in AllProperties(line))
+                foreach (var k in p.KeyframeList.ToList())
+                {
+                    var nk = k.WithTime(p.CoerceTime(Shift(k.Time)));
+                    changes.Add(new KeyframeChange(p, k, nk));
+                    ReplaceSelected(p, k, nk);
+                }
+            var notes = line.Notes.Select(n => (n, Shift(n.HitTime), n.HoldEnd is { } he ? Shift(he) : (TimeRef?)null)).ToList();
+            Session.Execute(new LineTimingCommand(desc, [(line, newStart, newEnd)],
+                changes.Count > 0 ? new KeyframesCommand(desc, changes) : null,
+                notes.Count > 0 ? new SetNoteTimesCommand(notes, desc) : null));
+        }
+        tx.Commit();
+    }
 
     // ================= 吸附目标 =================
 

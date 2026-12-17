@@ -213,18 +213,18 @@ public sealed class OfficialChartImporterTests
         Assert.HasCount(1, report.ParentGroups);
         var group = report.ParentGroups[0];
         Assert.AreEqual(Axphi.Core.Editing.RigidGroupKind.Rotation, group.Kind);
-        CollectionAssert.AreEqual(new[] { "判定线 0", "判定线 1", "判定线 2" }, group.LineNames.ToArray());
+        CollectionAssert.AreEqual(new[] { "1", "2", "3" }, group.LineNames.ToArray());
         Assert.HasCount(5, chart.Lines);
         var nullLine = chart.Lines.Single(l => l.Name == "空对象线 1");
         Assert.AreEqual(0, nullLine.Properties.Opacity.InitialValue);
         Assert.IsEmpty(nullLine.Notes);
         foreach (var name in group.LineNames) Assert.AreEqual(nullLine.Id, chart.Lines.Single(l => l.Name == name).ParentId);
-        Assert.IsNull(chart.Lines.Single(l => l.Name == "判定线 3").ParentId);
+        Assert.IsNull(chart.Lines.Single(l => l.Name == "4").ParentId);
 
         // 组内各线的位置、旋转 (加上空对象线) 比各自拟合少得多
         static int Keys(Chart c, Func<JudgeLine, bool> which) =>
             c.Lines.Where(which).Sum(l => l.Properties.Position.Keyframes.Count + l.Properties.Rotation.Keyframes.Count);
-        int before = Keys(plain, l => l.Name != "判定线 3"), after = Keys(chart, l => l.Name != "判定线 3");
+        int before = Keys(plain, l => l.Name != "4"), after = Keys(chart, l => l.Name != "4");
         Assert.IsLessThan(before / 3, after, $"{before} -> {after}");
 
         // 画面与原始事件的偏差在导入容差内

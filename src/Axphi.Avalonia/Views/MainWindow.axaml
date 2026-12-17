@@ -7,6 +7,7 @@
         xmlns:preview="using:Axphi.Controls.Preview"
         xmlns:lineEditor="using:Axphi.Controls.LineEditor"
         xmlns:c="using:Axphi.Controls"
+        xmlns:input="using:Axphi.Input"
         xmlns:tlvm="using:Axphi.Presentation.Timeline"
         mc:Ignorable="d" d:DesignWidth="1600" d:DesignHeight="900"
         x:Class="Axphi.Views.MainWindow"
@@ -59,6 +60,11 @@
                 <MenuItem Header="解散线组" Command="{Binding Timeline.UngroupCommand}" Tag="layer.ungroup" />
                 <Separator />
                 <MenuItem Header="重命名" Command="{Binding Timeline.RenameSelectionCommand}" Tag="layer.rename" />
+                <Separator />
+                <MenuItem Header="入点修剪到游标" Command="{Binding Timeline.TrimInToPlayheadCommand}" Tag="layer.trimIn" />
+                <MenuItem Header="出点修剪到游标" Command="{Binding Timeline.TrimOutToPlayheadCommand}" Tag="layer.trimOut" />
+                <MenuItem Header="移动图层: 入点到游标" Command="{Binding Timeline.MoveInToPlayheadCommand}" Tag="layer.moveIn" />
+                <MenuItem Header="移动图层: 出点到游标" Command="{Binding Timeline.MoveOutToPlayheadCommand}" Tag="layer.moveOut" />
             </MenuItem>
             <MenuItem Header="播放(_P)">
                 <MenuItem Header="{Binding Playback.PlayPauseHeader}" Command="{Binding Playback.TogglePlayCommand}" Tag="playback.toggle" />
@@ -309,13 +315,13 @@
                               ColumnDefinitions="56,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto"
                               Margin="8" RowSpacing="6">
                             <TextBlock Grid.Row="0" Classes="label" Text="曲名" />
-                            <TextBox Grid.Row="0" Grid.Column="1" Text="{Binding SongName, UpdateSourceTrigger=LostFocus}" />
+                            <TextBox input:TextBoxCommit.OnEnter="True" Grid.Row="0" Grid.Column="1" Text="{Binding SongName, UpdateSourceTrigger=LostFocus}" />
                             <TextBlock Grid.Row="1" Classes="label" Text="曲师" />
-                            <TextBox Grid.Row="1" Grid.Column="1" Text="{Binding Composer, UpdateSourceTrigger=LostFocus}" />
+                            <TextBox input:TextBoxCommit.OnEnter="True" Grid.Row="1" Grid.Column="1" Text="{Binding Composer, UpdateSourceTrigger=LostFocus}" />
                             <TextBlock Grid.Row="2" Classes="label" Text="谱师" />
-                            <TextBox Grid.Row="2" Grid.Column="1" Text="{Binding Charter, UpdateSourceTrigger=LostFocus}" />
+                            <TextBox input:TextBoxCommit.OnEnter="True" Grid.Row="2" Grid.Column="1" Text="{Binding Charter, UpdateSourceTrigger=LostFocus}" />
                             <TextBlock Grid.Row="3" Classes="label" Text="画师" />
-                            <TextBox Grid.Row="3" Grid.Column="1" Text="{Binding Illustrator, UpdateSourceTrigger=LostFocus}" />
+                            <TextBox input:TextBoxCommit.OnEnter="True" Grid.Row="3" Grid.Column="1" Text="{Binding Illustrator, UpdateSourceTrigger=LostFocus}" />
                             <TextBlock Grid.Row="4" Classes="label" Text="难度" />
                             <ComboBox x:Name="DifficultyCombo" Grid.Row="4" Grid.Column="1" HorizontalAlignment="Stretch" IsEditable="True"
                                       Padding="5,2,0,2"
@@ -333,7 +339,7 @@
                             <TextBlock Grid.Row="8" Classes="label" Text="曲绘" />
                             <TextBlock Grid.Row="8" Grid.Column="1" Text="{Binding IllustrationFileName}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
                             <TextBlock Grid.Row="9" Classes="label" Text="时长" />
-                            <TextBox Grid.Row="9" Grid.Column="1" Text="{Binding DurationText, UpdateSourceTrigger=LostFocus}"
+                            <TextBox input:TextBoxCommit.OnEnter="True" Grid.Row="9" Grid.Column="1" Text="{Binding DurationText, UpdateSourceTrigger=LostFocus}"
                                      ToolTip.Tip="秒数, 或 分:秒 (如 2:15.5)" />
                         </Grid>
                         <StackPanel Margin="8,0,8,8" Spacing="6">

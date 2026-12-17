@@ -261,7 +261,7 @@ public static class LegacyAxpImporter
                 var line = new JudgeLine
                 {
                     Id = id,
-                    Name = string.IsNullOrWhiteSpace(s.Name) ? $"判定线 {i + 1}" : s.Name,
+                    Name = string.IsNullOrWhiteSpace(s.Name) ? $"{i + 1}" : s.Name,
                     SpeedMode = s.SpeedMode == "Realtime" ? SpeedMode.Realtime : SpeedMode.Integral,
                     Start = s.StartTick > 0 ? T(s.StartTick) : null,
                 };

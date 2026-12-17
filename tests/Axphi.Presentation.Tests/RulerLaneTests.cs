@@ -7,7 +7,7 @@ using Axphi.Presentation.Timeline;
 namespace Axphi.Presentation.Tests;
 
 /// <summary>
-/// 尺子道 (连音尺的横条) 和 BPM 曲线烘焙。视口 1000 宽, 0.1 px/ms, 从 0 开始: x = ms / 10, 120 BPM: 1 拍 = 50px, 4/4 一小节 = 200px。
+/// 尺子道 (连音尺的横条)。视口 1000 宽, 0.1 px/ms, 从 0 开始: x = ms / 10, 120 BPM: 1 拍 = 50px, 4/4 一小节 = 200px。
 /// </summary>
 [TestClass]
 public sealed class RulerLaneTests
@@ -183,73 +183,11 @@ public sealed class RulerLaneTests
         Assert.AreSame(r, t.ResizedRuler(r, start: false, 4.4), "原位不改名");
     }
 
-    // ================= BPM 烘焙 =================
-
-    private static (DocumentSession S, TimelineViewModel T, PropertyRow Bpm, TempoKeyframe A, TempoKeyframe B, TempoKeyframe C) BpmChart()
-    {
-        var (s, t) = Create();
-        t.ExpandAudio();
-        var a = new TempoKeyframe(TimeRef.Beat(4), 120);
-        var b = new TempoKeyframe(TimeRef.Beat(8), 180);
-        var c = new TempoKeyframe(TimeRef.Beat(12), 90);
-        s.Execute(new KeyframesCommand("加 BPM", [new(s.Chart.TempoProperty, null, a), new(s.Chart.TempoProperty, null, b), new(s.Chart.TempoProperty, null, c)]));
-        var bpm = t.Rows.OfType<PropertyRow>().Single(r => r.Id == TimelineViewModel.BpmRowId);
-        return (s, t, bpm, a, b, c);
-    }
-
-    private static double CenterY(TimelineViewModel t, TimelineRow row) => row.Top + row.Height / 2 - t.ScrollY;
-
     [TestMethod]
-    public void Bake_FromContextMenu_ToNextKeyframe_OneUndo_SelectsResult()
+    public void BeatRangeName_BarsOrPositions()
     {
-        var (s, t, bpm, a, b, _) = BpmChart();
-        BpmBakeRequest? request = null;
-        t.BpmBakeRequested += (_, r) => request = r;
-
-        var menu = t.GraphContextActions(t.MsToX(2000), CenterY(t, bpm));
-        var item = Find(menu, "烘焙 BPM 曲线…");
-        Assert.IsTrue(item.IsEnabled);
-        item.Execute!();
-        Assert.IsNotNull(request);
-        Assert.AreSame(a, request.From);
-        Assert.AreSame(b, request.To);
-        Assert.AreEqual(180, request.DefaultTargetBpm);
-        Assert.AreEqual(TimelineViewModel.DefaultBpmBakeSteps, request.DefaultSteps);
-        Assert.AreEqual("第 2 小节", request.RangeText);
+        var (_, t) = Create();
+        Assert.AreEqual("第 2 小节", t.BeatRangeName(4, 8));
         Assert.AreEqual("第 2 小节第 2 拍 – 第 3 小节第 2.5 拍", t.BeatRangeName(5, 9.5));
-        Assert.AreEqual(0, request.ReplacedCount);
-
-        int undoCount = s.History.UndoCount;
-        Assert.IsTrue(t.BakeBpm(a, b, 180, Core.Animation.Easing.Linear, 4));
-        Assert.AreEqual(undoCount + 1, s.History.UndoCount, "一步撤销");
-        Assert.HasCount(6, s.Chart.Tempo.Keyframes);
-        var ruler = s.Chart.Rulers.Rulers.Single(r => !r.IsRoot);
-        Assert.AreEqual("BPM 烘焙 · 每小节 4 等分 第 2 小节", ruler.Name);
-        Assert.HasCount(5, t.SelectedKeyframes, "选中这一段的 BPM 关键帧");
-        StringAssert.StartsWith(t.RulerLaneTooltip(300, RowY(0)), "第 2 小节, 每小节 4 等分, 共 4 格");
-
-        s.History.Undo();
-        Assert.HasCount(3, s.Chart.Tempo.Keyframes);
-        Assert.IsFalse(s.Chart.Rulers.Rulers.Any(r => !r.IsRoot));
-    }
-
-    [TestMethod]
-    public void Bake_LastKeyframeDisabled_TwoSelectedUseTheirSpan()
-    {
-        var (s, t, bpm, a, b, c) = BpmChart();
-        var last = Find(t.GraphContextActions(t.MsToX(s.Chart.Rulers.ToMs(c.Time)), CenterY(t, bpm)), "烘焙 BPM 曲线");
-        Assert.IsFalse(last.IsEnabled);
-        StringAssert.Contains(last.Header, "后面没有 BPM 关键帧");
-
-        // 选中 a 和 c (不相邻): 范围是它们之间, 中间的 b 会被替换
-        t.SelectKeyframes([new KeyframeRef(s.Chart.TempoProperty, a), new KeyframeRef(s.Chart.TempoProperty, c)]);
-        var request = t.CreateBpmBakeRequest(c)!;
-        Assert.AreSame(a, request.From);
-        Assert.AreSame(c, request.To);
-        Assert.AreEqual(1, request.ReplacedCount);
-        Assert.AreEqual(90, request.DefaultTargetBpm);
-        Assert.IsTrue(t.BakeBpm(request.From, request.To, 90, Core.Animation.Easing.Linear, 16));
-        Assert.IsFalse(s.Chart.Tempo.Keyframes.Contains(b));
-        Assert.AreEqual(16, s.Chart.Rulers.Rulers.Single(r => !r.IsRoot).Segments);
     }
 }

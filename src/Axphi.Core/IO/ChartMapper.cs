@@ -33,7 +33,24 @@ internal static class ChartMapper
     internal static TempoDto ToDto(TempoMap tempo) => new()
     {
         InitialBpm = tempo.InitialBpm,
-        Keyframes = tempo.Keyframes.Select(k => new TempoKeyframeDto { T = k.Time, Bpm = k.Bpm }).ToList(),
+        Keyframes = tempo.Keyframes.Select(ToDto).ToList(),
+    };
+
+    /// <summary>BPM 关键帧: 曲线设置只在不是默认值时写出 (定格、16 等分、积分相等的关键帧和旧版本写法一样)。</summary>
+    internal static TempoKeyframeDto ToDto(TempoKeyframe k) => new()
+    {
+        T = k.Time,
+        Bpm = k.Bpm,
+        E = k.Easing is HoldEasing ? null : k.Easing,
+        Steps = k.Steps == TempoCurve.DefaultSteps ? null : k.Steps,
+        Blend = k.Blend,
+    };
+
+    internal static TempoKeyframe FromDto(TempoKeyframeDto k) => new(k.T, k.Bpm)
+    {
+        Easing = k.E ?? Easing.Hold,
+        Steps = k.Steps ?? TempoCurve.DefaultSteps,
+        Blend = k.Blend,
     };
 
     /// <summary>只有默认的 4/4 时不写出。</summary>
@@ -119,7 +136,7 @@ internal static class ChartMapper
         chart.EasingDirection = dto.EasingDirection;
         chart.Duration = dto.Duration;
 
-        chart.Tempo.SetKeyframes(dto.Tempo.Keyframes.Select(k => new TempoKeyframe(k.T, k.Bpm)));
+        chart.Tempo.SetKeyframes(dto.Tempo.Keyframes.Select(FromDto));
         LoadRulers(chart.Rulers, dto.Rulers);
         // 拍号点可以在派生尺子上: 尺子读好之后再读
         LoadMeters(chart.Meters, dto.Meters, dto.FormatVersion, chart.Rulers);

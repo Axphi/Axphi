@@ -119,10 +119,11 @@ public static class RpeChartExporter
         var time = chart.Time;
         var rpe = new RpeChart();
 
-        // BPM
-        rpe.BpmList.Add((new RpeTime(0, 0, 1), chart.Tempo.InitialBpm > 0 ? chart.Tempo.InitialBpm : 120));
-        if (!(chart.Tempo.InitialBpm > 0)) warnings.Add("RPE 不支持 BPM 为 0, 已跳过。");
-        foreach (var k in chart.Tempo.Keyframes.Select(k => (Beat: time.ToBeat(k.Time), k.Bpm)).OrderBy(k => k.Beat))
+        // BPM: 按实际生效的常值段写 (BPM 曲线是一份份的阶梯, RPE 只看到常值)
+        var segments = chart.Tempo.Segments;
+        rpe.BpmList.Add((new RpeTime(0, 0, 1), segments[0].Bpm > 0 ? segments[0].Bpm : 120));
+        if (!(segments[0].Bpm > 0)) warnings.Add("RPE 不支持 BPM 为 0, 已跳过。");
+        foreach (var k in segments.Skip(1))
         {
             if (!(k.Bpm > 0)) { warnings.Add("RPE 不支持 BPM 为 0, 已跳过。"); continue; }
             var t = RpeTime.FromBeats(Math.Max(0, k.Beat));

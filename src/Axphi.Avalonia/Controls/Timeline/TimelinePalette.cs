@@ -89,6 +89,26 @@ internal static class TimelinePalette
     public static readonly IBrush MeterMarkerActive = Brush("#E8D290");
     public static readonly IBrush MeterText = Brush("#E0C878");
     public static readonly IBrush TupletBar = Brush("#99D08A3C");
+
+    // BPM 曲线: 连接条、条上的刻度 (生成的等分尺)、中间写等分数的小牌子; 浮出小图里精确曲线 (橙) 和实际生效的阶梯 (青绿, 画在上层)
+    public static readonly IBrush BpmRampBar = Brush("#7A3F8A7E");
+    public static readonly IBrush BpmRampBarHot = Brush("#B04FA898");
+    public static readonly IBrush BpmRampLabelBg = Brush("#F0162321");
+    public static readonly IBrush BpmRampLabelText = Brush("#DDF5EF");
+    public static readonly IPen BpmRampLabelPen = Pen("#6FC2B2", 1);
+    public static readonly IPen BpmRampActivePen = Pen("#9FE3D5", 1);
+    public static readonly IPen BpmRampTick = Pen("#A0BFE8E0", 1);
+    /// <summary>尺子道里生成的等分尺 (淡色, 显示优先级最低)。</summary>
+    public static readonly IBrush GeneratedRulerBar = Brush("#3A4FA898");
+    public static readonly IPen GeneratedRulerTick = Pen("#7090D0C4", 1);
+    public static readonly IBrush GeneratedRulerText = Brush("#A8CFC7");
+    public static readonly IBrush BpmPopupBg = Brush("#F2161A1E");
+    public static readonly IPen BpmPopupBorder = Pen("#6FC2B2", 1);
+    public static readonly IPen BpmPopupGrid = Pen("#30FFFFFF", 1);
+    public static readonly IPen BpmPopupCurve = Pen("#F0A040", 1.5);
+    public static readonly IPen BpmPopupSteps = Pen("#4FE0C8", 1.6);
+    public static readonly IBrush BpmPopupCurveText = Brush("#F0A040");
+    public static readonly IBrush BpmPopupStepsText = Brush("#4FE0C8");
     public static readonly IBrush TupletText = Brush("#E0A060");
 
     public static readonly IPen RowSeparator = Pen("#141414", 1);

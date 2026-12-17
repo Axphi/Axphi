@@ -42,10 +42,23 @@ internal sealed class TempoDto
     public List<TempoKeyframeDto> Keyframes { get; set; } = [];
 }
 
+/// <summary>
+/// BPM 关键帧。版本 6 起可以带 BPM 曲线: 缓动 <see cref="E"/> (省略 = 定格, 所以旧文件都是定格)、
+/// 等分数 <see cref="Steps"/> (省略 = 16)、采样方式 <see cref="Blend"/> (省略 = 积分相等, 否则下和 0 → 上和 1 的比例)。
+/// </summary>
 internal sealed class TempoKeyframeDto
 {
     public TimeRef T { get; set; }
     public double Bpm { get; set; }
+
+    /// <summary>到下一个 BPM 关键帧的缓动; 省略表示定格 (注意: 和普通关键帧不同, 普通关键帧省略表示线性)。</summary>
+    public Easing? E { get; set; }
+
+    /// <summary>BPM 曲线的等分数; 省略表示默认 (16)。</summary>
+    public int? Steps { get; set; }
+
+    /// <summary>采样方式: 省略表示积分相等; 否则下和 (0) → 上和 (1) 之间的比例。</summary>
+    public double? Blend { get; set; }
 }
 
 /// <summary>

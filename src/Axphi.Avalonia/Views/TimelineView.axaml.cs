@@ -5,6 +5,7 @@ using Avalonia.Controls.Primitives.PopupPositioning;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 using AvaloniaEdit.Rendering;
 using Axphi.Controls.Expressions;
 using Axphi.Presentation.Timeline;
@@ -61,6 +62,7 @@ public partial class TimelineView : UserControl
         };
 
         SetUpExpressionEditor();
+        SetUpBpmRampEditors();
 
         AddHandler(KeyDownEvent, OnKeyDownTunnel, RoutingStrategies.Tunnel);
     }
@@ -80,11 +82,14 @@ public partial class TimelineView : UserControl
             _vm.ExpressionEditRequested -= OnExpressionEditRequested;
             _vm.KeyframeExpressionEditRequested -= OnKeyframeExpressionEditRequested;
             _vm.PromptRequested -= OnPromptRequested;
-            _vm.BpmBakeRequested -= OnBpmBakeRequested;
+            _vm.BpmStepsEditRequested -= OnBpmStepsEditRequested;
+            _vm.BpmRampEditorChanged -= OnBpmRampEditorChanged;
         }
         CancelExpressionEdit();
+        HideStepsBox();
+        RampEditor.IsVisible = false;
         _vm = DataContext as TimelineViewModel;
-        Ruler.ViewModel = Header.ViewModel = Graph.ViewModel = _vm;
+        Ruler.ViewModel = Header.ViewModel = Graph.ViewModel = RampPopup.ViewModel = _vm;
         if (_vm is null) return;
 
         _vm.HeaderWidth = Root.ColumnDefinitions[0].Width.Value;
@@ -98,7 +103,8 @@ public partial class TimelineView : UserControl
         _vm.ExpressionEditRequested += OnExpressionEditRequested;
         _vm.KeyframeExpressionEditRequested += OnKeyframeExpressionEditRequested;
         _vm.PromptRequested += OnPromptRequested;
-        _vm.BpmBakeRequested += OnBpmBakeRequested;
+        _vm.BpmStepsEditRequested += OnBpmStepsEditRequested;
+        _vm.BpmRampEditorChanged += OnBpmRampEditorChanged;
         ExprHelp.Text = TimelineViewModel.ExpressionHelp;
         SnapToggle.IsChecked = _vm.Snapper.Enabled;
         DivisionCombo.SelectedIndex = Array.IndexOf(Divisions, _vm.Snapper.BeatDivision);
@@ -110,6 +116,7 @@ public partial class TimelineView : UserControl
     {
         SyncScrollBars();
         PlaceExpressionEditor();
+        SyncBpmRampEditor();
     }
 
     private void SyncScrollBars()
@@ -195,13 +202,6 @@ public partial class TimelineView : UserControl
         ShowEditBox(l.ValueX - 4, prompt.Row, l.ValueWidth, prompt.Text, prompt.Commit, fitText: true);
         ToolTip.SetTip(EditBox, prompt.Hint);
         ToolTip.SetIsOpen(EditBox, true);
-    }
-
-    /// <summary>烘焙 BPM 曲线: 显示对话框, 确定后烘焙 (一步撤销)。</summary>
-    private async void OnBpmBakeRequested(object? sender, BpmBakeRequest request)
-    {
-        if (_vm is not { } vm || TopLevel.GetTopLevel(this) is not Window owner) return;
-        if (await Dialogs.BpmBakeDialog.ShowAsync(owner, request) is { } r) vm.BakeBpm(request.From, request.To, r.TargetBpm, r.Curve, r.Steps);
     }
 
     /// <param name="fitText">输入数值: 输入框跟着文字宽 (最宽 <paramref name="width"/>), 不盖住旁边的分量; 否则 (改名) 占满 <paramref name="width"/>。</param>
@@ -530,5 +530,185 @@ public partial class TimelineView : UserControl
             _vm.CancelInteraction();
             e.Handled = true;
         }
+        else if (e.Key == Key.Escape && RampEditor.IsVisible && !StepsBox.IsVisible)
+        {
+            // 拖动滑条时 Esc 回到拖动前; 否则关闭采样方式编辑框
+            if (_vm?.IsDraggingBpmBlend == true) _vm.CancelBpmBlendDrag();
+            else _vm?.CloseBpmRampEditor();
+            e.Handled = true;
+        }
+    }
+
+    // ---------------- BPM 曲线: 等分数输入框、采样方式编辑框 ----------------
+
+    /// <summary>等分数输入框正在改的曲线段 (起点关键帧; 每次提交后换成新的关键帧)。</summary>
+    private Core.Timing.TempoKeyframe? _stepsKey;
+
+    /// <summary>正在由程序同步编辑框的状态 (不把控件的变化当成用户操作)。</summary>
+    private bool _syncingRampEditor;
+
+    /// <summary>正在拖动采样滑条 (按下到松开)。</summary>
+    private bool _rampSliderPressed;
+
+    private void SetUpBpmRampEditors()
+    {
+        // 等分数输入框: 隧道里先处理方向键 (优先于时间线、判定线编辑区的方向键)
+        StepsBox.AddHandler(KeyDownEvent, OnStepsBoxKeyDown, RoutingStrategies.Tunnel);
+        StepsBox.LostFocus += (_, _) => CommitStepsBox();
+
+        RampEditorClose.Click += (_, _) => _vm?.CloseBpmRampEditor();
+        RampEqual.IsCheckedChanged += (_, _) =>
+        {
+            if (_syncingRampEditor || RampEqual.IsChecked != true || _vm?.BpmRampEditorRamp is not { } ramp) return;
+            _vm.SetBpmRampBlend(ramp.From, null);
+        };
+        RampBlendMode.IsCheckedChanged += (_, _) =>
+        {
+            if (_syncingRampEditor || RampBlendMode.IsChecked != true || _vm?.BpmRampEditorRamp is not { } ramp) return;
+            _vm.SetBpmRampBlend(ramp.From, RampBlendSlider.Value / 100);
+        };
+        // 滑条: 按下到松开 (拖滑块或在轨道上按住拖) 是一步撤销; 键盘或单击轨道各是一步
+        RampBlendSlider.AddHandler(PointerPressedEvent, (_, _) =>
+        {
+            if (_vm?.BpmRampEditorRamp is not { } ramp) return;
+            _rampSliderPressed = true;
+            _vm.BeginBpmBlendDrag(ramp.From);
+        }, RoutingStrategies.Tunnel, handledEventsToo: true);
+        RampBlendSlider.AddHandler(PointerReleasedEvent, (_, _) => EndRampSliderDrag(), RoutingStrategies.Tunnel | RoutingStrategies.Bubble,
+            handledEventsToo: true);
+        RampBlendSlider.AddHandler(PointerCaptureLostEvent, (_, _) => EndRampSliderDrag(), RoutingStrategies.Bubble, handledEventsToo: true);
+        RampBlendSlider.ValueChanged += (_, e) =>
+        {
+            RampBlendValue.Text = $"{Math.Round(e.NewValue)}%";
+            if (_syncingRampEditor || _vm?.BpmRampEditorRamp is not { } ramp) return;
+            if (_vm.IsDraggingBpmBlend) _vm.UpdateBpmBlendDrag(e.NewValue / 100);
+            else _vm.SetBpmRampBlend(ramp.From, e.NewValue / 100);
+        };
+
+        // 点在编辑框以外的地方: 关闭它
+        AddHandler(PointerPressedEvent, (_, e) =>
+        {
+            if (RampEditor.IsVisible && e.Source is Visual v && !v.GetSelfAndVisualAncestors().Contains(RampEditor))
+                _vm?.CloseBpmRampEditor();
+        }, RoutingStrategies.Tunnel, handledEventsToo: true);
+
+        // 浮出小图可以伸到时间尺和尺子道上: 关键帧区域上方有多高
+        LayoutUpdated += (_, _) => SyncPopupHeadroom();
+    }
+
+    private void SyncPopupHeadroom()
+    {
+        if (_vm is null) return;
+        double offset = Graph.Bounds.Y - RampPopup.Bounds.Y;
+        if (offset == RampPopup.GraphOffsetY && offset == _vm.PopupHeadroom) return;
+        RampPopup.GraphOffsetY = offset;
+        _vm.PopupHeadroom = offset;
+        RampPopup.InvalidateVisual();
+    }
+
+    private void EndRampSliderDrag()
+    {
+        if (!_rampSliderPressed) return;
+        _rampSliderPressed = false;
+        _vm?.EndBpmBlendDrag();
+    }
+
+    private void OnBpmRampEditorChanged(object? sender, Core.Timing.TempoRamp? ramp)
+    {
+        if (ramp is null)
+        {
+            EndRampSliderDrag();
+            RampEditor.IsVisible = false;
+            return;
+        }
+        RampEditor.IsVisible = true;
+        SyncBpmRampEditor();
+    }
+
+    /// <summary>编辑框跟着模型 (撤销、关键帧被删) 和位置 (滚动、缩放) 更新; 曲线段不在了就关掉。</summary>
+    private void SyncBpmRampEditor()
+    {
+        if (_vm is null || !RampEditor.IsVisible) return;
+        if (_vm.BpmRampEditorRamp is not { } ramp || _vm.BpmRampEditorAnchor() is not var (ax, ay))
+        {
+            _vm.CloseBpmRampEditor();
+            RampEditor.IsVisible = false;
+            return;
+        }
+        _syncingRampEditor = true;
+        try
+        {
+            var k = ramp.From;
+            RampEditorTitle.Text = $"采样方式 · {TimeFormat.Number(Math.Round(k.Bpm, 3))} → {TimeFormat.Number(Math.Round(ramp.To.Bpm, 3))} BPM · {ramp.Steps} 等分";
+            RampEqual.IsChecked = k.Blend is null;
+            RampBlendMode.IsChecked = k.Blend is not null;
+            if (!_vm.IsDraggingBpmBlend && k.Blend is { } b) RampBlendSlider.Value = Math.Round(b * 100, 2);
+            RampBlendValue.Text = $"{Math.Round(RampBlendSlider.Value)}%";
+            RampBlendSlider.Opacity = k.Blend is null ? 0.6 : 1;
+        }
+        finally
+        {
+            _syncingRampEditor = false;
+        }
+        double w = RampEditor.Width;
+        Canvas.SetLeft(RampEditor, Math.Clamp(ax - w / 2, 2, Math.Max(2, Graph.Bounds.Width - w - 2)));
+        Canvas.SetTop(RampEditor, ay);
+    }
+
+    private void OnBpmStepsEditRequested(object? sender, BpmStepsEdit edit)
+    {
+        if (_commitEdit is not null) CommitEdit();
+        _stepsKey = edit.From;
+        Canvas.SetLeft(StepsBox, edit.X);
+        Canvas.SetTop(StepsBox, edit.Y - StepsBox.Height / 2);
+        StepsBox.Width = edit.Width;
+        StepsBox.Text = edit.Text;
+        StepsBox.IsVisible = true;
+        StepsBox.Focus();
+        StepsBox.SelectAll();
+    }
+
+    private void OnStepsBoxKeyDown(object? sender, KeyEventArgs e)
+    {
+        switch (e.Key)
+        {
+            case Key.Enter:
+                CommitStepsBox();
+                Graph.Focus();
+                e.Handled = true;
+                break;
+            case Key.Escape:
+                HideStepsBox();
+                Graph.Focus();
+                e.Handled = true;
+                break;
+            case Key.Up or Key.Down:
+            {
+                // 方向键: 立刻 ±1 并生效 (每次一步撤销), 输入框留着可以继续按
+                if (_vm is null || _stepsKey is not { } key) break;
+                int current = int.TryParse(StepsBox.Text?.Trim(), out int n) ? n : key.Steps;
+                int next = Math.Clamp(current + (e.Key == Key.Up ? 1 : -1), Core.Timing.TempoCurve.MinSteps, Core.Timing.TempoCurve.MaxSteps);
+                if (_vm.SetBpmRampSteps(key, next) is { } nk) _stepsKey = nk;
+                StepsBox.Text = next.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                StepsBox.SelectAll();
+                e.Handled = true;
+                break;
+            }
+        }
+    }
+
+    private void CommitStepsBox()
+    {
+        if (!StepsBox.IsVisible) return;
+        var key = _stepsKey;
+        string text = StepsBox.Text ?? string.Empty;
+        HideStepsBox();
+        if (_vm is not null && key is not null) _vm.TrySetBpmRampStepsFromText(key, text);
+    }
+
+    private void HideStepsBox()
+    {
+        _stepsKey = null;
+        StepsBox.IsVisible = false;
     }
 }

@@ -9,8 +9,9 @@ using P = Axphi.Controls.Timeline.TimelinePalette;
 namespace Axphi.Controls.Timeline;
 
 /// <summary>
-/// 尺子道 (时间尺正下方, 横跨轨道头和关键帧区域): 左边轨道头的位置是 "▾ 尺子" (点击展开 / 收起), 右边把每把派生尺子 (连音尺、BPM 烘焙的等分尺)
+/// 尺子道 (时间尺正下方, 横跨轨道头和关键帧区域): 左边轨道头的位置是 "▾ 尺子" (点击展开 / 收起), 右边把每把派生尺子 (连音尺等)
 /// 画成一根橙色横条, 重叠的往下一排落。悬停显示范围和等分方式; 右键菜单改等分数、删除 (空白处同时间尺的右键菜单); 拖横条两端改范围。
+/// 有 BPM 曲线时最下面一排是曲线生成的等分尺 (淡色, 只显示; 右键是这段曲线的菜单)。
 /// 逻辑都在 <see cref="TimelineViewModel"/> (RulerLane); 这里只负责绘制和转交指针。ViewModel 取自 DataContext。高度跟着排数变。
 /// </summary>
 public sealed class TimelineRulerLaneCanvas : TimelineCanvasBase
@@ -85,6 +86,32 @@ public sealed class TimelineRulerLaneCanvas : TimelineCanvasBase
                 if (g.Level < 3) continue;
                 double x = Math.Round(g.X) + 0.5;
                 dc.DrawLine(BarLinePen, new Point(x, 0), new Point(x, b.Height));
+            }
+
+            // BPM 曲线生成的等分尺: 最下面一排, 淡色 (显示优先级最低, 收起时画在最底下)
+            foreach (var g in vm.GeneratedRulerBars())
+            {
+                double x0 = Math.Max(-2, g.X0), x1 = Math.Min(width + 2, g.X1);
+                if (x1 <= x0) continue;
+                var r = expanded
+                    ? new Rect(x0, TimelineViewModel.RulerLaneRowTop(g.Row), x1 - x0, TimelineViewModel.RulerLaneBarHeight)
+                    : new Rect(x0, Math.Round(b.Height / 2) - 1.5, x1 - x0, 3);
+                dc.DrawRectangle(P.GeneratedRulerBar, null, r, 1, 1);
+                if (!expanded) continue;
+                foreach (double tx in g.Ticks)
+                {
+                    double x = Math.Round(tx) + 0.5;
+                    dc.DrawLine(P.GeneratedRulerTick, new Point(x, r.Top + 2), new Point(x, r.Bottom - 2));
+                }
+                var text = P.TextOf(g.Label, P.GeneratedRulerText, 10);
+                double lx = Math.Max(3, g.X0 + 4);
+                if (lx + text.Width < g.X1 - 4)
+                {
+                    // 字底下垫一块底色, 不和刻度混在一起
+                    var bg = new Rect(Math.Round(lx) - 2, r.Y + 1, text.Width + 4, r.Height - 2);
+                    dc.DrawRectangle(LaneBg, null, bg, 1, 1);
+                    dc.DrawText(text, new Point(Math.Round(lx), Math.Round(r.Y + (r.Height - text.Height) / 2)));
+                }
             }
 
             foreach (var bar in vm.RulerLaneBars())

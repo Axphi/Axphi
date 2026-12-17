@@ -354,6 +354,9 @@ public sealed partial class ClipboardController
                     // 值和缓动按目标属性的约束 (不透明度 0~1; 合法模式下判定线缩放只能 ±1、定格)
                     bool illegal = Session.Chart.IsIllegalMode;
                     var nk = PropertyRules.CreateKeyframe(prop, illegal, time, kf.Value, kf.Easing);
+                    // BPM 关键帧: 曲线设置 (缓动、等分数、采样方式) 原样带过来 (新建的 BPM 关键帧默认定格)
+                    if (nk is TempoKeyframe tk && kf.TempoSteps is { } steps)
+                        nk = tk with { Easing = kf.Easing, Steps = steps, Blend = kf.TempoBlend };
                     if (kf.InValue is { } inValue && prop.SupportsSplitKeyframes) nk = nk.WithInValue(PropertyRules.Constrain(prop, illegal, inValue));
                     // 关键帧表达式跟着值槽走 (目标属性不支持时丢掉)
                     if (prop.SupportsKeyframeExpressions)

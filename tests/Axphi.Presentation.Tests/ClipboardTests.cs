@@ -316,6 +316,32 @@ public sealed class ClipboardTests
     }
 
     [TestMethod]
+    public async Task PasteBpmKeyframes_KeepCurveSettings()
+    {
+        var clipboard = new FakeClipboard();
+        var a = Create(clipboard);
+        var curve = new Core.Animation.PresetEasing(Core.Animation.EasingPreset.SineOut);
+        var k1 = new TempoKeyframe(TimeRef.Beat(4), 120) { Easing = curve, Steps = 24, Blend = 0.4 };
+        var k2 = new TempoKeyframe(TimeRef.Beat(8), 180);
+        a.Chart.Tempo.SetKeyframes([k1, k2]);
+        a.T.SelectKeyframes([new KeyframeRef(a.Chart.TempoProperty, k1), new KeyframeRef(a.Chart.TempoProperty, k2)]);
+        await a.C.CopyCommand.ExecuteAsync(null);
+
+        var b = Create(clipboard);
+        b.T.Playhead.Ms = 1000; // 拍 2
+        await b.C.PasteCommand.ExecuteAsync(null);
+
+        var pasted = b.Chart.Tempo.Keyframes.OrderBy(k => b.Chart.Rulers.ToMs(k.Time)).ToList();
+        Assert.AreEqual(curve, pasted[0].Easing);
+        Assert.AreEqual(24, pasted[0].Steps);
+        Assert.AreEqual(0.4, pasted[0].Blend);
+        Assert.AreEqual(Core.Animation.Easing.Hold, pasted[1].Easing);
+        var ramp = b.Chart.Tempo.Ramps.Single();
+        Assert.AreEqual(2, ramp.StartBeat, 1e-9);
+        Assert.AreEqual(6, ramp.EndBeat, 1e-9);
+    }
+
+    [TestMethod]
     public async Task CutKeyframes_RemovesThem()
     {
         var clipboard = new FakeClipboard();

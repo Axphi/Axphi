@@ -290,6 +290,7 @@ public sealed partial class TimelineViewModel : ObservableObject
 
     private void ResetForNewDocument()
     {
+        ResetBpmRampState();
         _expandedLines.Clear();
         _revealFilters.Clear();
         _selectedKeyframes.Clear();

@@ -121,14 +121,41 @@ public sealed class EasingPanelTests
     }
 
     [TestMethod]
-    public void BpmKeyframes_AreIgnored()
+    public void BpmKeyframes_TakeEasing_LikeAnyKeyframe_OneUndo()
     {
         var e = Create();
-        var k = new TempoKeyframe(TimeRef.Beat(4), 150);
-        e.S.Chart.Tempo.AddKeyframe(k);
+        var tempo = e.S.Chart.Tempo;
+        var k = new TempoKeyframe(TimeRef.Beat(4), 120);
+        var end = new TempoKeyframe(TimeRef.Beat(8), 180);
+        tempo.AddKeyframe(k);
+        tempo.AddKeyframe(end);
+        Assert.AreEqual(Easing.Hold, k.Easing, "BPM 关键帧默认定格");
+        Assert.IsEmpty(tempo.Ramps);
         e.T.SelectKeyframes([new KeyframeRef(e.S.Chart.TempoProperty, k)]);
-        Assert.IsFalse(e.P.HasKeyframes);
-        Assert.IsFalse(e.P.ApplyCommand.CanExecute(null));
+        Assert.IsTrue(e.P.HasKeyframes);
+        StringAssert.StartsWith(e.P.SelectionText, "1 个关键帧: 定格");
+
+        var curve = new BezierEasing(0.3, 0, 0.7, 1);
+        e.P.UseCurve(curve);
+        int before = e.S.History.UndoCount;
+        e.P.ApplyCommand.Execute(null);
+        Assert.AreEqual(before + 1, e.S.History.UndoCount);
+        var applied = tempo.Keyframes.Single(x => x.Time == k.Time);
+        Assert.AreEqual(curve, applied.Easing);
+        Assert.AreEqual(TempoCurve.DefaultSteps, applied.Steps);
+        Assert.IsNull(applied.Blend, "默认积分相等");
+        Assert.AreSame(applied, tempo.Ramps.Single().From, "有了 BPM 曲线");
+        Assert.AreSame(applied, e.T.SelectedKeyframes.Single().Keyframe, "选择换成新的关键帧");
+
+        // 公式缓动也可以
+        e.P.UseCurve(MathEasing.FromStored("x^2", 0, 1, null));
+        e.P.ApplyCommand.Execute(null);
+        Assert.IsInstanceOfType<MathEasing>(tempo.Keyframes.Single(x => x.Time == k.Time).Easing);
+
+        e.S.History.Undo();
+        e.S.History.Undo();
+        Assert.AreSame(k, tempo.Keyframes.Single(x => x.Time == k.Time));
+        Assert.IsEmpty(tempo.Ramps);
     }
 
     // ================= 应用 / 撤销 =================

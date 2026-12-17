@@ -132,7 +132,7 @@ public sealed class BpmRampTimelineTests
     public void HoverPopup_CenteredAboveBar_TwoCurves()
     {
         var e = Create(new PresetEasing(EasingPreset.QuadIn), steps: 8);
-        e.T.PopupHeadroom = 200; // 时间尺和尺子道
+        e.T.PopupHeadroom = 600; // 时间尺、尺子道和上面的预览区
         var bar = e.T.BpmRampBars().Single();
         Assert.IsNull(e.T.BpmRampPopupView());
 

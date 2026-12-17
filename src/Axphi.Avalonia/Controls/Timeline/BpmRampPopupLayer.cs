@@ -9,7 +9,8 @@ namespace Axphi.Controls.Timeline;
 /// <summary>
 /// BPM 曲线的浮出小图 (悬停在 BPM 行的连接条上, 或正在改采样方式时): 精确的缓动曲线 (橙) 和实际生效的阶梯 (青绿, 画在上层)。
 /// 这一层盖住时间尺、尺子道和关键帧区域 (不接收指针), 所以 BPM 行靠近顶部时小图也能画在它上方。
-/// 位置和曲线由 <see cref="TimelineViewModel.BpmRampPopupView"/> 给出 (相对关键帧区域); <see cref="GraphOffsetY"/> 是关键帧区域顶边在这一层里的 Y。
+/// 位置和曲线由 <see cref="TimelineViewModel.BpmRampPopupView"/> 给出 (相对关键帧区域); <see cref="GraphOffsetX"/> / <see cref="GraphOffsetY"/>
+/// 是关键帧区域左上角在这一层里的位置。这一层放在窗口的浮层 (OverlayLayer) 里, 所以小图可以伸出时间线面板, 盖在预览区上。
 /// </summary>
 public sealed class BpmRampPopupLayer : Control
 {
@@ -23,6 +24,9 @@ public sealed class BpmRampPopupLayer : Control
 
     /// <summary>关键帧区域顶边在这一层里的 Y。</summary>
     public double GraphOffsetY { get; set; }
+
+    /// <summary>关键帧区域左边在这一层里的 X。</summary>
+    public double GraphOffsetX { get; set; }
 
     public TimelineViewModel? ViewModel
     {
@@ -41,7 +45,7 @@ public sealed class BpmRampPopupLayer : Control
     public override void Render(DrawingContext dc)
     {
         if (_vm?.BpmRampPopupView() is not { } pop) return;
-        var box = new Rect(Math.Round(pop.X) + 0.5, Math.Round(pop.Y + GraphOffsetY) + 0.5, pop.Width, pop.Height);
+        var box = new Rect(Math.Round(pop.X + GraphOffsetX) + 0.5, Math.Round(pop.Y + GraphOffsetY) + 0.5, pop.Width, pop.Height);
         dc.DrawRectangle(P.BpmPopupBg, P.BpmPopupBorder, box, 3, 3);
 
         var title = P.TextOf(pop.Title, P.Text, 10);

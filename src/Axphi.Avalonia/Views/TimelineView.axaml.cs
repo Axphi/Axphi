@@ -592,17 +592,37 @@ public partial class TimelineView : UserControl
                 _vm?.CloseBpmRampEditor();
         }, RoutingStrategies.Tunnel, handledEventsToo: true);
 
-        // 浮出小图可以伸到时间尺和尺子道上: 关键帧区域上方有多高
+        // 浮出小图可以伸到时间尺、尺子道上, 再往上伸出时间线面板 (盖在预览区上): 关键帧区域上方到窗口顶边有多高
         LayoutUpdated += (_, _) => SyncPopupHeadroom();
+    }
+
+    protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        base.OnDetachedFromVisualTree(e);
+        // 小图层在窗口的浮层里, 时间线离开窗口时一起拿走 (再挂上时 SyncPopupHeadroom 会重新放进去)
+        if (RampPopup.Parent is OverlayLayer overlay) overlay.Children.Remove(RampPopup);
     }
 
     private void SyncPopupHeadroom()
     {
         if (_vm is null) return;
-        double offset = Graph.Bounds.Y - RampPopup.Bounds.Y;
-        if (offset == RampPopup.GraphOffsetY && offset == _vm.PopupHeadroom) return;
-        RampPopup.GraphOffsetY = offset;
-        _vm.PopupHeadroom = offset;
+        // 小图层挪到窗口的浮层里 (正方形的小图常常要伸出时间线面板, 面板会把它裁掉)
+        if (RampPopup.Parent is not OverlayLayer && OverlayLayer.GetOverlayLayer(this) is { } overlay)
+        {
+            (RampPopup.Parent as Panel)?.Children.Remove(RampPopup);
+            overlay.Children.Add(RampPopup);
+        }
+        if (RampPopup.Parent is not Visual host || Graph.TranslatePoint(default, host) is not { } p) return;
+        if (RampPopup.Width != host.Bounds.Width || RampPopup.Height != host.Bounds.Height)
+        {
+            RampPopup.Width = host.Bounds.Width;
+            RampPopup.Height = host.Bounds.Height;
+        }
+        double headroom = Math.Max(0, p.Y - 4);
+        if (p.X == RampPopup.GraphOffsetX && p.Y == RampPopup.GraphOffsetY && headroom == _vm.PopupHeadroom) return;
+        RampPopup.GraphOffsetX = p.X;
+        RampPopup.GraphOffsetY = p.Y;
+        _vm.PopupHeadroom = headroom;
         RampPopup.InvalidateVisual();
     }
 

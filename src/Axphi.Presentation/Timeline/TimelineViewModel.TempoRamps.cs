@@ -50,7 +50,7 @@ public sealed partial class TimelineViewModel
     public const double BpmRampBarHeight = 10;
 
     /// <summary>浮出小图的大小 (像素)。</summary>
-    public const double BpmRampPopupWidth = 220, BpmRampPopupHeight = 96;
+    public const double BpmRampPopupWidth = 220, BpmRampPopupHeight = 220; // 正方形
 
     /// <summary>
     /// 关键帧区域上方还能画浮出小图的高度 (像素, 时间尺和尺子道): 小图画在盖住这些区域的一层上, BPM 行靠近顶部时也能放在它上方。

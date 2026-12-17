@@ -16,6 +16,7 @@ public enum TempoDragMode
     KeyframeFollowsPointer,
 
     /// <summary>
+    /// 实验功能, 暂不可选 (设置里灰掉, 存过的回到实时 B; 手感不好, 也还没适配尺子)。
     /// 实时 A: 同样实时改、实时画, 游标保持在原来的拍上; 关键帧放在鼠标下 (按当前画出来的网格, 吸附到它), 网格移动后程序把鼠标移到关键帧上。
     /// </summary>
     PointerFollowsKeyframe,

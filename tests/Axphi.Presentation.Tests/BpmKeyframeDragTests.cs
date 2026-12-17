@@ -208,11 +208,31 @@ public sealed class BpmKeyframeDragTests
             Assert.AreEqual(TempoDragMode.FrozenGrid, new Services.UserPreferences(path).TempoDragMode);
             File.WriteAllText(path, "{ \"tempoDragMode\": 9 }");
             Assert.AreEqual(TempoDragMode.KeyframeFollowsPointer, new Services.UserPreferences(path).TempoDragMode, "不认识的值回到默认");
+            File.WriteAllText(path, "{ \"tempoDragMode\": \"PointerFollowsKeyframe\" }");
+            Assert.AreEqual(TempoDragMode.KeyframeFollowsPointer, new Services.UserPreferences(path).TempoDragMode, "实时 A 是实验功能: 存过的回到实时 B");
         }
         finally
         {
             File.Delete(path);
         }
+    }
+
+    [TestMethod]
+    public void Settings_LiveA_IsListedAsExperimental_NotSelectable()
+    {
+        var a = ViewModels.SettingsViewModel.TempoDragModes.Single(o => o.Value == TempoDragMode.PointerFollowsKeyframe);
+        Assert.IsFalse(a.Enabled);
+        StringAssert.Contains(a.Name, "实验功能");
+        Assert.IsTrue(ViewModels.SettingsViewModel.TempoDragModes.Where(o => o != a).All(o => o.Enabled));
+
+        var s = new DocumentSession();
+        var prefs = new Services.UserPreferences();
+        var vm = new ViewModels.SettingsViewModel(s, Fakes.CreatePreview(s), preferences: prefs);
+        Assert.AreEqual(TempoDragMode.KeyframeFollowsPointer, vm.SelectedTempoDragMode!.Value, "默认实时 B");
+        vm.SelectedTempoDragMode = a;
+        Assert.AreEqual(TempoDragMode.KeyframeFollowsPointer, prefs.TempoDragMode, "选不了实时 A");
+        vm.SelectedTempoDragMode = ViewModels.SettingsViewModel.TempoDragModes.Single(o => o.Value == TempoDragMode.FrozenGrid);
+        Assert.AreEqual(TempoDragMode.FrozenGrid, prefs.TempoDragMode);
     }
 
     // ================= 实时方式 =================

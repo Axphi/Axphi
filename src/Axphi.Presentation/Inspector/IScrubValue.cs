@@ -41,8 +41,8 @@ public enum KeyframeState
     All,
 }
 
-/// <summary>下拉框的一个选项 (值 + 显示名)。</summary>
-public sealed record ChoiceOption<T>(T Value, string Name) where T : struct
+/// <summary>下拉框的一个选项 (值 + 显示名)。<paramref name="Enabled"/> 为 false 时列出来但不能选 (例如实验功能)。</summary>
+public sealed record ChoiceOption<T>(T Value, string Name, bool Enabled = true) where T : struct
 {
     public override string ToString() => Name;
 }

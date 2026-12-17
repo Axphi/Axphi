@@ -214,6 +214,7 @@ public sealed class UserPreferences : ObservableObject
         get => _data.TempoDragMode;
         set
         {
+            // 实时 A 在设置界面里不可选 (实验功能); 这里不拦, 测试还要用它
             if (_data.TempoDragMode == value || !Enum.IsDefined(value)) return;
             _data.TempoDragMode = value;
             Save();
@@ -237,7 +238,8 @@ public sealed class UserPreferences : ObservableObject
             if (!Enum.IsDefined(_data.CoordinateConvention)) _data.CoordinateConvention = default;
             if (!Enum.IsDefined(_data.CoordinateUnit)) _data.CoordinateUnit = default;
             if (!Enum.IsDefined(_data.ParentingBehavior)) _data.ParentingBehavior = default;
-            if (!Enum.IsDefined(_data.TempoDragMode)) _data.TempoDragMode = default;
+            // 实时 A 是实验功能, 暂不可选: 以前选过的回到默认 (实时 B)
+            if (!Enum.IsDefined(_data.TempoDragMode) || _data.TempoDragMode == TempoDragMode.PointerFollowsKeyframe) _data.TempoDragMode = default;
             _data.LineEditorWheelTicks = Math.Clamp(_data.LineEditorWheelTicks, MinLineEditorWheelTicks, MaxLineEditorWheelTicks);
             _data.LineEditorZoomStep = ClampOr(_data.LineEditorZoomStep, MinLineEditorZoomStep, MaxLineEditorZoomStep, DefaultLineEditorZoomStep, 3);
             _data.ShiftStepTicks = Math.Clamp(_data.ShiftStepTicks, MinShiftStepTicks, MaxShiftStepTicks);

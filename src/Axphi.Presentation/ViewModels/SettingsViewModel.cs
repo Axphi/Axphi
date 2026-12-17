@@ -298,7 +298,7 @@ public sealed partial class SettingsViewModel : ObservableObject
     public static IReadOnlyList<ChoiceOption<TempoDragMode>> TempoDragModes { get; } =
     [
         new(TempoDragMode.KeyframeFollowsPointer, "实时 B: 关键帧贴着鼠标"),
-        new(TempoDragMode.PointerFollowsKeyframe, "实时 A: 鼠标跟着关键帧"),
+        new(TempoDragMode.PointerFollowsKeyframe, "实时 A: 鼠标跟着关键帧 (实验功能, 暂不可选)", Enabled: false),
         new(TempoDragMode.FrozenGrid, "冻结网格, 松开后重新排布"),
     ];
 
@@ -308,7 +308,8 @@ public sealed partial class SettingsViewModel : ObservableObject
         get => TempoDragModes.FirstOrDefault(o => o.Value == Preferences.TempoDragMode);
         set
         {
-            if (value is not null) Preferences.TempoDragMode = value.Value;
+            // 不可选的项 (实验功能) 不生效; 界面上它是灰的, 鼠标点不了, 方向键也会跳过它
+            if (value is { Enabled: true }) Preferences.TempoDragMode = value.Value;
         }
     }
 

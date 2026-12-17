@@ -847,14 +847,14 @@ public sealed class KeybindingsTests
         Assert.AreEqual("note.flick", CommandRegistry.Pick(WithGesture(r, "R"), inTextInput: false)?.Id);
         Assert.IsNull(CommandRegistry.Pick(WithGesture(r, "R"), inTextInput: true), "打字时不响应");
 
-        // A P S T、Shift+键、速度 (不绑定)
+        // A P S T、Shift+键、速度 V
         CollectionAssert.AreEqual(new[] { "A" }, r.Find("view.revealAnchor")!.Gestures.ToArray());
         CollectionAssert.AreEqual(new[] { "P" }, r.Find("view.revealPosition")!.Gestures.ToArray());
         CollectionAssert.AreEqual(new[] { "S" }, r.Find("view.revealScale")!.Gestures.ToArray());
         CollectionAssert.AreEqual(new[] { "T" }, r.Find("view.revealOpacity")!.Gestures.ToArray());
         CollectionAssert.AreEqual(new[] { "Shift+P" }, r.Find("view.revealPositionAdd")!.Gestures.ToArray());
-        Assert.IsEmpty(r.Find("view.revealSpeed")!.Gestures);
-        Assert.IsEmpty(r.Find("view.revealSpeedAdd")!.Gestures);
+        CollectionAssert.AreEqual(new[] { "V" }, r.Find("view.revealSpeed")!.Gestures.ToArray());
+        CollectionAssert.AreEqual(new[] { "Shift+V" }, r.Find("view.revealSpeedAdd")!.Gestures.ToArray());
         Assert.IsFalse(r.Find("view.revealPosition")!.WorksInTextInput);
 
         // 快捷键设置: 默认的 R 不算冲突
@@ -906,9 +906,10 @@ public sealed class KeybindingsTests
         var r = main.Registry;
         CollectionAssert.AreEqual(new[] { "PageUp", "Left" }, r.Find("time.prevTick")!.Gestures.ToArray());
         CollectionAssert.AreEqual(new[] { "PageDown", "Right" }, r.Find("time.nextTick")!.Gestures.ToArray());
-        CollectionAssert.AreEqual(new[] { "Shift+PageUp", "Shift+Left" }, r.Find("time.prevTick10")!.Gestures.ToArray());
-        CollectionAssert.AreEqual(new[] { "Shift+PageDown", "Shift+Right" }, r.Find("time.nextTick10")!.Gestures.ToArray());
-        foreach (var id in new[] { "time.prevTick", "time.nextTick", "time.prevTick10", "time.nextTick10" })
+        CollectionAssert.AreEqual(new[] { "Shift+PageUp", "Shift+Left" }, r.Find("time.jumpBackTicks")!.Gestures.ToArray());
+        CollectionAssert.AreEqual(new[] { "Shift+PageDown", "Shift+Right" }, r.Find("time.jumpForwardTicks")!.Gestures.ToArray());
+        Assert.IsFalse(r.Commands.Any(c => c.DisplayName.Contains("10")), "名字里没有写死的 10");
+        foreach (var id in new[] { "time.prevTick", "time.nextTick", "time.jumpBackTicks", "time.jumpForwardTicks" })
             Assert.IsFalse(r.Find(id)!.WorksInTextInput, id);
         Assert.IsNull(CommandRegistry.Pick(WithGesture(r, "Right"), inTextInput: true), "文本框里的方向键留给文本框");
 
@@ -917,8 +918,96 @@ public sealed class KeybindingsTests
         CommandRegistry.Pick(WithGesture(r, "Right"), inTextInput: false)!.Command.Execute(null);
         Assert.AreEqual(125, t.Playhead.Ms, 1e-9);
         CommandRegistry.Pick(WithGesture(r, "Shift+Right"), inTextInput: false)!.Command.Execute(null);
-        Assert.AreEqual(1375, t.Playhead.Ms, 1e-9);
+        Assert.AreEqual(125 + 16 * 125, t.Playhead.Ms, 1e-9, "Shift: 默认 16 个刻度");
         CommandRegistry.Pick(WithGesture(r, "Left"), inTextInput: false)!.Command.Execute(null);
-        Assert.AreEqual(1250, t.Playhead.Ms, 1e-9);
+        Assert.AreEqual(16 * 125, t.Playhead.Ms, 1e-9);
+        main.Settings.ShiftStepTicks = 8; // 设置 → 编辑器
+        CommandRegistry.Pick(WithGesture(r, "Shift+Left"), inTextInput: false)!.Command.Execute(null);
+        Assert.AreEqual(8 * 125, t.Playhead.Ms, 1e-9);
+    }
+
+    [TestMethod]
+    public void MainWindow_V_RevealsSpeed_ShiftV_Adds_InBothModes()
+    {
+        var main = CreateMainWindow(new NullDialogs());
+        var r = main.Registry;
+        CollectionAssert.AreEqual(new[] { "view.revealSpeed" }, WithGesture(r, "V").Select(c => c.Id).ToArray(), "V 没有别的用处");
+        CollectionAssert.AreEqual(new[] { "view.revealSpeedAdd" }, WithGesture(r, "Shift+V").Select(c => c.Id).ToArray());
+        Assert.IsFalse(r.Find("view.revealSpeed")!.WorksInTextInput);
+        Assert.IsNull(r.Find("view.revealSpeed")!.Context, "同 A P S T: 不限场合");
+
+        var line = main.Session.Chart.Lines[0];
+        foreach (var layout in new[] { Axphi.Presentation.LineEditor.CenterLayout.Preview, Axphi.Presentation.LineEditor.CenterLayout.Overlay })
+        {
+            main.LineEditor.Layout = layout;
+            main.Timeline.RevealProperty("position", additive: false);
+            CommandRegistry.Pick(WithGesture(r, "V"), inTextInput: false)!.Command.Execute(null);
+            CollectionAssert.AreEqual(new[] { "speed" }, Shown(main, line), $"{layout}: V 只显示速度");
+            CommandRegistry.Pick(WithGesture(r, "Shift+P"), inTextInput: false)!.Command.Execute(null);
+            CommandRegistry.Pick(WithGesture(r, "Shift+V"), inTextInput: false)!.Command.Execute(null);
+            CollectionAssert.AreEqual(new[] { "position" }, Shown(main, line), $"{layout}: Shift+V 移出速度");
+        }
+    }
+
+    private static string[] Shown(MainWindowViewModel main, Axphi.Core.Model.JudgeLine line) =>
+        main.Timeline.Rows.OfType<Axphi.Presentation.Timeline.PropertyRow>()
+            .Where(p => ReferenceEquals(p.Owner, line) && p.NoteOwner is null).Select(p => p.Id).ToArray();
+
+    [TestMethod]
+    public void Conflicts_ListedInDialogAndSettings_RowsMarked_ContextSeparatedNotListed()
+    {
+        var main = CreateMainWindow(new NullDialogs());
+        var r = main.Registry;
+        Assert.IsFalse(main.Settings.HasKeybindingConflicts, "默认没有冲突 (R 分给了互斥的场合, 不算)");
+        Assert.IsEmpty(main.Settings.KeybindingConflicts);
+
+        // 快捷键设置对话框: 把 Ctrl+D 也分给 "只显示位置"
+        var vm = new KeybindingsViewModel(r);
+        Assert.IsEmpty(vm.ConflictLines);
+        vm.Find("view.revealPosition")!.Slots[0].Text = "Ctrl+D";
+        vm.OnGesturesEdited();
+        CollectionAssert.AreEqual(new[] { "Ctrl+D: 重复图层、只显示位置" }, vm.ConflictLines.ToArray());
+        Assert.IsTrue(vm.HasConflicts);
+        Assert.IsTrue(vm.Find("view.revealPosition")!.HasConflict, "冲突的行标出来");
+        Assert.IsTrue(vm.Find("edit.duplicate")!.HasConflict);
+        Assert.IsFalse(vm.Find("note.flick")!.HasConflict);
+        Assert.IsFalse(vm.Find("view.revealRotation")!.HasConflict);
+        Assert.IsFalse(vm.Find("edit.copy")!.HasConflict);
+
+        // 确定: 设置的快捷键页也显示警告
+        var changed = new List<string?>();
+        main.Settings.PropertyChanged += (_, e) => changed.Add(e.PropertyName);
+        vm.Apply();
+        CollectionAssert.Contains(changed, nameof(SettingsViewModel.HasKeybindingConflicts));
+        Assert.IsTrue(main.Settings.HasKeybindingConflicts);
+        CollectionAssert.AreEqual(new[] { "Ctrl+D: 重复图层、只显示位置" }, main.Settings.KeybindingConflicts.ToArray());
+        StringAssert.Contains(main.Settings.KeybindingConflictTitle, "1 个快捷键冲突");
+
+        // 同一个场合的两个命令共用一个键也算冲突; 改回去警告消失
+        r.SetGestures("note.tap", ["E"]);
+        CollectionAssert.AreEquivalent(new[] { "Ctrl+D: 重复图层、只显示位置", "E: 放置 Tap、放置 Drag" }, main.Settings.KeybindingConflicts.ToArray());
+        r.ResetAll();
+        Assert.IsFalse(main.Settings.HasKeybindingConflicts);
+        Assert.AreEqual("", main.Settings.KeybindingConflictTitle);
+        Assert.IsEmpty(new KeybindingsViewModel(r).ConflictLines);
+    }
+
+    [TestMethod]
+    public void MainWindow_Delete_KeyframesBeforeStaleNotes()
+    {
+        var main = CreateMainWindow(new NullDialogs());
+        var line = main.Session.Chart.Lines[0];
+        var note = new Axphi.Core.Model.Note(Axphi.Core.Model.NoteKind.Tap, Axphi.Core.Timing.TimeRef.Beat(1));
+        line.AddNote(note);
+        var rot = line.Properties.Rotation;
+        rot.Add(new Axphi.Core.Animation.Keyframe<double>(Axphi.Core.Timing.TimeRef.Ms(1000), 10));
+        main.Session.MarkDirty();
+        main.Timeline.Notes.Set([note]);                       // 之前选的 note 还选着
+        main.Timeline.SelectKeyframes([new Axphi.Presentation.Timeline.KeyframeRef(rot, rot.Keyframes[0])]);
+        main.DeleteCommand.Execute(null);
+        Assert.IsEmpty(rot.Keyframes, "删的是选中的关键帧");
+        Assert.HasCount(1, line.Notes, "note 不动");
+        main.DeleteCommand.Execute(null);
+        Assert.IsEmpty(line.Notes, "没有选中的关键帧了: 删 note");
     }
 }

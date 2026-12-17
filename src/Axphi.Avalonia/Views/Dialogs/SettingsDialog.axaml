@@ -117,6 +117,17 @@
                             <TextBlock Classes="hint"
                                        Text="每格滚动: 滚轮拖动时间、Shift + 滚轮 (或横向滚动) 平移时每格移动的像素, 默认 24。每格缩放: Ctrl + 滚轮整体缩放、Alt + 滚轮缩放时间时每格的倍数, 默认 1.1。触摸板捏合不受影响。" />
 
+                            <TextBlock Classes="section" Text="时间线" />
+                            <Grid ColumnDefinitions="Auto,140,Auto">
+                                <TextBlock Classes="label" Text="Shift+方向键一次移动的刻度数" Margin="0,0,10,0" VerticalAlignment="Center" />
+                                <NumericUpDown Grid.Column="1" Value="{Binding ShiftStepTicks}" Increment="1" FormatString="0"
+                                               Minimum="2" Maximum="256" ClipValueToMinMax="True"
+                                               ToolTip.Tip="2~256, 默认 16" />
+                                <TextBlock Grid.Column="2" Classes="label" Text="个刻度" Margin="8,0,0,0" VerticalAlignment="Center" />
+                            </Grid>
+                            <TextBlock Classes="hint"
+                                       Text="Shift+← / → (或 Shift+PageUp / PageDown) 一次把游标移动多少个刻度; ← / → 一次移动一个。刻度是时间线吸附的细分, 例如细分为 1/4 拍时 16 个刻度 = 4 拍。" />
+
                             <CheckBox Content="触摸板: 预览里双指滑动平移" IsChecked="{Binding TrackpadMode}" />
                             <TextBlock Classes="hint" Margin="28,-6,0,6"
                                        Text="打开后预览里双指滑动是平移, Ctrl (mac 上 ⌘) + 滑动缩放; 关闭时滚轮缩放 (适合鼠标)。双指捏合缩放、双指左右滑动在时间轴、判定线编辑区、预览里总是可用。macOS 上默认打开。" />
@@ -155,6 +166,20 @@
                                 <Button Grid.Column="1" Content="编辑快捷键…" Command="{Binding EditKeybindingsCommand}" />
                             </Grid>
                             <TextBlock Classes="hint" Text="快捷键保存在本机, 对所有工程生效。" />
+                            <!-- 冲突警告: 同一个键分给了几个会同时生效的命令 (场合互斥的不算) -->
+                            <Border Background="#3A3018" BorderBrush="#D08A2E" BorderThickness="1" CornerRadius="3" Padding="10,8"
+                                    IsVisible="{Binding HasKeybindingConflicts}">
+                                <StackPanel Spacing="4">
+                                    <TextBlock Foreground="#E0B050" FontWeight="SemiBold" TextWrapping="Wrap" Text="{Binding KeybindingConflictTitle}" />
+                                    <ItemsControl ItemsSource="{Binding KeybindingConflicts}">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate x:DataType="x:String">
+                                                <TextBlock Foreground="#E0B050" TextWrapping="Wrap" Text="{Binding}" />
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                </StackPanel>
+                            </Border>
                         </StackPanel>
                     </StackPanel>
                 </ScrollViewer>

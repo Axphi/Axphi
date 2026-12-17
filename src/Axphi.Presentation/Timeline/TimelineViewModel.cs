@@ -51,6 +51,12 @@ public sealed partial class TimelineViewModel : ObservableObject
         Preferences.PropertyChanged += (_, e) =>
         {
             if (e.PropertyName == nameof(UserPreferences.Coordinates)) Invalidate();
+            if (e.PropertyName == nameof(UserPreferences.ShiftStepTicks))
+            {
+                OnPropertyChanged(nameof(ShiftStepTicks));
+                OnPropertyChanged(nameof(JumpBackTicksHeader));
+                OnPropertyChanged(nameof(JumpForwardTicksHeader));
+            }
         };
         Cache = cache;
         cache.Changed += (_, _) => Invalidate();
@@ -60,7 +66,12 @@ public sealed partial class TimelineViewModel : ObservableObject
         Playback = playback;
         Notes = notes;
         // 只选中一个 note 时, 它的属性显示在所属判定线下
-        notes.Changed += (_, _) => { _rowsDirty = true; Invalidate(); };
+        notes.Changed += (_, _) =>
+        {
+            _rowsDirty = true;
+            DropKeyframesForNewNotes();
+            Invalidate();
+        };
         session.ChartChanged += (_, _) =>
         {
             _rowsDirty = true;
@@ -290,8 +301,7 @@ public sealed partial class TimelineViewModel : ObservableObject
         _snapCache = null;
         _rowsDirty = true;
         var meta = Session.Metadata;
-        // 新建、打开、导入时音频行总是展开 (BPM、拍号在里面, 一打开就看得到); 折叠只在这次编辑期间有效
-        meta.AudioTrackExpanded = true;
+        // 音频行的展开 / 折叠按工程里记的 (新建、导入的工程是展开的, 见 DocumentSession.OpenImported; 打开保存过的工程保持保存时的样子)
         PxPerMs = Math.Clamp(meta.TimelineZoom > 0 ? meta.TimelineZoom : 0.1, MinPxPerMs, MaxPxPerMs);
         ScrollMs = meta.TimelineScrollOffset;
         ScrollY = 0;
@@ -730,6 +740,24 @@ public sealed partial class TimelineViewModel : ObservableObject
         return false;
     }
 
+    private HashSet<Note> _knownSelectedNotes = new(ReferenceEqualityComparer.Instance);
+
+    /// <summary>
+    /// 新选中了 note (预览、判定线编辑区、时间线的 note 行) 时取消选中关键帧 (选中的 note 自己的属性上的除外):
+    /// 复制、删除时关键帧优先于 note, 留着之前的关键帧选择就会复制成关键帧而不是刚选的 note。
+    /// 框选同时框到关键帧和 note 时两者都保留; 只是去掉了 note (撤销、取消选中) 时也不动。
+    /// </summary>
+    private void DropKeyframesForNewNotes()
+    {
+        var now = Notes.Items.ToHashSet<Note>(ReferenceEqualityComparer.Instance);
+        bool added = now.Any(n => !_knownSelectedNotes.Contains(n));
+        _knownSelectedNotes = now;
+        if (!added || _drag == DragKind.Marquee || _selectedKeyframes.Count == 0) return;
+        var own = now.SelectMany(n => PropertyCatalog.Note.Select(d => d.Get(n)))
+            .ToHashSet<IAnimatedProperty>(ReferenceEqualityComparer.Instance);
+        if (_selectedKeyframes.RemoveWhere(k => !own.Contains(k.Property)) > 0) RaiseSelectionChanged();
+    }
+
     /// <summary>删掉指向已不存在对象的选择 (撤销、删除之后)。</summary>
     private void PruneSelection()
     {
@@ -1026,9 +1054,20 @@ public sealed partial class TimelineViewModel : ObservableObject
     [RelayCommand] private void PreviousTick() => StepTick(-1);
     [RelayCommand] private void NextTick() => StepTick(1);
 
-    /// <summary>往前/往后移 10 个刻度 (Shift+PageUp / PageDown、Shift+← / →, 同 AE 的 10 帧)。</summary>
-    [RelayCommand] private void PreviousTenTicks() => StepTick(-10);
-    [RelayCommand] private void NextTenTicks() => StepTick(10);
+    /// <summary>
+    /// 往前/往后移多个刻度 (Shift+PageUp / PageDown、Shift+← / →, 对应 AE 的 10 帧)。
+    /// 个数是本机设置 <see cref="UserPreferences.ShiftStepTicks"/> (默认 16)。
+    /// </summary>
+    [RelayCommand] private void JumpBackTicks() => StepTick(-ShiftStepTicks);
+    [RelayCommand] private void JumpForwardTicks() => StepTick(ShiftStepTicks);
+
+    /// <summary>Shift+方向键一次移动的刻度数 (设置 → 编辑器)。</summary>
+    public int ShiftStepTicks => Preferences.ShiftStepTicks;
+
+    /// <summary>菜单上的文字 (随设置变化), 如 "往前 16 个刻度"。</summary>
+    public string JumpBackTicksHeader => $"往前 {ShiftStepTicks} 个刻度";
+
+    public string JumpForwardTicksHeader => $"往后 {ShiftStepTicks} 个刻度";
 
     /// <summary>
     /// 游标移动 <paramref name="steps"/> 个网格刻度: 不在刻度上时第一步先落到前/后一个刻度上。不超出合成 (0 ~ 合成结尾)。

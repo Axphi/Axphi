@@ -743,7 +743,7 @@ public sealed partial class TimelineViewModel
         {
             // 选中关键帧也选中它所在的图层 (同 AE)
             var owner = (RowAtY(y) as PropertyRow)?.Owner;
-            // Alt+单击 (只按 Alt): 这个关键帧在双向和普通之间切换, 并只选中它 (Ctrl / Shift 是选择, 不拖动)
+            // Alt+单击 (只按 Alt): 在双向和普通之间切换 (点在选中的关键帧上时选中的一起转, 否则只选中并转这一个; Ctrl / Shift 是选择, 不拖动)
             if (mods == InputModifiers.Alt && hit.Property.SupportsSplitKeyframes)
             {
                 ToggleSplitOnClick(hit, owner);
@@ -1164,14 +1164,15 @@ public sealed partial class TimelineViewModel
 
     /// <summary>
     /// 滚轮 (同 AE 的时间轴面板): Alt (或在时间尺上) → 以鼠标处为中心缩放时间; Shift → 横向滚动; 不按修饰键 → 纵向滚动。
-    /// Ctrl (macOS 上是 ⌘) 也横向滚动 (AE 没有规定 Ctrl+滚轮; 以前它和 Alt 重复, 都是缩放)。
+    /// 按着 Ctrl (macOS 上是 ⌘) 时什么都不做 (AE 的时间轴面板里 Ctrl+滚轮没有作用), 和别的修饰键一起按也一样。
     /// 横向滚动用纵向的滚动量; 没有时 (例如 macOS 把 Shift+滚轮变成横向滚动) 用横向的。
     /// </summary>
     public void Wheel(double x, double deltaX, double deltaY, InputModifiers mods, bool overRuler)
     {
-        if (mods.HasFlag(InputModifiers.Alt) || overRuler && !mods.HasFlag(InputModifiers.Shift) && !mods.HasFlag(InputModifiers.Ctrl))
+        if (mods.HasFlag(InputModifiers.Ctrl)) return;
+        if (mods.HasFlag(InputModifiers.Alt) || overRuler && !mods.HasFlag(InputModifiers.Shift))
             ZoomAt(Math.Pow(1.2, deltaY != 0 ? deltaY : deltaX), x);
-        else if (mods.HasFlag(InputModifiers.Shift) || mods.HasFlag(InputModifiers.Ctrl))
+        else if (mods.HasFlag(InputModifiers.Shift))
             ScrollBy(-(deltaY != 0 ? deltaY : deltaX) * 60, 0);
         else
             ScrollBy(-deltaX * 60, -deltaY * RowHeight * 2);

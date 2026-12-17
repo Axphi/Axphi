@@ -201,10 +201,25 @@ public sealed partial class TimelineViewModel
     }
 
     /// <summary>
-    /// Alt+单击关键帧区域里的关键帧: 只选中它 (连同所在图层), 再在双向和普通之间切换 (一步撤销, 同右键菜单的"转为双向 / 普通关键帧")。
+    /// Alt+单击关键帧区域里的关键帧, 在双向和普通之间切换 (一步撤销, 同右键菜单的"转为双向 / 普通关键帧"):
+    /// <list type="bullet">
+    /// <item>点的是选中的关键帧之一: 选中的所有能双向的关键帧一起转, 方向按点的这个 (它是双向的 → 全部转为普通, 否则全部转为双向;
+    /// 已经是目标状态的不动), 选择不变。</item>
+    /// <item>点的是没选中的关键帧: 只选中它 (连同所在图层), 只转它。</item>
+    /// </list>
     /// </summary>
     private void ToggleSplitOnClick(KeyframeRef hit, JudgeLine? owner)
     {
+        if (_selectedKeyframes.Contains(hit))
+        {
+            bool unsplit = hit.Keyframe.IsSplit;
+            var targets = _selectedKeyframes
+                .Where(k => k.Property.SupportsSplitKeyframes && k.Keyframe.IsSplit == unsplit)
+                .ToList();
+            if (!ApplyToKeyframes(targets, k => unsplit ? k.WithInValue(null) : SplitOf(k), unsplit ? "转为普通关键帧" : "转为双向关键帧"))
+                RaiseSelectionChanged();
+            return;
+        }
         _selectedKeyframes.Clear();
         _selectedMeterBeats.Clear();
         _selectedProperties.Clear();

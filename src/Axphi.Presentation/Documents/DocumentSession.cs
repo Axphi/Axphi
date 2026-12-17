@@ -119,9 +119,13 @@ public sealed partial class DocumentSession : ObservableObject
         Replace(CreateDefaultProject(), null);
     }
 
-    /// <summary>把导入的谱面 (例如 RPE) 作为新工程打开: 没有文件路径, 标记为未保存。</summary>
+    /// <summary>
+    /// 把导入的谱面 (例如 RPE) 作为新工程打开: 没有文件路径, 标记为未保存。
+    /// 时间线的音频行展开 (BPM、拍号在里面, 一打开就看得到), 同新建; 打开保存过的工程则保持保存时的展开 / 折叠。
+    /// </summary>
     public void OpenImported(Project project, string? name)
     {
+        project.Metadata.AudioTrackExpanded = true;
         Replace(project, null, name);
         _neverSaved = true;
         IsDirty = true;

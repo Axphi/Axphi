@@ -106,8 +106,8 @@
                 <Separator />
                 <MenuItem Header="上一个刻度" Command="{Binding Timeline.PreviousTickCommand}" Tag="time.prevTick" />
                 <MenuItem Header="下一个刻度" Command="{Binding Timeline.NextTickCommand}" Tag="time.nextTick" />
-                <MenuItem Header="往前 10 个刻度" Command="{Binding Timeline.PreviousTenTicksCommand}" Tag="time.prevTick10" />
-                <MenuItem Header="往后 10 个刻度" Command="{Binding Timeline.NextTenTicksCommand}" Tag="time.nextTick10" />
+                <MenuItem Header="{Binding Timeline.JumpBackTicksHeader}" Command="{Binding Timeline.JumpBackTicksCommand}" Tag="time.jumpBackTicks" />
+                <MenuItem Header="{Binding Timeline.JumpForwardTicksHeader}" Command="{Binding Timeline.JumpForwardTicksCommand}" Tag="time.jumpForwardTicks" />
                 <MenuItem Header="上一个关键帧" Command="{Binding Timeline.PreviousKeyframeCommand}" Tag="time.prevKeyframe" />
                 <MenuItem Header="下一个关键帧" Command="{Binding Timeline.NextKeyframeCommand}" Tag="time.nextKeyframe" />
             </MenuItem>

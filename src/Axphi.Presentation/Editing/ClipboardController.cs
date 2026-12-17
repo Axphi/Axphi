@@ -14,7 +14,9 @@ namespace Axphi.Presentation.Editing;
 /// <summary>
 /// 复制、剪切、粘贴、重复图层 (Ctrl+D)。数据经系统剪贴板以 JSON 文本传递 (<see cref="ClipboardPayload"/>),
 /// 所以可以在多开的窗口 (不同进程、不同工程) 之间复制。
-/// <para>复制什么: 选中了 note 就复制 note, 否则选中了关键帧就复制关键帧, 否则复制选中的图层 (与删除的优先级一致)。</para>
+/// <para>复制什么: 选中了关键帧就复制关键帧, 否则选中了 note 就复制 note, 否则复制选中的图层 (与删除的优先级一致)。
+/// 关键帧优先: 选中关键帧时 note 的选择可能还留着 (之前在预览、判定线编辑区选的, 或框选关键帧时顺带框到了 note 行),
+/// 那时要复制的是关键帧; 反过来, 选中新的 note 时时间线会取消选中关键帧 (见 TimelineViewModel), 不会留下旧的关键帧选择。</para>
 /// <para>粘贴到哪:</para>
 /// <list type="bullet">
 /// <item>图层: 换新 Id, 插在选中项之后, 粘贴后选中它们。</item>
@@ -84,24 +86,81 @@ public sealed partial class ClipboardController
         if (ClipboardPayload.TryParse(text) is { } payload) Paste(payload);
     }
 
-    /// <summary>重复图层: 复制选中的图层并插在它们之后 (不经过剪贴板, 父级保持不变)。</summary>
+    /// <summary>
+    /// 重复图层: 复制选中的图层并插在它们之后 (不经过剪贴板, 父级保持不变)。
+    /// 副本 (连同重复的线组里的判定线) 按 <see cref="NextDuplicateName"/> 重新编号。
+    /// </summary>
     [RelayCommand(CanExecute = nameof(HasLayerSelection))]
     private void Duplicate()
     {
         var nodes = Timeline.TopLevelSelected();
         if (nodes.Count == 0) return;
-        PasteLayers(ClipboardPayload.FromLayers(Chart, nodes), "重复图层", keepExternalParents: true);
+        PasteLayers(ClipboardPayload.FromLayers(Chart, nodes), "重复图层", keepExternalParents: true, renumber: true);
+    }
+
+    /// <summary>
+    /// 重复出来的图层的名字: 名字拆成 "前缀 + 末尾的数字", 取现有名字里前缀相同的最大数字 + 1
+    /// (没有末尾数字的算 0; 前缀为空即纯数字的名字, 同新建判定线的编号)。
+    /// 例: "24" → "25" (已有 25~30 时 → "31"); "aaaa" → "aaaa1", 再重复 "aaaa" → "aaaa2"; "空对象线 3" → "空对象线 4"。
+    /// 原来的数字有前导 0 时保持位数 ("007" → "008")。
+    /// </summary>
+    public static string NextDuplicateName(string name, IEnumerable<string> existing)
+    {
+        var (prefix, digits) = SplitTrailingNumber(name);
+        var max = System.Numerics.BigInteger.Zero;
+        foreach (var other in existing)
+        {
+            var (p, d) = SplitTrailingNumber(other);
+            if (p != prefix || d.Length == 0) continue;
+            var n = System.Numerics.BigInteger.Parse(d, System.Globalization.CultureInfo.InvariantCulture);
+            if (n > max) max = n;
+        }
+        string next = (max + 1).ToString(System.Globalization.CultureInfo.InvariantCulture);
+        if (digits.Length > 1 && digits[0] == '0') next = next.PadLeft(digits.Length, '0');
+        return prefix + next;
+    }
+
+    /// <summary>名字拆成前缀和末尾的数字 (ASCII 0~9; 没有数字时为空)。</summary>
+    private static (string Prefix, string Digits) SplitTrailingNumber(string name)
+    {
+        int i = name.Length;
+        while (i > 0 && char.IsAsciiDigit(name[i - 1])) i--;
+        return (name[..i], name[i..]);
+    }
+
+    /// <summary>给重复出来的判定线和线组重新编号 (同一次重复的多个副本编号各不相同)。</summary>
+    private IReadOnlyList<ClipLayerNode> Renumber(IReadOnlyList<ClipLayerNode> nodes)
+    {
+        var lineNames = Chart.Lines.Select(l => l.Name).ToList();
+        var groupNames = Chart.Layout.Descendants().OfType<LineGroup>().Select(g => g.Name).ToList();
+        ClipLayerNode Visit(ClipLayerNode node)
+        {
+            switch (node)
+            {
+                case ClipLineNode l:
+                    l.Line.Name = NextDuplicateName(l.Line.Name, lineNames);
+                    lineNames.Add(l.Line.Name);
+                    return l;
+                case ClipGroupNode g:
+                    string name = NextDuplicateName(g.Name, groupNames);
+                    groupNames.Add(name);
+                    return g with { Name = name, Children = g.Children.Select(Visit).ToList() };
+                default:
+                    return node;
+            }
+        }
+        return nodes.Select(Visit).ToList();
     }
 
     // ================= 复制 =================
 
-    /// <summary>按选择生成剪贴板数据: note > 关键帧 > 图层。什么都没选时返回 null。</summary>
+    /// <summary>按选择生成剪贴板数据: 关键帧 > note > 图层。什么都没选时返回 null。</summary>
     public ClipboardPayload? CreatePayload()
     {
-        if (Notes.Count > 0)
-            return ClipboardPayload.FromNotes(Chart, Notes.WithLines().Select(x => x.Note));
         if (Timeline.SelectedKeyframes.Count > 0)
             return ClipboardPayload.FromKeyframes(Chart, KeyframeSources(Timeline.SelectedKeyframes));
+        if (Notes.Count > 0)
+            return ClipboardPayload.FromNotes(Chart, Notes.WithLines().Select(x => x.Note));
         var nodes = Timeline.TopLevelSelected();
         return nodes.Count > 0 ? ClipboardPayload.FromLayers(Chart, nodes) : null;
     }
@@ -169,10 +228,11 @@ public sealed partial class ClipboardController
         _ => false,
     };
 
-    private bool PasteLayers(ClipboardPayload payload, string description, bool keepExternalParents)
+    private bool PasteLayers(ClipboardPayload payload, string description, bool keepExternalParents, bool renumber = false)
     {
         var nodes = payload.InstantiateLayers(Chart, keepExternalParents);
         if (nodes.Count == 0) return false;
+        if (renumber) nodes = Renumber(nodes);
         var (parent, index) = Timeline.InsertionPoint();
         var added = new List<TrackNode>();
 

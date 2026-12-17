@@ -57,7 +57,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
             RedoCommand.NotifyCanExecuteChanged();
         };
         DisplayOptions = new DisplayOptionsViewModel(preview, Playback);
-        Settings = new SettingsViewModel(session, preview, () => EditKeybindingsCommand.ExecuteAsync(null), lineEditor.Preferences);
+        Settings = new SettingsViewModel(session, preview, () => EditKeybindingsCommand.ExecuteAsync(null), lineEditor.Preferences, registry);
 
         // 选中 note 时右侧面板切到 Note 页 (从没有选中变成有选中时)
         int lastNoteCount = timeline.Notes.Count;
@@ -154,11 +154,12 @@ public sealed partial class MainWindowViewModel : ObservableObject
         Registry.Register("playback.toggle", "播放/暂停", Playback.TogglePlayCommand, "Space");
         Registry.Register("time.start", "跳到开头", t.GoToStartCommand, "Home");
         Registry.Register("time.end", "跳到结尾", t.GoToEndCommand, "End");
-        // ← → 同 PageUp / PageDown (AE 是 Ctrl+← →); Shift 一次 10 个 (同 AE 的 Shift+PageUp / PageDown = 10 帧)。单键, 打字时不响应
+        // ← → 同 PageUp / PageDown (AE 是 Ctrl+← →); Shift 一次多个 (对应 AE 的 Shift+PageUp / PageDown = 10 帧;
+        // 个数在 设置 → 编辑器 里改, 默认 16)。单键, 打字时不响应
         Registry.Register("time.prevTick", "上一个刻度", t.PreviousTickCommand, "PageUp", "Left");
         Registry.Register("time.nextTick", "下一个刻度", t.NextTickCommand, "PageDown", "Right");
-        Registry.Register("time.prevTick10", "往前 10 个刻度", t.PreviousTenTicksCommand, "Shift+PageUp", "Shift+Left");
-        Registry.Register("time.nextTick10", "往后 10 个刻度", t.NextTenTicksCommand, "Shift+PageDown", "Shift+Right");
+        Registry.Register("time.jumpBackTicks", "往前多个刻度 (个数见 设置 → 编辑器)", t.JumpBackTicksCommand, "Shift+PageUp", "Shift+Left");
+        Registry.Register("time.jumpForwardTicks", "往后多个刻度 (个数见 设置 → 编辑器)", t.JumpForwardTicksCommand, "Shift+PageDown", "Shift+Right");
         Registry.Register("time.prevKeyframe", "上一个关键帧", t.PreviousKeyframeCommand, "J");
         Registry.Register("time.nextKeyframe", "下一个关键帧", t.NextKeyframeCommand, "K");
         Registry.Register("time.workStart", "设置工作区开头", t.SetWorkAreaStartCommand, "B");
@@ -168,19 +169,18 @@ public sealed partial class MainWindowViewModel : ObservableObject
         Registry.Register("view.zoomOut", "缩小时间线", t.ZoomOutCommand, "OemMinus", "Subtract");
         Registry.Register("view.zoomFit", "时间线适合窗口", t.ZoomToFitCommand, "OemSemicolon");
         Registry.Register("view.revealAnimated", "显示有动画的属性 (UU: 改过的属性)", t.RevealAnimatedPropertiesCommand, "U");
-        // A P S R T (同 AE): 只显示某个属性, 再按一次折叠; Shift+键 把它加入 / 移出当前显示的属性。速度没有 AE 的键, 不绑定 (可以在快捷键设置里绑定)
+        // A P S R T (同 AE): 只显示某个属性, 再按一次折叠; Shift+键 把它加入 / 移出当前显示的属性。速度 AE 里没有, 用 V (velocity)
         // R 在判定线编辑模式里是放置 Flick (见下面), 其他时候是显示旋转
         foreach (var (id, name, key) in new[]
                  {
                      ("anchor", "锚点", "A"), ("position", "位置", "P"), ("scale", "缩放", "S"), ("rotation", "旋转", "R"),
-                     ("opacity", "不透明度", "T"), ("speed", "速度", ""),
+                     ("opacity", "不透明度", "T"), ("speed", "速度", "V"),
                  })
         {
             string suffix = char.ToUpperInvariant(id[0]) + id[1..];
-            var solo = Registry.Register("view.reveal" + suffix, $"只显示{name}", new RelayCommand(() => t.RevealProperty(id, additive: false)),
-                key.Length > 0 ? [key] : []);
+            var solo = Registry.Register("view.reveal" + suffix, $"只显示{name}", new RelayCommand(() => t.RevealProperty(id, additive: false)), key);
             var add = Registry.Register("view.reveal" + suffix + "Add", $"显示/隐藏{name} (加入当前显示的属性)",
-                new RelayCommand(() => t.RevealProperty(id, additive: true)), key.Length > 0 ? ["Shift+" + key] : []);
+                new RelayCommand(() => t.RevealProperty(id, additive: true)), "Shift+" + key);
             if (id == "rotation") solo.Context = add.Context = NotEditingLine;
         }
         Registry.Register("view.resetPreview", "重置预览视图", Preview.ResetViewCommand, "Ctrl+D0");
@@ -536,10 +536,17 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
     // ---------------- 编辑 ----------------
 
-    /// <summary>删除: 选中了 note 就删 note, 否则删时间线上选中的图层或关键帧。</summary>
+    /// <summary>
+    /// 删除: 选中了关键帧就删关键帧, 否则选中了 note 就删 note, 否则删时间线上选中的拍号点或图层 (与复制的优先级一致, 见 <see cref="ClipboardController"/>)。
+    /// </summary>
     [RelayCommand]
     private void Delete()
     {
+        if (Timeline.SelectedKeyframes.Count > 0)
+        {
+            Timeline.DeleteSelectionCommand.Execute(null);
+            return;
+        }
         var notes = Preview.Notes.WithLines();
         if (notes.Count > 0)
         {

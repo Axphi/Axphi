@@ -61,8 +61,13 @@ public sealed class LineEditorExtrasTests
         var (_, e, _, _) = Create();
         e.XDivisions = 5;
         Assert.AreEqual(5, e.XDivisions);
-        Assert.AreEqual(3.2, e.SnapX(2, snap: true), 1e-9);
-        Assert.HasCount(6, e.VerticalGrid().ToList());
+        // 分割线从 -8 起每 3.2 一条 (-8, -4.8, -1.6, 1.6, 4.8, 8); 吸附落在画出来的线上 (以前按 0 对齐, 落到 3.2 这种不在网格上的位置)
+        Assert.AreEqual(1.6, e.SnapX(2, snap: true), 1e-9);
+        Assert.AreEqual(8, e.SnapX(7.9, snap: true), 1e-9);
+        var grid = e.VerticalGrid().ToList();
+        Assert.HasCount(6, grid); // 视口里只看得到 ±8.5
+        foreach (double x in new[] { -7, -3, 0.5, 2, 6 })
+            Assert.IsTrue(grid.Any(g => Math.Abs(g.Value - e.SnapX(x, snap: true)) < 1e-9), $"{x} 吸附到网格线上");
 
         e.XDivisions = 0;
         Assert.AreEqual(1, e.XDivisions);

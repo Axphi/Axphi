@@ -19,6 +19,7 @@ namespace Axphi.Controls.LineEditor;
 
 /// <summary>
 /// 判定线编辑区: 自绘 (网格、判定线、note、放置预览、框选)。叠加模式下背景半透明, 透出下面的预览。
+/// 画面左右边缘 (±8) 画虚线, 画面以内稍亮, 画面外 (仍可放 note) 是底色, 可编辑范围以外变暗。
 /// 可以在 note 下面垫一层音频波形 (拖动中轴 / 边缘调节位置与宽度, 逻辑在 ViewModel)。
 /// 左键交给 ViewModel; 滚轮拖动时间 (Ctrl / Alt 以指针为中心缩放, Shift 横向平移), 中键拖动平移视图 (同旧版, 不动游标);
 /// Esc 取消拖动, 没在拖动时关闭编辑区; Delete / X 删除选中的 note。
@@ -42,6 +43,11 @@ public class LineEditorCanvas : Control, ICustomHitTest
     private static readonly IPen XMinor = new ImmutablePen(Brush("#1CFFFFFF"), 1);
     private static readonly IPen XMajor = new ImmutablePen(Brush("#3CFFFFFF"), 1);
     private static readonly IPen XCenter = new ImmutablePen(Brush("#66FFFFFF"), 1);
+    /// <summary>画面左右边缘 (X = ±8)。</summary>
+    private static readonly IPen XScreenEdge = new ImmutablePen(Brush("#70FFFFFF"), 1, new ImmutableDashStyle([4, 3], 0));
+    /// <summary>画面以内 (±8) 稍亮一点, 画面外 (还能放 note) 是原来的底色; 可编辑范围以外变暗。</summary>
+    private static readonly IBrush ScreenFill = Brush("#0CFFFFFF");
+    private static readonly IBrush OutOfRangeFill = Brush("#B0000000");
     private static readonly IPen JudgePen = new ImmutablePen(Brush("#FEFFA9"), 2);
     private static readonly IPen SelectPen = new ImmutablePen(Brush("#4DA3FF"), 2);
     private static readonly IBrush TailHandle = Brush("#4DA3FF");
@@ -56,6 +62,8 @@ public class LineEditorCanvas : Control, ICustomHitTest
     private static readonly IBrush WaveCoreFill = Brush("#306FD39A");
     private static readonly IPen WaveAxisPen = new ImmutablePen(Brush("#A06FD39A"), 1);
     private static readonly IPen WaveEdgePen = new ImmutablePen(Brush("#906FD39A"), 1, new ImmutableDashStyle([3, 3], 0));
+    /// <summary>平时也淡淡地画出满幅边缘: 让人知道两侧的边可以拖 (调节宽度)。</summary>
+    private static readonly IPen WaveEdgeIdlePen = new ImmutablePen(Brush("#406FD39A"), 1, new ImmutableDashStyle([3, 3], 0));
 
 
     private LineEditorViewModel? _vm;
@@ -125,11 +133,13 @@ public class LineEditorCanvas : Control, ICustomHitTest
             return;
         }
 
+        DrawHorizontalBounds(dc, vm, w, h);
         DrawWaveform(dc, vm);
 
-        // 横向分割
+        // 横向分割 (画面外接着往两边延伸)
         foreach (var (x, major, value) in vm.VerticalGrid())
         {
+            if (Math.Abs(Math.Abs(value) - LineEditorViewModel.HalfRange) < 1e-9) continue; // 画面边缘已经画过
             double sx = Math.Round(x) + 0.5;
             dc.DrawLine(Math.Abs(value) < 1e-9 ? XCenter : major ? XMajor : XMinor, new Point(sx, 0), new Point(sx, h));
         }
@@ -216,11 +226,38 @@ public class LineEditorCanvas : Control, ICustomHitTest
 
     }
 
+    /// <summary>
+    /// 画面以内 (|X| ≤ 8) 稍亮, 画面外 (仍可放 note) 是底色, 可编辑范围以外变暗; 画面边缘 (±8) 画虚线。
+    /// 画面外两侧顶上标"画面外"。
+    /// </summary>
+    private static void DrawHorizontalBounds(DrawingContext dc, LineEditorViewModel vm, double w, double h)
+    {
+        var (sl, sr, el, er) = vm.HorizontalBounds();
+        void Fill(IBrush brush, double x0, double x1)
+        {
+            x0 = Math.Max(0, x0);
+            x1 = Math.Min(w, x1);
+            if (x1 > x0) dc.FillRectangle(brush, new Rect(x0, 0, x1 - x0, h));
+        }
+        Fill(OutOfRangeFill, double.NegativeInfinity, el);
+        Fill(ScreenFill, sl, sr);
+        Fill(OutOfRangeFill, er, double.PositiveInfinity);
+        foreach (double ex in new[] { sl, sr })
+        {
+            double sx = Math.Round(ex) + 0.5;
+            if (sx >= 0 && sx <= w) dc.DrawLine(XScreenEdge, new Point(sx, 0), new Point(sx, h));
+        }
+        var label = TimelinePalette.TextOf("画面外", LabelBrush, 10);
+        if (sl - 6 - label.Width > Math.Max(0, el)) dc.DrawText(label, new Point(sl - 6 - label.Width, 4));
+        if (sr + 6 + label.Width < Math.Min(w, er)) dc.DrawText(label, new Point(sr + 6, 4));
+    }
+
     private float[] _waveMin = [], _waveMax = [], _waveAvg = [];
 
     /// <summary>
     /// 波形: 每行一个振幅, 以中轴左右对称, 画成填充多边形 (右边从下往上, 左边从上往下)。
-    /// 外层淡的是峰值, 里层稍深的是平均响度 (看得出鼓点); 悬停 / 拖动手柄时再画中轴线或满幅边缘线。
+    /// 外层淡的是峰值, 里层稍深的是平均响度 (看得出鼓点); 满幅边缘平时画淡淡的虚线 (可以拖动调节宽度),
+    /// 悬停 / 拖动手柄时加深, 或画出中轴线。
     /// </summary>
     private void DrawWaveform(DrawingContext dc, LineEditorViewModel vm)
     {
@@ -244,19 +281,17 @@ public class LineEditorCanvas : Control, ICustomHitTest
         dc.DrawGeometry(WaveCoreFill, null, Envelope(avg, r, axis, half));
 
         if (vm.WaveformSpan() is not var (top, bottom)) return;
-        switch (vm.ActiveWaveformHandle)
+        var handle = vm.ActiveWaveformHandle;
+        // 满幅边缘: 平时淡淡的虚线, 悬停 / 拖动时加深
+        foreach (double ex in new[] { axis - half, axis + half })
         {
-            case WaveformHandle.Axis:
-                double ax = Math.Round(axis) + 0.5;
-                dc.DrawLine(WaveAxisPen, new Point(ax, top), new Point(ax, bottom));
-                break;
-            case WaveformHandle.Edge:
-                foreach (double ex in new[] { axis - half, axis + half })
-                {
-                    double sx = Math.Round(ex) + 0.5;
-                    dc.DrawLine(WaveEdgePen, new Point(sx, top), new Point(sx, bottom));
-                }
-                break;
+            double sx = Math.Round(ex) + 0.5;
+            dc.DrawLine(handle == WaveformHandle.Edge ? WaveEdgePen : WaveEdgeIdlePen, new Point(sx, top), new Point(sx, bottom));
+        }
+        if (handle == WaveformHandle.Axis)
+        {
+            double ax = Math.Round(axis) + 0.5;
+            dc.DrawLine(WaveAxisPen, new Point(ax, top), new Point(ax, bottom));
         }
     }
 
@@ -363,6 +398,7 @@ public class LineEditorCanvas : Control, ICustomHitTest
         _vm.PointerMoved(p.X, p.Y, Mods(e.KeyModifiers));
         // Hold 尾巴 (选中的 Hold 才能拖) 上显示上下箭头; 波形中轴上显示移动, 边缘上显示左右箭头
         if (!_vm.IsInteracting)
+        {
             Cursor = _vm.HitTest(p.X, p.Y).Part == EditorHitPart.HoldTail ? ResizeNsCursor
                 : _vm.ActiveWaveformHandle switch
                 {
@@ -370,6 +406,20 @@ public class LineEditorCanvas : Control, ICustomHitTest
                     WaveformHandle.Edge => ResizeWeCursor,
                     _ => Cursor.Default,
                 };
+            SetHandleTip(_vm.ActiveWaveformHandle);
+        }
+    }
+
+    /// <summary>悬停在波形手柄上时的提示 (离开手柄就收起)。</summary>
+    private void SetHandleTip(WaveformHandle handle)
+    {
+        string? tip = handle switch
+        {
+            WaveformHandle.Axis => "波形中轴: 左右拖动移动波形",
+            WaveformHandle.Edge => "波形边缘: 左右拖动调节宽度",
+            _ => null,
+        };
+        if (!Equals(ToolTip.GetTip(this), tip)) ToolTip.SetTip(this, tip);
     }
 
     private static readonly Cursor ResizeNsCursor = new(StandardCursorType.SizeNorthSouth);
@@ -397,6 +447,7 @@ public class LineEditorCanvas : Control, ICustomHitTest
     protected override void OnPointerExited(PointerEventArgs e)
     {
         base.OnPointerExited(e);
+        SetHandleTip(WaveformHandle.None);
         _vm?.PointerExited();
     }
 

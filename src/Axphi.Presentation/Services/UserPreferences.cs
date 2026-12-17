@@ -42,6 +42,55 @@ public sealed class UserPreferences : ObservableObject
         }
     }
 
+    public const double DefaultLineEditorWheelStep = 24, MinLineEditorWheelStep = 2, MaxLineEditorWheelStep = 240;
+    public const double DefaultLineEditorZoomStep = 1.1, MinLineEditorZoomStep = 1.01, MaxLineEditorZoomStep = 2;
+
+    /// <summary>
+    /// 判定线编辑区里滚轮每格滚动多少像素 (拖动时间、Shift + 滚轮 / 横向滚动平移都按它), 默认 24 (同旧版: WPF 的一格 120 × 0.2)。
+    /// 超出范围时夹到 <see cref="MinLineEditorWheelStep"/>~<see cref="MaxLineEditorWheelStep"/>。
+    /// </summary>
+    public double LineEditorWheelStep
+    {
+        get => _data.LineEditorWheelStep;
+        set
+        {
+            value = ClampOr(value, MinLineEditorWheelStep, MaxLineEditorWheelStep, DefaultLineEditorWheelStep, 1);
+            if (_data.LineEditorWheelStep == value)
+            {
+                OnPropertyChanged(); // 超出范围被夹住时, 让输入框显示夹住后的值
+                return;
+            }
+            _data.LineEditorWheelStep = value;
+            Save();
+            OnPropertyChanged();
+        }
+    }
+
+    /// <summary>
+    /// 判定线编辑区里 Ctrl / Alt + 滚轮每格缩放的倍数 (触摸板捏合按手势本身的比例, 不受影响), 默认 1.1 (同旧版);
+    /// 夹到 <see cref="MinLineEditorZoomStep"/>~<see cref="MaxLineEditorZoomStep"/>。
+    /// </summary>
+    public double LineEditorZoomStep
+    {
+        get => _data.LineEditorZoomStep;
+        set
+        {
+            value = ClampOr(value, MinLineEditorZoomStep, MaxLineEditorZoomStep, DefaultLineEditorZoomStep, 3);
+            if (_data.LineEditorZoomStep == value)
+            {
+                OnPropertyChanged();
+                return;
+            }
+            _data.LineEditorZoomStep = value;
+            Save();
+            OnPropertyChanged();
+        }
+    }
+
+    /// <summary>夹到范围内并取 <paramref name="digits"/> 位小数; 不是有限数时用默认值。</summary>
+    private static double ClampOr(double value, double min, double max, double fallback, int digits) =>
+        double.IsFinite(value) ? Math.Round(Math.Clamp(value, min, max), digits) : fallback;
+
     /// <summary>
     /// 触摸板习惯: 预览里双指滑动平移 (Ctrl / ⌘ + 滑动、双指捏合缩放), 而不是滚轮缩放。
     /// 没设置过时 macOS 上默认打开, 其他系统默认关闭。双指捏合、横向滑动在各处总是可用, 不受这个开关影响。
@@ -106,6 +155,8 @@ public sealed class UserPreferences : ObservableObject
             // 不认识的值 (例如文件被手改成数字) 回到默认
             if (!Enum.IsDefined(_data.CoordinateConvention)) _data.CoordinateConvention = default;
             if (!Enum.IsDefined(_data.CoordinateUnit)) _data.CoordinateUnit = default;
+            _data.LineEditorWheelStep = ClampOr(_data.LineEditorWheelStep, MinLineEditorWheelStep, MaxLineEditorWheelStep, DefaultLineEditorWheelStep, 1);
+            _data.LineEditorZoomStep = ClampOr(_data.LineEditorZoomStep, MinLineEditorZoomStep, MaxLineEditorZoomStep, DefaultLineEditorZoomStep, 3);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
         {
@@ -145,6 +196,12 @@ internal sealed class PreferencesDto
 
     [JsonPropertyName("coordinateUnit")]
     public CoordinateUnit CoordinateUnit { get; set; }
+
+    [JsonPropertyName("lineEditorWheelStep")]
+    public double LineEditorWheelStep { get; set; } = UserPreferences.DefaultLineEditorWheelStep;
+
+    [JsonPropertyName("lineEditorZoomStep")]
+    public double LineEditorZoomStep { get; set; } = UserPreferences.DefaultLineEditorZoomStep;
 }
 
 /// <remarks>枚举存成名字 ("Screen"、"Pixels"), 方便手改。</remarks>

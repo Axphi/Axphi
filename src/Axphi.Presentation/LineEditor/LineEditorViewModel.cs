@@ -30,13 +30,17 @@ public enum CenterLayout
 
 /// <summary>
 /// 判定线编辑区 (放 note 的地方, 与 UI 框架无关): 把一条判定线"摊平"显示,
-/// 横向是 note 的位置 X (±8, 按横向分割吸附), 纵向是时间 (线性, 向上为未来; 游标时刻落在判定线上)。
+/// 横向是 note 的位置 X (±8 是画面宽度; 两侧画面外也可以放, 见 <see cref="EditableHalfRange"/>; 按横向分割吸附), 纵向是时间 (线性, 向上为未来; 游标时刻落在判定线上)。
 /// 编辑的是时间线上选中的那条判定线。指针交互见 Interaction 部分。
 /// <para>并排模式下横向撑满面板; 叠加模式下横向与预览的缩放、平移一致 (note 宽度和预览里画出来的一样)。</para>
 /// </summary>
 public sealed partial class LineEditorViewModel : ObservableObject
 {
+    /// <summary>画面宽度的一半 (note 的 X 单位; 判定线在画面中心、不旋转时, ±8 就是画面左右边缘)。</summary>
     public const double HalfRange = 8;
+
+    /// <summary>可编辑范围在最远的 note 外再留多少 (单位): 放在边上的 note 让范围继续往外扩。</summary>
+    public const double EditableMargin = HalfRange;
     public const double MinPxPerMs = 0.02;
     public const double MaxPxPerMs = 2;
     public const int MinDivisions = 1;
@@ -233,7 +237,8 @@ public sealed partial class LineEditorViewModel : ObservableObject
     private double OriginX => ViewportWidth / 2 - _viewPanX * PxPerUnit;
 
     public const double DefaultPxPerMs = 0.25;
-    public const double MinViewZoom = 0.4, MaxViewZoom = 4;
+    /// <summary>横向缩放的范围: 最小时 (并排、默认面板宽) 大约看得到 ±34 单位, 方便在画面外两侧摆 note。</summary>
+    public const double MinViewZoom = 0.25, MaxViewZoom = 4;
 
     // 编辑区自己的横向视图 (叠加、并排模式共用; 与预览无关)
     private double _viewZoom = 1, _viewPanX;
@@ -241,11 +246,11 @@ public sealed partial class LineEditorViewModel : ObservableObject
     /// <summary>视图缩放 (相对默认时间密度), 显示在工具条上。</summary>
     public string ViewZoomText => $"{PxPerMs / DefaultPxPerMs * 100:0}%";
 
-    /// <summary>每格滚轮滚动 / 横向平移的像素 (同旧版: WPF 的一格 120 × 0.2)。</summary>
-    public const double WheelStepPx = 24;
+    /// <summary>每格滚轮滚动 / 横向平移的像素 (设置里可改, 默认 24, 同旧版: WPF 的一格 120 × 0.2)。</summary>
+    public double WheelStepPx => Preferences.LineEditorWheelStep;
 
-    /// <summary>Ctrl / Alt + 滚轮每格的缩放倍数 (同旧版)。</summary>
-    public const double WheelZoomStep = 1.1;
+    /// <summary>Ctrl / Alt + 滚轮每格的缩放倍数 (设置里可改, 默认 1.1, 同旧版)。</summary>
+    public double WheelZoomStep => Preferences.LineEditorZoomStep;
 
     /// <summary>
     /// 整体缩放 (同旧版): 以指针 (<paramref name="anchorX"/>, <paramref name="anchorY"/>) 为中心, 横向与时间一起缩放,
@@ -253,11 +258,16 @@ public sealed partial class LineEditorViewModel : ObservableObject
     /// </summary>
     public void ZoomView(double factor, double anchorX, double? anchorY = null)
     {
-        double before = PxPerMs;
-        PxPerMs = Math.Clamp(PxPerMs * factor, MinPxPerMs, MaxPxPerMs);
-        factor = PxPerMs / before; // 两个方向保持同样的比例
-        ZoomPanY(factor, anchorY);
+        // 两个方向用同一个倍数, 先按两边的上下限一起夹住: 任何一边到头就整体停下
+        // (以前各自夹住: 横向到头后时间还在缩放, 看起来像变成了 Alt+滚轮)
+        if (!(factor > 0) || !double.IsFinite(factor)) return;
+        double lo = Math.Max(MinPxPerMs / PxPerMs, MinViewZoom / _viewZoom);
+        double hi = Math.Min(MaxPxPerMs / PxPerMs, MaxViewZoom / _viewZoom);
+        factor = Math.Clamp(factor, Math.Min(lo, 1), Math.Max(hi, 1));
+        if (Math.Abs(factor - 1) < 1e-12) return;
         double wx = ScreenToX(anchorX);
+        PxPerMs = Math.Clamp(PxPerMs * factor, MinPxPerMs, MaxPxPerMs);
+        ZoomPanY(factor, anchorY);
         _viewZoom = Math.Clamp(_viewZoom * factor, MinViewZoom, MaxViewZoom);
         _viewPanX = wx - (anchorX - ViewportWidth / 2) / PxPerUnit;
         RefreshGhost();
@@ -297,12 +307,35 @@ public sealed partial class LineEditorViewModel : ObservableObject
 
     public double NoteScreenWidth => Core.Scene.SceneMetrics.NoteWidth * PxPerUnit;
 
+    /// <summary>
+    /// 可编辑的横向范围 (±, note 的 X 单位): 至少是画面宽度的两倍 (±16), 并且自动扩到这条线上最远的 note 外再留
+    /// <see cref="EditableMargin"/>; 放置、拖动 note 时横向夹在这个范围里。
+    /// <para>画面外的 note 是合法的 (做特效用); 在范围边上放一个 note, 范围就跟着往外扩, 可以一直往外放。</para>
+    /// </summary>
+    public double EditableHalfRange
+    {
+        get
+        {
+            double far = 0;
+            foreach (var n in Notes)
+                if (double.IsFinite(n.X)) far = Math.Max(far, Math.Abs(n.X));
+            return Math.Max(HalfRange * 2, far + EditableMargin);
+        }
+    }
+
+    /// <summary>
+    /// 横向吸附: 夹到可编辑范围 (<see cref="EditableHalfRange"/>) 里; 吸附时落到横向分割线上
+    /// (分割线从 -8 开始每 16/分割数 一条, 画面外接着往两边延伸, 和画出来的网格一致)。
+    /// </summary>
     public double SnapX(double x, bool snap)
     {
-        x = Math.Clamp(x, -HalfRange, HalfRange);
+        double range = EditableHalfRange;
+        x = Math.Clamp(x, -range, range);
         if (!snap) return Math.Round(x, 3);
         double step = HalfRange * 2 / Math.Max(1, XDivisions);
-        return Math.Round(Math.Round(x / step) * step, 6);
+        double snapped = -HalfRange + Math.Round((x + HalfRange) / step) * step;
+        if (Math.Abs(snapped) > range) snapped -= Math.Sign(snapped) * step; // 范围边上不在分割线上时取里面那条
+        return Math.Round(snapped, 6);
     }
 
     /// <summary>
@@ -353,7 +386,7 @@ public sealed partial class LineEditorViewModel : ObservableObject
     }
 
     /// <summary>
-    /// 滚轮 (同旧版, 每格 <see cref="WheelStepPx"/> 像素): Ctrl 以指针为中心整体缩放 (横向与时间一起),
+    /// 滚轮 (同旧版, 每格 <see cref="WheelStepPx"/> 像素, 缩放每格 <see cref="WheelZoomStep"/> 倍; 两者都在设置里): Ctrl 以指针为中心整体缩放 (横向与时间一起),
     /// Alt 以指针为中心只缩放时间密度, Shift 横向平移, 否则拖动时间 (移动游标, 向上滚 = 往后;
     /// 设置里打开 <see cref="UserPreferences.ReverseLineEditorWheel"/> 后反过来)。
     /// </summary>
@@ -447,16 +480,29 @@ public sealed partial class LineEditorViewModel : ObservableObject
         return list;
     }
 
-    /// <summary>横向分割线 (x 坐标, 是否为主线)。</summary>
+    /// <summary>
+    /// 横向分割线 (屏幕 x, 是否为主线, X 值): 从 -8 起每 16/分割数 一条, 在可编辑范围内往两边延伸, 只返回视口里的。
+    /// </summary>
     public IEnumerable<(double X, bool Major, double Value)> VerticalGrid()
     {
         int div = Math.Max(1, XDivisions);
         int majorEvery = Math.Max(1, div / 4);
-        for (int i = 0; i <= div; i++)
+        double step = HalfRange * 2 / div, range = EditableHalfRange;
+        double lo = Math.Max(-range, ScreenToX(-1)), hi = Math.Min(range, ScreenToX(ViewportWidth + 1));
+        long i0 = (long)Math.Ceiling((lo + HalfRange) / step - 1e-9), i1 = (long)Math.Floor((hi + HalfRange) / step + 1e-9);
+        if (i1 - i0 > 4096) yield break; // 缩得太小时不画 (不会发生: 横向缩放有下限)
+        for (long i = i0; i <= i1; i++)
         {
-            double v = -HalfRange + i * HalfRange * 2 / div;
-            yield return (XToScreen(v), i % majorEvery == 0, v);
+            double v = Math.Round(-HalfRange + i * step, 9);
+            yield return (XToScreen(v), ((i % majorEvery) + majorEvery) % majorEvery == 0, v);
         }
+    }
+
+    /// <summary>画面左右边缘 (X = ±8) 与可编辑范围边缘 (±<see cref="EditableHalfRange"/>) 在屏幕上的 x。</summary>
+    public (double ScreenLeft, double ScreenRight, double EditableLeft, double EditableRight) HorizontalBounds()
+    {
+        double range = EditableHalfRange;
+        return (XToScreen(-HalfRange), XToScreen(HalfRange), XToScreen(-range), XToScreen(range));
     }
 
     /// <summary>

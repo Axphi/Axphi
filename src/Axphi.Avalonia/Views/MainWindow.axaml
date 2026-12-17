@@ -212,10 +212,10 @@
                                                FormatString="0" ParsingNumberStyle="Integer" ClipValueToMinMax="True"
                                                ToolTip.Tip="横向分割数 (1~64)" FontSize="11" MinHeight="20" Height="22" Width="96" />
                                 <TextBlock Classes="label" Text="{Binding LineEditor.ViewZoomText}" VerticalAlignment="Center" Margin="10,0,0,0"
-                                           ToolTip.Tip="Ctrl+滚轮整体缩放 · Alt+滚轮只缩放时间 · Shift+滚轮横向平移 · 中键拖动平移" />
+                                           ToolTip.Tip="Ctrl+滚轮整体缩放 · Alt+滚轮只缩放时间 · Shift+滚轮横向平移 · 中键拖动平移 (每格的幅度在 设置 → 编辑器 里改)" />
                                 <Button Content="重置视图" Command="{Binding LineEditor.ResetViewCommand}" Focusable="False" Padding="6,0" FontSize="11" Height="20" />
                                 <ToggleButton Content="波形" IsChecked="{Binding LineEditor.WaveformVisible}" Focusable="False" Padding="6,0" FontSize="11" Height="20"
-                                              ToolTip.Tip="在 note 下面显示音频波形 (Ctrl+Shift+W) · 左右拖动波形中轴移动它, 拖动边缘调节宽度" />
+                                              ToolTip.Tip="在 note 下面显示音频波形 (Ctrl+Shift+W) · 左右拖动波形中轴移动它, 左右拖动两侧的虚线 (满幅边缘) 调节宽度" />
                             </StackPanel>
                         </DockPanel>
                     </Border>

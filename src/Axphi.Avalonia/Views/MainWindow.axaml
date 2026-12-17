@@ -86,11 +86,11 @@
                         <MenuItem.CommandParameter><x:Double>2</x:Double></MenuItem.CommandParameter>
                     </MenuItem>
                     <Separator />
-                    <MenuItem Header="变速时保持音高" ToggleType="CheckBox" IsChecked="{Binding Playback.PreservePitch}" />
+                    <MenuItem Header="变速时保持音高" ToggleType="CheckBox" IsChecked="{Binding Playback.PreservePitch, Mode=OneWay}" Command="{Binding Playback.TogglePreservePitchCommand}" />
                 </MenuItem>
-                <MenuItem Header="打击音" ToggleType="CheckBox" IsChecked="{Binding Playback.HitsoundsEnabled}" Tag="playback.hitsounds" />
-                <MenuItem Header="节拍器" ToggleType="CheckBox" IsChecked="{Binding Playback.MetronomeEnabled}" Tag="playback.metronome" />
-                <MenuItem Header="在工作区内循环" ToggleType="CheckBox" IsChecked="{Binding Playback.LoopWorkArea}" Tag="playback.loopWorkArea" />
+                <MenuItem Header="打击音" ToggleType="CheckBox" IsChecked="{Binding Playback.HitsoundsEnabled, Mode=OneWay}" Command="{Binding Playback.ToggleHitsoundsCommand}" Tag="playback.hitsounds" />
+                <MenuItem Header="节拍器" ToggleType="CheckBox" IsChecked="{Binding Playback.MetronomeEnabled, Mode=OneWay}" Command="{Binding Playback.ToggleMetronomeCommand}" Tag="playback.metronome" />
+                <MenuItem Header="在工作区内循环" ToggleType="CheckBox" IsChecked="{Binding Playback.LoopWorkArea, Mode=OneWay}" Command="{Binding Playback.ToggleLoopWorkAreaCommand}" Tag="playback.loopWorkArea" />
                 <Separator />
                 <MenuItem Header="跳到开头" Command="{Binding Timeline.GoToStartCommand}" Tag="time.start" />
                 <MenuItem Header="跳到结尾" Command="{Binding Timeline.GoToEndCommand}" Tag="time.end" />
@@ -110,14 +110,14 @@
                 <Separator />
                 <MenuItem Header="重置预览视图" Command="{Binding Preview.ResetViewCommand}" Tag="view.resetPreview" />
                 <Separator />
-                <MenuItem Header="显示辅助 UI" ToggleType="CheckBox" IsChecked="{Binding Preview.ShowAuxiliaryUi}" Tag="view.auxUi" />
-                <MenuItem Header="显示判定线名称" ToggleType="CheckBox" IsChecked="{Binding Preview.ShowLineNames}" Tag="view.lineNames" />
-                <MenuItem Header="显示 note 中心" ToggleType="CheckBox" IsChecked="{Binding Preview.ShowNoteCenters}" Tag="view.noteCenters" />
-                <MenuItem Header="显示游戏界面" ToggleType="CheckBox" IsChecked="{Binding Preview.ShowGameHud}" Tag="view.gameHud" />
+                <MenuItem Header="显示辅助 UI" ToggleType="CheckBox" IsChecked="{Binding Preview.ShowAuxiliaryUi, Mode=OneWay}" Command="{Binding Preview.ToggleAuxiliaryUiCommand}" Tag="view.auxUi" />
+                <MenuItem Header="显示判定线名称" ToggleType="CheckBox" IsChecked="{Binding Preview.ShowLineNames, Mode=OneWay}" Command="{Binding Preview.ToggleLineNamesCommand}" Tag="view.lineNames" />
+                <MenuItem Header="显示 note 中心" ToggleType="CheckBox" IsChecked="{Binding Preview.ShowNoteCenters, Mode=OneWay}" Command="{Binding Preview.ToggleNoteCentersCommand}" Tag="view.noteCenters" />
+                <MenuItem Header="显示游戏界面" ToggleType="CheckBox" IsChecked="{Binding Preview.ShowGameHud, Mode=OneWay}" Command="{Binding Preview.ToggleGameHudCommand}" Tag="view.gameHud" />
                 <Separator />
                 <MenuItem Header="叠加判定线编辑区" Command="{Binding LineEditor.ToggleOverlayCommand}" Tag="view.editorOverlay" />
                 <MenuItem Header="并排判定线编辑区" Command="{Binding LineEditor.ToggleSplitCommand}" Tag="view.editorSplit" />
-                <MenuItem Header="判定线编辑区显示波形" ToggleType="CheckBox" IsChecked="{Binding LineEditor.WaveformVisible}" Tag="view.editorWaveform" />
+                <MenuItem Header="判定线编辑区显示波形" ToggleType="CheckBox" IsChecked="{Binding LineEditor.WaveformVisible, Mode=OneWay}" Command="{Binding LineEditor.ToggleWaveformCommand}" Tag="view.editorWaveform" />
             </MenuItem>
         </Menu>
 

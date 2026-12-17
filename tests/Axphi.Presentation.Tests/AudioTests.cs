@@ -270,6 +270,37 @@ public sealed class AudioTests
         Assert.AreEqual(15_000, t.Playhead.Ms, 1e-9);
     }
 
+    [TestMethod]
+    public void Playback_SmoothFollow_ContinuesDuringNoteRowResize_ButNotDuringTimeDrags()
+    {
+        var (_, t, e, _) = Create(withAudio: true);
+        t.FollowMode = PlaybackFollowMode.Smooth;
+        t.ExpandLine(t.Session.Chart.Lines[0]);
+        var row = t.Rows.OfType<NoteRow>().First();
+        double edge = row.Bottom - t.ScrollY - 1;
+        Assert.IsNotNull(t.HitTestNoteRowEdge(edge), "note 行的下边缘在视图里");
+        t.Playback.Play();
+
+        // 播放中拖 note 行的下边缘: 纵向拖动与时间无关, 时间轴照常跟着游标滚
+        t.HeaderPointerPressed(50, edge, InputModifiers.None, PointerButton.Left, 1);
+        t.HeaderPointerMoved(50, edge + 15, InputModifiers.None);
+        e.PositionMs = 4_000;
+        t.Playback.Tick();
+        Assert.IsTrue(t.Playback.IsPlaying, "改行高不暂停播放");
+        Assert.AreEqual(t.ViewportWidth / 3, t.MsToX(t.Playhead.Ms), 1e-6, "拖动中继续平滑跟随");
+        t.HeaderPointerReleased(50, edge + 15, InputModifiers.None);
+
+        // 框选 (与时间有关) 期间不滚, 免得框下的内容跑掉
+        double scroll = t.ScrollMs;
+        t.GraphPointerPressed(300, 390, InputModifiers.None, PointerButton.Left, 1);
+        t.GraphPointerMoved(340, 395, InputModifiers.None);
+        Assert.IsTrue(t.IsInteracting);
+        e.PositionMs = 6_000;
+        t.Playback.Tick();
+        Assert.AreEqual(scroll, t.ScrollMs, 1e-9);
+        t.GraphPointerReleased(340, 395, InputModifiers.None);
+    }
+
     // ================= 时间线上的音频行 =================
 
     [TestMethod]

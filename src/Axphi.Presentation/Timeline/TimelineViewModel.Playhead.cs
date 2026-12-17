@@ -92,14 +92,14 @@ public sealed partial class TimelineViewModel
     }
 
     /// <summary>
-    /// 播放时跟着游标滚动 (正在拖动时不滚, 免得画面跳走)。
+    /// 播放时跟着游标滚动 (正在拖动时不滚, 免得画面跳走; 与时间无关的纵向拖动除外, 见 <see cref="InteractionIgnoresTime"/>)。
     /// 翻页: 只有上一刻游标在 (当前视图的) 可见范围里才翻, 用户缩放 / 滚动把游标移出视图后就不再跟随, 直到游标自己走回视图里。
     /// </summary>
     private void FollowPlayhead()
     {
         double prev = _lastFollowMs, now = Playhead.Ms;
         _lastFollowMs = now;
-        if (IsInteracting) return;
+        if (IsInteracting && !InteractionIgnoresTime) return;
         switch (FollowMode)
         {
             case PlaybackFollowMode.Page:

@@ -291,6 +291,12 @@ public sealed partial class TimelineViewModel
 
     public bool IsInteracting => _drag != DragKind.None;
 
+    /// <summary>
+    /// 当前的拖动与时间 (横向位置) 无关, 播放时时间轴照常跟着游标滚动:
+    /// 拖动 note 行的下边缘改高度、在轨道头上下拖动调整图层顺序 (都只在纵向)。
+    /// </summary>
+    private bool InteractionIgnoresTime => _drag is DragKind.NoteRowResize or DragKind.PendingRowDrag or DragKind.RowDrag;
+
     /// <summary>请求视图在音频行的偏移或音量上显示数值输入框。</summary>
     public event EventHandler<HeaderZone>? AudioValueEditRequested;
 

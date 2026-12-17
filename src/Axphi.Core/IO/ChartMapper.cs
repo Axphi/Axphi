@@ -129,6 +129,7 @@ internal static class ChartMapper
         Start = line.Start,
         End = line.End,
         SpeedMode = line.SpeedMode,
+        HoldTail = line.HoldTail,
         Props = new LinePropsDto
         {
             Anchor = ToDto(line.Properties.Anchor),
@@ -146,6 +147,7 @@ internal static class ChartMapper
         var line = new JudgeLine
         {
             Id = dto.Id, Name = dto.Name, ParentId = dto.Parent, Start = dto.Start, End = dto.End, SpeedMode = dto.SpeedMode,
+            HoldTail = dto.HoldTail,
         };
         var p = line.Properties;
         Load(p.Anchor, dto.Props.Anchor);

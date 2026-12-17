@@ -12,7 +12,7 @@ namespace Axphi.Controls.Timeline;
 /// <summary>
 /// 轨道头: 小三角、标签色、名称; 判定线行有父级关联器 (拖到另一条线上) 和父级下拉;
 /// 属性行有表达式按钮 (=)、关键帧导航 (◀ ◆ ▶) 和数值 (可拖动、可点击输入; 游标在双向关键帧上时是 "进入值 → 离开值"),
-/// 速度行还有流速模式开关;
+/// 速度行还有流速模式开关 (实时模式下左边还有 Hold 尾部开关);
 /// 表达式行有启用开关和错误标记; 音频行有锁定开关和偏移, 展开后是音量、BPM 和拍号 (拍号行有拍号点导航和游标处的拍号)。
 /// </summary>
 public sealed class TimelineHeaderCanvas : TimelineCanvasBase
@@ -111,10 +111,21 @@ public sealed class TimelineHeaderCanvas : TimelineCanvasBase
             {
                 // 流速模式开关 (点击切换)
                 double sx = layout.SpeedModeX;
-                P.DrawTextClipped(dc, P.TextOf(p.Name, P.TextDim), nameX - 18, cy, sx - 4);
+                bool holdTail = TimelineViewModel.ShowsHoldTail(p);
+                P.DrawTextClipped(dc, P.TextOf(p.Name, P.TextDim), nameX - 18, cy, holdTail ? layout.HoldTailX - 2 : sx - 4);
                 dc.DrawRectangle(P.SpeedModeBg, null, new Rect(sx, cy - 8, HeaderLayout.SpeedModeWidth, 16), 3, 3);
                 var mode = P.TextOf(TimelineViewModel.SpeedModeName(p.Owner!.SpeedMode), P.Value, 11);
                 dc.DrawText(mode, new Point(Math.Round(sx + (HeaderLayout.SpeedModeWidth - mode.Width) / 2), Math.Round(cy - mode.Height / 2)));
+                if (holdTail)
+                {
+                    // Hold 尾部开关 (实时模式): "变化" 官谱表达不了, 用警示的黄色
+                    double hx = layout.HoldTailX;
+                    var tailMode = p.Owner!.HoldTail;
+                    bool varying = tailMode == Axphi.Core.Model.HoldTailMode.Varying;
+                    dc.DrawRectangle(P.SpeedModeBg, null, new Rect(hx, cy - 8, HeaderLayout.HoldTailWidth, 16), 3, 3);
+                    var tail = P.TextOf(TimelineViewModel.HoldTailName(tailMode), varying ? P.ExpressionWarning : P.Value, 10);
+                    dc.DrawText(tail, new Point(Math.Round(hx + (HeaderLayout.HoldTailWidth - tail.Width) / 2), Math.Round(cy - tail.Height / 2)));
+                }
             }
             else
             {
@@ -313,7 +324,7 @@ public sealed class TimelineHeaderCanvas : TimelineCanvasBase
             HeaderZone.Value0 when row is MeterRow => HandCursor,
             HeaderZone.Value0 or HeaderZone.Value1 or HeaderZone.InValue0 or HeaderZone.InValue1
                 or HeaderZone.AudioOffset or HeaderZone.AudioVolume => ResizeCursor,
-            HeaderZone.ParentWhip or HeaderZone.ParentMenu or HeaderZone.SpeedMode or HeaderZone.EditLine => HandCursor,
+            HeaderZone.ParentWhip or HeaderZone.ParentMenu or HeaderZone.SpeedMode or HeaderZone.HoldTail or HeaderZone.EditLine => HandCursor,
             HeaderZone.ExpressionToggle or HeaderZone.ExpressionEnable => HandCursor,
             _ => Cursor.Default,
         };
@@ -321,6 +332,7 @@ public sealed class TimelineHeaderCanvas : TimelineCanvasBase
         {
             HeaderZone.ExpressionToggle => "表达式: 单击添加 / 启用 / 停用, Alt+单击删除",
             HeaderZone.ExpressionEnable => "启用 / 停用表达式",
+            HeaderZone.HoldTail when row is PropertyRow { Owner: { } tailLine } => TimelineViewModel.HoldTailTooltip(tailLine.HoldTail),
             HeaderZone.EditLine => "编辑判定线: 打开判定线编辑区, 在里面放置 note (Q Tap  W Hold  E Drag  R Flick)",
             HeaderZone.KeyframeToggle when row is MeterRow => "在游标处 (最近的小节线) 添加 / 删除拍号点",
             HeaderZone.Value0 when row is MeterRow => "游标处的拍号: 单击输入 (例如 3/4、6/8)。右键菜单: 设置拍号、变成连音",

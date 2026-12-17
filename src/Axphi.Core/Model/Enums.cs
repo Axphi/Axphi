@@ -32,6 +32,24 @@ public enum SpeedMode
     Integral,
 }
 
+/// <summary>
+/// 实时模式下 Hold 的长度 (尾部) 怎么随流速变化。积分模式不受影响。
+/// </summary>
+public enum HoldTailMode
+{
+    /// <summary>
+    /// 不变 (默认): 与官谱能表达的一致。Hold 的长度按打击时刻的流速 (线速 × note 速度) 定下来,
+    /// 打击前不随流速变化; 按住期间匀速缩短, 结束时正好缩完。
+    /// </summary>
+    Fixed,
+
+    /// <summary>
+    /// 变化: 长度 = 当前流速 × 剩余时间, 跟着当前流速伸缩 (按住期间也是)。
+    /// 官谱表达不了, 导出官谱时按 <see cref="Fixed"/> 烘焙并给出提示。
+    /// </summary>
+    Varying,
+}
+
 public enum Difficulty
 {
     EZ,

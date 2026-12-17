@@ -50,7 +50,7 @@ public sealed class TimelineRulerCanvas : TimelineCanvasBase
             dc.DrawLine(g.Level >= 2 ? P.RulerTick : P.RulerTickMinor, new Point(x, bottom - h), new Point(x, bottom));
             if (g.Label is { } label) dc.DrawText(P.TextOf(label, P.Text, 10), new Point(x + 3, mid + 1));
         }
-        // 派生尺子 (连音等): 底边一条彩色细条, 内部刻度, 起点处写名称
+        // 派生尺子 (连音等): 底边一条彩色细条和内部刻度。名称不在这里写 (多把重叠时会叠在一起), 看下面的尺子道
         foreach (var r in vm.DerivedRulerViews())
         {
             double l = Math.Max(-2, r.X0), rr = Math.Min(b.Width + 2, r.X1);
@@ -65,9 +65,6 @@ public sealed class TimelineRulerCanvas : TimelineCanvasBase
                 double x = Math.Round(ex) + 0.5;
                 if (x >= -1 && x <= b.Width + 1) dc.DrawLine(P.TupletEdge, new Point(x, bottom - 8), new Point(x, bottom));
             }
-            var text = P.TextOf(r.Label, P.TupletText, 9);
-            double lx = Math.Max(2, r.X0 + 3);
-            if (lx + text.Width < r.X1 - 2) dc.DrawText(text, new Point(lx, bottom - 3 - text.Height));
         }
         dc.DrawLine(P.RowSeparator, new Point(0, mid + 0.5), new Point(b.Width, mid + 0.5));
 

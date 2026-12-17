@@ -157,6 +157,7 @@ public sealed partial class TimelineViewModel
     /// 准备拖动: 按下的不是第 0 拍的拍号点时, 选中的拍号点 (第 0 拍的除外) 一起拖动。
     /// 拖动同关键帧: 吸附看工具条的"吸附"开关 (Shift 反转), 吸附目标同关键帧 (网格、连音尺、关键帧、note、其他拍号点、游标……);
     /// 不吸附时落到这一时刻生效的尺子的刻度上。拖到别的拍号点上时代替它 (同关键帧)。拖不到第 0 拍及以前。一步撤销。
+    /// 没拖动的拍号点保持拖动开始时的小节号和小节内的位置 (见 <see cref="MeterMap.Rearrange"/>), 拖动时就跟着移动。
     /// </summary>
     private void BeginMeterPress(int index, bool collapseOnClick, bool movePlayhead)
     {
@@ -177,9 +178,11 @@ public sealed partial class TimelineViewModel
     {
         _drag = DragKind.MeterDrag;
         _tx = Session.BeginInteractiveEdit(MeterDragDescription);
-        // 排除拖动的拍号点自己, 以及会跟着它们移动的小节线 (第一个拖动的点之后的)
+        // 排除拖动的拍号点自己, 以及会跟着它们移动的小节线和拍号点 (第一个拖动的点之后的)
         double first = _meterDragItems.Min(p => Rulers.ToBeat(p.Time));
-        var exclude = _meterDragItems.Select(p => p.Time).Concat(OffGridBarLines().Where(t => t.Local > first - MeterMap.Epsilon)).ToList();
+        var following = _meterDragBase.Select((p, i) => (p, i)).Where(x => x.i > 0 && Meters.BeatOf(x.i) > first + MeterMap.Epsilon).Select(x => x.p.Time);
+        var exclude = _meterDragItems.Select(p => p.Time).Concat(following)
+            .Concat(OffGridBarLines().Where(t => t.Local > first - MeterMap.Epsilon)).ToList();
         _snapTargets = CollectSnapTargets(excludeTimes: exclude);
     }
 
@@ -206,7 +209,10 @@ public sealed partial class TimelineViewModel
 
     private const string MeterDragDescription = "移动拍号点";
 
-    /// <summary>拖到 <paramref name="x"/>: 从拖动开始时的拍号表算起 (经过别的拍号点时不会把它吃掉)。</summary>
+    /// <summary>
+    /// 拖到 <paramref name="x"/>: 从拖动开始时的拍号表算起 (经过别的拍号点时不会把它吃掉);
+    /// 别的拍号点保持拖动开始时的小节号和小节内的位置 (拖动时就跟着移动)。
+    /// </summary>
     private void DragMetersTo(double x, bool snap)
     {
         if (_meterDragAnchor is not { } anchor || _meterDragItems.Count == 0) return;
@@ -220,8 +226,8 @@ public sealed partial class TimelineViewModel
             if (!(Rulers.ToBeat(t) > MeterMap.Epsilon)) return;
             moved.Add(p with { Time = t });
         }
-        // 拖动的放在后面: 落到别的拍号点上时代替它
-        var points = _meterDragBase.Where(p => !_meterDragItems.Contains(p)).Concat(moved).ToList();
+        // 拖动的放在自己的时刻 (落到别的拍号点上时代替它), 别的拍号点跟着小节
+        var points = Meters.Rearrange(_meterDragItems, moved, before: _meterDragBase);
         var cmd = new SetMetersCommand(Meters, points, MeterDragDescription);
         if (cmd.ChangesAnything) Session.Execute(cmd);
         _meterDragAnchorTo = anchorTo;
@@ -308,13 +314,13 @@ public sealed partial class TimelineViewModel
 
     /// <summary>
     /// 删除选中的拍号点 (第 0 拍的除外; 一步撤销), 不动关键帧和图层。返回是否删除了。
-    /// 后面的拍号点不动 (删掉的拍号点前面那个拍号一直延续到下一个拍号点, 最后一小节可能被截短)。
+    /// 删掉的拍号点前面那个拍号一直延续下去; 后面的拍号点保持小节号和小节内的位置 (跟着小节移动)。
     /// </summary>
     public bool DeleteSelectedMeters()
     {
         var meters = DeletableSelectedMeters();
         if (meters.Count == 0) return false;
-        Session.Execute(new SetMetersCommand(Meters, Meters.Points.Where((_, i) => !meters.Contains(i)).ToList(), "删除拍号点"));
+        Session.Execute(new SetMetersCommand(Meters, Meters.Without(meters), "删除拍号点"));
         _selectedMeterBeats.Clear();
         RaiseSelectionChanged();
         return true;
@@ -358,21 +364,24 @@ public sealed partial class TimelineViewModel
             : !Meters.HasChanges ? TimeRef.Beat(0)
             : PlayheadTimeRef();
         if (!(Rulers.ToBeat(time) > MeterMap.Epsilon)) time = TimeRef.Beat(0);
-        return ApplyMeters(Meters.With(time, signature), "设置拍号");
+        var moved = new Dictionary<MeterPoint, MeterPoint>();
+        return ApplyMeters(Meters.With(time, signature, moved), "设置拍号", moved);
     }
 
     /// <summary>从第 <paramref name="bar"/> 小节 (0 起) 的小节线起使用 <paramref name="signature"/>。</summary>
     public bool SetMeterAtBar(long bar, TimeSignature signature)
     {
         if (bar < 0) return false;
-        return ApplyMeters(Meters.With(Meters.Bar(bar).Start, signature), $"设置拍号 ({BarRangeName(bar, bar + 1)}起)");
+        var moved = new Dictionary<MeterPoint, MeterPoint>();
+        return ApplyMeters(Meters.With(Meters.Bar(bar).Start, signature, moved), $"设置拍号 ({BarRangeName(bar, bar + 1)}起)", moved);
     }
 
     /// <summary>删除第 <paramref name="index"/> 个拍号点 (第 0 拍的恢复成 4/4)。</summary>
     public bool RemoveMeterPoint(int index)
     {
         if (index < 0 || index >= Meters.Points.Count) return false;
-        return ApplyMeters(Meters.Without(index), "删除拍号点");
+        var moved = new Dictionary<MeterPoint, MeterPoint>();
+        return ApplyMeters(Meters.Without(index, moved), "删除拍号点", moved);
     }
 
     /// <summary>
@@ -399,7 +408,7 @@ public sealed partial class TimelineViewModel
             beat = Rulers.ToBeat(time);
         }
         int existing = Meters.IndexOfPointAt(beat);
-        if (existing < 0) ApplyMeters(Meters.With(time, Meters.SignatureAt(beat)), "添加拍号点");
+        if (existing < 0) ApplyMeters(Meters.With(time, Meters.SignatureAt(beat)), "添加拍号点"); // 新的拍号点被选中 (只选它), 不用跟踪别的
         else time = Meters.Points[existing].Time;
         SelectOnlyMeter(time);
         Playhead.Ms = ClampTime(Rulers.ToMs(time));
@@ -424,11 +433,20 @@ public sealed partial class TimelineViewModel
         }
     }
 
-    private bool ApplyMeters(IEnumerable<MeterPoint> points, string description)
+    /// <summary>修改拍号表 (一步撤销); 选中的拍号点跟着移动时选择也跟着 (<paramref name="moved"/>: 旧 → 新)。</summary>
+    private bool ApplyMeters(IEnumerable<MeterPoint> points, string description, IReadOnlyDictionary<MeterPoint, MeterPoint>? moved = null)
     {
         var cmd = new SetMetersCommand(Meters, points, description);
         if (!cmd.ChangesAnything) return false;
+        // 先记下 (执行后会清掉指向已不存在的拍号点的选择)
+        var follow = moved?.Where(m => _selectedMeterBeats.Contains(m.Key.Time)).ToList() ?? [];
         Session.Execute(cmd);
+        if (follow.Count > 0)
+        {
+            foreach (var (from, _) in follow) _selectedMeterBeats.Remove(from.Time);
+            foreach (var (_, to) in follow) _selectedMeterBeats.Add(to.Time);
+            RaiseSelectionChanged();
+        }
         return true;
     }
 

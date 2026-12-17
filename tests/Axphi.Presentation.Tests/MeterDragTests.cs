@@ -54,7 +54,9 @@ public sealed class MeterDragTests
         int undo = s.History.UndoCount;
         // 按住 Shift: 不吸附, 落到最小单位 (1/32 拍) 上: 432px = 第 8.64 拍 → 8.625
         Drag(t, 400, 432, y, InputModifiers.Shift);
-        CollectionAssert.AreEqual(new[] { 0.0, 8.625, 14 }, s.Chart.Meters.PointBeats.ToArray());
+        // 后面的 4/4 保持小节号 (第 5 小节开头): 第 3 小节被截短后第 4 小节 (3/4) 从第 8.625 拍起, 第 5 小节从第 11.625 拍起
+        CollectionAssert.AreEqual(new[] { 0.0, 8.625, 11.625 }, s.Chart.Meters.PointBeats.ToArray());
+        Assert.AreEqual(4, s.Chart.Meters.StartBarOf(2));
         Assert.AreEqual(TimeRef.Beat(8.625), s.Chart.Meters.Points[1].Time);
         Assert.AreEqual(Sig(3, 4), s.Chart.Meters.Points[1].Signature);
         // 第 3 小节 (4/4) 被截短成 0.625 拍; 小节号不变
@@ -183,6 +185,74 @@ public sealed class MeterDragTests
     }
 
     [TestMethod]
+    public void DragPoint_LaterPointsFollowTheirBar_DuringDragAndOnRelease_OneUndoStep()
+    {
+        var (s, t, y) = Create();
+        int undo = s.History.UndoCount;
+        // 第 8 拍的 3/4 往右拖: 第 14 拍的 4/4 (第 5 小节开头) 拖动时就跟着
+        t.GraphPointerPressed(400, y, InputModifiers.None, PointerButton.Left, 1);
+        t.GraphPointerMoved(450, y, InputModifiers.None);
+        t.GraphPointerMoved(500, y, InputModifiers.None);
+        // 3/4 在第 10 拍 (第 3 小节被截短成 2 拍, 它开始第 4 小节): 第 5 小节从第 13 拍起
+        CollectionAssert.AreEqual(new[] { 0.0, 10, 13 }, s.Chart.Meters.PointBeats.ToArray());
+        t.GraphPointerMoved(600, y, InputModifiers.None);
+        t.GraphPointerReleased(600, y, InputModifiers.None);
+        // 3/4 在第 12 拍 (第 4 小节开头): 第 5 小节从第 15 拍起
+        CollectionAssert.AreEqual(new[] { 0.0, 12, 15 }, s.Chart.Meters.PointBeats.ToArray());
+        Assert.AreEqual(4, s.Chart.Meters.StartBarOf(2));
+        Assert.AreEqual(undo + 1, s.History.UndoCount, "一步撤销");
+        CollectionAssert.AreEqual(new[] { 12.0 }, t.SelectedMeterBeats.ToArray());
+
+        s.History.Undo();
+        CollectionAssert.AreEqual(new[] { new MeterPoint(0, TimeSignature.Common), new MeterPoint(8, Sig(3, 4)), new MeterPoint(14, TimeSignature.Common) },
+            s.Chart.Meters.Points.ToArray());
+    }
+
+    [TestMethod]
+    public void DragPointPastLaterPoint_ItKeepsItsBar()
+    {
+        var (s, t, y) = Create();
+        // 第 8 拍的 3/4 拖到第 19 拍: 第 14 拍的 4/4 仍在第 5 小节开头 (前面全是 4/4: 第 16 拍), 3/4 在它后面
+        Drag(t, 400, 950, y);
+        CollectionAssert.AreEqual(new[] { new MeterPoint(0, TimeSignature.Common), new MeterPoint(16, TimeSignature.Common), new MeterPoint(19, Sig(3, 4)) },
+            s.Chart.Meters.Points.ToArray());
+    }
+
+    [TestMethod]
+    public void DragPointJustBeforeEarlierPoint_EarlierPointStaysPut()
+    {
+        var (s, t, y) = Create();
+        // 第 14 拍的 4/4 拖到第 7 拍: 它开始第 3 小节, 第 8 拍的 3/4 (第 3 小节开头) 会落在它上面 → 留在原来的第 8 拍
+        Drag(t, 700, 350, y);
+        CollectionAssert.AreEqual(new[] { new MeterPoint(0, TimeSignature.Common), new MeterPoint(7, TimeSignature.Common), new MeterPoint(8, Sig(3, 4)) },
+            s.Chart.Meters.Points.ToArray());
+    }
+
+    [TestMethod]
+    public void ChangingFirstSignature_LaterPointsFollow_SelectionFollows()
+    {
+        var (s, t, y) = Create();
+        t.GraphPointerPressed(700, y, InputModifiers.None, PointerButton.Left, 1);
+        t.GraphPointerReleased(700, y, InputModifiers.None);
+        CollectionAssert.AreEqual(new[] { 14.0 }, t.SelectedMeterBeats.ToArray());
+        int undo = s.History.UndoCount;
+        // 第 1 小节起改成 5/4: 3/4 仍在第 3 小节开头 (第 10 拍), 4/4 仍在第 5 小节开头 (10 + 2×3 = 第 16 拍)
+        Assert.IsTrue(t.SetMeterAtBar(0, Sig(5, 4)));
+        CollectionAssert.AreEqual(new[] { 0.0, 10, 16 }, s.Chart.Meters.PointBeats.ToArray());
+        CollectionAssert.AreEqual(new[] { 16.0 }, t.SelectedMeterBeats.ToArray(), "选中的拍号点跟着移动, 选择也跟着");
+        Assert.AreEqual(undo + 1, s.History.UndoCount);
+        s.History.Undo();
+        CollectionAssert.AreEqual(new[] { 0.0, 8, 14 }, s.Chart.Meters.PointBeats.ToArray());
+
+        // 删除第 8 拍的 3/4 (◇): 4/4 仍在第 5 小节开头 = 第 16 拍
+        t.Playhead.Ms = 4000;
+        t.ToggleMeterAtPlayhead();
+        CollectionAssert.AreEqual(new[] { 0.0, 16 }, s.Chart.Meters.PointBeats.ToArray());
+        s.History.Undo();
+        CollectionAssert.AreEqual(new[] { 0.0, 8, 14 }, s.Chart.Meters.PointBeats.ToArray());
+    }
+
+    [TestMethod]
     public void TruncatedBar_GridLabelTooltipAndMenus()
     {
         var (s, t, y) = Create();
@@ -210,8 +280,10 @@ public sealed class MeterDragTests
         var sig = menu.First(a => a.Header.StartsWith("第 5 小节起的拍号", StringComparison.Ordinal));
         sig.Children!.First(a => a.Header == "2/4").Execute!();
         Assert.AreEqual(new MeterPoint(14, Sig(2, 4)), s.Chart.Meters.Points[2]);
-        // 2/4 从第 14 拍起: 第 5 小节 2 拍, 第 6 小节 (第 16 拍起) 被截短成 0.5 拍
-        Assert.AreEqual(new MeterBar(5, 16, Sig(2, 4), 0.5), s.Chart.Meters.Bar(5));
+        // 2/4 从第 14 拍起: 第 5 小节只有 2 拍, 放不下原来在它 2.5 拍处的 3/4: 退到小节末尾 (第 6 小节开头, 第 16 拍)
+        Assert.AreEqual(new MeterPoint(16, Sig(3, 4)), s.Chart.Meters.Points[3]);
+        Assert.AreEqual(new MeterBar(4, 14, Sig(2, 4)), s.Chart.Meters.Bar(4));
+        Assert.AreEqual(new MeterBar(5, 16, Sig(3, 4)), s.Chart.Meters.Bar(5));
     }
 
     [TestMethod]

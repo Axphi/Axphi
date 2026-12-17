@@ -957,7 +957,7 @@ public sealed partial class TimelineViewModel : ObservableObject
                 Session.Execute(new KeyframesCommand("删除关键帧",
                     _selectedKeyframes.Select(k => new KeyframeChange(k.Property, k.Keyframe, null))));
             if (meters.Count > 0)
-                Session.Execute(new SetMetersCommand(Meters, Meters.Points.Where((_, i) => !meters.Contains(i)).ToList(), "删除拍号点"));
+                Session.Execute(new SetMetersCommand(Meters, Meters.Without(meters), "删除拍号点"));
             del.Commit();
             _selectedKeyframes.Clear();
             _selectedMeterBeats.Clear();

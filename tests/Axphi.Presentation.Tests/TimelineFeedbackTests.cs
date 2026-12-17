@@ -124,14 +124,15 @@ public sealed class TimelineFeedbackTests
         int undo = s.History.UndoCount;
         t.DeleteSelectionCommand.Execute(null);
         Assert.IsEmpty(rot.Keyframes);
-        // 第 0 拍的拍号点不删; 后面的拍号点留在原位 (第 14 拍): 4/4 的第 4 小节 (第 12 拍起) 被截短成 2 拍
-        CollectionAssert.AreEqual(new[] { 0.0, 14 }, s.Chart.Meters.PointBeats.ToArray());
-        Assert.AreEqual(2, s.Chart.Meters.Bar(3).Length);
+        // 第 0 拍的拍号点不删; 后面的拍号点保持小节号: 仍在第 5 小节开头, 全是 4/4 后是第 16 拍
+        CollectionAssert.AreEqual(new[] { 0.0, 16 }, s.Chart.Meters.PointBeats.ToArray());
+        Assert.IsFalse(s.Chart.Meters.Bar(3).IsTruncated);
+        Assert.AreEqual(4, s.Chart.Meters.StartBarOf(1));
         Assert.AreEqual(undo + 1, s.History.UndoCount);
 
         s.History.Undo();
         Assert.HasCount(1, rot.Keyframes);
-        Assert.HasCount(3, s.Chart.Meters.Points);
+        CollectionAssert.AreEqual(new[] { 0.0, 8, 14 }, s.Chart.Meters.PointBeats.ToArray());
     }
 
     [TestMethod]

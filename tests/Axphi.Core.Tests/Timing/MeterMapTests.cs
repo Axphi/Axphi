@@ -192,20 +192,174 @@ public sealed class MeterMapTests
     }
 
     [TestMethod]
-    public void ChangingEarlierMeter_KeepsLaterPointsInPlace_TruncatingTheBarBefore()
+    public void ChangingEarlierMeter_LaterPointsKeepTheirBar()
     {
         var m = new MeterMap();
+        // 全是 4/4, 第 16 拍 (第 5 小节开头) 起 3/4
         m.SetPoints([new MeterPoint(0, TimeSignature.Common), new MeterPoint(16, Sig(3, 4))]);
+        Assert.AreEqual((4L, 0.0), m.PositionOf(1));
         m.SetPoints(m.With(0, Sig(5, 4)));
-        // 16 拍不在 5/4 的小节线上: 拍号点不动, 第 4 小节 (第 15 拍起) 只有 1 拍
-        CollectionAssert.AreEqual(new[] { new MeterPoint(0, Sig(5, 4)), new MeterPoint(16, Sig(3, 4)) }, m.Points.ToArray());
-        Assert.AreEqual(new MeterBar(3, 15, Sig(5, 4), 1), m.Bar(3));
-        Assert.AreEqual(4, m.BarAt(16).Index);
+        // 第一个拍号改成 5/4: 3/4 仍在第 5 小节开头, 也就是第 20 拍
+        CollectionAssert.AreEqual(new[] { new MeterPoint(0, Sig(5, 4)), new MeterPoint(20, Sig(3, 4)) }, m.Points.ToArray());
+        Assert.AreEqual((4L, 0.0), m.PositionOf(1));
+        Assert.AreEqual(4, m.StartBarOf(1));
+        Assert.IsFalse(m.Bars(0, 30).Any(b => b.IsTruncated));
 
         m.SetPoints(m.Without(1));
         Assert.HasCount(1, m.Points);
         m.SetPoints(m.Without(0)); // 第 0 拍的恢复成 4/4
         Assert.AreEqual(TimeSignature.Common, m.Points[0].Signature);
+    }
+
+    [TestMethod]
+    public void ChangingEarlierMeter_MidBarPointsKeepTheirOffset_ChainFollows()
+    {
+        var m = new MeterMap();
+        // 4/4; 第 5 小节的 2.5 拍处 (第 18.5 拍) 起 3/4; 它后面第 3 个小节 (第 8 小节, 第 24.5 拍) 起 2/4
+        m.SetPoints([new MeterPoint(0, TimeSignature.Common), new MeterPoint(18.5, Sig(3, 4)), new MeterPoint(24.5, Sig(2, 4))]);
+        Assert.AreEqual((4L, 2.5), m.PositionOf(1));
+        Assert.AreEqual((7L, 0.0), m.PositionOf(2));
+        m.SetPoints(m.With(0, Sig(5, 4)));
+        // 5/4: 第 5 小节从第 20 拍起, 3/4 仍在它的 2.5 拍处 = 第 22.5 拍; 2/4 仍在第 8 小节开头 = 22.5 + 2×3 = 第 28.5 拍
+        CollectionAssert.AreEqual(new[] { 0, 22.5, 28.5 }, m.PointBeats.ToArray());
+        Assert.AreEqual((4L, 2.5), m.PositionOf(1));
+        Assert.AreEqual((7L, 0.0), m.PositionOf(2));
+        Assert.AreEqual(new MeterBar(4, 20, Sig(5, 4), 2.5), m.Bar(4));
+
+        // 中间的拍号点改拍号: 前面的不动, 后面的跟着 (6/8 一小节也是 3 拍: 不动; 2/4 一小节 2 拍: 第 8 小节 = 22.5 + 2×2)
+        m.SetPoints(m.With(22.5, Sig(6, 8)));
+        CollectionAssert.AreEqual(new[] { 0, 22.5, 28.5 }, m.PointBeats.ToArray());
+        m.SetPoints(m.With(22.5, Sig(2, 4)));
+        CollectionAssert.AreEqual(new[] { 0, 22.5, 26.5 }, m.PointBeats.ToArray());
+        Assert.AreEqual(Sig(5, 4), m.Points[0].Signature);
+    }
+
+    [TestMethod]
+    public void ChangingEarlierMeter_BarTooShort_PointMovesToTheBarEnd()
+    {
+        var m = new MeterMap();
+        // 4/4; 第 5 小节的 3.5 拍处 (第 19.5 拍) 起 2/4
+        m.SetPoints([new MeterPoint(0, TimeSignature.Common), new MeterPoint(19.5, Sig(2, 4))]);
+        m.SetPoints(m.With(0, Sig(3, 4)));
+        // 3/4 的第 5 小节 (第 12~15 拍) 只有 3 拍, 放不下 3.5 拍处: 退到小节末尾 (第 6 小节开头)
+        CollectionAssert.AreEqual(new[] { 0, 15.0 }, m.PointBeats.ToArray());
+        Assert.AreEqual(5, m.StartBarOf(1));
+        Assert.IsFalse(m.Bar(4).IsTruncated);
+    }
+
+    [TestMethod]
+    public void DeletingOrAddingEarlierPoint_LaterPointsKeepTheirBar()
+    {
+        var m = new MeterMap();
+        // 第 8 拍 (第 3 小节) 起 3/4, 第 14 拍 (第 5 小节) 起 4/4
+        m.SetPoints([new MeterPoint(0, TimeSignature.Common), new MeterPoint(8, Sig(3, 4)), new MeterPoint(14, TimeSignature.Common)]);
+        var before = m.Points.ToList();
+
+        // 删掉 3/4: 4/4 仍在第 5 小节开头 = 第 16 拍
+        m.SetPoints(m.Without(1));
+        CollectionAssert.AreEqual(new[] { new MeterPoint(0, TimeSignature.Common), new MeterPoint(16, TimeSignature.Common) }, m.Points.ToArray());
+        m.SetPoints(before);
+
+        // 一次删两个 (只剩第 0 拍的)
+        m.SetPoints(m.Without([1, 2]));
+        Assert.HasCount(1, m.Points);
+        m.SetPoints(before);
+
+        // 在第 4 拍 (第 2 小节开头) 加 2/4: 第 2 小节起每小节 2 拍, 3/4 仍在第 3 小节开头 = 第 6 拍, 4/4 在第 5 小节开头 = 6 + 2×3 = 第 12 拍
+        m.SetPoints(m.With(4, Sig(2, 4)));
+        CollectionAssert.AreEqual(new[] { 0, 4, 6, 12.0 }, m.PointBeats.ToArray());
+        m.SetPoints(before);
+
+        // 在第 2 拍 (第 1 小节中间) 加 4/4: 第 1 小节被截短, 后面的小节号都往前挪了 2 拍
+        m.SetPoints(m.With(2, TimeSignature.Common));
+        CollectionAssert.AreEqual(new[] { 0, 2, 6, 12.0 }, m.PointBeats.ToArray());
+        m.SetPoints(before);
+
+        // 在后面的拍号点之后加: 前面的都不动
+        m.SetPoints(m.With(30, Sig(7, 8)));
+        CollectionAssert.AreEqual(new[] { 0, 8, 14, 30.0 }, m.PointBeats.ToArray());
+    }
+
+    [TestMethod]
+    public void AddingPointInsideTheSameBar_LaterPointKeepsDistanceFromBarStart()
+    {
+        var m = new MeterMap();
+        // 第 3 小节 (第 8~12 拍) 的 3 拍处 (第 11 拍) 起 3/4
+        m.SetPoints([new MeterPoint(0, TimeSignature.Common), new MeterPoint(11, Sig(3, 4))]);
+        // 同一小节的 2 拍处 (第 10 拍) 加 2/4: 第 3 小节到第 10 拍为止, 放不下 3 拍处 → 保持离小节开头 3 拍 = 原地不动
+        m.SetPoints(m.With(10, Sig(2, 4)));
+        CollectionAssert.AreEqual(new[] { 0, 10, 11.0 }, m.PointBeats.ToArray());
+
+        // 加的点会让后面的点落到它上面: 后面的点回到原来的拍
+        m.SetPoints([new MeterPoint(0, TimeSignature.Common), new MeterPoint(16, Sig(3, 4))]);
+        // 第 14 拍 (第 4 小节中间) 加 2/4: 它开始第 5 小节, 3/4 (第 5 小节开头) 会落在它上面 → 留在第 16 拍
+        m.SetPoints(m.With(14, Sig(2, 4)));
+        CollectionAssert.AreEqual(new[] { 0, 14, 16.0 }, m.PointBeats.ToArray());
+        Assert.AreEqual(Sig(3, 4), m.Points[2].Signature);
+    }
+
+    [TestMethod]
+    public void FollowingPointOnTupletTick_StaysOnTickWhenItCan()
+    {
+        var chart = new Chart(120);
+        var r1 = new RulerId("R1");
+        // 第 4~16 拍的三连音尺: 36 格, 一格 1/3 拍
+        chart.Rulers.Add(new Ruler { Id = r1, Start = TimeRef.Beat(4), End = TimeRef.Beat(16), DivisionsPerBeat = 3, Beats = 12 });
+        // 第 8 拍 (第 3 小节) 起 2/4; 第 19 格 (第 10⅓ 拍 = 第 4 小节的 ⅓ 拍处) 起 3/4
+        var tick = new TimeRef(r1, 19);
+        chart.Meters.SetPoints([new MeterPoint(0, TimeSignature.Common), new MeterPoint(8, Sig(2, 4)), new MeterPoint(tick, Sig(3, 4))]);
+        var before = chart.Meters.Points.ToList();
+        Assert.AreEqual(3, chart.Meters.PositionOf(2).Bar);
+        Assert.AreEqual(1.0 / 3, chart.Meters.PositionOf(2).Offset, 1e-12);
+
+        var undo = new UndoStack();
+        // 2/4 改成 3/4: 第 4 小节从第 11 拍起, 新位置第 11⅓ 拍正好是第 22 格 → 仍在刻度上
+        undo.Execute(new SetMetersCommand(chart.Meters, chart.Meters.With(8, Sig(3, 4)), "设置拍号"));
+        Assert.AreEqual(new TimeRef(r1, 22), chart.Meters.Points[2].Time);
+        Assert.AreEqual(11 + 1.0 / 3, chart.Meters.BeatOf(2), 1e-12);
+
+        // 再改成 7/8: 第 4 小节从第 11.5 拍起, 新位置第 11⅚ 拍不是刻度 → 存成 B0 上的拍
+        undo.Execute(new SetMetersCommand(chart.Meters, chart.Meters.With(8, Sig(7, 8)), "设置拍号"));
+        var p = chart.Meters.Points[2];
+        Assert.AreEqual(RulerId.Beat, p.Time.Ruler);
+        Assert.AreEqual(11.5 + 1.0 / 3, p.Time.Local, 1e-9);
+        Assert.AreEqual(Sig(3, 4), p.Signature);
+
+        // 撤销: 一步一步恢复, 时刻原样 (又回到刻度上)
+        undo.Undo();
+        Assert.AreEqual(new TimeRef(r1, 22), chart.Meters.Points[2].Time);
+        undo.Undo();
+        CollectionAssert.AreEqual(before, chart.Meters.Points.ToArray());
+        Assert.AreEqual(tick, chart.Meters.Points[2].Time);
+
+        // 跑出连音尺的范围: 存成 B0 上的拍 (2/4 改成 8/4: 第 4 小节从第 16 拍起 → 第 16⅓ 拍)
+        chart.Meters.SetPoints(chart.Meters.With(8, Sig(8, 4)));
+        Assert.AreEqual(RulerId.Beat, chart.Meters.Points[2].Time.Ruler);
+        Assert.AreEqual(16 + 1.0 / 3, chart.Meters.BeatOf(2), 1e-9);
+    }
+
+    [TestMethod]
+    public void Rearrange_UndoRestoresEveryPointExactly_AndOtherTimesDoNotMove()
+    {
+        var chart = new Chart(120);
+        chart.Meters.SetPoints([new MeterPoint(0, TimeSignature.Common), new MeterPoint(9.37, Sig(3, 4)), new MeterPoint(TimeRef.Ms(10000), Sig(2, 4))]);
+        var before = chart.Meters.Points.ToList();
+        double ms = chart.Rulers.ToMs(TimeRef.Beat(10));
+        var undo = new UndoStack();
+        undo.Execute(new SetMetersCommand(chart.Meters, chart.Meters.With(0, Sig(5, 4)), "设置拍号"));
+        Assert.AreEqual(1, undo.UndoCount);
+        // 3/4 在第 3 小节的 1.37 拍处 → 5/4 的第 3 小节从第 10 拍起 → 第 11.37 拍; 2/4 (毫秒尺上的, 第 20 拍)
+        // 在 3/4 起的第 4 个小节 (第 6 小节) 的 1.63 拍处 → 11.37 + 3×3 + 1.63 = 第 22 拍, 存成 B0 上的拍
+        Assert.AreEqual(11.37, chart.Meters.BeatOf(1), 1e-9);
+        Assert.AreEqual(22, chart.Meters.BeatOf(2), 1e-9);
+        Assert.AreEqual(RulerId.Beat, chart.Meters.Points[2].Time.Ruler);
+        Assert.AreEqual(ms, chart.Rulers.ToMs(TimeRef.Beat(10)), "拍号不改变毫秒时间");
+
+        undo.Undo();
+        CollectionAssert.AreEqual(before, chart.Meters.Points.ToArray());
+        Assert.AreEqual(TimeRef.Ms(10000), chart.Meters.Points[2].Time);
+        undo.Redo();
+        Assert.AreEqual(22, chart.Meters.BeatOf(2), 1e-9);
     }
 
     [TestMethod]

@@ -27,6 +27,11 @@ public partial class TimelineView : UserControl
     /// <summary>正在编辑表达式的属性行 (null 表示没有在编辑)。</summary>
     private PropertyRow? _exprRow;
 
+    /// <summary>正在编辑的关键帧表达式 (null 表示没有在编辑)。和 <see cref="_exprRow"/> 最多一个不为 null。</summary>
+    private KeyframeExpressionEdit? _kfEdit;
+
+    private bool IsEditingExpression => _exprRow is not null || _kfEdit is not null;
+
     public TimelineView()
     {
         InitializeComponent();
@@ -72,6 +77,7 @@ public partial class TimelineView : UserControl
             _vm.AudioValueEditRequested -= OnAudioValueEditRequested;
             _vm.ParentMenuRequested -= OnParentMenuRequested;
             _vm.ExpressionEditRequested -= OnExpressionEditRequested;
+            _vm.KeyframeExpressionEditRequested -= OnKeyframeExpressionEditRequested;
             _vm.PromptRequested -= OnPromptRequested;
         }
         CancelExpressionEdit();
@@ -87,6 +93,7 @@ public partial class TimelineView : UserControl
         _vm.AudioValueEditRequested += OnAudioValueEditRequested;
         _vm.ParentMenuRequested += OnParentMenuRequested;
         _vm.ExpressionEditRequested += OnExpressionEditRequested;
+        _vm.KeyframeExpressionEditRequested += OnKeyframeExpressionEditRequested;
         _vm.PromptRequested += OnPromptRequested;
         ExprHelp.Text = TimelineViewModel.ExpressionHelp;
         SnapToggle.IsChecked = _vm.Snapper.Enabled;
@@ -146,7 +153,8 @@ public partial class TimelineView : UserControl
         int comps = ValueFormat.ScrubComponents(row.Property.ValueType);
         var (x, w) = _vm.ValueBoxOf(row, inValue: false, comp);
         bool split = _vm.SplitKeyframeAtPlayhead(row) is not null;
-        string text = _vm.ComponentText(row, _vm.CurrentValue(row), comps == 2 ? comp : -1);
+        // 游标在带表达式的关键帧上: 输入的是存的常量 (表达式里的 value)
+        string text = _vm.ComponentText(row, _vm.EditBaseValue(row), comps == 2 ? comp : -1);
         ShowEditBox(x - 4, row, split ? w + 4 : comps == 2 && comp >= 0 ? w : _vm.HeaderWidth - x, text,
             t => _vm.TrySetValueFromText(row, t, comps == 2 ? comp : -1), fitText: true);
     }
@@ -261,7 +269,7 @@ public partial class TimelineView : UserControl
         // 焦点在编辑器内部的 TextArea 上; 等焦点真正落定再判断是否离开了编辑框
         area.LostFocus += (_, _) => Dispatcher.UIThread.Post(() =>
         {
-            if (_exprRow is not null && !ExprEditor.IsKeyboardFocusWithin) CommitExpressionEdit();
+            if (IsEditingExpression && !ExprEditor.IsKeyboardFocusWithin) CommitExpressionEdit();
         });
         // 光标移到看不见的行 (例如在底部继续输入): 时间线跟着滚动
         area.Caret.PositionChanged += (_, _) => Dispatcher.UIThread.Post(RevealExpressionCaret, DispatcherPriority.Background);
@@ -278,11 +286,33 @@ public partial class TimelineView : UserControl
     private void OnExpressionEditRequested(object? sender, ExpressionRow row)
     {
         if (_vm is null) return;
-        if (_exprRow is not null) CommitExpressionEdit();
+        if (IsEditingExpression) CommitExpressionEdit();
         // 提交上一个可能重建了行: 按属性重新找
         if (_vm.ExpressionRowOf(row.Property) is not { } current) return;
         _exprRow = current.PropertyRow;
-        ExprBox.Text = current.Target.ExpressionText;
+        ExprTitle.IsVisible = false;
+        ExprHelp.Text = TimelineViewModel.ExpressionHelp;
+        OpenExpressionEditor(current.Target.ExpressionText);
+    }
+
+    /// <summary>编辑关键帧表达式: 同一个编辑框, 盖在属性行下面, 顶上一行标题说明编辑的是哪个关键帧的哪个值。</summary>
+    private void OnKeyframeExpressionEditRequested(object? sender, KeyframeExpressionEdit edit)
+    {
+        if (_vm is null) return;
+        if (IsEditingExpression) CommitExpressionEdit();
+        // 提交上一个可能改掉了这个关键帧 (同一个关键帧的另一个值槽): 关键帧不在了就不打开
+        if (!TimelineViewModel.ContainsKeyframe(edit.Row.Property, edit.Keyframe) || _vm.PropertyRowOf(edit.Row.Property) is not { } row) return;
+        _kfEdit = edit with { Row = row };
+        ExprTitle.Text = _vm.KeyframeExpressionTitle(_kfEdit);
+        ExprTitle.IsVisible = true;
+        ExprHelp.Text = TimelineViewModel.KeyframeExpressionHelp;
+        OpenExpressionEditor(TimelineViewModel.KeyframeExpressionInitialText(edit.Keyframe, edit.InSlot));
+    }
+
+    private void OpenExpressionEditor(string text)
+    {
+        if (_vm is null) return;
+        ExprBox.Text = text;
         ExprBox.Document.UndoStack.ClearAll();
         UpdateExpressionSyntax();
         ExprEditor.IsVisible = true;
@@ -294,10 +324,27 @@ public partial class TimelineView : UserControl
         }
         PlaceExpressionEditor();
         // 整个编辑框滚进可见区域 (它不会比可见区域高)
-        if (_vm.ExpressionRowOf(_exprRow.Property) is { } placed)
-            _vm.ScrollIntoView(placed.Top, placed.Top + 1 + ExprEditor.Bounds.Height + ExprEditorMargin);
+        if (IsEditingExpression && EditorAnchor() is { } anchor)
+            _vm.ScrollIntoView(anchor.Top - 1, anchor.Top + ExprEditor.Bounds.Height + ExprEditorMargin);
         ExprBox.TextArea.Focus();
         ExprBox.SelectAll();
+    }
+
+    /// <summary>
+    /// 编辑框的位置 (内容坐标的顶边、盖住的行高): 属性表达式盖在表达式行上; 关键帧表达式盖在属性行下面。
+    /// 行或关键帧不在了 (例如被撤销) 时为 null。
+    /// </summary>
+    private (double Top, double RowHeight)? EditorAnchor()
+    {
+        if (_vm is null) return null;
+        if (_exprRow is not null)
+            return _vm.ExpressionRowOf(_exprRow.Property) is { } row ? (row.Top + 1, row.Height) : null;
+        if (_kfEdit is { } edit)
+        {
+            if (!TimelineViewModel.ContainsKeyframe(edit.Row.Property, edit.Keyframe)) return null;
+            return _vm.PropertyRowOf(edit.Row.Property) is { } pr ? (pr.Top + pr.Height + 1, TimelineViewModel.RowHeight) : null;
+        }
+        return null;
     }
 
     /// <summary>
@@ -307,17 +354,17 @@ public partial class TimelineView : UserControl
     /// </summary>
     private void PlaceExpressionEditor()
     {
-        if (_vm is null || _exprRow is null) return;
-        if (_vm.ExpressionRowOf(_exprRow.Property) is not { } row)
+        if (_vm is null || !IsEditingExpression) return;
+        if (EditorAnchor() is not { } anchor)
         {
             CancelExpressionEdit();
             return;
         }
-        double top = row.Top + 1;
+        var (top, rowHeight) = anchor;
         Canvas.SetLeft(ExprEditor, 3);
         Canvas.SetTop(ExprEditor, top - _vm.ScrollY);
         ExprEditor.Width = Math.Max(120, Graph.Bounds.Width - 6);
-        ExprBox.MinHeight = Math.Max(20, row.Height - 4);
+        ExprBox.MinHeight = Math.Max(20, rowHeight - 4);
         // 编辑器以外 (边框、语法错误、帮助) 的高度: 用上一次排版的结果, 还没排过版时估计一个
         double chrome = ExprEditor.Bounds.Height > 0 ? ExprEditor.Bounds.Height - ExprBox.Bounds.Height : 40;
         ExprBox.MaxHeight = Math.Max(ExprBox.MinHeight, _vm.ViewportHeight - chrome - 1 - ExprEditorMargin);
@@ -330,7 +377,7 @@ public partial class TimelineView : UserControl
     /// </summary>
     private void RevealExpressionCaret()
     {
-        if (_vm is null || _exprRow is null || !ExprEditor.IsVisible) return;
+        if (_vm is null || !IsEditingExpression || !ExprEditor.IsVisible) return;
         var view = ExprBox.TextArea.TextView;
         var pos = ExprBox.TextArea.Caret.Position;
         double h = view.Bounds.Height;
@@ -343,7 +390,7 @@ public partial class TimelineView : UserControl
 
     private void UpdateExpressionSyntax()
     {
-        if (_vm is null || _exprRow is null) return;
+        if (_vm is null || !IsEditingExpression) return;
         var error = _vm.CheckExpressionSyntax(ExprBox.Text ?? string.Empty);
         ExprSyntaxError.Text = error;
         ExprSyntaxError.IsVisible = error is not null;
@@ -351,17 +398,23 @@ public partial class TimelineView : UserControl
 
     private void CommitExpressionEdit()
     {
-        if (_vm is null || _exprRow is not { } row) return;
-        _exprRow = null; // 先清掉: 隐藏编辑框会再次触发失去焦点, 提交引起的重绘也不再摆放编辑框
+        if (_vm is null || !IsEditingExpression) return;
+        var (row, kf) = (_exprRow, _kfEdit);
+        // 先清掉: 隐藏编辑框会再次触发失去焦点, 提交引起的重绘也不再摆放编辑框
+        _exprRow = null;
+        _kfEdit = null;
         HideExpressionEditor();
-        _vm.CommitExpression(row, ExprBox.Text ?? string.Empty);
+        string text = ExprBox.Text ?? string.Empty;
+        if (row is not null) _vm.CommitExpression(row, text);
+        else if (kf is not null) _vm.CommitKeyframeExpression(kf.Row.Property, kf.Keyframe, kf.InSlot, text);
         Graph.Focus();
     }
 
     private void CancelExpressionEdit()
     {
-        if (_exprRow is null) return;
+        if (!IsEditingExpression) return;
         _exprRow = null;
+        _kfEdit = null;
         HideExpressionEditor();
         Graph.Focus();
     }

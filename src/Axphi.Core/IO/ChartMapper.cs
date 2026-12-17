@@ -223,7 +223,11 @@ internal static class ChartMapper
         {
             Init = p.InitialValue,
             Kf = p.IsAnimated
-                ? p.Keyframes.Select(k => new KeyframeDto<T> { T = k.Time, V = k.Value, In = k.InValue, E = k.Easing is LinearEasing ? null : k.Easing }).ToList()
+                ? p.Keyframes.Select(k => new KeyframeDto<T>
+                {
+                    T = k.Time, V = k.Value, In = k.InValue, E = k.Easing is LinearEasing ? null : k.Easing,
+                    Expr = k.ValueExpression, InExpr = k.IsSplit ? k.InValueExpression : null,
+                }).ToList()
                 : null,
             Expr = string.IsNullOrEmpty(p.ExpressionText) ? null : p.ExpressionText,
             ExprOn = p.ExpressionEnabled,
@@ -237,6 +241,19 @@ internal static class ChartMapper
         p.ExpressionText = dto.Expr ?? string.Empty;
         p.ExpressionEnabled = dto.ExprOn;
         if (dto.Kf is { } kfs)
-            p.SetAll(kfs.Select(k => new Keyframe<T>(k.T, k.V, k.E ?? Easing.Linear) { InValue = Interpolation.IsDiscrete<T>() ? null : k.In }));
+            p.SetAll(kfs.Select(k => FromDto(k)));
+    }
+
+    /// <summary>关键帧 DTO → 关键帧。离散类型没有双向和表达式; 进入值的表达式只在双向关键帧上保留。</summary>
+    internal static Keyframe<T> FromDto<T>(KeyframeDto<T> k) where T : struct
+    {
+        var kf = new Keyframe<T>(k.T, k.V, k.E ?? Easing.Linear);
+        if (Interpolation.IsDiscrete<T>()) return kf;
+        return kf with
+        {
+            InValue = k.In,
+            ValueExpression = KeyframeExpressions.Normalize(k.Expr),
+            InValueExpression = k.In is null ? null : KeyframeExpressions.Normalize(k.InExpr),
+        };
     }
 }

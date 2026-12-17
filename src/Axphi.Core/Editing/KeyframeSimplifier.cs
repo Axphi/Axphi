@@ -25,6 +25,8 @@ public static class KeyframeSimplifier
             IKeyframe p = keys[k - 1], c = keys[k], n = keys[k + 1];
             if (only is not null && !only(c)) continue;
             if (c.Easing is not LinearEasing || c.IsSplit) continue;
+            // 带表达式的关键帧的值随时间变, 不能按存的常量判断
+            if (p.HasExpression || c.HasExpression || n.HasExpression) continue;
             double len = rulers.ToBeat(n.Time) - rulers.ToBeat(c.Time);
             if (!(len > 0) || len > UnitBeats + 1e-9) continue;
             // p → c 不变 (c 不是双向的, 进入值就是它的值), c → n 的终点是 n 的进入值

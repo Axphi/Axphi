@@ -10,6 +10,10 @@ namespace Axphi.Core.Animation;
 /// <para>双向关键帧 (<see cref="InValue"/> 不为 null): 同一时刻有两个值, 到达这一时刻之前趋近 <see cref="InValue"/> (进入值),
 /// 这一时刻及之后是 <see cref="Value"/> (离开值), 即在这一时刻瞬间跳变。前一段缓动的终点是进入值, 后一段的起点是离开值。
 /// 一个属性在同一时刻只能有一个关键帧, 运动中途的跳变就用双向关键帧表示。离散类型不支持双向。</para>
+/// <para>关键帧表达式: 每个值槽 (离开值, 双向关键帧还有进入值) 可以带一个表达式 (<see cref="ValueExpression"/>、
+/// <see cref="InValueExpression"/>), 求值时用表达式在当前时刻的结果代替存的常量 (常量仍保留: 表达式里的 value 就是它,
+/// 表达式出错时也退回它)。两个关键帧之间的值是两端在当前时刻的结果按缓动混合: a(t)·(1 − p) + b(t)·p。
+/// 只有连续数值类型 (double、Vec2) 支持。</para>
 /// </summary>
 public sealed record Keyframe<T>(TimeRef Time, T Value, Easing Easing) : IKeyframe where T : struct
 {
@@ -24,14 +28,54 @@ public sealed record Keyframe<T>(TimeRef Time, T Value, Easing Easing) : IKeyfra
     /// <summary>前一段缓动的终点: 双向关键帧取进入值, 否则就是 <see cref="Value"/>。</summary>
     public T ValueIn => InValue ?? Value;
 
+    /// <summary>离开值 (<see cref="Value"/>) 的表达式; null 表示常量。</summary>
+    public string? ValueExpression { get; init; }
+
+    /// <summary>进入值 (<see cref="InValue"/>) 的表达式, 只对双向关键帧有意义; null 表示常量。</summary>
+    public string? InValueExpression { get; init; }
+
+    /// <summary>前一段缓动终点的表达式: 双向关键帧取进入值的表达式, 否则是 <see cref="ValueExpression"/>。</summary>
+    public string? ValueInExpression => IsSplit ? InValueExpression : ValueExpression;
+
+    /// <summary>有值槽带表达式。</summary>
+    public bool HasExpression => ValueExpression is not null || (IsSplit && InValueExpression is not null);
+
     object IKeyframe.BoxedValue => Value;
     object? IKeyframe.BoxedInValue => InValue is { } v ? v : null;
+    string? IKeyframe.ValueExpression => ValueExpression;
+    string? IKeyframe.InValueExpression => IsSplit ? InValueExpression : null;
     IKeyframe IKeyframe.WithTime(TimeRef time) => this with { Time = time };
     IKeyframe IKeyframe.WithEasing(Easing easing) => this with { Easing = easing };
     IKeyframe IKeyframe.WithValue(object value) => this with { Value = (T)value };
 
+    /// <summary>进入值变为 null (转回普通关键帧) 时进入值的表达式一起去掉。</summary>
     IKeyframe IKeyframe.WithInValue(object? inValue) =>
-        Interpolation.IsDiscrete<T>() ? this : this with { InValue = inValue is null ? null : (T)inValue };
+        Interpolation.IsDiscrete<T>() ? this
+        : inValue is null ? this with { InValue = null, InValueExpression = null }
+        : this with { InValue = (T)inValue };
+
+    IKeyframe IKeyframe.WithExpression(bool inSlot, string? expression) => WithExpression(inSlot, expression);
+
+    /// <summary>
+    /// 换某个值槽的表达式 (null 或空白去掉表达式)。离散类型、普通关键帧的进入值槽不支持, 原样返回。
+    /// </summary>
+    public Keyframe<T> WithExpression(bool inSlot, string? expression)
+    {
+        if (Interpolation.IsDiscrete<T>() || (inSlot && !IsSplit)) return this;
+        expression = KeyframeExpressions.Normalize(expression);
+        return inSlot ? this with { InValueExpression = expression } : this with { ValueExpression = expression };
+    }
+}
+
+/// <summary>关键帧表达式的文本约定。</summary>
+public static class KeyframeExpressions
+{
+    /// <summary>统一换行符、去掉末尾空白; 空白文本视为没有表达式 (null)。</summary>
+    public static string? Normalize(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return null;
+        return text.Replace("\r\n", "\n").Replace('\r', '\n').TrimEnd();
+    }
 }
 
 /// <summary>同一时刻的关键帧 (跳变) 与双向关键帧之间的换算。</summary>
@@ -64,8 +108,12 @@ public static class KeyframeJumps
             var merged = new Keyframe<T>(sorted[i].Time, last.Value, easing);
             if (!Interpolation.IsDiscrete<T>())
             {
+                // 表达式跟着各自的值槽走
+                merged = merged with { ValueExpression = last.ValueExpression };
                 var inValue = sorted[i].ValueIn;
-                if (!EqualityComparer<T>.Default.Equals(inValue, last.Value)) merged = merged with { InValue = inValue };
+                var inExpr = sorted[i].ValueInExpression;
+                if (!EqualityComparer<T>.Default.Equals(inValue, last.Value) || inExpr != last.ValueExpression)
+                    merged = merged with { InValue = inValue, InValueExpression = inExpr };
             }
             result.Add(merged);
             i = j + 1;

@@ -38,13 +38,14 @@ public static class NullParentAnalyzer
         return new Search(chart, reference ?? chart, options ?? NullParentOptions.Default).Run();
     }
 
-    /// <summary>能否参与分析 (应用时它的动画要能精确换算)。</summary>
+    /// <summary>能否参与分析 (应用时它的动画要能精确换算; 关键帧表达式按关键帧换算不了)。</summary>
     public static bool IsEligible(JudgeLine line)
     {
         var p = line.Properties;
         return line.ParentId is null
                && !p.Position.ExpressionEnabled && !p.Rotation.ExpressionEnabled
                && !p.Anchor.ExpressionEnabled && !p.Scale.ExpressionEnabled
+               && !p.Position.HasKeyframeExpressions && !p.Rotation.HasKeyframeExpressions
                && !p.Anchor.IsAnimated
                && !p.Scale.IsAnimated && p.Scale.InitialValue == Vec2.One;
     }

@@ -7,8 +7,17 @@ using Jint.Native;
 
 namespace Axphi.Expressions;
 
-/// <summary>表达式出错的位置与信息 (给界面显示)。</summary>
-public sealed record ExpressionError(IAnimatedProperty Property, string Owner, string PropertyId, string Message);
+/// <summary>
+/// 表达式出错的位置与信息 (给界面显示)。关键帧表达式的错误带上关键帧和值槽 (<see cref="Keyframe"/> 不为 null)。
+/// </summary>
+public sealed record ExpressionError(IAnimatedProperty Property, string Owner, string PropertyId, string Message)
+{
+    /// <summary>出错的关键帧 (关键帧表达式); 属性表达式为 null。</summary>
+    public IKeyframe? Keyframe { get; init; }
+
+    /// <summary>出错的是关键帧的进入值槽。</summary>
+    public bool InSlot { get; init; }
+}
 
 /// <summary>
 /// 属性表达式引擎 (JavaScript, 基于 Jint)。
@@ -23,6 +32,8 @@ public sealed record ExpressionError(IAnimatedProperty Property, string Owner, s
 /// <item>二维值是 <c>{x, y}</c>, 用 <c>vec(x, y)</c> 构造; 返回 <c>[x, y]</c> 数组也可以。
 /// 辅助函数: add sub mul div lerp clamp len rotate。种类用 "tap" "drag" "hold" "flick"。</item>
 /// </list></para>
+/// <para>关键帧表达式 (关键帧的值槽是表达式, 见 <see cref="Keyframe{T}.ValueExpression"/>) 也在这里求值:
+/// 可用的量相同, 只是 <c>value</c> 是这个值槽存的常量。属性的关键帧里有表达式时挂上 <see cref="IKeyframeExpressionBinding"/>。</para>
 /// 线程: 所有求值串行 (一把锁); 同一线程里的嵌套求值 (表达式引用别的表达式) 允许, 深度超过限制视为循环引用。
 /// </summary>
 public sealed class ExpressionRuntime
@@ -104,7 +115,12 @@ public sealed class ExpressionRuntime
                 var list = new List<ExpressionError>(_compileErrors);
                 if (_chart is not null)
                     foreach (var (owner, id, prop) in Properties(_chart))
+                    {
                         if (prop is IExpressionTarget { ExpressionBinding: Binding { Error: { } e } }) list.Add(new(prop, owner, id, e));
+                        if (prop is IKeyframeExpressionTarget { KeyframeExpressionBinding: KeyframeBinding kb })
+                            foreach (var (k, inSlot, message) in kb.AllErrors())
+                                list.Add(new(prop, owner, id, message) { Keyframe = k, InSlot = inSlot });
+                    }
                 return list;
             }
         }
@@ -119,6 +135,22 @@ public sealed class ExpressionRuntime
             return _compileErrors.FirstOrDefault(e => ReferenceEquals(e.Property, property))?.Message;
         }
     }
+
+    /// <summary>
+    /// 关键帧某个值槽的表达式错误 (编译或最近一次求值的运行错误), 没有错误返回 null。
+    /// 运行错误只在求值时才知道, 需要先求一次值 (<see cref="IAnimatedProperty.EvaluateSlotBoxed"/>)。
+    /// </summary>
+    public string? KeyframeErrorOf(IAnimatedProperty property, IKeyframe keyframe, bool inSlot)
+    {
+        lock (_gate)
+        {
+            if (property is IKeyframeExpressionTarget { KeyframeExpressionBinding: KeyframeBinding b }) return b.ErrorOf(keyframe, inSlot);
+            return null;
+        }
+    }
+
+    /// <summary>当前谱面里带表达式的关键帧值槽数 (最近一次 <see cref="Bind"/>)。</summary>
+    public int KeyframeExpressionCount { get; private set; }
 
     /// <summary>只检查语法 (界面输入时提示用)。</summary>
     public bool TryCompile(string source, out string? error)
@@ -140,6 +172,7 @@ public sealed class ExpressionRuntime
             Generation++;
             _compileErrors.Clear();
             int count = 0;
+            KeyframeExpressionCount = 0;
             var lines = chart.Lines;
             var lineIndex = new Dictionary<string, int>(lines.Count);
             for (int i = 0; i < lines.Count; i++) lineIndex[lines[i].Id] = i;
@@ -149,10 +182,18 @@ public sealed class ExpressionRuntime
                 var line = lines[i];
                 int parent = line.ParentId is { } pid && lineIndex.TryGetValue(pid, out var pi) ? pi : -1;
                 foreach (var d in PropertyCatalog.Line)
-                    count += BindOne(d.Get(line), d.Id, line.Name, new Owner(0, i, -1, i, parent));
+                {
+                    var owner = new Owner(0, i, -1, i, parent);
+                    count += BindOne(d.Get(line), d.Id, line.Name, owner);
+                    BindKeyframes(d.Get(line), owner);
+                }
                 for (int j = 0; j < line.Notes.Count; j++)
                     foreach (var d in PropertyCatalog.Note)
-                        count += BindOne(d.Get(line.Notes[j]), d.Id, $"{line.Name} 的 note #{j + 1}", new Owner(1, i, j, i, parent));
+                    {
+                        var owner = new Owner(1, i, j, i, parent);
+                        count += BindOne(d.Get(line.Notes[j]), d.Id, $"{line.Name} 的 note #{j + 1}", owner);
+                        BindKeyframes(d.Get(line.Notes[j]), owner);
+                    }
             }
             BoundCount = count;
         }
@@ -164,7 +205,10 @@ public sealed class ExpressionRuntime
         lock (_gate)
         {
             foreach (var (_, _, prop) in Properties(chart))
+            {
                 if (prop is IExpressionTarget t) t.ExpressionBinding = null;
+                if (prop is IKeyframeExpressionTarget k) k.KeyframeExpressionBinding = null;
+            }
             if (ReferenceEquals(_chart, chart)) _chart = null;
         }
     }
@@ -186,6 +230,26 @@ public sealed class ExpressionRuntime
         }
         target.ExpressionBinding = new Binding(this, fn, owner, prop.ValueType);
         return 1;
+    }
+
+    /// <summary>属性的关键帧里有表达式时挂上关键帧表达式求值器 (先编译好, 编译错误记在上面), 否则摘掉。</summary>
+    private void BindKeyframes(IAnimatedProperty prop, Owner owner)
+    {
+        if (prop is not IKeyframeExpressionTarget target) return;
+        if (!target.SupportsKeyframeExpressions || !target.HasKeyframeExpressions)
+        {
+            target.KeyframeExpressionBinding = null;
+            return;
+        }
+        var binding = new KeyframeBinding(this, owner, prop.ValueType);
+        foreach (var k in prop.KeyframeList)
+            foreach (bool inSlot in (ReadOnlySpan<bool>)[false, true])
+            {
+                if (k.ExpressionOf(inSlot) is not { } source) continue;
+                KeyframeExpressionCount++;
+                if (Compile(source).Error is { } error) binding.SetError(k, inSlot, error);
+            }
+        target.KeyframeExpressionBinding = binding;
     }
 
     private static IEnumerable<(string Owner, string Id, IAnimatedProperty Property)> Properties(Chart chart)
@@ -237,9 +301,61 @@ public sealed class ExpressionRuntime
 
     private readonly record struct Owner(int Kind, int Line, int Note, int ThisLine, int Parent);
 
+    /// <summary>所属对象 (self / thisLine / parent) 的 JS 代理, 每个挂接对象懒建一次。</summary>
+    private sealed class OwnerScope(Owner owner)
+    {
+        public Owner Owner { get; } = owner;
+        public JsValue? Self, ThisLine, Parent;
+    }
+
+    /// <summary>
+    /// 运行一个已编译的表达式 (调用方已持有锁)。<paramref name="value"/> 是表达式里的 value; 出错时返回它, 错误写进 <paramref name="error"/>。
+    /// </summary>
+    private object Run(JsValue function, OwnerScope scope, Type valueType, double ms, object value, out string? error)
+    {
+        if (_chart is not { } chart)
+        {
+            error = null;
+            return value;
+        }
+        if (_depth >= MaxDepth)
+        {
+            _cycleHits++;
+            error = CycleError;
+            return value;
+        }
+        int cyclesBefore = _cycleHits;
+        _depth++;
+        _now.Push(ms);
+        try
+        {
+            var e = _engine;
+            var owner = scope.Owner;
+            scope.Self ??= e.Invoke(_ent, owner.Kind, owner.Line, owner.Note);
+            scope.ThisLine ??= owner.Kind == 0 ? scope.Self : e.Invoke(_ent, 0, owner.ThisLine, -1);
+            scope.Parent ??= owner.Parent >= 0 ? e.Invoke(_ent, 0, owner.Parent, -1) : JsValue.Null;
+            double beat = chart.Rulers.ToLocal(RulerId.Beat, ms);
+            var result = e.Invoke(function, ToJs(value), ms, ms / 1000.0, beat, chart.Tempo.BpmAtMs(ms), scope.Self, scope.ThisLine, scope.Parent);
+            var converted = FromJs(result, valueType);
+            // 求值过程中 (经由别的表达式) 撞到了深度限制: 结果不可信, 报循环引用
+            error = _cycleHits != cyclesBefore ? CycleError : null;
+            return converted;
+        }
+        catch (Exception ex)
+        {
+            error = ex is ExpressionValueException ? ex.Message : "运行错误: " + ex.Message;
+            return value;
+        }
+        finally
+        {
+            _now.Pop();
+            _depth--;
+        }
+    }
+
     private sealed class Binding(ExpressionRuntime runtime, JsValue function, Owner owner, Type valueType) : IExpressionBinding
     {
-        private JsValue? _self, _thisLine, _parent;
+        private readonly OwnerScope _scope = new(owner);
 
         public long Generation => runtime.Generation;
 
@@ -248,43 +364,57 @@ public sealed class ExpressionRuntime
 
         public object Apply(double ms, ITimeResolver time, object value)
         {
-            var rt = runtime;
-            lock (rt._gate)
+            lock (runtime._gate)
             {
-                if (rt._chart is not { } chart) return value;
-                if (rt._depth >= MaxDepth)
-                {
-                    rt._cycleHits++;
-                    Error = CycleError;
-                    return value;
-                }
-                int cyclesBefore = rt._cycleHits;
-                rt._depth++;
-                rt._now.Push(ms);
-                try
-                {
-                    var e = rt._engine;
-                    _self ??= e.Invoke(rt._ent, owner.Kind, owner.Line, owner.Note);
-                    _thisLine ??= owner.Kind == 0 ? _self : e.Invoke(rt._ent, 0, owner.ThisLine, -1);
-                    _parent ??= owner.Parent >= 0 ? e.Invoke(rt._ent, 0, owner.Parent, -1) : JsValue.Null;
-                    double beat = chart.Rulers.ToLocal(RulerId.Beat, ms);
-                    var result = e.Invoke(function, rt.ToJs(value), ms, ms / 1000.0, beat, chart.Tempo.BpmAtMs(ms), _self, _thisLine, _parent);
-                    var converted = FromJs(result, valueType);
-                    // 求值过程中 (经由别的表达式) 撞到了深度限制: 结果不可信, 报循环引用
-                    Error = rt._cycleHits != cyclesBefore ? CycleError : null;
-                    return converted;
-                }
-                catch (Exception ex)
-                {
-                    Error = ex is ExpressionValueException ? ex.Message : "运行错误: " + ex.Message;
-                    return value;
-                }
-                finally
-                {
-                    rt._now.Pop();
-                    rt._depth--;
-                }
+                var result = runtime.Run(function, _scope, valueType, ms, value, out var error);
+                Error = error;
+                return result;
             }
+        }
+    }
+
+    /// <summary>
+    /// 一个属性上所有关键帧表达式的求值器。表达式按文本编译 (共用编译缓存); 错误按 (关键帧, 值槽) 记录:
+    /// 编译错误在挂接时写入, 运行错误在每次求值后更新 (成功则清除)。关键帧是不可变的, 改动后是新的对象, 旧的记录自然作废。
+    /// </summary>
+    private sealed class KeyframeBinding(ExpressionRuntime runtime, Owner owner, Type valueType) : IKeyframeExpressionBinding
+    {
+        private readonly OwnerScope _scope = new(owner);
+        private readonly Dictionary<(IKeyframe Keyframe, bool InSlot), string> _errors = new(SlotComparer.Instance);
+
+        public long Generation => runtime.Generation;
+
+        public object Evaluate(IKeyframe keyframe, bool inSlot, string expression, double ms, ITimeResolver time, object value)
+        {
+            lock (runtime._gate)
+            {
+                var (fn, compileError) = runtime.Compile(expression);
+                string? error = compileError;
+                object result = value;
+                if (fn is not null) result = runtime.Run(fn, _scope, valueType, ms, value, out error);
+                if (error is null) _errors.Remove((keyframe, inSlot));
+                else _errors[(keyframe, inSlot)] = error;
+                return result;
+            }
+        }
+
+        public void SetError(IKeyframe keyframe, bool inSlot, string error) => _errors[(keyframe, inSlot)] = error;
+
+        public string? ErrorOf(IKeyframe keyframe, bool inSlot) => _errors.GetValueOrDefault((keyframe, inSlot));
+
+        public IEnumerable<(IKeyframe Keyframe, bool InSlot, string Message)> AllErrors() =>
+            _errors.Select(e => (e.Key.Keyframe, e.Key.InSlot, e.Value)).ToList();
+
+        /// <summary>关键帧按引用区分 (内容相同的两个关键帧是不同的关键帧)。</summary>
+        private sealed class SlotComparer : IEqualityComparer<(IKeyframe Keyframe, bool InSlot)>
+        {
+            public static readonly SlotComparer Instance = new();
+
+            public bool Equals((IKeyframe Keyframe, bool InSlot) a, (IKeyframe Keyframe, bool InSlot) b) =>
+                ReferenceEquals(a.Keyframe, b.Keyframe) && a.InSlot == b.InSlot;
+
+            public int GetHashCode((IKeyframe Keyframe, bool InSlot) x) =>
+                HashCode.Combine(System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(x.Keyframe), x.InSlot);
         }
     }
 

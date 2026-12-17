@@ -243,7 +243,7 @@ public sealed class NumberComponent : ObservableObject, IScrubValue
         }
 
         var note = notes[0];
-        var current = _property.Get(note).EvaluateBoxed(_owner.PlayheadMs, _owner.Rulers);
+        var current = _owner.Timeline.EditBaseValue(_property.Get(note)); // 关键帧表达式: 输入的是存的常量
         double cur = display.ToDisplay(NumberProperty.GetComponent(current, _index), _index);
         if (!ValueFormat.TryDisplayNumber(text, cur, _property.Unit, out double typed)) return false;
         double v = display.FromDisplay(typed, _index);

@@ -189,7 +189,7 @@ public sealed partial class PreviewViewModel
         int li = IndexOfLine(line);
         if (li < 0 || !Matrix3x2.Invert(Frame.Lines[li].World, out var inv)) return null;
         var prop = note.Properties.Position;
-        return new DragItem(prop, "位置", prop.Evaluate(Playhead.Ms, Session.Chart.Rulers), inv);
+        return new DragItem(prop, "位置", (Vec2)Timeline.EditBaseValue(prop), inv); // 关键帧表达式: 拖的是存的常量
     }
 
     private DragItem? LineItem(JudgeLine line)
@@ -202,7 +202,7 @@ public sealed partial class PreviewViewModel
             if (pi < 0 || !Matrix3x2.Invert(Frame.Lines[pi].World, out inv)) return null;
         }
         var prop = line.Properties.Position;
-        return new DragItem(prop, "位置", prop.Evaluate(Playhead.Ms, Session.Chart.Rulers), inv);
+        return new DragItem(prop, "位置", (Vec2)Timeline.EditBaseValue(prop), inv); // 关键帧表达式: 拖的是存的常量
     }
 
     private int IndexOfLine(JudgeLine line)

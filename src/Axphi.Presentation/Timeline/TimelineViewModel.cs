@@ -953,7 +953,7 @@ public sealed partial class TimelineViewModel : ObservableObject
     public bool TrySetValueFromText(PropertyRow row, string text, int component = -1)
     {
         var type = row.Property.ValueType;
-        var current = CurrentValue(row);
+        var current = EditBaseValue(row); // 关键帧表达式: 输入的是存的常量
         var display = DisplayOf(row);
         object value;
         if (component >= 0 && ValueFormat.ScrubComponents(type) == 2)

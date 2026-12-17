@@ -22,8 +22,23 @@ public interface IKeyframe
     /// <summary>换离开值 (双向关键帧保留进入值)。</summary>
     IKeyframe WithValue(object value);
 
-    /// <summary>换进入值; null 变回普通关键帧。不支持双向的类型原样返回。</summary>
+    /// <summary>换进入值; null 变回普通关键帧 (进入值的表达式一起去掉)。不支持双向的类型原样返回。</summary>
     IKeyframe WithInValue(object? inValue) => this;
+
+    /// <summary>离开值的表达式 (见 <see cref="Keyframe{T}.ValueExpression"/>); 常量为 null。</summary>
+    string? ValueExpression => null;
+
+    /// <summary>双向关键帧进入值的表达式; 常量或普通关键帧为 null。</summary>
+    string? InValueExpression => null;
+
+    /// <summary>有值槽带表达式。</summary>
+    bool HasExpression => ValueExpression is not null || InValueExpression is not null;
+
+    /// <summary>某个值槽 (<paramref name="inSlot"/>: 进入值) 的表达式。</summary>
+    string? ExpressionOf(bool inSlot) => inSlot ? InValueExpression : ValueExpression;
+
+    /// <summary>换某个值槽的表达式 (null 或空白去掉)。不支持关键帧表达式的类型、普通关键帧的进入值槽原样返回。</summary>
+    IKeyframe WithExpression(bool inSlot, string? expression) => this;
 }
 
 /// <summary>
@@ -66,6 +81,16 @@ public interface IAnimatedProperty
     (IReadOnlyList<IKeyframe> Keyframes, IReadOnlyList<double> Times) ResolveSorted(ITimeResolver time);
 
     object EvaluateBoxed(double ms, ITimeResolver time);
+
+    /// <summary>
+    /// 关键帧某个值槽在 <paramref name="ms"/> 处的值: 有表达式 (且已挂接) 时是表达式的结果, 否则是存的常量。
+    /// <paramref name="inSlot"/> 为 true 时取进入值 (普通关键帧就是离开值)。
+    /// </summary>
+    object EvaluateSlotBoxed(IKeyframe keyframe, bool inSlot, double ms, ITimeResolver time) =>
+        inSlot ? keyframe.BoxedInValue ?? keyframe.BoxedValue : keyframe.BoxedValue;
+
+    /// <summary>关键帧能否带表达式 (只有连续数值类型: double、Vec2; 离散类型和 BPM 不能)。</summary>
+    bool SupportsKeyframeExpressions => false;
 
     /// <summary>在 <paramref name="ms"/> 处新建关键帧时应取的值 (即该时刻的当前值)。</summary>
     IKeyframe CreateKeyframe(TimeRef time, object value, Easing easing);

@@ -435,6 +435,11 @@ public static class RpeChartExporter
                 warnings.Add("属性表达式无法表示, 已采样成线性事件。");
                 return Curve.Sample(ms => map(prop.Evaluate(ms, _time)), 0, EndMs, prop.Resolve(_time).Times, tolerance, MsToBeat, BeatGrid());
             }
+            if (prop.KeyframeExpressionBinding is not null && prop.HasKeyframeExpressions)
+            {
+                warnings.Add("关键帧表达式无法表示, 带表达式的段已采样成线性事件。");
+                return FromKeyframeExpressions(prop, map, tolerance);
+            }
             var (kfs, times) = prop.Resolve(_time);
             int n = kfs.Count;
             var ct = new List<CurveTime>(n);
@@ -456,6 +461,74 @@ public static class RpeChartExporter
                 easings.Add(Interpolation.IsDiscrete<T>() ? Easing.Hold : fromPrevious ? (i + 1 < n ? kfs[i + 1].Easing : Easing.Hold) : kfs[i].Easing);
             }
             return Curve.FromKeyframes(ct, values, easings, map(prop.InitialValue));
+        }
+
+        /// <summary>
+        /// 关键帧里有表达式的属性 → 曲线: 两端都是常量的段照常精确转写 (缓动不变), 一端带表达式的段
+        /// (以及第一个关键帧之前 / 最后一个之后, 那一端带表达式时) 自适应采样成线性段; 关键帧处的跳变照常保留。
+        /// </summary>
+        private Curve FromKeyframeExpressions<T>(AnimatedProperty<T> prop, Func<T, double> map, double tolerance) where T : struct
+        {
+            var (kfs, times) = prop.Resolve(_time);
+            int n = kfs.Count;
+            bool fromPrevious = _time.EasingDirection == EasingDirection.FromPrevious;
+            double F(double ms) => map(prop.EvaluateKeyframes(ms, _time));
+            CurveTime At(int i) => new(_time.ToBeat(kfs[i].Time), times[i]);
+            var segs = new List<Segment>();
+            double current = double.NaN; // 已写出部分的结束值
+
+            void Append(IEnumerable<Segment> piece)
+            {
+                foreach (var seg in piece)
+                {
+                    // 与前面不相接: 在这一时刻跳变
+                    if (!double.IsNaN(current) && seg.V0 != current)
+                        segs.Add(new Segment(seg.T0, seg.T0, current, seg.V0, LinearSeg.Instance));
+                    segs.Add(seg);
+                    current = seg.V1;
+                }
+            }
+
+            void JumpTo(CurveTime t, double value)
+            {
+                if (double.IsNaN(current)) current = value;
+                else if (value != current)
+                {
+                    segs.Add(new Segment(t, t, current, value, LinearSeg.Instance));
+                    current = value;
+                }
+            }
+
+            IEnumerable<Segment> Baked(double from, double to) =>
+                Curve.Sample(F, from, to, [], tolerance, MsToBeat, BeatGrid()).Segments;
+
+            // 第一个关键帧之前: 进入值 (带表达式时随时间变)
+            if (kfs[0].ValueInExpression is not null && times[0] > 0) Append(Baked(0, times[0]));
+            else current = map(kfs[0].ValueIn);
+
+            for (int i = 0; i + 1 < n; i++)
+            {
+                double a = times[i], b = times[i + 1];
+                if (!(b > a)) continue;
+                var easing = fromPrevious ? kfs[i + 1].Easing : kfs[i].Easing;
+                bool sampled = kfs[i].ValueExpression is not null
+                               || (easing is not HoldEasing && kfs[i + 1].ValueInExpression is not null);
+                if (sampled)
+                {
+                    Append(Baked(a, b));
+                    continue;
+                }
+                double v0 = map(kfs[i].Value), v1 = map(kfs[i + 1].ValueIn);
+                JumpTo(At(i), v0);
+                Append([easing is HoldEasing || v0 == v1
+                    ? new Segment(At(i), At(i + 1), v0, v0, LinearSeg.Instance)
+                    : new Segment(At(i), At(i + 1), v0, v1, SegEase.From(easing))]);
+            }
+
+            // 最后一个关键帧之后: 离开值
+            if (kfs[n - 1].ValueExpression is not null && EndMs > times[n - 1]) Append(Baked(times[n - 1], EndMs));
+            else JumpTo(At(n - 1), map(kfs[n - 1].Value));
+            return segs.Count == 0 ? Curve.Const(current) : new Curve(segs, segs[0].V0);
         }
 
         /// <summary>曲线 → RPE 事件 (语义相同: 事件之间保持前一个事件的结束值)。</summary>

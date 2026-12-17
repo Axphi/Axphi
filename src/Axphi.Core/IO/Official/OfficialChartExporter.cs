@@ -1037,7 +1037,7 @@ public static class OfficialChartExporter
         /// <summary>横坐标恒定 (只有 Y 在动) 时返回它。</summary>
         private static double? ConstantX(AnimatedProperty<Vec2> p)
         {
-            if (p.HasActiveExpression) return null;
+            if (p.HasActiveExpression || p.HasKeyframeExpressions) return null;
             if (!p.IsAnimated) return p.InitialValue.X;
             double x = p.Keyframes[0].Value.X;
             return p.Keyframes.All(k => k.Value.X == x && k.ValueIn.X == x) ? x : null;

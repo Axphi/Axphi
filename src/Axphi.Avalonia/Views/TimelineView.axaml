@@ -44,6 +44,9 @@
             <Border x:Name="ExprEditor" IsVisible="False" Background="#141414" BorderBrush="#4DA3FF" BorderThickness="1"
                     CornerRadius="2">
                 <StackPanel>
+                    <!-- 编辑关键帧表达式时的标题 (属性名、关键帧时间、进入值 / 离开值) -->
+                    <TextBlock x:Name="ExprTitle" IsVisible="False" Foreground="#F0704A" FontSize="10.5"
+                               Margin="6,3,6,1" TextTrimming="CharacterEllipsis" />
                     <ae:TextEditor x:Name="ExprBox" WordWrap="False" ShowLineNumbers="False"
                                    FontFamily="Cascadia Mono, Consolas, Menlo, monospace" FontSize="12" Padding="5,2"
                                    MinHeight="20" Background="#141414" Foreground="#D4D8DF"

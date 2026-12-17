@@ -101,6 +101,10 @@ internal static class TimelinePalette
 
     /// <summary>双向关键帧中间的竖缝。</summary>
     public static readonly IPen SplitSeam = Pen("#101010", 2);
+
+    /// <summary>带表达式的关键帧: 表达式颜色的描边 (出错时换成警告色), 中间 (双向关键帧是对应的半边) 一个小圆点。</summary>
+    public static readonly IPen KeyframeExpressionOutline = Pen("#F0704A", 1.3);
+    public static readonly IPen KeyframeExpressionErrorOutline = Pen("#F2C14E", 1.3);
     public static readonly IPen NoteSelectedOutline = Pen("#FFFFFF", 1.5);
     /// <summary>选中的 note 中间本色小菱形的描边 (画的时候缩小一半, 实际约 1 像素), 把它和绿色分开。</summary>
     public static readonly IPen NoteCoreOutline = Pen("#101010", 1.6);
@@ -195,6 +199,23 @@ internal static class TimelinePalette
         }
         using (dc.PushClip(new Rect(x, centerY - ft.Height, maxRight - x, ft.Height * 2)))
             dc.DrawText(ft, origin);
+    }
+
+    /// <summary>
+    /// 关键帧表达式的小圆点: 普通关键帧在中心; 双向关键帧画在带表达式的那半边 (左 = 进入值, 右 = 离开值)。
+    /// <paramref name="halfOffset"/> 是半边圆点离中心的距离。
+    /// </summary>
+    public static void DrawExpressionDots(DrawingContext dc, Axphi.Core.Animation.IKeyframe k, bool error, double x, double y, double halfOffset,
+        double radius = 1.7)
+    {
+        var brush = error ? ExpressionWarning : ExpressionValue;
+        if (!k.IsSplit)
+        {
+            if (k.ValueExpression is not null) dc.DrawEllipse(brush, null, new Point(x, y), radius, radius);
+            return;
+        }
+        if (k.InValueExpression is not null) dc.DrawEllipse(brush, null, new Point(x - halfOffset, y), radius, radius);
+        if (k.ValueExpression is not null) dc.DrawEllipse(brush, null, new Point(x + halfOffset, y), radius, radius);
     }
 
     public static void DrawAt(DrawingContext dc, Geometry g, IBrush? fill, IPen? pen, double x, double y)

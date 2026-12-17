@@ -63,9 +63,10 @@ public readonly record struct HeaderHit(TimelineRow? Row, HeaderZone Zone);
 /// 轨道头上的一个数值 (属性值的一个分量、进入值、音频偏移 / 音量、拍号): 数字和暗色的单位符号,
 /// 画在框 [<see cref="X"/>, <see cref="X"/> + <see cref="Width"/>) 里 (靠左, 或靠右 = 进入值), 超出 <see cref="MaxRight"/> 的部分裁掉。
 /// 视图按它绘制, 命中测试只认文字本身 (见 <see cref="TimelineViewModel.ValueHitRange"/>)。
+/// <see cref="IsExpression"/>: 这个值来自关键帧表达式 (游标在带表达式的关键帧上), 用表达式的颜色画。
 /// </summary>
 public readonly record struct HeaderValueSlot(HeaderZone Zone, string Number, string Unit, double X, double Width, double MaxRight,
-    bool AlignRight, double FontSize)
+    bool AlignRight, double FontSize, bool IsExpression = false)
 {
     /// <summary>文字的左边缘 (<paramref name="textWidth"/> 为数字 + 单位的总宽)。</summary>
     public double TextX(double textWidth) => AlignRight ? Math.Max(X, X + Width - 3 - textWidth) : X;
@@ -226,33 +227,38 @@ public sealed partial class TimelineViewModel
                 if (SplitKeyframeAtPlayhead(p) is { BoxedInValue: { } inValue } split)
                 {
                     // "进入值 → 离开值": 进入值靠右、离开值靠左, 贴着中间的箭头; Vec2 字号小一点以免挤不下
+                    // 带表达式的值槽显示表达式在游标处的结果
                     int n = Math.Max(1, comps);
                     double size = n == 2 ? 11 : 12;
                     for (int side = 0; side < 2; side++)
                     {
                         bool isIn = side == 0;
-                        var value = isIn ? inValue : split.BoxedValue;
+                        bool expr = split.ExpressionOf(isIn) is not null;
+                        var value = expr
+                            ? PropertyRules.Effective(p.Property, Chart.IsIllegalMode, p.Property.EvaluateSlotBoxed(split, isIn, Playhead.Ms, Rulers))
+                            : isIn ? inValue : split.BoxedValue;
                         for (int i = 0; i < n; i++)
                         {
                             var (x, w) = l.SplitValueComponent(isIn, i, n);
                             var zone = isIn ? (i == 0 ? HeaderZone.InValue0 : HeaderZone.InValue1) : (i == 0 ? HeaderZone.Value0 : HeaderZone.Value1);
-                            slots.Add(new(zone, ValueFormat.Number(ValueFormat.Component(value, i), display, i), sym, x, w, x + w - 3, isIn, size));
+                            slots.Add(new(zone, ValueFormat.Number(ValueFormat.Component(value, i), display, i), sym, x, w, x + w - 3, isIn, size, expr));
                         }
                     }
                     return slots;
                 }
                 var current = CurrentValue(p);
+                bool onExpression = ExpressionKeyframeAtPlayhead(p) is not null;
                 if (comps == 2)
                 {
                     for (int i = 0; i < 2; i++)
                     {
                         var (x, w) = l.ValueComponent(i, 2);
                         slots.Add(new(i == 0 ? HeaderZone.Value0 : HeaderZone.Value1, ValueFormat.Number(ValueFormat.Component(current, i), display, i), sym,
-                            x, w, x + w - 4, false, 12));
+                            x, w, x + w - 4, false, 12, onExpression));
                     }
                 }
                 else if (comps == 1)
-                    slots.Add(new(HeaderZone.Value0, ValueFormat.Number((double)current, display), sym, l.ValueX, l.ValueWidth, end, false, 12));
+                    slots.Add(new(HeaderZone.Value0, ValueFormat.Number((double)current, display), sym, l.ValueX, l.ValueWidth, end, false, 12, onExpression));
                 else
                     slots.Add(new(HeaderZone.Value0, ValueFormat.Format(current), "", l.ValueX, l.ValueWidth, end, false, 12));
                 return slots;
@@ -516,7 +522,7 @@ public sealed partial class TimelineViewModel
                     if (SplitKeyframeAtPlayhead(scrubRow)?.BoxedInValue is not { } inValue) break;
                     _scrubStart = inValue;
                 }
-                else _scrubStart = CurrentValue(scrubRow);
+                else _scrubStart = EditBaseValue(scrubRow); // 关键帧表达式: 改存的常量
                 _drag = DragKind.Scrub;
                 _tx = Session.BeginInteractiveEdit("修改" + scrubRow.Name + (_scrubIn ? "进入值" : ""));
                 goto case DragKind.Scrub;
@@ -609,7 +615,7 @@ public sealed partial class TimelineViewModel
             SetInValueAtPlayhead(row, ValueFormat.WithComponent(cur, component, -SignScale.Sign(ValueFormat.Component(cur, component))));
             return;
         }
-        var current = CurrentValue(row);
+        var current = EditBaseValue(row);
         SetValue(row, ValueFormat.WithComponent(current, component, -SignScale.Sign(ValueFormat.Component(current, component))));
     }
 

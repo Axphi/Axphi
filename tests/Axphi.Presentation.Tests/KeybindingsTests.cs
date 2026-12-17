@@ -405,6 +405,15 @@ public sealed class KeybindingsTests
             return Task.FromResult(ImportOptionsResult);
         }
 
+        public bool BpmAnalysisResult { get; set; }
+        public BpmAnalysisViewModel? LastBpmAnalysis { get; private set; }
+
+        public Task<bool> ShowBpmAnalysisAsync(BpmAnalysisViewModel viewModel)
+        {
+            LastBpmAnalysis = viewModel;
+            return Task.FromResult(BpmAnalysisResult);
+        }
+
         public bool KeybindingsResult { get; set; }
         public Func<KeybindingsViewModel, Task>? OnKeybindings { get; set; }
 
@@ -1009,5 +1018,81 @@ public sealed class KeybindingsTests
         Assert.HasCount(1, line.Notes, "note 不动");
         main.DeleteCommand.Execute(null);
         Assert.IsEmpty(line.Notes, "没有选中的关键帧了: 删 note");
+    }
+
+    // ---------------- 分析 BPM ----------------
+
+    private static Axphi.Presentation.Audio.AudioClip ClickClip(double bpm, double offsetMs, double durationMs, int sampleRate = 22050)
+    {
+        var clicks = new List<double>();
+        for (double t = offsetMs; t < durationMs - 100; t += 60000 / bpm) clicks.Add(t);
+        return new Axphi.Presentation.Audio.AudioClip(BpmAnalyzerTests.ClickTrack(clicks, durationMs, sampleRate), sampleRate, 1);
+    }
+
+    [TestMethod]
+    public async Task AnalyzeBpm_NoAudio_ShowsMessage_AudioRowMenuToo()
+    {
+        var dialogs = new NullDialogs();
+        var main = CreateMainWindow(dialogs);
+        await main.AnalyzeBpmCommand.ExecuteAsync(null);
+        Assert.HasCount(1, dialogs.Messages);
+        StringAssert.Contains(dialogs.Messages[0].Message, "导入音频");
+        Assert.IsNull(dialogs.LastBpmAnalysis);
+
+        // 音频行的右键菜单: 没有音频时禁用
+        var t = main.Timeline;
+        var audioRow = t.Rows.OfType<Axphi.Presentation.Timeline.AudioRow>().First();
+        var item = t.ContextActions(audioRow).Single(a => a.Header == "分析 BPM...");
+        Assert.IsFalse(item.IsEnabled);
+        t.Audio.Clip = ClickClip(120, 0, 6000);
+        Assert.IsTrue(t.ContextActions(audioRow).Single(a => a.Header == "分析 BPM...").IsEnabled);
+    }
+
+    [TestMethod]
+    public async Task AnalyzeBpm_Apply_SetsBpmAndOffset_OneUndo()
+    {
+        var dialogs = new NullDialogs { BpmAnalysisResult = true };
+        var main = CreateMainWindow(dialogs);
+        var s = main.Session;
+        main.Timeline.Audio.Clip = ClickClip(128, 1234, 20_000);
+        int undo = s.History.UndoCount;
+
+        await main.AnalyzeBpmCommand.ExecuteAsync(null);
+        Assert.Contains("分析 BPM", dialogs.ProgressTitles);
+        var vm = dialogs.LastBpmAnalysis!;
+        Assert.AreEqual(128, vm.SelectedOption!.Proposal.Bpm, 0.5);
+        Assert.IsTrue(vm.Options.Any(o => Math.Abs(o.Proposal.Bpm - 64) < 0.5));
+        StringAssert.Contains(vm.PlanText, "音频偏移");
+
+        Assert.AreEqual(128, s.Chart.Tempo.InitialBpm, 0.5);
+        Assert.IsEmpty(s.Chart.Tempo.Keyframes);
+        // 第一拍 (音频 1234ms) 对齐到谱面第 3 拍 (3 × 468.75ms): 偏移 ≈ 172ms, 在 0 到一拍之间
+        Assert.AreEqual(3 * 60000 / 128.0 - 1234, s.Metadata.AudioOffsetMs, 10);
+        Assert.AreEqual(undo + 1, s.History.UndoCount, "一步撤销");
+        Assert.AreEqual("应用 BPM 分析", s.History.UndoDescription);
+
+        s.History.Undo();
+        Assert.AreEqual(120, s.Chart.Tempo.InitialBpm);
+        Assert.AreEqual(0, s.Metadata.AudioOffsetMs);
+    }
+
+    [TestMethod]
+    public async Task AnalyzeBpm_CancelDialog_ChangesNothing()
+    {
+        var dialogs = new NullDialogs { BpmAnalysisResult = false };
+        var main = CreateMainWindow(dialogs);
+        main.Timeline.Audio.Clip = ClickClip(150, 100, 12_000);
+        await main.AnalyzeBpmCommand.ExecuteAsync(null);
+        Assert.IsNotNull(dialogs.LastBpmAnalysis);
+        Assert.AreEqual(120, main.Session.Chart.Tempo.InitialBpm);
+        Assert.AreEqual(0, main.Session.History.UndoCount);
+
+        // 取消进度条: 不弹出建议
+        var d2 = new NullDialogs { BpmAnalysisResult = true, CancelProgress = true };
+        var m2 = CreateMainWindow(d2);
+        m2.Timeline.Audio.Clip = ClickClip(150, 100, 12_000);
+        await m2.AnalyzeBpmCommand.ExecuteAsync(null);
+        Assert.IsNull(d2.LastBpmAnalysis);
+        Assert.AreEqual(120, m2.Session.Chart.Tempo.InitialBpm);
     }
 }

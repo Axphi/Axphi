@@ -163,6 +163,22 @@ public sealed class UserPreferences : ObservableObject
         }
     }
 
+    /// <summary>
+    /// 设置父级时: 保持判定线在画面上不动 (同 AE, 默认; 换算位置、缩放、旋转) 或保留数值 (线会跳到新父级坐标里的同一组数值)。
+    /// 设置父级时按住 Shift 与这里相反 (同 AE)。
+    /// </summary>
+    public ParentingBehavior ParentingBehavior
+    {
+        get => _data.ParentingBehavior;
+        set
+        {
+            if (_data.ParentingBehavior == value || !Enum.IsDefined(value)) return;
+            _data.ParentingBehavior = value;
+            Save();
+            OnPropertyChanged();
+        }
+    }
+
     private CoordinateDisplay? _coordinates;
 
     /// <summary>当前的坐标写法 (显示、输入、拖动数值时的换算)。设置变化时一起通知。</summary>
@@ -178,6 +194,7 @@ public sealed class UserPreferences : ObservableObject
             // 不认识的值 (例如文件被手改成数字) 回到默认
             if (!Enum.IsDefined(_data.CoordinateConvention)) _data.CoordinateConvention = default;
             if (!Enum.IsDefined(_data.CoordinateUnit)) _data.CoordinateUnit = default;
+            if (!Enum.IsDefined(_data.ParentingBehavior)) _data.ParentingBehavior = default;
             _data.LineEditorWheelStep = ClampOr(_data.LineEditorWheelStep, MinLineEditorWheelStep, MaxLineEditorWheelStep, DefaultLineEditorWheelStep, 1);
             _data.LineEditorZoomStep = ClampOr(_data.LineEditorZoomStep, MinLineEditorZoomStep, MaxLineEditorZoomStep, DefaultLineEditorZoomStep, 3);
             _data.ShiftStepTicks = Math.Clamp(_data.ShiftStepTicks, MinShiftStepTicks, MaxShiftStepTicks);
@@ -205,6 +222,15 @@ public sealed class UserPreferences : ObservableObject
     }
 }
 
+/// <summary>设置父级时怎么处理判定线的位置、缩放、旋转。</summary>
+public enum ParentingBehavior
+{
+    /// <summary>保持判定线在画面上不动 (同 AE): 换算成新父级坐标里的数值。</summary>
+    KeepPlacement,
+    /// <summary>保留数值: 数值不变, 按新父级的坐标解释, 线会跳。</summary>
+    KeepValues,
+}
+
 internal sealed class PreferencesDto
 {
     [JsonPropertyName("reverseLineEditorWheel")]
@@ -229,6 +255,9 @@ internal sealed class PreferencesDto
 
     [JsonPropertyName("shiftStepTicks")]
     public int ShiftStepTicks { get; set; } = UserPreferences.DefaultShiftStepTicks;
+
+    [JsonPropertyName("parentingBehavior")]
+    public ParentingBehavior ParentingBehavior { get; set; }
 }
 
 /// <remarks>枚举存成名字 ("Screen"、"Pixels"), 方便手改。</remarks>

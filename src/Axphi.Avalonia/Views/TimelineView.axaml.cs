@@ -76,6 +76,7 @@ public partial class TimelineView : UserControl
             _vm.InValueEditRequested -= OnInValueEditRequested;
             _vm.AudioValueEditRequested -= OnAudioValueEditRequested;
             _vm.ParentMenuRequested -= OnParentMenuRequested;
+            _vm.ParentWarningRaised -= OnParentWarningRaised;
             _vm.ExpressionEditRequested -= OnExpressionEditRequested;
             _vm.KeyframeExpressionEditRequested -= OnKeyframeExpressionEditRequested;
             _vm.PromptRequested -= OnPromptRequested;
@@ -92,6 +93,7 @@ public partial class TimelineView : UserControl
         _vm.InValueEditRequested += OnInValueEditRequested;
         _vm.AudioValueEditRequested += OnAudioValueEditRequested;
         _vm.ParentMenuRequested += OnParentMenuRequested;
+        _vm.ParentWarningRaised += OnParentWarningRaised;
         _vm.ExpressionEditRequested += OnExpressionEditRequested;
         _vm.KeyframeExpressionEditRequested += OnKeyframeExpressionEditRequested;
         _vm.PromptRequested += OnPromptRequested;
@@ -456,9 +458,16 @@ public partial class TimelineView : UserControl
         if (_vm is null) return;
         var l = _vm.Layout;
         var anchor = new Rect(l.ValueX - 4, row.Top - _vm.ScrollY, l.ValueWidth + 4, row.Height);
+        var items = MenuItems(_vm.ParentChoices(row.Line), radio: true);
+        // 按住 Shift 选择时与设置相反 (同 AE): 点击前记下修饰键
+        var vm = _vm;
+        vm.ParentMenuShift = false;
+        foreach (var item in items)
+            item.AddHandler(PointerReleasedEvent, (_, e) => vm.ParentMenuShift = e.KeyModifiers.HasFlag(KeyModifiers.Shift),
+                RoutingStrategies.Tunnel | RoutingStrategies.Bubble, handledEventsToo: true);
         var menu = new ContextMenu
         {
-            ItemsSource = MenuItems(_vm.ParentChoices(row.Line), radio: true),
+            ItemsSource = items,
             Placement = PlacementMode.AnchorAndGravity,
             PlacementRect = anchor,
             PlacementAnchor = PopupAnchor.BottomLeft,
@@ -466,6 +475,13 @@ public partial class TimelineView : UserControl
             MinWidth = anchor.Width,
         };
         menu.Open(Header);
+    }
+
+    /// <summary>设置父级时无法完全保持位置: 提示用户 (操作已经完成, 可以撤销)。</summary>
+    private void OnParentWarningRaised(object? sender, string message)
+    {
+        if (TopLevel.GetTopLevel(this) is Window owner)
+            _ = Dialogs.MessageDialog.ShowAsync(owner, "设置父级", message, ["确定"]);
     }
 
     private void ShowMenu(IReadOnlyList<TimelineAction> actions, bool radio, Control? target = null) =>

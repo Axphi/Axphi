@@ -1,0 +1,74 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:Axphi.Presentation.ViewModels"
+        x:Class="Axphi.Views.Dialogs.BpmAnalysisDialog"
+        x:DataType="vm:BpmAnalysisViewModel"
+        Title="分析 BPM"
+        Width="520" SizeToContent="Height"
+        CanResize="False"
+        ShowInTaskbar="False"
+        WindowStartupLocation="CenterOwner">
+
+    <!-- BPM 分析的建议: 选一种, 点 "应用" 才修改工程 (一步撤销)。逻辑都在 BpmAnalysisViewModel -->
+    <Window.Styles>
+        <Style Selector="TextBlock.hint">
+            <Setter Property="Foreground" Value="{StaticResource AxTextDimBrush}" />
+            <Setter Property="FontSize" Value="11" />
+            <Setter Property="TextWrapping" Value="Wrap" />
+        </Style>
+        <Style Selector="TextBlock.section">
+            <Setter Property="FontWeight" Value="SemiBold" />
+        </Style>
+        <Style Selector="ListBox.options">
+            <Setter Property="Background" Value="Transparent" />
+        </Style>
+        <Style Selector="ListBox.options ListBoxItem">
+            <Setter Property="Padding" Value="10,6" />
+        </Style>
+        <Style Selector="ListBox.options ListBoxItem:selected /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{StaticResource AxAccentBrush}" />
+        </Style>
+        <Style Selector="ListBox.options ListBoxItem:selected:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{StaticResource AxAccentBrush}" />
+        </Style>
+        <Style Selector="ListBox.options ListBoxItem:selected TextBlock">
+            <Setter Property="Foreground" Value="White" />
+        </Style>
+    </Window.Styles>
+
+    <StackPanel Margin="18" Spacing="12">
+        <StackPanel Spacing="4">
+            <TextBlock Text="{Binding FileName}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+            <TextBlock Text="{Binding Summary}" TextWrapping="Wrap" />
+            <TextBlock Classes="hint" Text="{Binding Warning}" IsVisible="{Binding HasWarning}" Foreground="#E0A040" />
+        </StackPanel>
+
+        <StackPanel Spacing="6">
+            <TextBlock Classes="section" Text="建议" />
+            <ListBox Classes="options" ItemsSource="{Binding Options}" SelectedItem="{Binding SelectedOption}">
+                <ListBox.ItemTemplate>
+                    <DataTemplate x:DataType="vm:BpmOption">
+                        <StackPanel Spacing="2">
+                            <TextBlock Text="{Binding Title}" FontWeight="SemiBold" />
+                            <TextBlock Text="{Binding Detail}" FontSize="11" />
+                        </StackPanel>
+                    </DataTemplate>
+                </ListBox.ItemTemplate>
+            </ListBox>
+            <TextBlock Classes="hint"
+                       Text="分析容易差一倍 (把 174 听成 87 之类): 跟着节拍器听着不对时, 试试 “一半” 或 “两倍”。" />
+        </StackPanel>
+
+        <StackPanel Spacing="6">
+            <TextBlock Classes="section" Text="应用后" />
+            <TextBlock Text="{Binding PlanText}" TextWrapping="Wrap" />
+            <TextBlock Classes="hint"
+                       Text="谱面的第 0 拍固定在开头, 所以用音频偏移把音乐的拍对齐到整拍上; 偏移在 0 到一拍之间, 不会切掉音频的开头。可以撤销。" />
+        </StackPanel>
+
+        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8" Margin="0,4,0,0">
+            <Button Content="应用" MinWidth="80" HorizontalContentAlignment="Center" Classes="accent" IsDefault="True" Click="OnApplyClick" />
+            <Button Content="取消" MinWidth="80" HorizontalContentAlignment="Center" IsCancel="True" Click="OnCancelClick" />
+        </StackPanel>
+    </StackPanel>
+</Window>

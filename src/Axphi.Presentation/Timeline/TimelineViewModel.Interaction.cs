@@ -573,7 +573,8 @@ public sealed partial class TimelineViewModel
                 if (CurrentDrop is { } drop) MoveSelectedTo(drop);
                 break;
             case DragKind.PickWhip when _pressRow is LineRow child && LineAtY(y) is { } parent:
-                if (!ReferenceEquals(parent, child.Line)) SetParent(child.Line, parent);
+                // 拖的是选中的线之一时, 所有选中的线都设为这个父级 (同 AE); 按住 Shift 时与设置相反
+                if (!ReferenceEquals(parent, child.Line)) SetParents(ParentTargets(child.Line), parent, mods.HasFlag(InputModifiers.Shift));
                 break;
             case DragKind.PendingScrub when IsSignScale((PropertyRow)_pressRow!):
                 ToggleSignAtPlayhead((PropertyRow)_pressRow!, _scrubComponent, _scrubIn);
@@ -1207,6 +1208,9 @@ public sealed partial class TimelineViewModel
 
     private JudgeLine? _editingLine;
 
+    /// <summary>音频行右键菜单里的 "分析 BPM..." (由主窗口处理)。</summary>
+    public event EventHandler? AnalyzeBpmRequested;
+
     public IReadOnlyList<TimelineAction> ContextActions(TimelineRow? row)
     {
         // 拍号行: 只有拍号相关的项 (没有图层菜单: 它的"删除"会删掉选中的图层)
@@ -1232,6 +1236,11 @@ public sealed partial class TimelineViewModel
             list.Add(TimelineAction.Separator);
             list.Add(new("入点设为开头 (无限)", () => ResetLineEdge(line, start: true), line.Start is not null));
             list.Add(new("出点设为结尾 (无限)", () => ResetLineEdge(line, start: false), line.End is not null));
+        }
+        if (row is AudioRow or AudioVolumeRow)
+        {
+            list.Add(TimelineAction.Separator);
+            list.Add(new("分析 BPM...", () => AnalyzeBpmRequested?.Invoke(this, EventArgs.Empty), Audio.Clip is not null));
         }
         if (row is PropertyRow pr)
         {

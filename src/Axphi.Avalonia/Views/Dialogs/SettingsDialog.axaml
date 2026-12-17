@@ -146,6 +146,16 @@
                             <TextBlock Classes="hint" Text="{Binding CoordinateExample}" />
                             <TextBlock Classes="hint"
                                        Text="只改界面上显示和输入的数 (时间线的位置、锚点、旋转, 属性面板的 note 位置、锚点、角度): 工程里存的数据、预览、导出, 以及表达式里的值仍是 Axphi 的坐标 (画面中心为原点, Y 向上, 单位, 逆时针为正)。有父线的判定线的位置、锚点和 note 位置是局部坐标里的偏移, 只翻转 Y、换单位, 不换原点。" />
+
+                            <TextBlock Classes="section" Text="父级" />
+                            <Grid ColumnDefinitions="Auto,*">
+                                <TextBlock Classes="label" Text="设置父级时" Margin="0,0,10,0" />
+                                <ComboBox Grid.Column="1" HorizontalAlignment="Stretch"
+                                          ItemsSource="{x:Static vm:SettingsViewModel.ParentingBehaviors}"
+                                          SelectedItem="{Binding SelectedParentingBehavior}" />
+                            </Grid>
+                            <TextBlock Classes="hint"
+                                       Text="保持位置不动: 换父级 (拖父级关联器、父级菜单, 包括改成 “无”) 时换算位置、缩放、旋转, 让线在游标时刻的画面上不动, 关键帧一起换算。保留数值: 数值不变, 按新父级的坐标解释, 线会跳。设置父级时按住 Shift 与这里的选择相反 (同 AE)。" />
                         </StackPanel>
 
                         <!-- 媒体与缓存 -->

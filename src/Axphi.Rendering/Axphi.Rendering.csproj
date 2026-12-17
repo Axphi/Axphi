@@ -21,6 +21,11 @@
     <EmbeddedResource Include="Assets\Fonts\OFL.txt" LogicalName="Axphi.Rendering.Assets.Fonts.Saira-OFL.txt" />
     <None Remove="Assets\Fonts\OFL.txt" />
     <None Include="Assets\Fonts\OFL.txt" Link="Licenses\Saira-OFL.txt" CopyToOutputDirectory="PreserveNewest" />
+    <!-- 中文等 Saira 没有的字: 思源黑体 Noto Sans SC Regular (Adobe / Google, SIL Open Font License 1.1),
+         来自 https://github.com/notofonts/noto-cjk (Sans/SubsetOTF/SC/NotoSansSC-Regular.otf), 许可证随字体一起分发 -->
+    <EmbeddedResource Include="Assets\Fonts\NotoSansSC-Regular.otf" LogicalName="Axphi.Rendering.Assets.Fonts.NotoSansSC-Regular.otf" />
+    <None Remove="Assets\Fonts\NotoSansSC-OFL.txt" />
+    <None Include="Assets\Fonts\NotoSansSC-OFL.txt" Link="Licenses\NotoSansSC-OFL.txt" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>

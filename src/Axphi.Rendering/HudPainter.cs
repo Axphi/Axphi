@@ -6,19 +6,22 @@ namespace Axphi.Rendering;
 /// <summary>
 /// 游戏界面 (HUD) 叠加层: 顶部进度条、左上暂停按钮、右上分数、上方正中连击、左下曲名、右下难度与等级。
 /// 位置按画面 (16:9) 在屏幕上的矩形计算 (<see cref="GameHudLayout"/>), 视图缩放、平移时跟着画面走。
-/// <para>文字用内置的 Saira 字体 (游戏界面同款字体族, OFL 许可); 曲名里有 Saira 没有的字 (如中文) 时整段换用系统里能显示它的字体。</para>
+/// <para>文字用内置的 Saira 字体 (游戏界面同款字体族, OFL 许可); 曲名里有 Saira 没有的字 (如中文) 时整段换用内置的思源黑体
+/// (Noto Sans SC, OFL 许可), 这样各台电脑上显示一样; 思源黑体也没有的字才退回系统字体。</para>
 /// <para>每段文字的排版结果 (字形串与宽度) 缓存起来, 只有内容或字号变了才重新排版, 播放时不会每帧排版。只在渲染线程上使用。</para>
 /// </summary>
 internal sealed class HudPainter : IDisposable
 {
     private const string SairaResource = "Axphi.Rendering.Assets.Fonts.Saira-Regular.ttf";
+    private const string CjkResource = "Axphi.Rendering.Assets.Fonts.NotoSansSC-Regular.otf";
 
     /// <summary>进度条已播放部分的颜色 (同旧版)。</summary>
     private static readonly SKColor ProgressColor = new(0x91, 0x91, 0x91);
     private static readonly SKColor ProgressHeadColor = SKColors.White;
     private static readonly SKColor TextColor = SKColors.White;
 
-    private static readonly Lazy<SKTypeface> SairaTypeface = new(LoadSaira);
+    private static readonly Lazy<SKTypeface> SairaTypeface = new(() => LoadFont(SairaResource) ?? SKTypeface.Default);
+    private static readonly Lazy<SKTypeface?> CjkTypeface = new(() => LoadFont(CjkResource));
 
     private readonly SKPaint _fill = new() { IsAntialias = true };
     private readonly SKPaint _text = new() { IsAntialias = true, Color = TextColor };
@@ -92,23 +95,33 @@ internal sealed class HudPainter : IDisposable
 
     private static SKRect ToSK(HudRect r) => SKRect.Create((float)r.X, (float)r.Y, (float)r.Width, (float)r.Height);
 
-    private static SKTypeface LoadSaira()
+    private static SKTypeface? LoadFont(string resource)
     {
-        using var stream = typeof(HudPainter).Assembly.GetManifestResourceStream(SairaResource);
-        return (stream is null ? null : SKTypeface.FromStream(stream)) ?? SKTypeface.Default;
+        using var stream = typeof(HudPainter).Assembly.GetManifestResourceStream(resource);
+        return stream is null ? null : SKTypeface.FromStream(stream);
     }
 
-    /// <summary>Saira 里缺字时, 换用系统里能显示第一个缺字的字体 (不分配: 逐个码位检查)。</summary>
-    private static SKTypeface TypefaceFor(string text)
+    /// <summary>
+    /// 整段文字用哪个字体: Saira 全都有就用 Saira; 否则思源黑体全都有就用思源黑体;
+    /// 否则用系统里能显示思源黑体所缺的第一个字的字体 (不分配: 逐个码位检查)。
+    /// </summary>
+    internal static SKTypeface TypefaceFor(string text)
     {
         var saira = SairaTypeface.Value;
+        if (FirstMissing(saira, text) is not { } missing) return saira;
+        if (CjkTypeface.Value is not { } cjk) return SKFontManager.Default.MatchCharacter(missing) ?? saira;
+        if (FirstMissing(cjk, text) is not { } cjkMissing) return cjk;
+        return SKFontManager.Default.MatchCharacter(cjkMissing) ?? cjk;
+    }
+
+    private static int? FirstMissing(SKTypeface typeface, string text)
+    {
         for (int i = 0; i < text.Length; i++)
         {
             int cp = char.IsSurrogatePair(text, i) ? char.ConvertToUtf32(text[i], text[++i]) : text[i];
-            if (cp <= ' ' || saira.GetGlyph(cp) != 0) continue;
-            return SKFontManager.Default.MatchCharacter(cp) ?? saira;
+            if (cp > ' ' && typeface.GetGlyph(cp) == 0) return cp;
         }
-        return saira;
+        return null;
     }
 
     public void Dispose()

@@ -79,7 +79,7 @@ public sealed class TimelineFeedbackTests
         Assert.AreEqual("删除拍号点", s.History.UndoDescription);
 
         s.History.Undo();
-        CollectionAssert.AreEqual(new[] { 0.0, 8, 14 }, s.Chart.Meters.Points.Select(p => p.Beat).ToArray());
+        CollectionAssert.AreEqual(new[] { 0.0, 8, 14 }, s.Chart.Meters.PointBeats.ToArray());
     }
 
     [TestMethod]
@@ -124,8 +124,9 @@ public sealed class TimelineFeedbackTests
         int undo = s.History.UndoCount;
         t.DeleteSelectionCommand.Execute(null);
         Assert.IsEmpty(rot.Keyframes);
-        // 第 0 拍的拍号点不删; 后面的拍号点按整理规则吸到 4/4 的小节线 (第 16 拍), 同删除单个拍号点
-        CollectionAssert.AreEqual(new[] { 0.0, 16 }, s.Chart.Meters.Points.Select(p => p.Beat).ToArray());
+        // 第 0 拍的拍号点不删; 后面的拍号点留在原位 (第 14 拍): 4/4 的第 4 小节 (第 12 拍起) 被截短成 2 拍
+        CollectionAssert.AreEqual(new[] { 0.0, 14 }, s.Chart.Meters.PointBeats.ToArray());
+        Assert.AreEqual(2, s.Chart.Meters.Bar(3).Length);
         Assert.AreEqual(undo + 1, s.History.UndoCount);
 
         s.History.Undo();
@@ -151,7 +152,7 @@ public sealed class TimelineFeedbackTests
         CollectionAssert.AreEquivalent(new[] { 14.0 }, t.SelectedMeterBeats.ToArray());
         Assert.IsFalse(actions.Any(a => a.Header is "新建判定线" or "编组" or "删除"), "只有拍号相关的项");
         actions.First(a => a.Header == "删除拍号点").Execute!();
-        CollectionAssert.AreEqual(new[] { 0.0, 8 }, s.Chart.Meters.Points.Select(p => p.Beat).ToArray());
+        CollectionAssert.AreEqual(new[] { 0.0, 8 }, s.Chart.Meters.PointBeats.ToArray());
     }
 
     // ================= Shift 拖动游标的吸附 =================

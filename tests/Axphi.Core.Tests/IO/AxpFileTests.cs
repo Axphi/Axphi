@@ -179,7 +179,7 @@ public sealed class AxpFileTests
 
         chart.Meters.SetPoints([new MeterPoint(0, new TimeSignature(3, 4)), new MeterPoint(12, new TimeSignature(7, 8))]);
         string json = ChartJson(chart);
-        StringAssert.Contains(json, "\"meters\":[{\"beat\":0,\"num\":3,\"den\":4},{\"beat\":12,\"num\":7,\"den\":8}]");
+        StringAssert.Contains(json, "\"meters\":[{\"t\":\"B0:0\",\"num\":3,\"den\":4},{\"t\":\"B0:12\",\"num\":7,\"den\":8}]");
         var loaded = AxpFile.Load(ZipWithChart(json)).Chart;
         CollectionAssert.AreEqual(chart.Meters.Points.ToArray(), loaded.Meters.Points.ToArray());
         // 深拷贝也带着拍号
@@ -190,9 +190,67 @@ public sealed class AxpFileTests
         Assert.IsFalse(old.Meters.HasChanges);
         Assert.AreEqual(TimeSignature.Common, old.Meters.SignatureAt(100));
 
-        // 非法拍号
+        // 非法拍号; 没有位置
         Assert.ThrowsExactly<InvalidDataException>(() =>
             AxpFile.Load(ZipWithChart("{\"formatVersion\":2,\"meters\":[{\"beat\":0,\"num\":3,\"den\":5}]}")));
+        Assert.ThrowsExactly<InvalidDataException>(() =>
+            AxpFile.Load(ZipWithChart("{\"formatVersion\":5,\"meters\":[{\"num\":3,\"den\":4}]}")));
+        Assert.ThrowsExactly<InvalidDataException>(() =>
+            AxpFile.Load(ZipWithChart("{\"formatVersion\":5,\"meters\":[{\"t\":\"R9:1\",\"num\":3,\"den\":4}]}")), "引用不存在的尺子");
+    }
+
+    [TestMethod]
+    public void Meters_AnyTime_RoundTrip_OnTupletTickAndFreeTime()
+    {
+        var chart = new Chart(120) { Duration = TimeRef.Beat(64) };
+        var r1 = new RulerId("R1");
+        chart.Rulers.Add(new Ruler { Id = r1, Start = TimeRef.Beat(4), End = TimeRef.Beat(8), DivisionsPerBeat = 3, Beats = 4 });
+        // 第 2 小节里的三连音第 2 格 (第 4⅔ 拍) 起 3/4; 第 10.3 拍 (自由位置) 起 6/8; 毫秒尺上第 9000ms (第 18 拍) 起 4/4
+        chart.Meters.SetPoints([
+            new MeterPoint(0, TimeSignature.Common),
+            new MeterPoint(new TimeRef(r1, 2), new TimeSignature(3, 4)),
+            new MeterPoint(10.3, new TimeSignature(6, 8)),
+            new MeterPoint(TimeRef.Ms(9000), TimeSignature.Common),
+        ]);
+        string json = ChartJson(chart);
+        StringAssert.Contains(json, "{\"t\":\"R1:2\",\"num\":3,\"den\":4}");
+        StringAssert.Contains(json, "{\"t\":\"B0:10.3\",\"num\":6,\"den\":8}");
+        StringAssert.Contains(json, "{\"t\":\"T0:9000\",\"num\":4,\"den\":4}");
+        Assert.DoesNotContain("\"beat\"", json, "新文件不写旧的 beat 字段");
+
+        var loaded = AxpFile.Load(ZipWithChart(json)).Chart;
+        CollectionAssert.AreEqual(chart.Meters.Points.ToArray(), loaded.Meters.Points.ToArray());
+        CollectionAssert.AreEqual(chart.Meters.Bars(0, 30).ToArray(), loaded.Meters.Bars(0, 30).ToArray());
+        // 第 1 小节完整, 第 2 小节被截短到第 4⅔ 拍
+        Assert.AreEqual(4 + 2.0 / 3, loaded.Meters.Bar(1).End, 1e-9);
+        Assert.IsTrue(loaded.Meters.Bar(1).IsTruncated);
+        // 拍号点用着尺子: 不能删
+        Assert.IsFalse(loaded.TryRemoveRuler(r1, out _));
+    }
+
+    [TestMethod]
+    public void Meters_OldFormat_ByBeat_LoadsWithTheSameBars()
+    {
+        // 版本 4 的文件: 拍号点按 B0 的拍存 (旧程序保证在小节线上)
+        const string v4 = "{\"formatVersion\":4,\"meters\":[{\"beat\":0,\"num\":3,\"den\":4},{\"beat\":6,\"num\":6,\"den\":8},{\"beat\":12,\"num\":4,\"den\":4}]}";
+        var chart = AxpFile.Load(ZipWithChart(v4)).Chart;
+        CollectionAssert.AreEqual(new[]
+        {
+            new MeterPoint(0, new TimeSignature(3, 4)), new MeterPoint(6, new TimeSignature(6, 8)), new MeterPoint(12, TimeSignature.Common),
+        }, chart.Meters.Points.ToArray());
+        CollectionAssert.AreEqual(new double[] { 0, 3, 6, 9, 12, 16 }, chart.Meters.Bars(0, 17).Select(b => b.Start).ToArray());
+        Assert.IsFalse(chart.Meters.Bars(0, 100).Any(b => b.IsTruncated), "旧文件没有被截短的小节");
+
+        // 手改过、不在小节线上的旧文件: 按旧版本的规则吸到小节线 (同旧版本读出来的样子), 不会变成截短的小节
+        const string messy = "{\"formatVersion\":3,\"meters\":[{\"beat\":17.2,\"num\":3,\"den\":4},{\"beat\":23,\"num\":7,\"den\":8}]}";
+        var old = AxpFile.Load(ZipWithChart(messy)).Chart;
+        CollectionAssert.AreEqual(new[]
+        {
+            new MeterPoint(0, TimeSignature.Common), new MeterPoint(16, new TimeSignature(3, 4)), new MeterPoint(22, new TimeSignature(7, 8)),
+        }, old.Meters.Points.ToArray());
+
+        // 存回去就是新格式
+        StringAssert.Contains(ChartJson(old), "{\"t\":\"B0:16\",\"num\":3,\"den\":4}");
     }
 
     [TestMethod]

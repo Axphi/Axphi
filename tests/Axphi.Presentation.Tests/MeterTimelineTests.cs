@@ -44,28 +44,41 @@ public sealed class MeterTimelineTests
     }
 
     [TestMethod]
-    public void ToggleAddsPointAtNearestBarLine_ThenEditChangesIt()
+    public void ToggleAddsPointAtPlayhead_TruncatingTheBar_ThenEditChangesIt()
     {
         var (s, t) = Create();
-        t.Playhead.Ms = 4400; // 第 8.8 拍: 最近的小节线是第 8 拍
+        t.Playhead.Ms = 4375; // 第 8.75 拍 (第 3 小节第 1.75 拍): 加在游标处, 不再取到小节线
         t.ToggleMeterAtPlayhead();
         Assert.HasCount(2, s.Chart.Meters.Points);
-        Assert.AreEqual(8, s.Chart.Meters.Points[1].Beat);
-        Assert.AreEqual(1, t.MeterPointAtPlayhead(), "游标移到新的拍号点上");
-        Assert.AreEqual(4000, t.Playhead.Ms, 1e-9);
-        CollectionAssert.AreEqual(new[] { 8.0 }, t.SelectedMeterBeats.ToArray());
+        Assert.AreEqual(8.75, s.Chart.Meters.BeatOf(1));
+        Assert.AreEqual(1, t.MeterPointAtPlayhead(), "游标就在新的拍号点上");
+        Assert.AreEqual(4375, t.Playhead.Ms, 1e-9);
+        CollectionAssert.AreEqual(new[] { 8.75 }, t.SelectedMeterBeats.ToArray());
+        // 第 3 小节被截短成 0.75 拍, 第 4 小节从拍号点起
+        Assert.AreEqual(new MeterBar(2, 8, TimeSignature.Common, 0.75), s.Chart.Meters.Bar(2));
+        Assert.AreEqual(3, s.Chart.Meters.BarAt(8.75).Index);
+        Assert.IsTrue(t.BeatGrid().Any(g => g.Level == 3 && g.Label == "4" && Math.Abs(g.X - 437.5) < 1e-6));
+        Assert.IsFalse(t.BeatGrid().Any(g => g.Level == 2 && Math.Abs(g.X - 450) < 1e-6), "截短的小节里拍线只画到拍号点, 新小节的拍线从拍号点数起");
+        Assert.IsTrue(t.BeatGrid().Any(g => g.Level == 2 && g.Label == "4.2" && Math.Abs(g.X - 487.5) < 1e-6));
 
-        // 游标不在拍号点上, 已有拍号点: 在最近的小节线 (第 8 拍) 上设置
-        t.Playhead.Ms = 4400;
+        // 游标不在拍号点上, 已有拍号点: 在游标处 (第 13 拍) 设置
+        t.Playhead.Ms = 6500;
         Assert.IsTrue(t.TrySetMeterFromText("7/8"));
-        Assert.HasCount(2, s.Chart.Meters.Points);
-        Assert.AreEqual(new MeterPoint(8, Sig(7, 8)), s.Chart.Meters.Points[1]);
+        Assert.HasCount(3, s.Chart.Meters.Points);
+        Assert.AreEqual(new MeterPoint(13, Sig(7, 8)), s.Chart.Meters.Points[2]);
+        // 游标在拍号点上: 改它
+        t.Playhead.Ms = 4375;
+        Assert.IsTrue(t.TrySetMeterFromText("3/4"));
+        Assert.AreEqual(new MeterPoint(8.75, Sig(3, 4)), s.Chart.Meters.Points[1]);
         Assert.AreEqual(TimeSignature.Common, s.Chart.Meters.Points[0].Signature);
+        s.History.Undo();
+        s.History.Undo();
+        Assert.HasCount(2, s.Chart.Meters.Points);
 
         // 跳到拍号点上, 再按 ◆ 删掉
         t.Playhead.Ms = 0;
         t.JumpMeter(1);
-        Assert.AreEqual(4000, t.Playhead.Ms, 1e-9);
+        Assert.AreEqual(4375, t.Playhead.Ms, 1e-9);
         Assert.AreEqual(1, t.MeterPointAtPlayhead());
         t.ToggleMeterAtPlayhead();
         Assert.HasCount(1, s.Chart.Meters.Points);

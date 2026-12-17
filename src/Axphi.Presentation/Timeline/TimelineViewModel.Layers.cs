@@ -259,10 +259,12 @@ public sealed partial class TimelineViewModel
 
     /// <summary>
     /// 拖动时的额外吸附目标 (去重): 所有判定线 (包括折叠的、线组里的) 的全部关键帧 —— 属性行折叠、按 U / P 等只显示了部分属性时也算,
-    /// note 属性的关键帧, 所有判定线的 note (打击时间与 Hold 结束) 和入点/出点, BPM 关键帧和拍号点 (谱面级的节奏点),
+    /// note 属性的关键帧, 所有判定线的 note (打击时间与 Hold 结束) 和入点/出点, BPM 关键帧和拍号点 (谱面级的节奏点)、
+    /// 不在最小单位上的小节线 (拍号点放在连音尺的刻度上之后, 后面的小节线不在网格上, 见 <see cref="OffGridBarLines"/>),
     /// 以及工作区两端和合成结尾 (它们彼此吸附, 游标也吸附它们)。
     /// 排除: <paramref name="excludeKeyframes"/> (按引用)、<paramref name="excludeLines"/> 的全部内容、<paramref name="excludeEdge"/> 指定的那一端、
-    /// <paramref name="excludeNotes"/>、<paramref name="excludeEdges"/> (正在拖动的工作区端点 / 合成结尾)。
+    /// <paramref name="excludeNotes"/>、<paramref name="excludeEdges"/> (正在拖动的工作区端点 / 合成结尾)、
+    /// <paramref name="excludeTimes"/> (每个扣掉一个目标, 例如正在拖动的拍号点)。
     /// <para>
     /// 谱面里的目标按谱面修改缓存 (<see cref="SnapTimeCounts"/>, 每个时刻有几个目标), 拖动开始时只按排除项扣掉计数:
     /// 大谱面 (十几万个关键帧和 note) 每次按下不用重新扫描。
@@ -270,7 +272,7 @@ public sealed partial class TimelineViewModel
     /// </summary>
     internal List<TimeRef> CollectSnapTargets(IReadOnlySet<IKeyframe>? excludeKeyframes = null,
         IReadOnlySet<JudgeLine>? excludeLines = null, (JudgeLine Line, bool Start)? excludeEdge = null,
-        IReadOnlySet<Note>? excludeNotes = null, SnapEdges excludeEdges = SnapEdges.None)
+        IReadOnlySet<Note>? excludeNotes = null, SnapEdges excludeEdges = SnapEdges.None, IReadOnlyCollection<TimeRef>? excludeTimes = null)
     {
         var counts = SnapTimeCounts();
         Dictionary<TimeRef, int>? removed = null;
@@ -287,6 +289,8 @@ public sealed partial class TimelineViewModel
         if (excludeEdge is var (edgeLine, isStart) && (isStart ? edgeLine.Start : edgeLine.End) is { } edgeTime) Remove(edgeTime);
         if (excludeNotes is not null)
             foreach (var n in excludeNotes) ForEachNoteTime(n, Remove);
+        if (excludeTimes is not null)
+            foreach (var t in excludeTimes) Remove(t);
 
         var list = new List<TimeRef>(counts.Count + 3);
         foreach (var (time, count) in counts)
@@ -314,7 +318,8 @@ public sealed partial class TimelineViewModel
         var counts = new Dictionary<TimeRef, int>();
         void Add(TimeRef t) => counts[t] = counts.GetValueOrDefault(t) + 1;
         foreach (var k in Chart.TempoProperty.KeyframeList) Add(k.Time);
-        foreach (var m in Meters.Points) Add(TimeRef.Beat(m.Beat));
+        foreach (var m in Meters.Points) Add(m.Time);
+        foreach (var b in OffGridBarLines()) Add(b);
         foreach (var line in Chart.Lines) ForEachSnapTime(line, Add);
         _snapCache = (counts, illegal);
         return counts;

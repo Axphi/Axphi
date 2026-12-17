@@ -292,6 +292,7 @@ public sealed partial class PlaybackController : ObservableObject
 
     /// <summary>
     /// 节拍器: 从第 0 拍到谱面结尾, 按拍号每拍 (分母音符) 一声、小节第一拍重音 (音频时间, 升序)。
+    /// 被截短的小节 (下一个拍号点落在小节中间) 只响到下一个拍号点为止, 拍号点上是新小节的重音。
     /// 跟随 BPM 变化; 冻结 (BPM 为 0) 期间拍子不走, 正好落在冻结点上的拍取冻结起点; 同一时刻只响一声。
     /// </summary>
     public static List<HitsoundEvent> BuildMetronome(Chart chart, double offsetMs)
@@ -309,6 +310,7 @@ public sealed partial class PlaybackController : ObservableObject
             for (int j = 0; j < sig.Numerator; j++)
             {
                 double beat = bar.Start + j * sig.PulseBeats;
+                if (beat >= bar.End - Core.Timing.MeterMap.Epsilon) break;
                 if (beat > lastBeat || list.Count >= MaxClicks) return list;
                 double ms = tempo.BeatToMs(beat);
                 if (!double.IsFinite(ms) || ms > endMs + 1e-6) return list;

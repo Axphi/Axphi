@@ -148,6 +148,7 @@ public sealed partial class TimelineViewModel
         PendingKeyframeDrag, KeyframeDrag, Marquee, Playhead, PendingAudioDrag, AudioDrag,
         PendingLayerMove, LayerMove, PendingTrim, Trim, WorkArea, PickWhip,
         PendingNoteDrag, NoteDrag, PendingHoldTail, HoldTail, PendingDurationDrag, DurationDrag, NoteRowResize,
+        PendingMeterDrag, MeterDrag,
     }
 
     private sealed class DragItem(IAnimatedProperty property, IKeyframe original)
@@ -809,7 +810,7 @@ public sealed partial class TimelineViewModel
         }
         if (row is MeterRow && MeterMarkerAt(x) is >= 0 and var meterIdx)
         {
-            // 拍号点: 同关键帧一样选择 (Delete / X 删除); 单击还把游标移到它上面 (轨道头的数值就改它), 双击输入拍号
+            // 拍号点: 同关键帧一样选择 (Delete / X 删除)、拖动; 单击还把游标移到它上面 (轨道头的数值就改它), 双击输入拍号
             PressMeterPoint(meterIdx, toggle, add, clickCount);
             return;
         }
@@ -878,6 +879,12 @@ public sealed partial class TimelineViewModel
             case DragKind.KeyframeDrag:
                 DragKeyframesTo(x, snap: Snapper.ShouldSnap(mods));
                 break;
+            case DragKind.PendingMeterDrag when Math.Abs(x - _pressX) > 2 && _meterDragAnchor is not null:
+                BeginMeterDrag();
+                goto case DragKind.MeterDrag;
+            case DragKind.MeterDrag:
+                DragMetersTo(x, snap: Snapper.ShouldSnap(mods));
+                break;
             case DragKind.PendingDurationDrag when Math.Abs(x - _pressX) > 2:
                 BeginDurationDrag();
                 goto case DragKind.DurationDrag;
@@ -920,6 +927,7 @@ public sealed partial class TimelineViewModel
     public void GraphPointerReleased(double x, double y, InputModifiers mods)
     {
         if (_drag == DragKind.KeyframeDrag) ResolveKeyframeCollisions();
+        if (_drag is DragKind.MeterDrag or DragKind.PendingMeterDrag) EndMeterPress();
         if (_drag is DragKind.KeyframeDrag or DragKind.AudioDrag or DragKind.LayerMove or DragKind.Trim or DragKind.NoteDrag or DragKind.HoldTail
             or DragKind.DurationDrag) _tx?.Commit();
         else if (_drag == DragKind.PendingNoteDrag) ClickNoteWithoutDrag(mods);
@@ -1135,6 +1143,7 @@ public sealed partial class TimelineViewModel
         if (_drag == DragKind.AudioScrub && _audioZone == HeaderZone.AudioVolume) Audio.SetVolume(_audioStart);
         if (_drag == DragKind.WorkArea) RestoreWorkArea();
         if (_drag == DragKind.NoteRowResize && _resizeLine is { } resized) SetNoteRowHeight(resized, _resizeStartHeight);
+        if (_drag is DragKind.MeterDrag or DragKind.PendingMeterDrag) CancelMeterDrag();
         if (_tx is not null)
         {
             // 先把选择映射回原关键帧, 再回滚 (回滚会触发清理失效选择)

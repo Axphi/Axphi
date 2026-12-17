@@ -481,7 +481,11 @@ public sealed class TimelineGraphCanvas : TimelineCanvasBase
             // 带表达式的关键帧: 提示里是表达式、存的值和错误
             if (row is PropertyRow kr) tip ??= vm.KeyframeExpressionTooltip(kr, kh.Keyframe);
         }
-        else if (row is MeterRow && vm.MeterMarkerAt(p.X) >= 0) Cursor = HandCursor;
+        else if (row is MeterRow && vm.MeterMarkerAt(p.X) >= 0)
+        {
+            Cursor = HandCursor;
+            tip ??= vm.MeterRowTooltip(p.X);
+        }
         else if (vm.HitTestDurationEnd(p.X, p.Y))
         {
             Cursor = ResizeCursor;
@@ -489,6 +493,8 @@ public sealed class TimelineGraphCanvas : TimelineCanvasBase
         }
         else if (row is LineRow l && vm.HitTestLayerBar(l, p.X) is LayerBarZone.StartEdge or LayerBarZone.EndEdge) Cursor = ResizeCursor;
         else Cursor = Cursor.Default;
+        // 拍号行的空白处: 指针处的小节 (被截短的小节写出它有几拍)
+        if (row is MeterRow) tip ??= vm.MeterRowTooltip(p.X);
         SetTip(tip);
     }
 

@@ -38,21 +38,64 @@ internal static class ChartMapper
 
     /// <summary>只有默认的 4/4 时不写出。</summary>
     internal static List<MeterDto>? ToDto(MeterMap meters) =>
-        meters.Points is [{ Beat: 0 } only] && only.Signature == TimeSignature.Common
+        meters.Points.Count == 1 && meters.Points[0].Signature == TimeSignature.Common
             ? null
-            : meters.Points.Select(p => new MeterDto { Beat = p.Beat, Num = p.Signature.Numerator, Den = p.Signature.Denominator }).ToList();
+            : meters.Points.Select(p => new MeterDto { T = p.Time, Num = p.Signature.Numerator, Den = p.Signature.Denominator }).ToList();
 
-    internal static void LoadMeters(MeterMap meters, List<MeterDto>? dtos)
+    /// <summary>
+    /// 读拍号点 (尺子要先读好)。版本 5 之前的文件存的是 B0 的拍, 按当时的规则整理 (见 <see cref="SnapToBarLinesLegacy"/>),
+    /// 读出来的小节和旧版本里一样。
+    /// </summary>
+    internal static void LoadMeters(MeterMap meters, List<MeterDto>? dtos, int formatVersion, RulerGraph? rulers = null)
     {
         if (dtos is null) return;
         var points = new List<MeterPoint>();
         foreach (var m in dtos)
         {
-            if (!double.IsFinite(m.Beat) || !TimeSignature.IsValid(m.Num, m.Den))
-                throw new InvalidDataException($"非法的拍号点 {m.Num}/{m.Den} (第 {m.Beat} 拍)。");
-            points.Add(new MeterPoint(m.Beat, new TimeSignature(m.Num, m.Den)));
+            var time = m.T ?? (m.Beat is { } b ? TimeRef.Beat(b) : (TimeRef?)null);
+            if (time is not { } t || !double.IsFinite(t.Local) || !TimeSignature.IsValid(m.Num, m.Den))
+                throw new InvalidDataException($"非法的拍号点 {m.Num}/{m.Den} ({(time is { } tt ? tt.ToString() : "没有位置")})。");
+            if (rulers is not null && !rulers.Contains(t.Ruler))
+                throw new InvalidDataException($"拍号点 {m.Num}/{m.Den} 引用了不存在的尺子 {t.Ruler}。");
+            points.Add(new MeterPoint(t, new TimeSignature(m.Num, m.Den)));
         }
-        meters.SetPoints(points);
+        meters.SetPoints(formatVersion < 5 ? SnapToBarLinesLegacy(points) : points);
+    }
+
+    /// <summary>
+    /// 版本 5 之前的拍号点整理规则: 位置取到最小单位 (1/32 拍); 按拍排序 (同一位置保留后给的); 负位置的丢掉; 第 0 拍没有拍号点时补一个 4/4;
+    /// 不在前一个拍号小节线上的点就近吸到小节线 —— 吸到前一个点本身上时代替它。旧程序存出来的文件本来就整理过, 这里只是让手改过的文件也和旧版本读得一样。
+    /// </summary>
+    internal static List<MeterPoint> SnapToBarLinesLegacy(IEnumerable<MeterPoint> points)
+    {
+        var sorted = points
+            .Where(p => p.Time.Ruler == RulerId.Beat)
+            .Select(p => (Beat: MeterMap.RoundToUnit(p.Time.Local), p.Signature))
+            .Where(p => p.Beat >= 0)
+            .Select((p, i) => (Point: p, Order: i))
+            .OrderBy(x => x.Point.Beat).ThenBy(x => x.Order)
+            .Select(x => x.Point)
+            .ToList();
+
+        var result = new List<(double Beat, TimeSignature Signature)>();
+        foreach (var p in sorted)
+        {
+            if (result.Count == 0)
+            {
+                result.Add(p.Beat == 0 ? p : (0, TimeSignature.Common));
+                if (p.Beat == 0) continue;
+            }
+            var prev = result[^1];
+            double bars = Math.Round((p.Beat - prev.Beat) / prev.Signature.BarBeats);
+            if (bars <= 0)
+            {
+                result[^1] = prev with { Signature = p.Signature };
+                continue;
+            }
+            result.Add((prev.Beat + bars * prev.Signature.BarBeats, p.Signature));
+        }
+        if (result.Count == 0) result.Add((0, TimeSignature.Common));
+        return result.Select(p => new MeterPoint(p.Beat, p.Signature)).ToList();
     }
 
     internal static List<RulerDto> ToDto(RulerGraph rulers) => rulers.Rulers.Select(r => new RulerDto
@@ -77,8 +120,9 @@ internal static class ChartMapper
         chart.Duration = dto.Duration;
 
         chart.Tempo.SetKeyframes(dto.Tempo.Keyframes.Select(k => new TempoKeyframe(k.T, k.Bpm)));
-        LoadMeters(chart.Meters, dto.Meters);
         LoadRulers(chart.Rulers, dto.Rulers);
+        // 拍号点可以在派生尺子上: 尺子读好之后再读
+        LoadMeters(chart.Meters, dto.Meters, dto.FormatVersion, chart.Rulers);
 
         foreach (var l in dto.Lines) chart.AddLine(FromDto(l));
 

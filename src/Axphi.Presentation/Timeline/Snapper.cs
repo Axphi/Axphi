@@ -30,7 +30,7 @@ public sealed class Snapper
 
     /// <summary>
     /// 时间的最小单位: 每拍分几份。固定为 32 (128 分音符; 4/4 拍一小节 128 份, 同旧版的 tick)。
-    /// 拍号的小节线、拍线和 2 的幂的吸附细分都落在这个格点上。
+    /// 2 的幂的吸附细分落在这个格点上; 拍号点在格点上时, 它后面的小节线、拍线也在格点上 (拍号点也可以放在连音尺的刻度上)。
     /// </summary>
     public int UnitsPerBeat => MeterMap.UnitsPerBeat;
 

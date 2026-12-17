@@ -116,14 +116,15 @@ public sealed class TimelinePanelTests
         var row = MeterRowOf(t);
         double diamondX = t.Layout.NavX + HeaderLayout.NavButtonWidth * 1.5;
         Assert.AreEqual(HeaderZone.KeyframeToggle, t.HitTestHeader(diamondX, CenterY(t, row)).Zone);
-        t.Playhead.Ms = 500; // 第 1 拍: 最近的小节线是第 0 拍 (已有基础拍号), 加在下一条小节线 (第 4 拍) 上
+        t.Playhead.Ms = 500; // 第 1 拍: 就加在游标处 (不再取到小节线), 第 1 小节被截短成 1 拍
 
         t.HeaderPointerPressed(diamondX, CenterY(t, row), InputModifiers.None, PointerButton.Left, 1);
         t.HeaderPointerReleased(diamondX, CenterY(t, row), InputModifiers.None);
-        CollectionAssert.AreEqual(new[] { 0.0, 4 }, s.Chart.Meters.Points.Select(p => p.Beat).ToArray());
+        CollectionAssert.AreEqual(new[] { 0.0, 1 }, s.Chart.Meters.PointBeats.ToArray());
         Assert.AreEqual(TimeSignature.Common, s.Chart.Meters.Points[1].Signature, "沿用生效的拍号");
-        Assert.AreEqual(2000, t.Playhead.Ms, 1e-9, "游标移到新拍号点上");
+        Assert.AreEqual(500, t.Playhead.Ms, 1e-9, "游标就在新拍号点上");
         Assert.AreEqual(1, t.MeterPointAtPlayhead());
+        Assert.AreEqual(1, s.Chart.Meters.Bar(0).Length);
 
         // 再按一次: 删掉 (同关键帧的 ◇)
         t.HeaderPointerPressed(diamondX, CenterY(t, row), InputModifiers.None, PointerButton.Left, 1);
@@ -135,7 +136,7 @@ public sealed class TimelinePanelTests
         Assert.AreEqual(0, t.MeterPointAtPlayhead());
         Assert.IsTrue(t.HeaderContextActions(60, CenterY(t, row)).Any(a => a.Header == "在下一小节添加拍号点"));
         t.ToggleMeterAtPlayhead();
-        CollectionAssert.AreEqual(new[] { 0.0, 4 }, s.Chart.Meters.Points.Select(p => p.Beat).ToArray());
+        CollectionAssert.AreEqual(new[] { 0.0, 4 }, s.Chart.Meters.PointBeats.ToArray());
         Assert.AreEqual(2000, t.Playhead.Ms, 1e-9);
     }
 
@@ -143,11 +144,11 @@ public sealed class TimelinePanelTests
     public void MeterDiamond_ThenTypeSignature_ChangesTheNewPoint()
     {
         var (s, t) = Create();
-        t.Playhead.Ms = 5600; // 第 11.2 拍: 最近的小节线是第 12 拍
+        t.Playhead.Ms = 5625; // 第 11.25 拍: 就加在这里 (第 3 小节被截短成 3.25 拍)
         t.ToggleMeterAtPlayhead();
-        Assert.AreEqual(6000, t.Playhead.Ms, 1e-9);
+        Assert.AreEqual(5625, t.Playhead.Ms, 1e-9);
         Assert.IsTrue(t.TrySetMeterFromText("6/8"));
-        CollectionAssert.AreEqual(new[] { new MeterPoint(0, TimeSignature.Common), new MeterPoint(12, new TimeSignature(6, 8)) },
+        CollectionAssert.AreEqual(new[] { new MeterPoint(0, TimeSignature.Common), new MeterPoint(11.25, new TimeSignature(6, 8)) },
             s.Chart.Meters.Points.ToArray());
     }
 

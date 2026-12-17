@@ -124,6 +124,8 @@ public sealed class TimelineRulerCanvas : TimelineCanvasBase
         if (ViewModel is null || TryPan(e)) return;
         var p = e.GetPosition(this);
         ViewModel.RulerPointerMoved(p.X, Mods(e.KeyModifiers));
+        // 拍尺 (下半) 上悬停: 指针处的小节 (被截短的小节写出它有几拍)
+        SetTip(!ViewModel.IsInteracting && IsOnBeatRuler(p.Y) ? ViewModel.BeatRulerTooltip(p.X) : null);
         if (!ViewModel.IsInteracting)
             Cursor = IsOnWorkBar(p.Y)
                 ? ViewModel.HitTestWorkArea(p.X) is Presentation.Timeline.WorkAreaZone.Start or Presentation.Timeline.WorkAreaZone.End ? ResizeCursor : Cursor.Default
@@ -135,6 +137,8 @@ public sealed class TimelineRulerCanvas : TimelineCanvasBase
     private const double PlayheadGrabPx = 6;
 
     private bool IsOnWorkBar(double y) => y >= WorkBarTop && y < WorkBarTop + WorkBarHeight;
+
+    private bool IsOnBeatRuler(double y) => y >= Math.Round(WorkBarTop / 2) && y < WorkBarTop;
 
     protected override void OnPointerReleased(PointerReleasedEventArgs e)
     {

@@ -60,7 +60,7 @@ public sealed class DifficultyTests
 
         chart.Info.CustomDifficulty = "SP? 测试";
         string json = ChartJson(chart);
-        StringAssert.StartsWith(json, "{\"formatVersion\":4");
+        StringAssert.StartsWith(json, "{\"formatVersion\":5");
         var loaded = AxpFile.Load(ZipWithChart(json)).Chart.Info;
         Assert.AreEqual(Difficulty.SP, loaded.Difficulty);
         Assert.AreEqual("SP? 测试", loaded.CustomDifficulty);

@@ -207,17 +207,19 @@ public sealed partial class TimelineViewModel
         {
             double sb = Rulers.ToBeat(r.Start), eb = Rulers.ToBeat(r.End);
             if (eb < sb) (sb, eb) = (eb, sb);
-            if (double.IsFinite(sb) && double.IsFinite(eb) && IsBarLine(sb) && IsBarLine(eb) && eb - sb < 1e6)
+            if (double.IsFinite(sb) && double.IsFinite(eb) && IsBarLine(sb) && eb - sb < 1e6)
             {
-                long bars = 0, pulses = 0;
+                // 拍数按拍号拍 (分母音符) 数: 被截短的小节只算到它的结尾; 终点在拍线上 (不一定在小节线上) 也算每拍 N 等分
+                long bars = 0;
+                double pulses = 0;
                 foreach (var bar in Meters.Bars(sb + 1e-9, eb - 1e-9))
                 {
                     if (bar.Start >= eb - 1e-9) break;
                     bars++;
-                    pulses += bar.Signature.Numerator;
+                    pulses += (Math.Min(bar.End, eb) - bar.Start) / bar.Signature.PulseBeats;
                 }
-                if (r.Beats == pulses) return TupletName(TupletMode.PerPulse, n);
-                if (r.Beats == bars) return TupletName(TupletMode.PerBar, n);
+                if (Math.Abs(r.Beats - pulses) < 1e-6) return TupletName(TupletMode.PerPulse, n);
+                if (IsBarLine(eb) && r.Beats == bars) return TupletName(TupletMode.PerBar, n);
             }
         }
         return r.Beats == 1 ? $"整段 {n} 等分" : $"{n} × {r.Beats} 等分";

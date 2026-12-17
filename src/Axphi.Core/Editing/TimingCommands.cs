@@ -3,11 +3,15 @@ using Axphi.Core.Timing;
 
 namespace Axphi.Core.Editing;
 
-/// <summary>替换拍号表 (添加 / 修改 / 删除拍号点都走这里: 记下整张表的前后两份)。拍号不影响毫秒时间, 只影响小节分组。</summary>
+/// <summary>
+/// 替换拍号表 (添加 / 修改 / 删除 / 拖动拍号点都走这里: 记下整张表的前后两份)。拍号不影响毫秒时间, 只影响小节分组。
+/// 拖动时事务里连续的同名修改合并成一步。
+/// </summary>
 public sealed class SetMetersCommand(MeterMap meters, IEnumerable<MeterPoint> newPoints, string description) : IUndoableCommand
 {
+    private readonly MeterMap _meters = meters;
     private readonly IReadOnlyList<MeterPoint> _old = meters.Points.ToList();
-    private readonly IReadOnlyList<MeterPoint> _new = MeterMap.Normalize(newPoints);
+    private IReadOnlyList<MeterPoint> _new = meters.Normalize(newPoints);
 
     public string Description { get; } = description;
 
@@ -17,9 +21,16 @@ public sealed class SetMetersCommand(MeterMap meters, IEnumerable<MeterPoint> ne
     /// <summary>执行后拍号表是否真的会变。</summary>
     public bool ChangesAnything => !_new.SequenceEqual(_old);
 
-    public void Execute() => meters.SetPoints(_new);
+    public void Execute() => _meters.SetPoints(_new);
 
-    public void Undo() => meters.SetPoints(_old);
+    public void Undo() => _meters.SetPoints(_old);
+
+    public bool TryMerge(IUndoableCommand next)
+    {
+        if (next is not SetMetersCommand m || !ReferenceEquals(m._meters, _meters) || m.Description != Description) return false;
+        _new = m._new;
+        return true;
+    }
 }
 
 /// <summary>添加一组派生尺子 (例如"把这段变成 N 连音")。撤销时按相反顺序删掉。</summary>
@@ -55,7 +66,7 @@ public sealed class RemoveRulerCommand(RulerGraph graph, Ruler ruler, string des
 }
 
 /// <summary>
-/// 修改一把派生尺子的定义 (起止、等分数), 一步撤销。用到这把尺子的时间 (note、关键帧、图层起止、合成时长、别的尺子的端点)
+/// 修改一把派生尺子的定义 (起止、等分数), 一步撤销。用到这把尺子的时间 (note、关键帧、图层起止、合成时长、别的尺子的端点、拍号点)
 /// 都保持原来的位置不动: 新尺子上恰好有刻度的, 换成新尺子上的那个刻度 (仍挂在这把尺子上); 没有的 (等分数变了对不上,
 /// 或者范围缩小后落在尺子外面) 改为挂在拍子 (B0) 上的同一位置 (BPM 为 0 的冻结中改为毫秒)。
 /// </summary>
@@ -71,6 +82,8 @@ public sealed class EditRulerCommand : IUndoableCommand
     private readonly TimeRef _newDuration;
     private readonly KeyframesCommand? _keyframes;
     private readonly SetNoteTimesCommand? _notes;
+    private readonly IReadOnlyList<MeterPoint>? _oldMeters;
+    private readonly IReadOnlyList<MeterPoint>? _newMeters;
 
     public EditRulerCommand(Model.Chart chart, Ruler newDefinition, string description)
     {
@@ -90,6 +103,7 @@ public sealed class EditRulerCommand : IUndoableCommand
             if (t is { } v && v.Ruler == id) refs.Add(v);
         }
         Collect(chart.Duration);
+        foreach (var m in chart.Meters.Points) Collect(m.Time);
         foreach (var r in _graph.Rulers)
             if (!r.IsRoot && r.Id != id) { Collect(r.Start); Collect(r.End); }
         foreach (var line in chart.Lines)
@@ -147,6 +161,11 @@ public sealed class EditRulerCommand : IUndoableCommand
             }
         }
         if (keyframes.Count > 0) _keyframes = new KeyframesCommand(description, keyframes);
+        if (chart.Meters.Points.Any(m => m.Time.Ruler == id))
+        {
+            _oldMeters = chart.Meters.Points.ToList();
+            _newMeters = _oldMeters.Select(m => m with { Time = Map(m.Time) }).ToList();
+        }
         if (notes.Count > 0) _notes = new SetNoteTimesCommand(notes, description);
         MovedReferences = map.Count(kv => kv.Value.Ruler != id);
     }
@@ -196,6 +215,7 @@ public sealed class EditRulerCommand : IUndoableCommand
         _chart.Duration = _newDuration;
         _keyframes?.Execute();
         _notes?.Execute();
+        if (_newMeters is not null) _chart.Meters.SetPoints(_newMeters);
     }
 
     public void Undo()
@@ -210,6 +230,8 @@ public sealed class EditRulerCommand : IUndoableCommand
         }
         foreach (var (d, _) in _dependents) _graph.Replace(d);
         _graph.Replace(_old);
+        // 拍号点按尺子解析: 换回旧定义之后再放回
+        if (_oldMeters is not null) _chart.Meters.SetPoints(_oldMeters);
     }
 }
 

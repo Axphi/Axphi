@@ -46,6 +46,7 @@ public sealed class Chart
     {
         Tempo = new TempoMap(initialBpm);
         Rulers = new RulerGraph(Tempo);
+        Meters = new MeterMap(Rulers);
         TempoProperty = new TempoProperty(Tempo, Rulers);
     }
 
@@ -58,8 +59,8 @@ public sealed class Chart
 
     public RulerGraph Rulers { get; }
 
-    /// <summary>拍号表 (挂在 B0 上): 只决定小节怎么分组, 不影响毫秒时间。</summary>
-    public MeterMap Meters { get; } = new();
+    /// <summary>拍号表 (挂在 B0 上, 拍号点可以在任何尺子上): 只决定小节怎么分组, 不影响毫秒时间。</summary>
+    public MeterMap Meters { get; }
 
     /// <summary>BPM 作为可动画属性的视图 (时间线的 BPM 图层)。</summary>
     public TempoProperty TempoProperty { get; }
@@ -154,6 +155,7 @@ public sealed class Chart
     {
         yield return Duration.Ruler;
         foreach (var k in Tempo.Keyframes) yield return k.Time.Ruler;
+        foreach (var m in Meters.Points) yield return m.Time.Ruler;
         foreach (var line in _lines)
         {
             if (line.Start is { } s) yield return s.Ruler;
@@ -191,7 +193,7 @@ public sealed class Chart
     {
         if (ReferencedRulers().Contains(id))
         {
-            reason = $"尺子 {id} 仍被关键帧或 note 使用。";
+            reason = $"尺子 {id} 仍被关键帧、note 或拍号点使用。";
             return false;
         }
         if (!Rulers.TryRemove(id, out var by))

@@ -19,9 +19,12 @@ public static class AxpFile
     /// <item>4: 关键帧表达式 (关键帧的 <c>expr</c>、<c>inExpr</c>, 省略表示常量); 表达式缓动可带定义域
     /// <c>{"math": "sin(x)", "domain": [5, 10]}</c> (曲线按定义域归一化) 和截取倍数 <c>"limit"</c> (奇点附近的截取界限)。版本 2、3 的文件照常读;
     /// 旧程序会忽略这些字段而算错, 所以提升版本让它拒绝打开。</item>
+    /// <item>5: 拍号点可以在任何时刻 (落在小节中间时前一小节被截短), 位置存成时间引用 <c>"t": "R3:5"</c> (同关键帧),
+    /// 不再是 B0 的拍 <c>"beat"</c>。版本 2~4 的文件照常读 (拍号点按旧规则整理到小节线上, 小节和原来一样);
+    /// 旧程序读不到 <c>t</c>, 所以提升版本让它拒绝打开。</item>
     /// </list>
     /// </summary>
-    public const int CurrentFormatVersion = 4;
+    public const int CurrentFormatVersion = 5;
 
     /// <summary>能读取的最低版本; 更低的是旧版 (WPF) 工程。</summary>
     public const int MinSupportedFormatVersion = 2;

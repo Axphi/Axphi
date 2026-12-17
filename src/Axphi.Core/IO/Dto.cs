@@ -48,10 +48,16 @@ internal sealed class TempoKeyframeDto
     public double Bpm { get; set; }
 }
 
-/// <summary>拍号点: 从 B0 的第 <see cref="Beat"/> 拍起为 <see cref="Num"/>/<see cref="Den"/>。</summary>
+/// <summary>
+/// 拍号点: 从时刻 <see cref="T"/> 起为 <see cref="Num"/>/<see cref="Den"/>。
+/// 版本 5 之前存的是 B0 的拍 <see cref="Beat"/> (总在前一个拍号的小节线上), 没有 <see cref="T"/>。
+/// </summary>
 internal sealed class MeterDto
 {
-    public double Beat { get; set; }
+    public TimeRef? T { get; set; }
+
+    /// <summary>旧版本 (5 之前): B0 的第几拍。新文件不写。</summary>
+    public double? Beat { get; set; }
     public int Num { get; set; } = 4;
     public int Den { get; set; } = 4;
 }

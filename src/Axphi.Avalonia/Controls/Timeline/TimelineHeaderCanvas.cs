@@ -322,7 +322,7 @@ public sealed class TimelineHeaderCanvas : TimelineCanvasBase
             HeaderZone.ExpressionToggle => "表达式: 单击添加 / 启用 / 停用, Alt+单击删除",
             HeaderZone.ExpressionEnable => "启用 / 停用表达式",
             HeaderZone.EditLine => "编辑判定线: 打开判定线编辑区, 在里面放置 note (Q Tap  W Hold  E Drag  R Flick)",
-            HeaderZone.KeyframeToggle when row is MeterRow => "在游标处 (最近的小节线) 添加 / 删除拍号点",
+            HeaderZone.KeyframeToggle when row is MeterRow => "在游标处添加 / 删除拍号点 (游标在小节中间时, 这一小节在这里被截短)",
             HeaderZone.Value0 when row is MeterRow => "游标处的拍号: 单击输入 (例如 3/4、6/8)。右键菜单: 设置拍号、变成连音",
             _ when row is MeterRow => "拍号: 只决定小节怎么分组, 不改变任何时间。右键菜单: 设置拍号、变成连音",
             HeaderZone.InValue0 or HeaderZone.InValue1 or HeaderZone.Value0 or HeaderZone.Value1 or HeaderZone.KeyframeToggle

@@ -86,14 +86,14 @@ public static class EasingPresets
         return $"{name} {dir}";
     }
 
-    /// <summary>曲线的显示名: 预设用名字, 贝塞尔用 cubic-bezier(...) 形式。</summary>
+    /// <summary>曲线的显示名: 预设用名字, 贝塞尔用 cubic-bezier(...) 形式, 表达式为 "自定义: sin(x), [5, 10]" (定义域 [0, 1] 时省略)。</summary>
     public static string DisplayName(Easing e)
     {
         foreach (var item in All)
             if (item.Easing.Equals(e)) return item.Name;
         return e switch
         {
-            MathEasing m => "表达式: " + m.Expression,
+            MathEasing m => "自定义: " + m.Expression + (m.HasDomain ? $", [{CustomEasingInput.Short(m.DomainStart)}, {CustomEasingInput.Short(m.DomainEnd)}]" : ""),
             _ => EasingText.Format(e),
         };
     }
@@ -146,7 +146,8 @@ public static class EasingPresets
 /// <summary>
 /// 缓动的文本形式 (复制到系统剪贴板、从剪贴板粘贴):
 /// <c>cubic-bezier(x1, y1, x2, y2)</c>、<c>linear</c>、<c>hold</c>、CSS 关键字 (<c>ease</c>、<c>ease-in</c> …)、
-/// 预设名 (如 <c>cubicOut</c>, 同工程文件)、<c>math: 表达式</c>。也接受 4 个逗号分隔的数 (可带方括号)。
+/// 预设名 (如 <c>cubicOut</c>, 同工程文件)、<c>math: 表达式</c> (有定义域时 <c>math: sin(x); 5, 10</c>)。
+/// 也接受 4 个逗号分隔的数 (可带方括号)。
 /// </summary>
 public static class EasingText
 {
@@ -158,7 +159,8 @@ public static class EasingText
         HoldEasing => "hold",
         BezierEasing b => $"cubic-bezier({N(b.X1)}, {N(b.Y1)}, {N(b.X2)}, {N(b.Y2)})",
         PresetEasing p => JsonNamingPolicy.CamelCase.ConvertName(p.Preset.ToString()),
-        MathEasing m => MathPrefix + " " + m.Expression,
+        MathEasing m => MathPrefix + " " + m.Expression
+                        + (m.HasDomain ? $"; {CustomEasingInput.Exact(m.DomainStart)}, {CustomEasingInput.Exact(m.DomainEnd)}" : ""),
         _ => e.ToString(),
     };
 
@@ -172,7 +174,16 @@ public static class EasingText
 
         if (s.StartsWith(MathPrefix, StringComparison.OrdinalIgnoreCase))
         {
-            var m = new MathEasing(s[MathPrefix.Length..].Trim());
+            var body = s[MathPrefix.Length..].Trim();
+            double a = 0, b = 1;
+            if (body.Contains(';'))
+            {
+                if (!CustomEasingInput.TrySplit(body, out var f, out var sa, out var sb)
+                    || !CustomEasingInput.TryParseNumber(sa, out a) || !CustomEasingInput.TryParseNumber(sb, out b))
+                    return false;
+                body = f;
+            }
+            var m = new MathEasing(body, a, b);
             if (!m.IsValid) return false;
             easing = m;
             return true;

@@ -727,6 +727,32 @@ public sealed class RpeTests
     }
 
     [TestMethod]
+    public void Export_DomainMathEasing_NotTreatedAsClampedPreset_IsBaked()
+    {
+        // 表达式文本与截取曲线一模一样, 但带了定义域: 不能当成预设的一段导出
+        string expr = RpeEasings.ClampedExpression(EasingPreset.QuadIn, 0.2, 0.7);
+        Assert.IsTrue(RpeEasings.TryParseClamped(new MathEasing(expr), out _, out _, out _));
+        var withDomain = new MathEasing(expr, 0.25, 0.75);
+        Assert.IsTrue(withDomain.IsValid, withDomain.Error);
+        Assert.IsFalse(RpeEasings.TryParseClamped(withDomain, out _, out _, out _));
+        Assert.IsFalse(RpeEasings.TryParseClamped(new MathEasing("sin(x)", 5, 10), out _, out _, out _));
+
+        var chart = new Chart(120);
+        var line = new JudgeLine();
+        chart.AddLine(line);
+        var sine = new MathEasing("sin(x)", 5, 10);
+        line.Properties.Rotation.SetAll([
+            new Keyframe<double>(TimeRef.Beat(0), 0, sine),
+            new Keyframe<double>(TimeRef.Beat(4), 90),
+        ]);
+        var r = RpeChartExporter.Export(new Project { Chart = chart });
+        Assert.IsGreaterThan(4, r.Chart.Lines[0].EventLayers[0].Rotate!.Count, "烘焙成多段");
+        var back = RpeChartImporter.Import(r.Json).Project.Chart;
+        for (double b = 0; b <= 4; b += 0.1)
+            Assert.AreEqual(90 * sine.Evaluate(b / 4), back.Lines[0].Properties.Rotation.Evaluate(Ms(back, b), back.Time), 0.5, $"beat {b}");
+    }
+
+    [TestMethod]
     public void Package_ExportAndImport_CarriesAssets()
     {
         var project = RpeChartImporter.Import(Resource("rpe_sample.json")).Project;

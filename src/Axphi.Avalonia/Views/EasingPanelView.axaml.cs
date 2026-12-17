@@ -19,7 +19,7 @@ public sealed class AddFavoriteTile
 
 /// <summary>
 /// 缓动面板。逻辑全在 <see cref="Presentation.Easings.EasingPanelViewModel"/>;
-/// 这里只有收藏网格 (+ 和收藏拼成一个列表, 排在同一个居中网格里)、收藏的名称框和右键菜单。
+/// 这里只有收藏网格 (+ 和收藏拼成一个列表, 排在同一个居中网格里)、收藏的名称框和右键菜单, 以及自定义栏公式框的回车 / 失去焦点。
 /// </summary>
 public partial class EasingPanelView : UserControl
 {
@@ -83,6 +83,16 @@ public partial class EasingPanelView : UserControl
     {
         if (FavoriteOf(sender) is { } f) Vm?.DeleteFavoriteCommand.Execute(f);
     }
+
+    /// <summary>公式框回车: 把一行写法 "f(x); a, b" 拆到三个框里。</summary>
+    private void OnFormulaKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (e.Key != Key.Enter) return;
+        Vm?.CommitCustomFormula();
+        e.Handled = true;
+    }
+
+    private void OnFormulaLostFocus(object? sender, FocusChangedEventArgs e) => Vm?.CommitCustomFormula();
 
     /// <summary>在 <paramref name="target"/> 下方弹出名称框: 回车或点按钮确认, Esc 或点别处取消。</summary>
     private static void ShowNameBox(Control target, string initial, string confirm, Action<string> commit)

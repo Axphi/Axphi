@@ -40,7 +40,8 @@ public sealed class Vec2JsonConverter : JsonConverter<Vec2>
 
 /// <summary>
 /// 缓动的紧凑形式: <c>"linear"</c>, <c>"hold"</c>, 预设名 (如 <c>"cubicOut"</c>),
-/// 贝塞尔 <c>[x1, y1, x2, y2]</c>, 数学表达式 <c>{"math": "t*t"}</c>。
+/// 贝塞尔 <c>[x1, y1, x2, y2]</c>, 数学表达式 <c>{"math": "t*t"}</c>
+/// (定义域不是 [0, 1] 时加 <c>"domain": [a, b]</c>, 格式版本 4 起)。
 /// </summary>
 public sealed class EasingJsonConverter : JsonConverter<Easing>
 {
@@ -64,14 +65,23 @@ public sealed class EasingJsonConverter : JsonConverter<Easing>
 
             case JsonTokenType.StartObject:
                 string? expr = null;
+                double a = 0, b = 1;
                 while (reader.Read() && reader.TokenType != JsonTokenType.EndObject)
                 {
                     var name = reader.GetString();
                     reader.Read();
                     if (name == "math") expr = reader.GetString();
+                    else if (name == "domain")
+                    {
+                        if (reader.TokenType != JsonTokenType.StartArray) throw new JsonException("domain 应为 [a, b]。");
+                        reader.Read(); a = reader.GetDouble();
+                        reader.Read(); b = reader.GetDouble();
+                        reader.Read();
+                        if (reader.TokenType != JsonTokenType.EndArray) throw new JsonException("domain 应为 2 个数。");
+                    }
                     else reader.Skip();
                 }
-                return expr is null ? throw new JsonException("缺少 math 字段。") : new MathEasing(expr);
+                return expr is null ? throw new JsonException("缺少 math 字段。") : new MathEasing(expr, a, b);
 
             default:
                 throw new JsonException("无法识别的缓动。");
@@ -94,6 +104,13 @@ public sealed class EasingJsonConverter : JsonConverter<Easing>
             case MathEasing m:
                 writer.WriteStartObject();
                 writer.WriteString("math", m.Expression);
+                if (m.HasDomain)
+                {
+                    writer.WriteStartArray("domain");
+                    writer.WriteNumberValue(m.DomainStart);
+                    writer.WriteNumberValue(m.DomainEnd);
+                    writer.WriteEndArray();
+                }
                 writer.WriteEndObject();
                 break;
             default: throw new JsonException($"不支持的缓动类型 {value.GetType().Name}。");

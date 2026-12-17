@@ -132,9 +132,17 @@ public static class RpeEasings
 
     private static readonly Regex LerpPattern = new(@"lerp\(([^,()]+), ([^,()]+), t\)", RegexOptions.CultureInvariant);
 
-    /// <summary>识别 <see cref="Clamped"/> 生成的表达式, 还原成 (预设, left, right)。用户改过的表达式认不出来。</summary>
+    /// <summary>
+    /// 识别 <see cref="Clamped"/> 生成的表达式, 还原成 (预设, left, right)。用户改过的表达式认不出来;
+    /// 带定义域的 (缓动面板"自定义"写的) 也不算, 由导出时烘焙。
+    /// </summary>
     public static bool TryParseClamped(MathEasing easing, out EasingPreset preset, out double left, out double right)
     {
+        if (easing.HasDomain)
+        {
+            (preset, left, right) = (default, 0, 1);
+            return false;
+        }
         if (ParseCache.TryGetValue(easing.Expression, out var cached))
         {
             (preset, left, right) = cached ?? default;

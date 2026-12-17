@@ -209,7 +209,7 @@ public sealed class AxpFileTests
         }
 
         Assert.ThrowsExactly<InvalidDataException>(() => AxpFile.Load(Make("{\"formatVersion\":99}")));
-        Assert.ThrowsExactly<InvalidDataException>(() => AxpFile.Load(Make("{\"formatVersion\":4}")));
+        Assert.ThrowsExactly<InvalidDataException>(() => AxpFile.Load(Make("{\"formatVersion\":5}")));
         // 旧版 (WPF) 工程: 交给 LegacyAxpImporter 转换
         Assert.ThrowsExactly<LegacyAxpFormatException>(() => AxpFile.Load(Make("{\"judgementLines\":[]}")));
         Assert.ThrowsExactly<LegacyAxpFormatException>(() => AxpFile.Load(Make("{\"Duration\":0,\"JudgementLines\":[],\"formatVersion\":\"1.0\"}")));
@@ -217,11 +217,52 @@ public sealed class AxpFileTests
     }
 
     [TestMethod]
-    public void Version3_Written_Version2StillLoads()
+    public void Version4_Written_Version2And3StillLoad()
     {
-        StringAssert.StartsWith(ChartJson(new Chart()), "{\"formatVersion\":3");
+        StringAssert.StartsWith(ChartJson(new Chart()), "{\"formatVersion\":4");
         var v2 = AxpFile.Load(ZipWithChart("{\"formatVersion\":2,\"lines\":[]}"));
         Assert.IsNotNull(v2.Chart);
+        var v3 = AxpFile.Load(ZipWithChart("{\"formatVersion\":3,\"lines\":[]}"));
+        Assert.IsNotNull(v3.Chart);
+    }
+
+    [TestMethod]
+    public void MathEasing_Domain_JsonRoundTrip_OmittedWhenDefault()
+    {
+        var opts = new System.Text.Json.JsonSerializerOptions { Converters = { new EasingJsonConverter() } };
+        string Write(Easing e) => System.Text.Json.JsonSerializer.Serialize(e, opts);
+        Easing Read(string json) => System.Text.Json.JsonSerializer.Deserialize<Easing>(json, opts)!;
+
+        var plain = new MathEasing("t*t");
+        Assert.AreEqual("{\"math\":\"t*t\"}", Write(plain), "默认定义域不写 domain");
+        Assert.AreEqual(plain, Read(Write(plain)));
+
+        var dom = new MathEasing("Math.sin(x)", 5, 10);
+        StringAssert.Contains(Write(dom), "\"domain\":[5,10]");
+        var back = (MathEasing)Read(Write(dom));
+        Assert.AreEqual(dom, back);
+        Assert.AreEqual(5, back.DomainStart);
+        Assert.AreEqual(10, back.DomainEnd);
+        Assert.AreEqual(dom.Evaluate(0.3), back.Evaluate(0.3), 1e-15);
+
+        // 旧文件 (版本 3, 没有 domain) 的表达式照常读
+        Assert.AreEqual(new MathEasing("1 - (1 - t)^3"), Read("{\"math\":\"1 - (1 - t)^3\"}"));
+        Assert.ThrowsExactly<System.Text.Json.JsonException>(() => Read("{\"math\":\"t\",\"domain\":[1,2,3]}"));
+    }
+
+    [TestMethod]
+    public void MathEasing_Domain_ProjectRoundTrip()
+    {
+        var project = new Project();
+        var line = new JudgeLine();
+        project.Chart.AddLine(line);
+        line.Properties.Rotation.Add(new Keyframe<double>(TimeRef.Ms(0), 0, new MathEasing("sin(x)", 5, 10)));
+        line.Properties.Rotation.Add(new Keyframe<double>(TimeRef.Ms(1000), 90, Easing.Linear));
+        using var ms = new MemoryStream();
+        AxpFile.Save(project, ms);
+        ms.Position = 0;
+        var loaded = AxpFile.Load(ms).Chart.Lines[0].Properties.Rotation.Keyframes[0].Easing;
+        Assert.AreEqual(new MathEasing("sin(x)", 5, 10), loaded);
     }
 
     private static string MetadataJson(Project project)

@@ -78,6 +78,27 @@
             <Setter Property="Opacity" Value="0.35" />
             <Setter Property="Margin" Value="0,7" />
         </Style>
+        <!-- 自定义栏: 公式框、定义域框、错误与提示 -->
+        <Style Selector="TextBox.customInput">
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="MinHeight" Value="24" />
+            <Setter Property="Padding" Value="6,2" />
+            <Setter Property="VerticalContentAlignment" Value="Center" />
+        </Style>
+        <Style Selector="TextBox.domainInput">
+            <Setter Property="Width" Value="64" />
+            <Setter Property="TextAlignment" Value="Center" />
+        </Style>
+        <Style Selector="TextBlock.customLabel">
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+        </Style>
+        <Style Selector="TextBlock.customNote">
+            <Setter Property="FontSize" Value="11" />
+            <Setter Property="TextWrapping" Value="Wrap" />
+            <Setter Property="TextAlignment" Value="Center" />
+            <Setter Property="HorizontalAlignment" Value="Center" />
+        </Style>
         <Style Selector="TextBlock.favName">
             <Setter Property="FontSize" Value="11" />
             <Setter Property="Foreground" Value="{StaticResource AxTextDimBrush}" />
@@ -110,8 +131,8 @@
             <TextBlock Text="{Binding Message}" Foreground="#E07070" TextWrapping="Wrap" FontSize="11" TextAlignment="Center" Margin="0,6,0,0"
                        IsVisible="{Binding Message, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
 
-            <!-- 预设: 特殊 / 贝塞尔 / 收藏 -->
-            <TabControl Classes="presetTabs" Padding="0,8,0,0" Margin="0,14,0,0">
+            <!-- 预设: 特殊 / 贝塞尔 / 收藏 / 自定义 -->
+            <TabControl Classes="presetTabs" Padding="0,8,0,0" Margin="0,14,0,0" SelectedIndex="{Binding PresetTabIndex}">
                 <TabControl.ItemsPanel>
                     <ItemsPanelTemplate>
                         <UniformGrid Rows="1" HorizontalAlignment="Center" />
@@ -163,6 +184,30 @@
                             </DataTemplate>
                         </ItemsControl.DataTemplates>
                     </ItemsControl>
+                </TabItem>
+
+                <TabItem Header="自定义" ToolTip.Tip="输入公式 f(x) 和定义域 [a, b], 自动归一化成从 0 到 1 的曲线 (不用自己凑系数)。也可以粘贴一行: f(x); a, b">
+                    <!-- 公式与定义域; 输入即更新当前曲线, 有误时保持上一条有效曲线 -->
+                    <StackPanel Spacing="6" Margin="0,2,0,0" MaxWidth="320">
+                        <Grid ColumnDefinitions="Auto,*">
+                            <TextBlock Classes="customLabel" Text="f(x) =" Margin="0,0,6,0" />
+                            <TextBox x:Name="FormulaBox" Grid.Column="1" Classes="customInput"
+                                     Text="{Binding CustomFormula}" PlaceholderText="例如 Math.sin(x)"
+                                     KeyDown="OnFormulaKeyDown" LostFocus="OnFormulaLostFocus"
+                                     ToolTip.Tip="变量 x (或 t)。支持 + - * / ^ ** 和 sin cos sqrt pow 等函数, 可带 Math. 前缀; 常量 pi、e" />
+                        </Grid>
+                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Spacing="4">
+                            <TextBlock Classes="customLabel" Text="定义域 [" />
+                            <TextBox Classes="customInput domainInput" Text="{Binding CustomStart}" ToolTip.Tip="定义域起点 a (可写 pi/2 这样的常量表达式)" />
+                            <TextBlock Classes="customLabel" Text="," />
+                            <TextBox Classes="customInput domainInput" Text="{Binding CustomEnd}" ToolTip.Tip="定义域终点 b (须大于 a)" />
+                            <TextBlock Classes="customLabel" Text="]" />
+                        </StackPanel>
+                        <TextBlock Classes="customNote" Foreground="#E07070" Text="{Binding CustomError}" IsVisible="{Binding HasCustomError}" />
+                        <TextBlock Classes="customNote" Foreground="{StaticResource AxTextBrush}" Text="{Binding CustomHint}" IsVisible="{Binding HasCustomHint}" />
+                        <TextBlock Classes="customNote" Foreground="{StaticResource AxTextDimBrush}" Margin="0,2,0,0"
+                                   Text="例: x^2 ; Math.sin(x) 定义域 [0, pi/2]" />
+                    </StackPanel>
                 </TabItem>
             </TabControl>
         </StackPanel>

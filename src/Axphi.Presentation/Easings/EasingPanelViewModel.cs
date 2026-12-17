@@ -17,7 +17,8 @@ namespace Axphi.Presentation.Easings;
 /// <para>选中关键帧不会改变当前曲线 (不载入关键帧的缓动): 先选好或调好曲线, 再选关键帧点"应用"。
 /// 选中的关键帧只用于"应用"能否点和它的提示 (<see cref="SelectionText"/>)。</para>
 /// <para>特殊缓动 (Penner 公式) 不能直接编辑: 曲线上显示它的贝塞尔近似的控制点 (暗色), 拖动或输入数值即转为贝塞尔。</para>
-/// <para>预设分三栏: 特殊缓动 (Penner 公式; 官谱用到的 12 个 / 其余 18 个)、贝塞尔预设 (线性、ease 系列、定格)、收藏。</para>
+/// <para>预设分四栏: 特殊缓动 (Penner 公式; 官谱用到的 12 个 / 其余 18 个)、贝塞尔预设 (线性、ease 系列、定格)、收藏、
+/// 自定义 (输入公式 f(x) 和定义域 [a, b], 按定义域归一化成 0→1 的曲线, 见 <see cref="MathEasing"/>)。</para>
 /// <para>收藏: 存在 %APPDATA%/Axphi/easing-favorites.json, 所有工程共用; 可收藏任何类型的缓动, 可改名、删除、调整顺序。</para>
 /// </summary>
 public sealed partial class EasingPanelViewModel : ObservableObject
@@ -125,6 +126,8 @@ public sealed partial class EasingPanelViewModel : ObservableObject
     {
         if (_curve.Equals(easing)) return;
         _curve = easing;
+        // 从收藏等处选了公式曲线: 填回"自定义"栏的三个输入框 (自定义栏自己设的不回填, 保留用户的原文, 如 pi/2)
+        if (!_settingFromCustom && easing is MathEasing m) LoadCustomFields(m);
         UpdateSamples();
         OnPropertyChanged(nameof(Curve));
         OnPropertyChanged(nameof(CurveName));
@@ -333,6 +336,7 @@ public sealed partial class EasingPanelViewModel : ObservableObject
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasKeyframes))]
     [NotifyPropertyChangedFor(nameof(HasPendingChange))]
+    [NotifyPropertyChangedFor(nameof(CanApply))]
     private int _eligibleCount;
 
     /// <summary>选中的关键帧缓动不全相同。</summary>
@@ -423,8 +427,14 @@ public sealed partial class EasingPanelViewModel : ObservableObject
         return true;
     }
 
+    /// <summary>
+    /// "应用"能否点: 有选中的关键帧, 且不在"自定义"栏输入有误的状态
+    /// (输入有误时当前曲线还是上一条有效曲线, 但用户以为自己在应用刚输入的公式, 所以禁止)。
+    /// </summary>
+    public bool CanApply => HasKeyframes && !(IsCustomTabActive && HasCustomError);
+
     /// <summary>把当前曲线应用到选中的关键帧 (一步撤销)。</summary>
-    [RelayCommand(CanExecute = nameof(HasKeyframes))]
+    [RelayCommand(CanExecute = nameof(CanApply))]
     private void Apply()
     {
         if (_editing) return;
@@ -446,6 +456,162 @@ public sealed partial class EasingPanelViewModel : ObservableObject
     private void UsePreset(EasingPresetItem? item)
     {
         if (item is not null) UseCurve(item.Easing);
+    }
+
+    // ================= 自定义 (公式 + 定义域) =================
+
+    /// <summary>预设分栏的序号: 0 特殊, 1 贝塞尔, 2 收藏, 3 自定义。</summary>
+    public const int CustomTabIndex = 3;
+
+    private string _customFormula = "";
+    private string _customStart = "0";
+    private string _customEnd = "1";
+    private bool _settingFromCustom;
+    private bool _loadingCustom;
+
+    /// <summary>当前选中的预设分栏 (与界面的分栏双向绑定)。</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsCustomTabActive))]
+    [NotifyPropertyChangedFor(nameof(CanApply))]
+    [NotifyCanExecuteChangedFor(nameof(ApplyCommand))]
+    private int _presetTabIndex;
+
+    public bool IsCustomTabActive => PresetTabIndex == CustomTabIndex;
+
+    /// <summary>
+    /// 公式 f(x)。边输入边更新当前曲线。也可以粘贴一行写法 <c>f(x); a, b</c> (或 <c>f(x); a; b</c>):
+    /// 一次插入多个字符 (粘贴) 时立即拆到三个框里; 逐字输入时先按这一行求值, 回车或离开输入框 (<see cref="CommitCustomFormula"/>) 时再拆,
+    /// 免得输入到一半光标所在的文字被挪走。
+    /// </summary>
+    public string CustomFormula
+    {
+        get => _customFormula;
+        set
+        {
+            value ??= "";
+            if (value == _customFormula) return;
+            bool bulk = value.Length - _customFormula.Length > 1;
+            _customFormula = value;
+            OnPropertyChanged();
+            UpdateCustom(distribute: bulk);
+        }
+    }
+
+    /// <summary>定义域起点 a (文本; 可以是常量表达式, 如 pi/2)。</summary>
+    public string CustomStart
+    {
+        get => _customStart;
+        set
+        {
+            value ??= "";
+            if (value == _customStart) return;
+            _customStart = value;
+            OnPropertyChanged();
+            UpdateCustom(distribute: false);
+        }
+    }
+
+    /// <summary>定义域终点 b (文本)。</summary>
+    public string CustomEnd
+    {
+        get => _customEnd;
+        set
+        {
+            value ??= "";
+            if (value == _customEnd) return;
+            _customEnd = value;
+            OnPropertyChanged();
+            UpdateCustom(distribute: false);
+        }
+    }
+
+    /// <summary>自定义输入的问题 (显示在输入框下面); 没有问题时为空。有问题时当前曲线保持上一条有效曲线。</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasCustomError))]
+    [NotifyPropertyChangedFor(nameof(CanApply))]
+    [NotifyCanExecuteChangedFor(nameof(ApplyCommand))]
+    private string _customError = "";
+
+    public bool HasCustomError => CustomError.Length > 0;
+
+    /// <summary>中性的提示 (例如 f(a) &gt; f(b) 时曲线上下翻转), 不是错误。</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasCustomHint))]
+    private string _customHint = "";
+
+    public bool HasCustomHint => CustomHint.Length > 0;
+
+    /// <summary>回车或离开公式框: 把一行写法 <c>f(x); a, b</c> 拆到三个框里。</summary>
+    public void CommitCustomFormula() => UpdateCustom(distribute: true);
+
+    private const string MirroredHint = "f(a) > f(b): 曲线已上下翻转";
+
+    private void UpdateCustom(bool distribute)
+    {
+        if (_loadingCustom) return;
+        string formula = _customFormula.Trim(), startText = _customStart, endText = _customEnd;
+        if (formula.Contains(';'))
+        {
+            if (!CustomEasingInput.TrySplit(formula, out var f, out var sa, out var sb))
+            {
+                SetCustomStatus("定义域写法: f(x); a, b", "");
+                return;
+            }
+            (formula, startText, endText) = (f, sa, sb);
+            if (distribute) SetCustomFields(f, sa, sb);
+        }
+        if (formula.Length == 0)
+        {
+            // 空公式不算错误, 也不改当前曲线
+            SetCustomStatus("", "");
+            return;
+        }
+        if (!CustomEasingInput.TryParseNumber(startText, out double a))
+        {
+            SetCustomStatus(string.IsNullOrWhiteSpace(startText) ? "请填写定义域起点 a" : $"定义域起点 a 不是数: {startText.Trim()}", "");
+            return;
+        }
+        if (!CustomEasingInput.TryParseNumber(endText, out double b))
+        {
+            SetCustomStatus(string.IsNullOrWhiteSpace(endText) ? "请填写定义域终点 b" : $"定义域终点 b 不是数: {endText.Trim()}", "");
+            return;
+        }
+        var m = new MathEasing(formula, a, b);
+        if (!m.IsValid)
+        {
+            SetCustomStatus(m.Error!, "");
+            return;
+        }
+        SetCustomStatus("", m.IsMirrored ? MirroredHint : "");
+        _settingFromCustom = true;
+        try { UseCurve(m); }
+        finally { _settingFromCustom = false; }
+    }
+
+    private void SetCustomStatus(string error, string hint)
+    {
+        CustomError = error;
+        CustomHint = hint;
+    }
+
+    /// <summary>设置三个输入框而不触发求值。</summary>
+    private void SetCustomFields(string formula, string start, string end)
+    {
+        _loadingCustom = true;
+        try
+        {
+            CustomFormula = formula;
+            CustomStart = start;
+            CustomEnd = end;
+        }
+        finally { _loadingCustom = false; }
+    }
+
+    /// <summary>把公式曲线填回三个输入框 (定义域用精确形式, 可原样读回)。</summary>
+    private void LoadCustomFields(MathEasing m)
+    {
+        SetCustomFields(m.Expression, CustomEasingInput.Exact(m.DomainStart), CustomEasingInput.Exact(m.DomainEnd));
+        SetCustomStatus(m.Error ?? "", m.IsValid && m.IsMirrored ? MirroredHint : "");
     }
 
     // ================= 收藏 =================

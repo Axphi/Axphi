@@ -575,4 +575,182 @@ public sealed class EasingPanelTests
         Assert.IsTrue(EasingPanelViewModel.SupportsEasing(new AnimatedProperty<Vec2>(Vec2.Zero)));
         Assert.IsFalse(EasingPanelViewModel.SupportsEasing(new AnimatedProperty<bool>(false)));
     }
+    // ================= 自定义 (公式 + 定义域) =================
+
+    [TestMethod]
+    public void Custom_TypingUpdatesCurveLive_HeaderName()
+    {
+        var e = Create();
+        e.P.PresetTabIndex = EasingPanelViewModel.CustomTabIndex;
+        Assert.AreEqual("0", e.P.CustomStart);
+        Assert.AreEqual("1", e.P.CustomEnd);
+        e.P.CustomFormula = "x^2";
+        Assert.AreEqual(new MathEasing("x^2"), e.P.Curve);
+        Assert.AreEqual("自定义: x^2", e.P.CurveName, "定义域 [0, 1] 不显示");
+        Assert.IsNull(e.P.HandlePoints, "公式曲线没有控制点");
+        Assert.IsFalse(e.P.HasCustomError);
+
+        e.P.CustomFormula = "sin(x)";
+        e.P.CustomStart = "5";
+        e.P.CustomEnd = "10";
+        Assert.AreEqual(new MathEasing("sin(x)", 5, 10), e.P.Curve);
+        Assert.AreEqual("自定义: sin(x), [5, 10]", e.P.CurveName);
+        Assert.AreEqual("math: sin(x); 5, 10", e.P.CurveText);
+        Assert.AreEqual(0, e.P.Samples[0].Y, 1e-12);
+        Assert.AreEqual(1, e.P.Samples[^1].Y, 1e-12);
+
+        // 常量表达式也能当定义域
+        e.P.CustomEnd = "Math.PI";
+        Assert.IsTrue(e.P.HasCustomError, "a > b");
+        StringAssert.Contains(e.P.CustomError, "a < b");
+        Assert.AreEqual(new MathEasing("sin(x)", 5, 10), e.P.Curve, "保持上一条有效曲线");
+        e.P.CustomStart = "0";
+        e.P.CustomEnd = "pi/2";
+        Assert.AreEqual(new MathEasing("sin(x)", 0, Math.PI / 2), e.P.Curve);
+        Assert.AreEqual("pi/2", e.P.CustomEnd, "保留用户的原文");
+    }
+
+    [TestMethod]
+    public void Custom_Invalid_KeepsLastValidCurve_ApplyDisabledOnlyOnCustomTab()
+    {
+        var e = Create();
+        var (a, _, _) = AddThree(e, Easing.Linear, Easing.Linear, Easing.Linear);
+        Select(e, a);
+        e.P.PresetTabIndex = EasingPanelViewModel.CustomTabIndex;
+        e.P.CustomFormula = "x^3";
+        var valid = e.P.Curve;
+        Assert.IsTrue(e.P.ApplyCommand.CanExecute(null));
+
+        e.P.CustomFormula = "x^3 +";
+        Assert.IsTrue(e.P.HasCustomError);
+        Assert.AreEqual(valid, e.P.Curve, "保持上一条有效曲线");
+        Assert.IsFalse(e.P.CanApply);
+        Assert.IsFalse(e.P.ApplyCommand.CanExecute(null));
+
+        e.P.CustomFormula = "sin(pi*x)";
+        StringAssert.Contains(e.P.CustomError, "太接近");
+        e.P.CustomFormula = "1/(x-0.5)";
+        StringAssert.Contains(e.P.CustomError, "在定义域内有无效值 (x = 0.5)");
+        e.P.CustomStart = "abc";
+        e.P.CustomFormula = "x";
+        StringAssert.Contains(e.P.CustomError, "a 不是数");
+        e.P.CustomStart = "";
+        StringAssert.Contains(e.P.CustomError, "请填写");
+        Assert.AreEqual(valid, e.P.Curve);
+
+        // 换到别的栏选了预设: 能应用
+        e.P.PresetTabIndex = 1;
+        Assert.IsTrue(e.P.ApplyCommand.CanExecute(null));
+        e.P.UsePresetCommand.Execute(EasingPresets.Bezier[1]);
+        e.P.ApplyCommand.Execute(null);
+        Assert.AreEqual(EasingPresets.Bezier[1].Easing, Easings(e).First());
+
+        // 改回来就能应用
+        e.P.PresetTabIndex = EasingPanelViewModel.CustomTabIndex;
+        Assert.IsFalse(e.P.CanApply);
+        e.P.CustomStart = "0";
+        Assert.IsFalse(e.P.HasCustomError);
+        Assert.IsTrue(e.P.ApplyCommand.CanExecute(null));
+        e.P.ApplyCommand.Execute(null);
+        Assert.AreEqual(new MathEasing("x"), Easings(e).First());
+
+        // 空公式不算错误
+        e.P.CustomFormula = "";
+        Assert.IsFalse(e.P.HasCustomError);
+    }
+
+    [TestMethod]
+    public void Custom_ReversedDomain_ShowsHintNotError()
+    {
+        var e = Create();
+        e.P.CustomFormula = "cos(x)";
+        e.P.CustomEnd = "3.14159";
+        Assert.IsFalse(e.P.HasCustomError);
+        Assert.IsTrue(e.P.HasCustomHint);
+        StringAssert.Contains(e.P.CustomHint, "翻转");
+        Assert.AreEqual(1, e.P.Curve.Evaluate(1), 1e-12);
+        e.P.CustomFormula = "sin(x)";
+        Assert.IsFalse(e.P.HasCustomHint);
+    }
+
+    [TestMethod]
+    [DataRow("Math.sin(x);5,10", "Math.sin(x)", "5", "10")]
+    [DataRow("sin(x); 5; 10", "sin(x)", "5", "10")]
+    [DataRow("x**2+2;1;2", "x**2+2", "1", "2")]
+    [DataRow("pow(x, 2); [-1, 2]", "pow(x, 2)", "-1", "2")]
+    [DataRow(" cos(x) ; 0 , pi ", "cos(x)", "0", "pi")]
+    public void Custom_PasteOneLine_SplitsIntoFields(string pasted, string formula, string a, string b)
+    {
+        var e = Create();
+        e.P.CustomFormula = pasted; // 一次插入多个字符 = 粘贴
+        Assert.AreEqual(formula, e.P.CustomFormula);
+        Assert.AreEqual(a, e.P.CustomStart);
+        Assert.AreEqual(b, e.P.CustomEnd);
+        Assert.IsFalse(e.P.HasCustomError, e.P.CustomError);
+        Assert.IsInstanceOfType<MathEasing>(e.P.Curve);
+    }
+
+    [TestMethod]
+    public void Custom_TypingOneLine_EvaluatesLive_SplitsOnCommit()
+    {
+        var e = Create();
+        foreach (char c in "sin(x);5,10") e.P.CustomFormula += c;
+        // 逐字输入不拆 (光标下的文字不能被挪走), 但已经按这一行求值
+        Assert.AreEqual("sin(x);5,10", e.P.CustomFormula);
+        Assert.AreEqual(new MathEasing("sin(x)", 5, 10), e.P.Curve);
+        Assert.AreEqual("0", e.P.CustomStart);
+
+        e.P.CustomFormula = "sin(x);5,";
+        StringAssert.Contains(e.P.CustomError, "f(x); a, b");
+        e.P.CustomFormula = "sin(x);5,10";
+        e.P.CommitCustomFormula();
+        Assert.AreEqual("sin(x)", e.P.CustomFormula);
+        Assert.AreEqual("5", e.P.CustomStart);
+        Assert.AreEqual("10", e.P.CustomEnd);
+        Assert.AreEqual(new MathEasing("sin(x)", 5, 10), e.P.Curve);
+    }
+
+    [TestMethod]
+    public void Custom_Favorites_RoundTrip_RestoresFields()
+    {
+        var e = Create();
+        e.P.CustomFormula = "Math.sin(x)";
+        e.P.CustomStart = "5";
+        e.P.CustomEnd = "10";
+        var curve = e.P.Curve;
+        e.P.AddFavorite("正弦段");
+        StringAssert.Contains(File.ReadAllText(FavPath), "\"domain\"");
+
+        var other = Create();
+        Assert.AreEqual(curve, other.P.Favorites[0].Easing);
+        Assert.AreEqual("", other.P.CustomFormula);
+        other.P.UseFavoriteCommand.Execute(other.P.Favorites[0]);
+        Assert.AreEqual(curve, other.P.Curve);
+        other.P.PresetTabIndex = EasingPanelViewModel.CustomTabIndex;
+        Assert.AreEqual("Math.sin(x)", other.P.CustomFormula);
+        Assert.AreEqual("5", other.P.CustomStart);
+        Assert.AreEqual("10", other.P.CustomEnd);
+        Assert.IsFalse(other.P.HasCustomError);
+
+        // 翻转的也带提示
+        other.P.UseCurve(new MathEasing("cos(x)", 0, Math.PI));
+        Assert.AreEqual(CustomEasingInput.Exact(Math.PI), other.P.CustomEnd);
+        Assert.IsTrue(other.P.HasCustomHint);
+
+        // 选中关键帧不载入它的缓动 (刷子)
+        var (a, _, _) = AddThree(other, new MathEasing("x^5"), Easing.Linear, Easing.Linear);
+        Select(other, a);
+        Assert.AreEqual("cos(x)", other.P.CustomFormula);
+    }
+
+    [TestMethod]
+    public void Custom_EasingText_DomainRoundTrip()
+    {
+        var m = new MathEasing("sin(x)", 5, 10.5);
+        Assert.AreEqual("math: sin(x); 5, 10.5", EasingText.Format(m));
+        Assert.IsTrue(EasingText.TryParse(EasingText.Format(m), out var back));
+        Assert.AreEqual(m, back);
+        Assert.IsFalse(EasingText.TryParse("math: sin(pi*x)", out _), "无法归一化");
+        Assert.IsFalse(EasingText.TryParse("math: sin(x); 5", out _));
+    }
 }

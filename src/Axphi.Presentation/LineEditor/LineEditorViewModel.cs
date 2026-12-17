@@ -36,6 +36,9 @@ public enum CenterLayout
 /// </summary>
 public sealed partial class LineEditorViewModel : ObservableObject
 {
+    /// <summary>鼠标是否在编辑区里 (由界面在进入 / 离开时设置)。决定 R 是放 Flick 还是显示旋转。</summary>
+    public bool IsPointerInside { get; set; }
+
     /// <summary>画面宽度的一半 (note 的 X 单位; 判定线在画面中心、不旋转时, ±8 就是画面左右边缘)。</summary>
     public const double HalfRange = 8;
 

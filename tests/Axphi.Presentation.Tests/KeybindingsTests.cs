@@ -838,7 +838,7 @@ public sealed class KeybindingsTests
         r.Commands.Where(c => c.Gestures.Any(g => GestureText.AreEqual(g, gesture)));
 
     [TestMethod]
-    public void MainWindow_R_FlickInLineEditorWithoutLayerSelection_RevealRotationOtherwise_NotAConflict()
+    public void MainWindow_R_FlickWithPointerInLineEditor_RevealRotationOtherwise_NotAConflict()
     {
         var main = CreateMainWindow(new NullDialogs());
         var r = main.Registry;
@@ -850,28 +850,26 @@ public sealed class KeybindingsTests
         Assert.IsTrue(main.Timeline.IsLineExpanded(main.Session.Chart.Lines[0]), "R: 只显示旋转");
         Assert.IsTrue(main.Timeline.Rows.OfType<Axphi.Presentation.Timeline.PropertyRow>().Any(p => p.Owner is not null && p.Id == "rotation"));
 
-        main.Timeline.ClearLayerSelection();
+        // 编辑模式, 鼠标在编辑区里: Flick (选没选中图层都一样)
         main.LineEditor.Layout = Axphi.Presentation.LineEditor.CenterLayout.Overlay;
-        Assert.AreEqual("note.flick", CommandRegistry.Pick(WithGesture(r, "R"), inTextInput: false)?.Id, "编辑模式, 没选中图层: Flick");
+        main.LineEditor.IsPointerInside = true;
+        Assert.AreEqual("note.flick", CommandRegistry.Pick(WithGesture(r, "R"), inTextInput: false)?.Id, "编辑模式, 鼠标在编辑区: Flick");
+        main.Timeline.SelectLine(main.Session.Chart.Lines[0], toggle: false);
+        Assert.AreEqual("note.flick", CommandRegistry.Pick(WithGesture(r, "R"), inTextInput: false)?.Id, "选中了图层也是 Flick");
         main.LineEditor.Layout = Axphi.Presentation.LineEditor.CenterLayout.Split;
         Assert.AreEqual("note.flick", CommandRegistry.Pick(WithGesture(r, "R"), inTextInput: false)?.Id);
         Assert.IsNull(CommandRegistry.Pick(WithGesture(r, "R"), inTextInput: true), "打字时不响应");
 
-        // 编辑模式里时间线上选中了图层 (一个或多个, 线组也算): R 显示旋转
-        var second = new Axphi.Core.Model.JudgeLine { Name = "2" };
-        main.Session.Chart.AddLine(second);
-        main.Session.NotifyViewStateChanged();
-        main.Timeline.SelectLine(main.Session.Chart.Lines[0], toggle: false);
-        Assert.AreEqual("view.revealRotation", CommandRegistry.Pick(WithGesture(r, "R"), inTextInput: false)?.Id, "选中一个图层");
-        main.Timeline.SelectLine(second, toggle: true);
-        Assert.AreEqual("view.revealRotation", CommandRegistry.Pick(WithGesture(r, "R"), inTextInput: false)?.Id, "选中多个图层");
-        var group = new Axphi.Core.Model.LineGroup { Name = "组" };
-        main.Session.Chart.Layout.Add(group);
-        main.Session.NotifyViewStateChanged();
-        main.Timeline.SelectNodes([group]);
-        Assert.AreEqual("view.revealRotation", CommandRegistry.Pick(WithGesture(r, "R"), inTextInput: false)?.Id, "选中线组");
+        // 编辑模式, 鼠标不在编辑区里 (例如在时间线上): R 显示旋转
+        main.LineEditor.IsPointerInside = false;
+        Assert.AreEqual("view.revealRotation", CommandRegistry.Pick(WithGesture(r, "R"), inTextInput: false)?.Id, "鼠标在编辑区外");
         main.Timeline.ClearLayerSelection();
-        Assert.AreEqual("note.flick", CommandRegistry.Pick(WithGesture(r, "R"), inTextInput: false)?.Id, "取消选中图层: 又是 Flick");
+        Assert.AreEqual("view.revealRotation", CommandRegistry.Pick(WithGesture(r, "R"), inTextInput: false)?.Id, "没选中图层也是旋转");
+
+        // 预览模式下鼠标标记不起作用
+        main.LineEditor.IsPointerInside = true;
+        main.LineEditor.Layout = Axphi.Presentation.LineEditor.CenterLayout.Preview;
+        Assert.AreEqual("view.revealRotation", CommandRegistry.Pick(WithGesture(r, "R"), inTextInput: false)?.Id, "非编辑模式");
 
         // A P S T、Shift+键、速度 V
         CollectionAssert.AreEqual(new[] { "A" }, r.Find("view.revealAnchor")!.Gestures.ToArray());
@@ -887,8 +885,8 @@ public sealed class KeybindingsTests
         var vm = new KeybindingsViewModel(r);
         Assert.AreEqual(0, vm.ConflictCount);
         Assert.IsFalse(vm.Find("note.flick")!.Slots[0].HasConflict);
-        Assert.AreEqual("仅在判定线编辑模式 (时间线上没有选中图层)", vm.Find("note.flick")!.ContextText);
-        Assert.AreEqual("仅在非判定线编辑模式, 或时间线上选中了图层", vm.Find("view.revealRotation")!.ContextText);
+        Assert.AreEqual("仅在判定线编辑模式 (鼠标在编辑区里)", vm.Find("note.flick")!.ContextText);
+        Assert.AreEqual("仅在非判定线编辑模式, 或鼠标不在编辑区里", vm.Find("view.revealRotation")!.ContextText);
         // 放置 Tap (判定线编辑模式) 和显示旋转可能同时生效 (编辑模式里选中了图层时): 分给同一个键算冲突; 和 Flick 也算
         Assert.IsTrue(ShortcutContext.CanOverlap(r.Find("note.tap")!.Context, r.Find("view.revealRotation")!.Context));
         Assert.IsTrue(ShortcutContext.CanOverlap(r.Find("note.tap")!.Context, r.Find("note.flick")!.Context));

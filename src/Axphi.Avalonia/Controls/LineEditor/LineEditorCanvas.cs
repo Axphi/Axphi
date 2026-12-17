@@ -444,11 +444,19 @@ public class LineEditorCanvas : Control, ICustomHitTest
         e.Pointer.Capture(null);
     }
 
+    protected override void OnPointerEntered(PointerEventArgs e)
+    {
+        base.OnPointerEntered(e);
+        if (_vm is not null) _vm.IsPointerInside = true;
+    }
+
     protected override void OnPointerExited(PointerEventArgs e)
     {
         base.OnPointerExited(e);
         SetHandleTip(WaveformHandle.None);
-        _vm?.PointerExited();
+        if (_vm is null) return;
+        _vm.IsPointerInside = false;
+        _vm.PointerExited();
     }
 
     protected override void OnPointerCaptureLost(PointerCaptureLostEventArgs e)

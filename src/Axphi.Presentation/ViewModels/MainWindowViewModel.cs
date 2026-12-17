@@ -121,16 +121,16 @@ public sealed partial class MainWindowViewModel : ObservableObject
     public ShortcutContext NotEditingLine => _notEditingLine ??= new("中间区域", "非判定线编辑模式", () => LineEditor.Layout == CenterLayout.Preview);
 
     /// <summary>
-    /// 快捷键场合: 判定线编辑模式, 且时间线上没有选中图层 (判定线或线组)。R 在这时放置 Flick。
+    /// 快捷键场合: 判定线编辑模式, 且鼠标在判定线编辑区里。R 在这时放置 Flick。
     /// 与 <see cref="RevealRotationKey"/> 互斥。
     /// </summary>
-    public ShortcutContext FlickKey => _flickKey ??= new("R 键", "判定线编辑模式 (时间线上没有选中图层)",
-        () => Timeline.SelectedNodes.Count == 0, parent: EditingLine);
+    public ShortcutContext FlickKey => _flickKey ??= new("R 键", "判定线编辑模式 (鼠标在编辑区里)",
+        () => LineEditor.IsPointerInside, parent: EditingLine);
 
     /// <summary>
-    /// 快捷键场合: 不在判定线编辑模式, 或者在判定线编辑模式但时间线上选中了图层 (与 <see cref="FlickKey"/> 互斥)。R 在这时显示旋转。
+    /// 快捷键场合: 不在判定线编辑模式, 或者鼠标不在判定线编辑区里 (与 <see cref="FlickKey"/> 互斥)。R 在这时显示旋转。
     /// </summary>
-    public ShortcutContext RevealRotationKey => _revealRotationKey ??= new("R 键", "非判定线编辑模式, 或时间线上选中了图层",
+    public ShortcutContext RevealRotationKey => _revealRotationKey ??= new("R 键", "非判定线编辑模式, 或鼠标不在编辑区里",
         () => !FlickKey.IsActive);
 
     private ShortcutContext? _editingLine, _notEditingLine, _flickKey, _revealRotationKey;
@@ -186,7 +186,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         Registry.Register("view.zoomFit", "时间线适合窗口", t.ZoomToFitCommand, "OemSemicolon");
         Registry.Register("view.revealAnimated", "显示有动画的属性 (UU: 改过的属性)", t.RevealAnimatedPropertiesCommand, "U");
         // A P S R T (同 AE): 只显示某个属性, 再按一次折叠; Shift+键 把它加入 / 移出当前显示的属性。速度 AE 里没有, 用 V (velocity)
-        // R 在判定线编辑模式里 (时间线上没有选中图层时) 是放置 Flick (见下面), 其他时候是显示旋转
+        // R 在判定线编辑模式里 (鼠标在编辑区里时) 是放置 Flick (见下面), 其他时候是显示旋转
         foreach (var (id, name, key) in new[]
                  {
                      ("anchor", "锚点", "A"), ("position", "位置", "P"), ("scale", "缩放", "S"), ("rotation", "旋转", "R"),
@@ -207,7 +207,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         Registry.Register("view.editorSplit", "并排判定线编辑区", le.ToggleSplitCommand, "Ctrl+Shift+E");
         Registry.Register("view.editorWaveform", "判定线编辑区显示波形", le.ToggleWaveformCommand, "Ctrl+Shift+W");
         // 放置 note 的键只在判定线编辑模式里有用; R 和显示旋转共用, 按当前模式和图层选择分开 (快捷键设置里不算冲突):
-        // 判定线编辑模式里时间线上选中了图层时 R 仍是显示旋转, 没选中图层时才是放置 Flick
+        // 判定线编辑模式里鼠标不在编辑区时 R 仍是显示旋转, 在编辑区里才是放置 Flick
         Registry.Register("note.tap", "放置 Tap", le.PlaceTapCommand, "Q").Context = EditingLine;
         Registry.Register("note.hold", "放置 Hold", le.PlaceHoldCommand, "W").Context = EditingLine;
         Registry.Register("note.drag", "放置 Drag", le.PlaceDragCommand, "E").Context = EditingLine;

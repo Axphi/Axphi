@@ -29,7 +29,7 @@ public sealed class AppCommand(string id, string displayName, ICommand command, 
 
 /// <summary>
 /// 快捷键生效的场合, 例如"判定线编辑模式"和"预览模式"。同一 <see cref="Group"/> 里名字不同的场合互斥 (任何时候最多一个生效),
-/// 所以分给它们的同一个手势不冲突: 例如 R 在判定线编辑模式里 (时间线上没有选中图层时) 放置 Flick, 其他时候显示旋转属性。
+/// 所以分给它们的同一个手势不冲突: 例如 R 在判定线编辑模式里 (鼠标在编辑区里时) 放置 Flick, 其他时候显示旋转属性。
 /// <para>场合可以是另一个场合的细分 (<see cref="Parent"/>): 只在上级场合生效时才可能生效, 所以和上级场合互斥的场合也和它互斥。</para>
 /// </summary>
 public sealed class ShortcutContext(string group, string name, Func<bool> isActive, ShortcutContext? parent = null)

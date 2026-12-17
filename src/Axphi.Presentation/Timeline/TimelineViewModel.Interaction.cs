@@ -1207,6 +1207,9 @@ public sealed partial class TimelineViewModel
 
     private JudgeLine? _editingLine;
 
+    /// <summary>音频行右键菜单里的 "分析 BPM..." (由主窗口处理)。</summary>
+    public event EventHandler? AnalyzeBpmRequested;
+
     public IReadOnlyList<TimelineAction> ContextActions(TimelineRow? row)
     {
         // 拍号行: 只有拍号相关的项 (没有图层菜单: 它的"删除"会删掉选中的图层)
@@ -1232,6 +1235,11 @@ public sealed partial class TimelineViewModel
             list.Add(TimelineAction.Separator);
             list.Add(new("入点设为开头 (无限)", () => ResetLineEdge(line, start: true), line.Start is not null));
             list.Add(new("出点设为结尾 (无限)", () => ResetLineEdge(line, start: false), line.End is not null));
+        }
+        if (row is AudioRow or AudioVolumeRow)
+        {
+            list.Add(TimelineAction.Separator);
+            list.Add(new("分析 BPM...", () => AnalyzeBpmRequested?.Invoke(this, EventArgs.Empty), Audio.Clip is not null));
         }
         if (row is PropertyRow pr)
         {

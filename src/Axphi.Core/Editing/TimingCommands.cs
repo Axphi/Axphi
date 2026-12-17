@@ -53,3 +53,25 @@ public sealed class RemoveRulerCommand(RulerGraph graph, Ruler ruler, string des
 
     public void Undo() => graph.Add(ruler);
 }
+
+/// <summary>替换整张 BPM 表 (初始 BPM + 全部 BPM 关键帧), 例如应用 BPM 分析的结果。撤销时原样放回原来的关键帧。</summary>
+public sealed class SetTempoCommand(TempoMap tempo, double initialBpm, IEnumerable<TempoKeyframe> keyframes, string description) : IUndoableCommand
+{
+    private readonly double _oldInitial = tempo.InitialBpm;
+    private readonly IReadOnlyList<TempoKeyframe> _old = tempo.Keyframes.ToList();
+    private readonly IReadOnlyList<TempoKeyframe> _new = keyframes.ToList();
+
+    public string Description { get; } = description;
+
+    public void Execute()
+    {
+        tempo.InitialBpm = initialBpm;
+        tempo.SetKeyframes(_new);
+    }
+
+    public void Undo()
+    {
+        tempo.InitialBpm = _oldInitial;
+        tempo.SetKeyframes(_old);
+    }
+}

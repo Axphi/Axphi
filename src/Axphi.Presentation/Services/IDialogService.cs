@@ -43,6 +43,9 @@ public interface IDialogService
     /// <summary>导入官谱前的选项 (父子关系、误差、合并斜坡)。点导入返回 true (选择在 <paramref name="viewModel"/> 里), 取消或关闭返回 false。</summary>
     Task<bool> ShowOfficialImportOptionsAsync(OfficialImportOptionsViewModel viewModel);
 
+    /// <summary>BPM 分析的结果 (选一种建议)。点应用返回 true (选择在 <paramref name="viewModel"/> 里), 取消或关闭返回 false。</summary>
+    Task<bool> ShowBpmAnalysisAsync(BpmAnalysisViewModel viewModel);
+
     /// <summary>
     /// 为耗时操作显示进度弹窗 (不等待, 操作期间挡住主窗口)。很快完成的操作不会闪出弹窗。
     /// 用完 Dispose 关闭; 用户点取消或关窗时 <see cref="IProgressDialog.CancellationToken"/> 被取消。

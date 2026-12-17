@@ -100,6 +100,9 @@ public sealed class AvaloniaDialogService : IDialogService
     public Task<bool> ShowOfficialImportOptionsAsync(OfficialImportOptionsViewModel viewModel) =>
         new OfficialImportDialog(viewModel).ShowDialog<bool>(Owner);
 
+    public Task<bool> ShowBpmAnalysisAsync(BpmAnalysisViewModel viewModel) =>
+        new BpmAnalysisDialog(viewModel).ShowDialog<bool>(Owner);
+
     public IProgressDialog ShowProgress(string title) => ProgressDialog.Show(Owner, title);
 
     private static async Task<string?> PickOne(string title, FilePickerFileType type)

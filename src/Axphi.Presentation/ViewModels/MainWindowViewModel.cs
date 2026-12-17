@@ -68,6 +68,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
             lastNoteCount = count;
         };
 
+        timeline.AnalyzeBpmRequested += (_, _) => AnalyzeBpmCommand.Execute(null);
+
         RegisterCommands();
     }
 
@@ -128,6 +130,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         Registry.Register("file.saveAs", "另存为", SaveAsCommand, "Ctrl+Shift+S");
         Registry.Register("file.newWindow", "新建窗口", NewWindowCommand, "Ctrl+Shift+N");
         Registry.Register("file.importAudio", "导入音频", ImportAudioCommand, "Ctrl+I");
+        Registry.Register("audio.analyzeBpm", "分析 BPM", AnalyzeBpmCommand);
         Registry.Register("file.importOfficial", "导入官谱", ImportOfficialCommand);
         Registry.Register("file.importRpe", "导入 RPE 谱面", ImportRpeCommand);
         Registry.Register("file.exportRpe", "导出 RPE 谱面", ExportRpeCommand);
@@ -304,6 +307,44 @@ public sealed partial class MainWindowViewModel : ObservableObject
             await _dialogs.ShowErrorAsync("保存失败", $"{path}\n\n{ex.Message}");
             return false;
         }
+    }
+
+    /// <summary>
+    /// 分析 BPM: 在后台分析导入的音频 (进度条, 可取消), 在对话框里给出建议 (BPM、第一拍、可信度、一半 / 两倍等其他可能),
+    /// 点 "应用" 才修改工程 (BPM、BPM 关键帧、音频偏移, 一步撤销)。
+    /// </summary>
+    [RelayCommand]
+    private async Task AnalyzeBpm()
+    {
+        var audio = Timeline.Audio;
+        if (audio.State == AudioTrackState.Loading) await audio.LoadTask;
+        if (audio.Clip is not { } clip)
+        {
+            await _dialogs.ShowMessageAsync("分析 BPM", audio.State == AudioTrackState.Failed
+                ? $"音频无法解码, 不能分析。\n\n{audio.Error}"
+                : "还没有音频。先用 文件 → 导入音频 导入歌曲。");
+            return;
+        }
+        BpmAnalysisResult? result;
+        using (var progress = _dialogs.ShowProgress("分析 BPM"))
+        {
+            try
+            {
+                result = await Task.Run(() => BpmAnalyzer.Analyze(clip, progress, progress.CancellationToken), progress.CancellationToken);
+            }
+            catch (OperationCanceledException)
+            {
+                return;
+            }
+        }
+        if (result is null)
+        {
+            await _dialogs.ShowMessageAsync("分析 BPM", "没有找到稳定的节拍 (音频太短、几乎静音或没有明显的节奏)。");
+            return;
+        }
+        var vm = new BpmAnalysisViewModel(result, Session.Chart, Session.Metadata.AudioOffsetMs, audio.FileName);
+        if (!await _dialogs.ShowBpmAnalysisAsync(vm) || vm.Plan is not { } plan) return;
+        plan.Apply(Session);
     }
 
     [RelayCommand]

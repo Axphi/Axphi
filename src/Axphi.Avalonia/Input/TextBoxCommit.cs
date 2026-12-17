@@ -7,7 +7,8 @@ using Avalonia.Interactivity;
 namespace Axphi.Input;
 
 /// <summary>
-/// 失去焦点才提交的输入框 (UpdateSourceTrigger=LostFocus) 的按键习惯: 回车提交并移开焦点, Esc 撤回这次输入并移开焦点。
+/// 失去焦点才提交的输入框 (UpdateSourceTrigger=LostFocus) 的按键习惯: 回车或 Esc 都提交并移开焦点。
+/// (Esc 不做撤回: 它留给 "退出判定线编辑模式", 见 MainWindow。)
 /// 用法: <c>&lt;TextBox input:TextBoxCommit.OnEnter="True" Text="{Binding X, UpdateSourceTrigger=LostFocus}" /&gt;</c>。
 /// 按键标记为已处理, 不会再触发窗口上的快捷键 (例如回车 = 重命名图层)。
 /// </summary>
@@ -36,10 +37,8 @@ public static class TextBoxCommit
         switch (e.Key)
         {
             case Key.Enter when !box.AcceptsReturn:
-                binding?.UpdateSource();
-                break;
             case Key.Escape:
-                binding?.UpdateTarget();
+                binding?.UpdateSource();
                 break;
             default:
                 return;

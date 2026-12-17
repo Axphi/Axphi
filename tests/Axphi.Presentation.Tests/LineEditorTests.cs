@@ -36,6 +36,22 @@ public sealed class LineEditorTests
         e.PointerReleased(mods);
     }
 
+    [TestMethod]
+    public void ExitEditMode_CancelsDragAndReturnsToPreview()
+    {
+        var (s, e, line) = Create();
+        Assert.IsFalse(e.ExitEditMode(), "不在编辑模式时不处理");
+        e.Layout = CenterLayout.Overlay;
+        int notes = line.Notes.Count;
+        e.PointerPressed(X(0), Y(1), InputModifiers.None);
+        e.PointerMoved(X(1), Y(2), InputModifiers.None);
+        Assert.IsTrue(e.ExitEditMode());
+        Assert.AreEqual(CenterLayout.Preview, e.Layout);
+        Assert.IsFalse(e.IsInteracting);
+        Assert.HasCount(notes, line.Notes);
+        Assert.IsFalse(s.History.CanUndo, "拖动被取消, 没有留下撤销记录");
+    }
+
     private static void Drag(LineEditorViewModel e, double x0, double y0, double x1, double y1, InputModifiers mods = InputModifiers.None)
     {
         e.PointerPressed(x0, y0, mods);

@@ -323,6 +323,19 @@ public sealed partial class LineEditorViewModel
         return true;
     }
 
+    /// <summary>
+    /// 退出判定线编辑模式 (窗口任何地方按 Esc): 取消进行中的拖动和未完成的 Hold, 回到只有预览的布局。
+    /// 已经不在编辑模式时返回 false。
+    /// </summary>
+    public bool ExitEditMode()
+    {
+        if (!IsVisible) return false;
+        CancelPendingHold();
+        if (IsInteracting) CancelInteraction();
+        Layout = CenterLayout.Preview;
+        return true;
+    }
+
     /// <summary>删除选中的 note (编辑区获得焦点时 Delete / X)。</summary>
     [RelayCommand]
     private void DeleteSelected()

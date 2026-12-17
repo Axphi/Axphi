@@ -1,8 +1,10 @@
-﻿using Avalonia.Controls;
+﻿using Avalonia;
+using Avalonia.Controls;
 using Avalonia.Data;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.LogicalTree;
+using Avalonia.VisualTree;
 using Axphi.Input;
 using Axphi.Core.Model;
 using Axphi.Presentation.LineEditor;
@@ -20,6 +22,8 @@ public partial class MainWindow : Window
         InitializeComponent();
         // 冒泡阶段处理快捷键: 文本框等控件先处理自己的按键
         AddHandler(KeyDownEvent, OnKeyDownBubble, RoutingStrategies.Bubble);
+        // Esc 在判定线编辑模式下随时随地退出编辑模式, 不论焦点在哪 (输入框里也是: 先提交再退出)
+        AddHandler(KeyDownEvent, OnEscapeTunnel, RoutingStrategies.Tunnel, handledEventsToo: true);
         AddHandler(PointerWheelChangedEvent, OnWheelTunnel, RoutingStrategies.Tunnel, handledEventsToo: true);
         AddHandler(PointerPressedEvent, OnPointerPressedTunnel, RoutingStrategies.Tunnel, handledEventsToo: true);
         // 难度 (可输入的下拉框) 平时失去焦点才提交, 回车也提交
@@ -114,6 +118,17 @@ public partial class MainWindow : Window
         foreach (var item in MainMenu.GetLogicalDescendants().OfType<MenuItem>())
             if (item.Tag is string id)
                 item.InputGesture = PlatformInput.ForDisplay(_shortcuts.GestureOf(id));
+    }
+
+    private void OnEscapeTunnel(object? sender, KeyEventArgs e)
+    {
+        if (e.Key != Key.Escape || e.KeyModifiers != KeyModifiers.None || ViewModel is not { } vm) return;
+        if (!vm.LineEditor.IsVisible) return;
+        var focused = FocusManager?.GetFocusedElement() as Visual;
+        if (focused?.GetSelfAndVisualAncestors().Any(v => v is TextBox or AvaloniaEdit.TextEditor) == true)
+            FocusManager?.Focus(null); // 输入框失去焦点 = 提交
+        vm.LineEditor.ExitEditMode();
+        e.Handled = true;
     }
 
     private void OnKeyDownBubble(object? sender, KeyEventArgs e) =>

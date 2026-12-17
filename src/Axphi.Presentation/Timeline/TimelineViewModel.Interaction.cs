@@ -573,7 +573,8 @@ public sealed partial class TimelineViewModel
                 if (CurrentDrop is { } drop) MoveSelectedTo(drop);
                 break;
             case DragKind.PickWhip when _pressRow is LineRow child && LineAtY(y) is { } parent:
-                if (!ReferenceEquals(parent, child.Line)) SetParent(child.Line, parent);
+                // 拖的是选中的线之一时, 所有选中的线都设为这个父级 (同 AE); 按住 Shift 时与设置相反
+                if (!ReferenceEquals(parent, child.Line)) SetParents(ParentTargets(child.Line), parent, mods.HasFlag(InputModifiers.Shift));
                 break;
             case DragKind.PendingScrub when IsSignScale((PropertyRow)_pressRow!):
                 ToggleSignAtPlayhead((PropertyRow)_pressRow!, _scrubComponent, _scrubIn);

@@ -3,6 +3,7 @@ using Axphi.Core.Editing;
 using Axphi.Core.History;
 using Axphi.Core.Model;
 using Axphi.Core.Timing;
+using Axphi.Presentation.Services;
 using CommunityToolkit.Mvvm.Input;
 
 namespace Axphi.Presentation.Timeline;
@@ -372,29 +373,95 @@ public sealed partial class TimelineViewModel
         return true;
     }
 
-    /// <summary>设置父判定线 (null 为无)。会成环时忽略, 返回 false。</summary>
-    public bool SetParent(JudgeLine line, JudgeLine? parent)
+    /// <summary>
+    /// 设置父判定线 (null 为无)。会成环时忽略, 返回 false。
+    /// 按设置 (<see cref="UserPreferences.ParentingBehavior"/>) 保持线在画面上不动或保留数值; <paramref name="invertPreference"/>
+    /// (按住 Shift) 时反过来 (同 AE)。
+    /// </summary>
+    public bool SetParent(JudgeLine line, JudgeLine? parent, bool invertPreference = false)
     {
         if (!CanSetParent(line, parent)) return false;
-        string? id = parent?.Id;
-        if (line.ParentId == id) return true;
-        Session.Execute(new SetValueCommand<string?>("设置父级", line, "parent", v => line.ParentId = v, line.ParentId, id));
+        SetParents([line], parent, invertPreference);
         return true;
     }
+
+    /// <summary>
+    /// 把几条判定线的父级都设为 <paramref name="parent"/> (一步撤销)。父级自己、会成环的线、父级已经是它的线跳过。
+    /// 保持位置时按游标时刻换算位置、缩放、旋转 (见 <see cref="ParentConversion"/>), 有无法完全保持的情况时发出
+    /// <see cref="ParentWarningRaised"/>。返回改了几条线。
+    /// </summary>
+    public int SetParents(IEnumerable<JudgeLine> lines, JudgeLine? parent, bool invertPreference = false)
+    {
+        string? id = parent?.Id;
+        var targets = lines.Distinct().Where(l => !ReferenceEquals(l, parent) && l.ParentId != id && CanSetParent(l, parent)).ToList();
+        if (targets.Count == 0) return 0;
+        bool keep = (Preferences.ParentingBehavior == ParentingBehavior.KeepPlacement) != invertPreference;
+        var warnings = new List<string>();
+        int changed = 0;
+        using var tx = Session.BeginTransaction("设置父级");
+        foreach (var line in targets)
+        {
+            // 前面的线换了父级不会让这条成环 (只会在它们本身之间), 稳妥起见再查一次
+            if (!CanSetParent(line, parent)) continue;
+            changed++;
+            if (!keep)
+            {
+                Session.Execute(new SetParentCommand(line, id));
+                continue;
+            }
+            // 依次换算: 每条线换父级时画面都不动, 所以后面的线看到的仍是原来的画面
+            var plan = ParentConversion.Plan(Chart, line, id, Playhead.Ms);
+            var reselect = plan.New is { } n
+                ? LineTransformState.KeyframePairs(line, plan.Old, n).Where(x => IsSelected(new KeyframeRef(x.Property, x.From))).ToList()
+                : [];
+            Session.Execute(new SetParentCommand(line, id, plan.Old, plan.New));
+            foreach (var (prop, _, to) in reselect) _selectedKeyframes.Add(new KeyframeRef(prop, to));
+            string name = string.IsNullOrEmpty(line.Name) ? "判定线" : line.Name;
+            warnings.AddRange(plan.Warnings.Select(w => $"{name}: {w}"));
+        }
+        tx.Commit();
+        if (warnings.Count > 0)
+        {
+            LastParentWarning = "设置父级时无法完全保持位置:\n" + string.Join("\n", warnings);
+            ParentWarningRaised?.Invoke(this, LastParentWarning);
+        }
+        else LastParentWarning = null;
+        return changed;
+    }
+
+    /// <summary>最近一次设置父级的提示 (没有提示时为 null)。</summary>
+    public string? LastParentWarning { get; private set; }
+
+    /// <summary>设置父级时无法完全保持位置 (属性表达式、关键帧表达式、锚点动画等), 请求视图提示用户。</summary>
+    public event EventHandler<string>? ParentWarningRaised;
+
+    /// <summary>
+    /// 父级菜单里选择时是否按住了 Shift (视图在菜单项被点击前设置, 用一次就清掉): 按住时与设置相反 (同 AE)。
+    /// </summary>
+    public bool ParentMenuShift { get; set; }
 
     /// <summary>父级显示名 ("无" 或父判定线的名字)。</summary>
     public string ParentName(JudgeLine line) =>
         line.ParentId is { } id && Chart.FindLine(id) is { } p ? (string.IsNullOrEmpty(p.Name) ? "判定线" : p.Name) : "无";
 
-    /// <summary>父级菜单: "无" + 其他判定线 (会成环的禁用), 当前父级打勾。</summary>
+    /// <summary>设置父级时作用的判定线 (同 AE): 这条线是选中的线之一时是所有选中的线, 否则只是它。</summary>
+    private List<JudgeLine> ParentTargets(JudgeLine line) => IsLineSelected(line) ? SelectedLines.ToList() : [line];
+
+    /// <summary>父级菜单: "无" + 其他判定线 (会成环的禁用), 当前父级打勾。选中多条线时对所有选中的线生效。</summary>
     public IReadOnlyList<TimelineAction> ParentChoices(JudgeLine line)
     {
-        var list = new List<TimelineAction> { new("无", () => SetParent(line, null), true, line.ParentId is null) };
+        void Choose(JudgeLine? parent)
+        {
+            bool shift = ParentMenuShift;
+            ParentMenuShift = false;
+            SetParents(ParentTargets(line), parent, shift);
+        }
+        var list = new List<TimelineAction> { new("无", () => Choose(null), true, line.ParentId is null) };
         foreach (var other in Chart.Lines)
         {
             if (ReferenceEquals(other, line)) continue;
             var target = other;
-            list.Add(new(string.IsNullOrEmpty(other.Name) ? "判定线" : other.Name, () => SetParent(line, target),
+            list.Add(new(string.IsNullOrEmpty(other.Name) ? "判定线" : other.Name, () => Choose(target),
                 CanSetParent(line, other), line.ParentId == other.Id));
         }
         return list;

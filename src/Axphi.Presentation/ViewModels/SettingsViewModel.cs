@@ -50,6 +50,9 @@ public sealed partial class SettingsViewModel : ObservableObject
                     OnPropertyChanged(nameof(SelectedCoordinateUnit));
                     OnPropertyChanged(nameof(CoordinateExample));
                     break;
+                case nameof(UserPreferences.ParentingBehavior):
+                    OnPropertyChanged(nameof(SelectedParentingBehavior));
+                    break;
             }
         };
         _editKeybindings = editKeybindings;
@@ -247,6 +250,22 @@ public sealed partial class SettingsViewModel : ObservableObject
         set
         {
             if (value is not null) Preferences.CoordinateUnit = value.Value;
+        }
+    }
+
+    public static IReadOnlyList<ChoiceOption<ParentingBehavior>> ParentingBehaviors { get; } =
+    [
+        new(ParentingBehavior.KeepPlacement, "保持位置不动 (同 AE)"),
+        new(ParentingBehavior.KeepValues, "保留数值 (线会跳)"),
+    ];
+
+    /// <summary>设置父级时保持位置不动还是保留数值 (本机)。设置父级时按住 Shift 与这里相反。</summary>
+    public ChoiceOption<ParentingBehavior>? SelectedParentingBehavior
+    {
+        get => ParentingBehaviors.FirstOrDefault(o => o.Value == Preferences.ParentingBehavior);
+        set
+        {
+            if (value is not null) Preferences.ParentingBehavior = value.Value;
         }
     }
 

@@ -113,13 +113,19 @@ public sealed class SceneEvaluator(Chart chart)
         return m;
     }
 
-    private Affine2 LocalOf(JudgeLine line, double ms, bool illegal)
+    private Affine2 LocalOf(JudgeLine line, double ms, bool illegal) => LocalTransform(line, ms, Time, illegal);
+
+    /// <summary>
+    /// 判定线自身的局部变换 (不含父线): 绕锚点缩放、旋转, 再平移到位置。
+    /// <paramref name="illegal"/> 为 false 时缩放按正负号取 ±1 (翻转)。
+    /// </summary>
+    public static Affine2 LocalTransform(JudgeLine line, double ms, ITimeResolver time, bool illegal)
     {
         var p = line.Properties;
-        var scale = p.Scale.Evaluate(ms, Time);
+        var scale = p.Scale.Evaluate(ms, time);
         if (!illegal) scale = SignScale.Snap(scale); // 合法模式: 只能翻转 (表达式的结果也按正负号取)
-        return Affine2.ScaleRotateAround(p.Anchor.Evaluate(ms, Time), scale, p.Rotation.Evaluate(ms, Time))
-             * Affine2.Translation(p.Position.Evaluate(ms, Time));
+        return Affine2.ScaleRotateAround(p.Anchor.Evaluate(ms, time), scale, p.Rotation.Evaluate(ms, time))
+             * Affine2.Translation(p.Position.Evaluate(ms, time));
     }
 
     // ================= note =================

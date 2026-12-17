@@ -14,12 +14,36 @@
          曲线名显示在面板标题条里 (MainWindow), 内容滚动时也看得见。
          排版以居中、左右对称为原则: 编辑器、数值、应用按钮、分栏标题、缩略图网格都以中线对称 -->
     <UserControl.Resources>
-        <!-- 预设按钮: 方形缩略图, 悬停显示名字和文本形式 -->
+        <!-- 预设按钮: 方形缩略图, 悬停显示名字和文本形式; 与当前曲线相同的高亮 (current) -->
         <DataTemplate x:Key="PresetButton" x:DataType="e:EasingPresetItem">
             <Button Classes="preset" Focusable="False" ToolTip.Tip="{Binding ToolTip}"
                     Command="{Binding $parent[ItemsControl].((e:EasingPanelViewModel)DataContext).UsePresetCommand}"
                     CommandParameter="{Binding}">
+                <ee:CurrentClass.IsCurrent>
+                    <MultiBinding Converter="{x:Static ee:EasingEqualsConverter.Instance}">
+                        <Binding Path="Easing" />
+                        <Binding Path="$parent[ItemsControl].((e:EasingPanelViewModel)DataContext).Curve" />
+                    </MultiBinding>
+                </ee:CurrentClass.IsCurrent>
                 <ee:EasingThumbnail Easing="{Binding Easing}" />
+            </Button>
+        </DataTemplate>
+        <!-- "读取"的候选: 整格是按钮 (缩略图 + 名字 + 个数), 固定大小; 名字太长截断, 全名在悬停提示里 -->
+        <DataTemplate x:Key="CandidateTile" x:DataType="e:EasingCandidate">
+            <Button Classes="candidate" Focusable="False" ToolTip.Tip="{Binding ToolTip}"
+                    Command="{Binding $parent[ItemsControl].((e:EasingPanelViewModel)DataContext).UseCandidateCommand}"
+                    CommandParameter="{Binding}">
+                <ee:CurrentClass.IsCurrent>
+                    <MultiBinding Converter="{x:Static ee:EasingEqualsConverter.Instance}">
+                        <Binding Path="Easing" />
+                        <Binding Path="$parent[ItemsControl].((e:EasingPanelViewModel)DataContext).Curve" />
+                    </MultiBinding>
+                </ee:CurrentClass.IsCurrent>
+                <StackPanel Spacing="1">
+                    <ee:EasingThumbnail Easing="{Binding Easing}" Width="40" Height="40" HorizontalAlignment="Center" />
+                    <TextBlock Classes="tileName" Text="{Binding Name}" />
+                    <TextBlock Classes="tileCount" Text="{Binding CountText}" />
+                </StackPanel>
             </Button>
         </DataTemplate>
         <!-- 缩略图网格: 固定格宽, 列数随宽度, 整块居中 -->
@@ -28,6 +52,9 @@
         </ItemsPanelTemplate>
         <ItemsPanelTemplate x:Key="FavoriteGrid">
             <ee:TileGridPanel CellWidth="40" Spacing="4" RowSpacing="6" />
+        </ItemsPanelTemplate>
+        <ItemsPanelTemplate x:Key="CandidateGrid">
+            <ee:TileGridPanel CellWidth="64" Spacing="4" RowSpacing="4" />
         </ItemsPanelTemplate>
     </UserControl.Resources>
 
@@ -63,13 +90,47 @@
             <Setter Property="VerticalAlignment" Value="Center" />
             <Setter Property="Margin" Value="1,0,6,0" />
         </Style>
+        <!-- 与当前曲线相同的格子: 蓝框 -->
+        <Style Selector="Button.current /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="BorderBrush" Value="{StaticResource AxAccentBrush}" />
+            <Setter Property="BorderThickness" Value="1.5" />
+        </Style>
         <Style Selector="Button.apply">
             <Setter Property="HorizontalAlignment" Value="Center" />
             <Setter Property="HorizontalContentAlignment" Value="Center" />
-            <Setter Property="MinWidth" Value="128" />
+            <Setter Property="MinWidth" Value="112" />
+            <Setter Property="VerticalContentAlignment" Value="Center" />
             <Setter Property="Height" Value="28" />
             <Setter Property="Padding" Value="24,0" />
             <Setter Property="CornerRadius" Value="4" />
+        </Style>
+        <!-- 应用两边的小按钮 (读取、+): 等宽, 应用保持居中 -->
+        <Style Selector="Button.side">
+            <Setter Property="Width" Value="44" />
+            <Setter Property="Height" Value="28" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="HorizontalContentAlignment" Value="Center" />
+            <Setter Property="VerticalContentAlignment" Value="Center" />
+            <Setter Property="CornerRadius" Value="4" />
+        </Style>
+        <!-- 候选格子 -->
+        <Style Selector="Button.candidate">
+            <Setter Property="Width" Value="64" />
+            <Setter Property="Padding" Value="2,3" />
+            <Setter Property="MinHeight" Value="0" />
+            <Setter Property="HorizontalContentAlignment" Value="Center" />
+            <Setter Property="Background" Value="Transparent" />
+        </Style>
+        <Style Selector="TextBlock.tileName">
+            <Setter Property="FontSize" Value="10.5" />
+            <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+            <Setter Property="MaxWidth" Value="58" />
+            <Setter Property="HorizontalAlignment" Value="Center" />
+        </Style>
+        <Style Selector="TextBlock.tileCount">
+            <Setter Property="FontSize" Value="10" />
+            <Setter Property="Foreground" Value="{StaticResource AxTextDimBrush}" />
+            <Setter Property="HorizontalAlignment" Value="Center" />
         </Style>
         <!-- 组之间的浅色细线 -->
         <Style Selector="Border.groupSeparator">
@@ -126,10 +187,39 @@
                 <c:ValueBox Classes="bezierValue" MinWidth="14" Padding="2,0,1,0" Source="{Binding Y2}" ToolTip.Tip="y2: 第二个控制点 Y (可超出 0~1, 即过冲)" />
             </StackPanel>
 
-            <Button Classes="accent apply" Content="应用" Margin="0,10,0,0"
-                    Focusable="False" Command="{Binding ApplyCommand}" ToolTip.Tip="{Binding SelectionText}" />
+            <!-- 读取 | 应用 | +: 应用居中, 两边等宽的小按钮贴着它 -->
+            <Grid ColumnDefinitions="*,Auto,*" Margin="0,10,0,0">
+                <Button Grid.Column="0" Classes="side" Content="读取" HorizontalAlignment="Right" Margin="0,0,6,0"
+                        Focusable="False" Command="{Binding ReadCommand}"
+                        ToolTip.Tip="读取选中关键帧的缓动作为当前曲线 (不修改关键帧)。两个关键帧读它们之间那一段的; 缓动不止一种时列出来让你挑" />
+                <Button Grid.Column="1" Classes="accent apply" Content="应用"
+                        Focusable="False" Command="{Binding ApplyCommand}" ToolTip.Tip="{Binding SelectionText}" />
+                <Button Grid.Column="2" Classes="side" Content="+" FontSize="17" HorizontalAlignment="Left" Margin="6,0,0,0"
+                        Focusable="False" Command="{Binding AddCurrentToFavoritesCommand}"
+                        ToolTip.Tip="收藏当前曲线 (立即加入收藏栏, 自动命名; 在收藏栏里右键可改名)" />
+            </Grid>
             <TextBlock Text="{Binding Message}" Foreground="#E07070" TextWrapping="Wrap" FontSize="11" TextAlignment="Center" Margin="0,6,0,0"
                        IsVisible="{Binding Message, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+            <TextBlock Text="{Binding Notice}" Foreground="{StaticResource AxTextDimBrush}" TextWrapping="Wrap" FontSize="11" TextAlignment="Center" Margin="0,6,0,0"
+                       IsVisible="{Binding Notice, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+
+            <!-- 读取的候选 (选中的关键帧缓动不止一种时): 固定大小的格子, 最多显示约两行半, 多了在框内滚动; × 收起 -->
+            <Border IsVisible="{Binding HasCandidates}" Margin="0,8,0,0" Padding="6,4,6,6" CornerRadius="4"
+                    Background="{StaticResource AxPanelHeaderBrush}" BorderBrush="{StaticResource AxBorderBrush}" BorderThickness="1">
+                <DockPanel>
+                    <DockPanel DockPanel.Dock="Top" Margin="0,0,0,4">
+                        <Button DockPanel.Dock="Right" Content="×" FontSize="14" Width="22" Height="22" Padding="0" MinHeight="0"
+                                HorizontalContentAlignment="Center" VerticalContentAlignment="Center" Background="Transparent"
+                                Focusable="False" Command="{Binding CloseCandidatesCommand}" ToolTip.Tip="收起" />
+                        <TextBlock Text="{Binding CandidatesTitle}" FontSize="11" TextWrapping="Wrap" VerticalAlignment="Center"
+                                   Foreground="{StaticResource AxTextDimBrush}" Margin="2,0,4,0" />
+                    </DockPanel>
+                    <ScrollViewer MaxHeight="196" HorizontalScrollBarVisibility="Disabled">
+                        <ItemsControl ItemsSource="{Binding Candidates}" ItemTemplate="{StaticResource CandidateTile}"
+                                      ItemsPanel="{StaticResource CandidateGrid}" />
+                    </ScrollViewer>
+                </DockPanel>
+            </Border>
 
             <!-- 预设: 特殊 / 贝塞尔 / 收藏 / 自定义 -->
             <TabControl Classes="presetTabs" Padding="0,8,0,0" Margin="0,14,0,0" SelectedIndex="{Binding PresetTabIndex}">
@@ -153,37 +243,50 @@
                                   ItemsPanel="{StaticResource PresetGrid}" />
                 </TabItem>
 
-                <TabItem Header="收藏" ToolTip.Tip="自己的曲线 (所有工程共用)。点 + 收藏当前曲线; 右键收藏可改名、删除、移动">
-                    <!-- 第一格是 + (收藏当前曲线), 后面是收藏; 列表在代码里拼 (见 EasingPanelView.FavoriteTiles) -->
-                    <ItemsControl x:Name="FavoritesList" ItemsPanel="{StaticResource FavoriteGrid}">
-                        <ItemsControl.DataTemplates>
-                            <DataTemplate DataType="v:AddFavoriteTile" x:DataType="v:AddFavoriteTile">
-                                <!-- 收藏当前曲线: 弹出名称框 -->
-                                <Button Classes="preset" Content="+" FontSize="18"
-                                        HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
-                                        Focusable="False" ToolTip.Tip="收藏当前曲线" Click="OnAddFavorite" />
-                            </DataTemplate>
-                            <DataTemplate DataType="e:EasingFavorite" x:DataType="e:EasingFavorite">
-                                <StackPanel ToolTip.Tip="{Binding ToolTip}">
-                                    <Button Classes="preset" Focusable="False"
-                                            Command="{Binding $parent[ItemsControl].((e:EasingPanelViewModel)DataContext).UseFavoriteCommand}"
-                                            CommandParameter="{Binding}">
-                                        <ee:EasingThumbnail Easing="{Binding Easing}" />
-                                        <Button.ContextMenu>
-                                            <ContextMenu>
-                                                <MenuItem Header="重命名..." Click="OnRenameFavorite" />
-                                                <MenuItem Header="往前移" Click="OnMoveFavoriteBack" />
-                                                <MenuItem Header="往后移" Click="OnMoveFavoriteForward" />
-                                                <Separator />
-                                                <MenuItem Header="删除" Click="OnDeleteFavorite" />
-                                            </ContextMenu>
-                                        </Button.ContextMenu>
-                                    </Button>
-                                    <TextBlock Classes="favName" Text="{Binding Name}" Margin="0,2,0,0" />
-                                </StackPanel>
-                            </DataTemplate>
-                        </ItemsControl.DataTemplates>
-                    </ItemsControl>
+                <TabItem Header="收藏" ToolTip.Tip="自己的曲线 (所有工程共用)。点 + 收藏当前曲线; 拖动收藏可调整顺序; 右键收藏可改名、删除、移动">
+                    <!-- 第一格是 + (收藏当前曲线并命名), 后面是收藏; 列表在代码里拼 (见 EasingPanelView.FavoriteTiles)。
+                         拖动排序的插入线画在上面一层 (DropIndicator), 不参与命中测试 -->
+                    <Panel>
+                        <ItemsControl x:Name="FavoritesList" ItemsPanel="{StaticResource FavoriteGrid}">
+                            <ItemsControl.DataTemplates>
+                                <DataTemplate DataType="v:AddFavoriteTile" x:DataType="v:AddFavoriteTile">
+                                    <!-- 收藏当前曲线: 弹出名称框 -->
+                                    <Button Classes="preset" Content="+" FontSize="18"
+                                            HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
+                                            Focusable="False" ToolTip.Tip="收藏当前曲线并命名" Click="OnAddFavorite" />
+                                </DataTemplate>
+                                <DataTemplate DataType="e:EasingFavorite" x:DataType="e:EasingFavorite">
+                                    <StackPanel ToolTip.Tip="{Binding ToolTip}">
+                                        <Button Classes="preset" Focusable="False"
+                                                Command="{Binding $parent[ItemsControl].((e:EasingPanelViewModel)DataContext).UseFavoriteCommand}"
+                                                CommandParameter="{Binding}">
+                                            <ee:CurrentClass.IsCurrent>
+                                                <MultiBinding Converter="{x:Static ee:EasingEqualsConverter.Instance}">
+                                                    <Binding Path="Easing" />
+                                                    <Binding Path="$parent[ItemsControl].((e:EasingPanelViewModel)DataContext).Curve" />
+                                                </MultiBinding>
+                                            </ee:CurrentClass.IsCurrent>
+                                            <ee:EasingThumbnail Easing="{Binding Easing}" />
+                                            <Button.ContextMenu>
+                                                <ContextMenu>
+                                                    <MenuItem Header="重命名..." Click="OnRenameFavorite" />
+                                                    <MenuItem Header="往前移" Click="OnMoveFavoriteBack" />
+                                                    <MenuItem Header="往后移" Click="OnMoveFavoriteForward" />
+                                                    <Separator />
+                                                    <MenuItem Header="删除" Click="OnDeleteFavorite" />
+                                                </ContextMenu>
+                                            </Button.ContextMenu>
+                                        </Button>
+                                        <TextBlock Classes="favName" Text="{Binding Name}" Margin="0,2,0,0" />
+                                    </StackPanel>
+                                </DataTemplate>
+                            </ItemsControl.DataTemplates>
+                        </ItemsControl>
+                        <Canvas IsHitTestVisible="False">
+                            <Border x:Name="DropIndicator" Width="2" CornerRadius="1" IsVisible="False"
+                                    Background="{StaticResource AxAccentBrush}" />
+                        </Canvas>
+                    </Panel>
                 </TabItem>
 
                 <TabItem Header="自定义" ToolTip.Tip="输入公式 f(x) 和定义域 [a, b], 自动归一化成从 0 到 1 的曲线 (不用自己凑系数)。也可以粘贴一行: f(x); a, b">
@@ -200,10 +303,12 @@
                             <TextBlock Classes="customLabel" Text="定义域 [" />
                             <TextBox Classes="customInput domainInput" Text="{Binding CustomStart}" ToolTip.Tip="定义域起点 a (可写 pi/2 这样的常量表达式)" />
                             <TextBlock Classes="customLabel" Text="," />
-                            <TextBox Classes="customInput domainInput" Text="{Binding CustomEnd}" ToolTip.Tip="定义域终点 b (须大于 a)" />
+                            <TextBox Classes="customInput domainInput" Text="{Binding CustomEnd}" ToolTip.Tip="定义域终点 b (不能等于 a; 小于 a 时 x 从 a 倒着取到 b)" />
                             <TextBlock Classes="customLabel" Text="]" />
                         </StackPanel>
                         <TextBlock Classes="customNote" Foreground="#E07070" Text="{Binding CustomError}" IsVisible="{Binding HasCustomError}" />
+                        <TextBlock Classes="customNote" Foreground="#E0B050" Text="{Binding CustomWarning}" IsVisible="{Binding HasCustomWarning}"
+                                   ToolTip.Tip="奇点附近的值 (±∞ 或绝对值过大) 截到界限 = 1e6 × max(1, |f(a)|, |f(b)|); 应用后的曲线与这里显示的一致" />
                         <TextBlock Classes="customNote" Foreground="{StaticResource AxTextBrush}" Text="{Binding CustomHint}" IsVisible="{Binding HasCustomHint}" />
                         <TextBlock Classes="customNote" Foreground="{StaticResource AxTextDimBrush}" Margin="0,2,0,0"
                                    Text="例: x^2 ; Math.sin(x) 定义域 [0, pi/2]" />

@@ -599,11 +599,15 @@ public sealed class EasingPanelTests
         Assert.AreEqual(0, e.P.Samples[0].Y, 1e-12);
         Assert.AreEqual(1, e.P.Samples[^1].Y, 1e-12);
 
-        // 常量表达式也能当定义域
+        // 常量表达式也能当定义域; a > b 合法 (倒着取), 只提示
         e.P.CustomEnd = "Math.PI";
-        Assert.IsTrue(e.P.HasCustomError, "a > b");
-        StringAssert.Contains(e.P.CustomError, "a < b");
-        Assert.AreEqual(new MathEasing("sin(x)", 5, 10), e.P.Curve, "保持上一条有效曲线");
+        Assert.IsFalse(e.P.HasCustomError, e.P.CustomError);
+        Assert.AreEqual(new MathEasing("sin(x)", 5, Math.PI), e.P.Curve);
+        StringAssert.Contains(e.P.CustomHint, "a > b: x 从 a 倒着取到 b");
+        // a = b 才是错误
+        e.P.CustomEnd = "5";
+        StringAssert.Contains(e.P.CustomError, "定义域两端不能相同 (a = b)");
+        Assert.AreEqual(new MathEasing("sin(x)", 5, Math.PI), e.P.Curve, "保持上一条有效曲线");
         e.P.CustomStart = "0";
         e.P.CustomEnd = "pi/2";
         Assert.AreEqual(new MathEasing("sin(x)", 0, Math.PI / 2), e.P.Curve);
@@ -629,8 +633,8 @@ public sealed class EasingPanelTests
 
         e.P.CustomFormula = "sin(pi*x)";
         StringAssert.Contains(e.P.CustomError, "太接近");
-        e.P.CustomFormula = "1/(x-0.5)";
-        StringAssert.Contains(e.P.CustomError, "在定义域内有无效值 (x = 0.5)");
+        e.P.CustomFormula = "0/(x-0.5)";
+        StringAssert.Contains(e.P.CustomError, "定义域内有无定义的值 (x = 0.5)");
         e.P.CustomStart = "abc";
         e.P.CustomFormula = "x";
         StringAssert.Contains(e.P.CustomError, "a 不是数");
@@ -752,5 +756,328 @@ public sealed class EasingPanelTests
         Assert.AreEqual(m, back);
         Assert.IsFalse(EasingText.TryParse("math: sin(pi*x)", out _), "无法归一化");
         Assert.IsFalse(EasingText.TryParse("math: sin(x); 5", out _));
+    }
+
+    // ================= 读取 =================
+
+    /// <summary>在旋转属性上加 n 个关键帧 (每 100ms 一个), 缓动依次取 <paramref name="easings"/>。</summary>
+    private static List<Keyframe<double>> AddMany(Env e, params Easing[] easings)
+    {
+        var list = new List<Keyframe<double>>();
+        for (int i = 0; i < easings.Length; i++)
+        {
+            var k = new Keyframe<double>(TimeRef.Ms(i * 100), i, easings[i]);
+            e.Rotation.AddKeyframe(k);
+            list.Add(k);
+        }
+        return list;
+    }
+
+    [TestMethod]
+    public void Read_DisabledWithoutKeyframes()
+    {
+        var e = Create();
+        Assert.IsFalse(e.P.ReadCommand.CanExecute(null));
+        var (a, _, _) = AddThree(e, Easing.Linear, Easing.Linear, Easing.Linear);
+        Select(e, a);
+        Assert.IsTrue(e.P.ReadCommand.CanExecute(null));
+        e.T.SelectKeyframes([]);
+        Assert.IsFalse(e.P.ReadCommand.CanExecute(null));
+    }
+
+    [TestMethod]
+    public void Read_OneKeyframe_LoadsItsEasing_SwitchesTab_DoesNotApply()
+    {
+        var e = Create();
+        var bez = new BezierEasing(0.1, 0.8, 0.3, 1);
+        var cubic = new PresetEasing(EasingPreset.CubicOut);
+        var math = new MathEasing("sin(x)", 5, 10);
+        var (a, b, c) = AddThree(e, bez, cubic, math);
+        e.P.UseCurve(Easing.Hold);
+
+        Select(e, b);
+        e.P.ReadCommand.Execute(null);
+        Assert.AreEqual(cubic, e.P.Curve);
+        Assert.AreEqual(EasingPanelViewModel.SpecialTabIndex, e.P.PresetTabIndex, "特殊缓动 → 特殊栏");
+        Assert.IsFalse(e.P.HasCandidates);
+
+        Select(e, a);
+        e.P.ReadCommand.Execute(null);
+        Assert.AreEqual(bez, e.P.Curve);
+        Assert.AreEqual(EasingPanelViewModel.BezierTabIndex, e.P.PresetTabIndex, "贝塞尔 → 贝塞尔栏");
+
+        // 公式 → 自定义栏, 三个框填好 (即使框里原来是输错的文字)
+        e.P.PresetTabIndex = EasingPanelViewModel.CustomTabIndex;
+        e.P.CustomFormula = "x +";
+        Assert.IsTrue(e.P.HasCustomError);
+        Select(e, c);
+        e.P.ReadCommand.Execute(null);
+        Assert.AreEqual(math, e.P.Curve);
+        Assert.AreEqual(EasingPanelViewModel.CustomTabIndex, e.P.PresetTabIndex);
+        Assert.AreEqual("sin(x)", e.P.CustomFormula);
+        Assert.AreEqual("5", e.P.CustomStart);
+        Assert.AreEqual("10", e.P.CustomEnd);
+        Assert.IsFalse(e.P.HasCustomError);
+        Assert.IsTrue(e.P.CanApply);
+
+        // 读取不写关键帧, 也不进撤销栈
+        CollectionAssert.AreEqual(new Easing[] { bez, cubic, math }, Easings(e).ToArray());
+        Assert.IsFalse(e.S.History.CanUndo);
+
+        // 线性、定格在贝塞尔栏
+        Assert.AreEqual(EasingPanelViewModel.BezierTabIndex, EasingPanelViewModel.TabFor(Easing.Linear));
+        Assert.AreEqual(EasingPanelViewModel.BezierTabIndex, EasingPanelViewModel.TabFor(Easing.Hold));
+    }
+
+    [TestMethod]
+    public void Read_TwoKeyframes_ReadsTheSegmentBetweenThem()
+    {
+        var e = Create();
+        var first = new PresetEasing(EasingPreset.QuadIn);
+        var second = new PresetEasing(EasingPreset.QuadOut);
+        var (a, b, _) = AddThree(e, first, second, Easing.Linear);
+
+        // 到下一个 (默认): 前一个关键帧的缓动, 与选择的先后无关
+        e.T.SelectKeyframes([new KeyframeRef(e.Rotation, b), new KeyframeRef(e.Rotation, a)]);
+        e.P.ReadCommand.Execute(null);
+        Assert.AreEqual(first, e.P.Curve);
+        Assert.IsFalse(e.P.HasCandidates);
+
+        // 从上一个: 那一段由后一个关键帧决定
+        e.S.Chart.EasingDirection = EasingDirection.FromPrevious;
+        e.P.UseCurve(Easing.Hold);
+        e.P.ReadCommand.Execute(null);
+        Assert.AreEqual(second, e.P.Curve);
+    }
+
+    [TestMethod]
+    public void Read_TwoKeyframesSameTime_DifferentEasings_ShowsCandidates()
+    {
+        var e = Create();
+        var ka = new Keyframe<double>(TimeRef.Ms(0), 0, Easing.Hold);
+        var kb = new Keyframe<double>(TimeRef.Ms(0), 1, Easing.Linear);
+        e.Rotation.AddKeyframe(ka);
+        ((IAnimatedProperty)e.Line.Properties.Opacity).AddKeyframe(kb);
+        e.T.SelectKeyframes([new KeyframeRef(e.Rotation, ka), new KeyframeRef(e.Line.Properties.Opacity, kb)]);
+        e.P.ReadCommand.Execute(null);
+        Assert.IsTrue(e.P.HasCandidates, "同一时刻分不出先后, 让用户挑");
+        Assert.HasCount(2, e.P.Candidates);
+    }
+
+    [TestMethod]
+    public void Read_ManyIdentical_LoadsDirectly()
+    {
+        var e = Create();
+        var cubic = new PresetEasing(EasingPreset.CubicInOut);
+        var kfs = AddMany(e, cubic, cubic, cubic, cubic);
+        Select(e, [.. kfs]);
+        e.P.ReadCommand.Execute(null);
+        Assert.AreEqual(cubic, e.P.Curve);
+        Assert.IsFalse(e.P.HasCandidates);
+    }
+
+    [TestMethod]
+    public void Read_ManyDifferent_ListsCandidates_SortedByCount_UseKeepsListOpen()
+    {
+        var e = Create();
+        var quad = new PresetEasing(EasingPreset.QuadOut);
+        var bez = new BezierEasing(0.2, 0.7, 0.4, 1);
+        var math = new MathEasing("1/x", -1, 1);
+        var favCurve = new BezierEasing(0.5, 0, 0.5, 1);
+        e.P.UseCurve(favCurve);
+        e.P.AddFavorite("我的超长名字的收藏曲线");
+        var kfs = AddMany(e, bez, quad, quad, math, quad, bez, favCurve, Easing.Hold);
+        Select(e, [.. kfs]);
+        e.P.UseCurve(Easing.Linear);
+
+        e.P.ReadCommand.Execute(null);
+        Assert.IsTrue(e.P.HasCandidates);
+        Assert.AreEqual(Easing.Linear, e.P.Curve, "列出候选时不改当前曲线");
+        Assert.AreEqual("8 个关键帧有 5 种缓动, 点一种读取", e.P.CandidatesTitle);
+        // 按个数从多到少, 一样多按最早的关键帧
+        CollectionAssert.AreEqual(new Easing[] { quad, bez, math, favCurve, Easing.Hold }, e.P.Candidates.Select(c => c.Easing).ToArray());
+        CollectionAssert.AreEqual(new[] { 3, 2, 1, 1, 1 }, e.P.Candidates.Select(c => c.Count).ToArray());
+        Assert.AreEqual("二次 缓出", e.P.Candidates[0].Name);
+        Assert.AreEqual("我的超长名字的收藏曲线", e.P.Candidates[3].Name, "收藏过的用收藏名");
+        Assert.AreEqual("定格", e.P.Candidates[4].Name);
+        Assert.AreEqual("×3", e.P.Candidates[0].CountText);
+        StringAssert.Contains(e.P.Candidates[2].ToolTip, "math: 1/x; -1, 1");
+
+        // 点候选: 载入并切栏, 列表不收起 (可以接着比较)
+        e.P.UseCandidateCommand.Execute(e.P.Candidates[2]);
+        Assert.AreEqual(math, e.P.Curve);
+        Assert.AreEqual(EasingPanelViewModel.CustomTabIndex, e.P.PresetTabIndex);
+        Assert.AreEqual("1/x", e.P.CustomFormula);
+        Assert.IsTrue(e.P.HasCustomWarning, "奇点: 警告");
+        Assert.IsTrue(e.P.HasCandidates);
+        e.P.UseCandidateCommand.Execute(e.P.Candidates[0]);
+        Assert.AreEqual(quad, e.P.Curve);
+        Assert.AreEqual(EasingPanelViewModel.SpecialTabIndex, e.P.PresetTabIndex);
+        CollectionAssert.AreEqual(new Easing[] { bez, quad, quad, math, quad, bez, favCurve, Easing.Hold }, Easings(e).ToArray(), "读取不写关键帧");
+
+        // 收起
+        e.P.CloseCandidatesCommand.Execute(null);
+        Assert.IsFalse(e.P.HasCandidates);
+        Assert.IsEmpty(e.P.Candidates);
+    }
+
+    [TestMethod]
+    public void Read_Candidates_CloseWhenSelectionOrKeyframesChange()
+    {
+        var e = Create();
+        var kfs = AddMany(e, Easing.Linear, Easing.Hold, new PresetEasing(EasingPreset.SineIn));
+        Select(e, [.. kfs]);
+        e.P.ReadCommand.Execute(null);
+        Assert.IsTrue(e.P.HasCandidates);
+
+        // 无关的界面刷新 (同样的选择) 不收起
+        e.S.NotifyViewStateChanged();
+        Assert.IsTrue(e.P.HasCandidates);
+
+        // 换了选择: 收起
+        Select(e, kfs[0], kfs[1]);
+        Assert.IsFalse(e.P.HasCandidates);
+
+        // 应用 (关键帧的缓动变了): 收起
+        Select(e, [.. e.Rotation.KeyframeList]);
+        e.P.ReadCommand.Execute(null);
+        Assert.IsTrue(e.P.HasCandidates);
+        e.P.UseCandidateCommand.Execute(e.P.Candidates[0]);
+        e.P.ApplyCommand.Execute(null);
+        Assert.IsFalse(e.P.HasCandidates);
+    }
+
+    // ================= + (立即收藏) =================
+
+    [TestMethod]
+    public void AddCurrentToFavorites_AddsWithDefaultName_NoDuplicates_Persists()
+    {
+        var e = Create();
+        var c1 = new BezierEasing(0.3, 0, 0.7, 1);
+        e.P.UseCurve(c1);
+        Assert.IsTrue(e.P.AddCurrentToFavoritesCommand.CanExecute(null));
+        e.P.AddCurrentToFavoritesCommand.Execute(null);
+        Assert.HasCount(1, e.P.Favorites);
+        Assert.AreEqual("收藏 1", e.P.Favorites[0].Name);
+        Assert.AreEqual(c1, e.P.Favorites[0].Easing);
+        Assert.AreEqual("已收藏为「收藏 1」", e.P.Notice);
+
+        // 同样的曲线不重复收藏
+        e.P.AddCurrentToFavoritesCommand.Execute(null);
+        Assert.HasCount(1, e.P.Favorites);
+        Assert.AreEqual("已在收藏里: 收藏 1", e.P.Notice);
+
+        // 曲线一变提示就清掉
+        e.P.UseCurve(new PresetEasing(EasingPreset.BackOut));
+        Assert.AreEqual("", e.P.Notice);
+        e.P.AddCurrentToFavoritesCommand.Execute(null);
+        Assert.AreEqual("收藏 2", e.P.Favorites[1].Name);
+
+        var reloaded = new EasingFavoritesStore(FavPath).Load();
+        CollectionAssert.AreEqual(new[] { "收藏 1", "收藏 2" }, reloaded.Select(f => f.Name).ToArray());
+    }
+
+    [TestMethod]
+    public void AddCurrentToFavorites_DisabledWhileCustomInputInvalid()
+    {
+        var e = Create();
+        e.P.PresetTabIndex = EasingPanelViewModel.CustomTabIndex;
+        e.P.CustomFormula = "x^2 +";
+        Assert.IsFalse(e.P.AddCurrentToFavoritesCommand.CanExecute(null));
+        e.P.PresetTabIndex = EasingPanelViewModel.BezierTabIndex;
+        Assert.IsTrue(e.P.AddCurrentToFavoritesCommand.CanExecute(null));
+        e.P.PresetTabIndex = EasingPanelViewModel.CustomTabIndex;
+        e.P.CustomFormula = "x^2";
+        Assert.IsTrue(e.P.AddCurrentToFavoritesCommand.CanExecute(null));
+    }
+
+    // ================= 收藏: 拖动排序 =================
+
+    [TestMethod]
+    [DataRow(0, 0, "A,B,C,D")] // 放回自己前面: 不动
+    [DataRow(0, 1, "A,B,C,D")] // 放到自己后面: 不动
+    [DataRow(0, 2, "B,A,C,D")]
+    [DataRow(0, 4, "B,C,D,A")]
+    [DataRow(3, 0, "D,A,B,C")]
+    [DataRow(2, 1, "A,C,B,D")]
+    [DataRow(1, 3, "A,C,B,D")]
+    [DataRow(1, 99, "A,C,D,B")] // 超出范围: 放到最后
+    public void MoveFavoriteTo_InsertsBeforeIndex_Persists(int from, int insertBefore, string expected)
+    {
+        var e = Create();
+        foreach (var (n, i) in new[] { ("A", 0), ("B", 1), ("C", 2), ("D", 3) })
+        {
+            e.P.UseCurve(new BezierEasing(0.1 * (i + 1), 0, 0.5, 1));
+            e.P.AddFavorite(n);
+        }
+        bool moved = e.P.MoveFavoriteTo(e.P.Favorites[from], insertBefore);
+        Assert.AreEqual(expected != "A,B,C,D", moved);
+        Assert.AreEqual(expected, string.Join(",", e.P.Favorites.Select(f => f.Name)));
+        Assert.AreEqual(expected, string.Join(",", new EasingFavoritesStore(FavPath).Load().Select(f => f.Name)), "顺序写入文件");
+    }
+
+    // ================= 自定义: 奇点 =================
+
+    [TestMethod]
+    public void Custom_Singularity_WarnsInYellow_ApplyStaysEnabled_SavedCurveMatchesDisplay()
+    {
+        var e = Create();
+        var (a, _, _) = AddThree(e, Easing.Linear, Easing.Linear, Easing.Linear);
+        Select(e, a);
+        e.P.PresetTabIndex = EasingPanelViewModel.CustomTabIndex;
+        e.P.CustomFormula = "1/x";
+        e.P.CustomStart = "-1";
+        e.P.CustomEnd = "1";
+        Assert.IsFalse(e.P.HasCustomError, e.P.CustomError);
+        Assert.IsTrue(e.P.HasCustomWarning);
+        Assert.AreEqual("在 x ≈ 0 附近取值过大, 已限制在 ±1e+6", e.P.CustomWarning);
+        Assert.IsTrue(e.P.CanApply);
+        Assert.IsTrue(e.P.ApplyCommand.CanExecute(null));
+        var shown = e.P.Samples.ToArray();
+        e.P.ApplyCommand.Execute(null);
+        var saved = Easings(e).First();
+        Assert.AreEqual(new MathEasing("1/x", -1, 1), saved);
+        foreach (var (t, y) in shown.Where(p => p.X < 1)) Assert.AreEqual(y, saved.Evaluate(t), 1e-9, "存下的曲线与显示的一致");
+
+        // NaN 仍是错误
+        e.P.CustomFormula = "sqrt(x)";
+        Assert.IsTrue(e.P.HasCustomError);
+        Assert.IsFalse(e.P.HasCustomWarning);
+        Assert.IsFalse(e.P.CanApply);
+        // 回到正常的公式警告消失
+        e.P.CustomFormula = "x^3";
+        Assert.IsFalse(e.P.HasCustomWarning);
+    }
+
+    [TestMethod]
+    public void Custom_ReversedDomain_AllowedWithHint()
+    {
+        var e = Create();
+        e.P.CustomFormula = "x^2";
+        e.P.CustomStart = "2";
+        e.P.CustomEnd = "1";
+        Assert.IsFalse(e.P.HasCustomError, e.P.CustomError);
+        Assert.AreEqual(new MathEasing("x^2", 2, 1), e.P.Curve);
+        Assert.AreEqual("a > b: x 从 a 倒着取到 b\nf(a) > f(b): 曲线已上下翻转", e.P.CustomHint);
+        Assert.AreEqual("自定义: x^2, [2, 1]", e.P.CurveName);
+        Assert.IsTrue(EasingText.TryParse(e.P.CurveText, out var back));
+        Assert.AreEqual(e.P.Curve, back);
+    }
+
+    [TestMethod]
+    public void SwitchingTabs_NeverChangesCurve()
+    {
+        var e = Create();
+        e.P.PresetTabIndex = EasingPanelViewModel.CustomTabIndex;
+        e.P.CustomFormula = "x^3";
+        e.P.CustomFormula = "x^3 +"; // 自定义栏里留着输错的文字
+        var curve = new PresetEasing(EasingPreset.ElasticOut);
+        e.P.UseCurve(curve);
+        for (int round = 0; round < 2; round++)
+            foreach (int tab in new[] { 0, 1, 2, 3, 2, 1, 0, 3 })
+            {
+                e.P.PresetTabIndex = tab;
+                Assert.AreEqual(curve, e.P.Curve, $"切到第 {tab} 栏");
+            }
     }
 }

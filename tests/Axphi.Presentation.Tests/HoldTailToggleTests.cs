@@ -15,6 +15,7 @@ public sealed class HoldTailToggleTests
     private static (DocumentSession S, TimelineViewModel T) Create()
     {
         var s = new DocumentSession();
+        s.Chart.Lines[0].SpeedMode = SpeedMode.Realtime; // 新判定线默认积分; 这个开关只在实时模式下有
         var t = Fakes.CreateTimeline(s);
         t.SetViewport(1000, 600);
         t.ScrollTo(ms: 0, y: 0);
@@ -43,7 +44,7 @@ public sealed class HoldTailToggleTests
     {
         var (s, t) = Create();
         var line = s.Chart.Lines[0];
-        Assert.AreEqual(SpeedMode.Realtime, line.SpeedMode, "新判定线默认实时");
+        Assert.AreEqual(SpeedMode.Realtime, line.SpeedMode);
         var row = SpeedRow(t);
         double y = CenterY(t, row);
         var l = t.Layout;
@@ -139,6 +140,7 @@ public sealed class HoldTailToggleTests
     {
         var (s, t) = Create();
         var line = s.Chart.Lines[0];
+        line.SpeedMode = SpeedMode.Integral; // 默认值 (Create 里改成了实时, 实时本身就算改过)
         t.ClearLayerSelection();
         t.RevealProperties(RevealMode.Modified, toggle: false);
         Assert.DoesNotContain("speed", t.Rows.OfType<PropertyRow>().Select(r => r.Id).ToList(), "什么都没改");

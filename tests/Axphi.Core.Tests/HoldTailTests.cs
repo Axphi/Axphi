@@ -42,8 +42,9 @@ public sealed class HoldTailTests
     public void NewLine_DefaultsToFixed()
     {
         var line = new JudgeLine();
-        Assert.AreEqual(SpeedMode.Realtime, line.SpeedMode, "新判定线默认实时模式 (没有改)");
+        Assert.AreEqual(SpeedMode.Integral, line.SpeedMode, "新判定线默认积分模式");
         Assert.AreEqual(HoldTailMode.Fixed, line.HoldTail);
+        line.SpeedMode = SpeedMode.Realtime;
         Assert.IsFalse(line.HasVaryingHoldTails);
         line.HoldTail = HoldTailMode.Varying;
         Assert.IsTrue(line.HasVaryingHoldTails);

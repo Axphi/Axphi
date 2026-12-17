@@ -35,7 +35,8 @@ public sealed class JudgeLine
     /// <summary>图层结束时间; null 表示持续到结尾。</summary>
     public TimeRef? End { get; set; }
 
-    public SpeedMode SpeedMode { get; set; } = SpeedMode.Realtime;
+    /// <summary>流速模式。新建的线默认积分 (与官谱一致); 工程文件里一定写出这个字段, 省略时 (不该出现) 按实时读, 见 LineDto。</summary>
+    public SpeedMode SpeedMode { get; set; } = SpeedMode.Integral;
 
     /// <summary>实时模式下 Hold 的长度是否随流速变化 (积分模式下不起作用)。</summary>
     public HoldTailMode HoldTail { get; set; } = HoldTailMode.Fixed;

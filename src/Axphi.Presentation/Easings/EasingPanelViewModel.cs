@@ -14,8 +14,9 @@ namespace Axphi.Presentation.Easings;
 /// <summary>
 /// 缓动面板 (与 UI 框架无关): 一支"刷子"。面板里有一条"当前曲线" (<see cref="Curve"/>),
 /// 拖动控制点、输入数值、点预设、选收藏都只改当前曲线, 点"应用"后才写入所有选中的关键帧 (一步撤销, 同 AE)。
-/// <para>选中关键帧不会改变当前曲线 (不载入关键帧的缓动): 先选好或调好曲线, 再选关键帧点"应用"。
-/// 选中的关键帧只用于"应用"能否点和它的提示 (<see cref="SelectionText"/>)。</para>
+/// <para>选中关键帧不会改变当前曲线 (不自动载入关键帧的缓动): 先选好或调好曲线, 再选关键帧点"应用"。
+/// 要取关键帧的缓动, 点"读取" (<see cref="ReadCommand"/>): 只改当前曲线, 不写关键帧;
+/// 缓动不止一种时列出候选 (<see cref="Candidates"/>) 让用户挑。</para>
 /// <para>特殊缓动 (Penner 公式) 不能直接编辑: 曲线上显示它的贝塞尔近似的控制点 (暗色), 拖动或输入数值即转为贝塞尔。</para>
 /// <para>预设分四栏: 特殊缓动 (Penner 公式; 官谱用到的 12 个 / 其余 18 个)、贝塞尔预设 (线性、ease 系列、定格)、收藏、
 /// 自定义 (输入公式 f(x) 和定义域 [a, b], 按定义域归一化成 0→1 的曲线, 见 <see cref="MathEasing"/>)。</para>
@@ -115,6 +116,9 @@ public sealed partial class EasingPanelViewModel : ObservableObject
     /// <summary>提示信息 (例如收藏保存失败)。</summary>
     [ObservableProperty] private string _message = "";
 
+    /// <summary>中性的一次性提示 (例如"已收藏为「收藏 3」"); 当前曲线一变就清掉。</summary>
+    [ObservableProperty] private string _notice = "";
+
     /// <summary>设为当前曲线 (预设、收藏、数值输入都走这里)。只改编辑缓冲, 点"应用"才写入关键帧。</summary>
     public void UseCurve(Easing easing)
     {
@@ -126,6 +130,7 @@ public sealed partial class EasingPanelViewModel : ObservableObject
     {
         if (_curve.Equals(easing)) return;
         _curve = easing;
+        Notice = "";
         // 从收藏等处选了公式曲线: 填回"自定义"栏的三个输入框 (自定义栏自己设的不回填, 保留用户的原文, 如 pi/2)
         if (!_settingFromCustom && easing is MathEasing m) LoadCustomFields(m);
         UpdateSamples();
@@ -337,6 +342,7 @@ public sealed partial class EasingPanelViewModel : ObservableObject
     [NotifyPropertyChangedFor(nameof(HasKeyframes))]
     [NotifyPropertyChangedFor(nameof(HasPendingChange))]
     [NotifyPropertyChangedFor(nameof(CanApply))]
+    [NotifyCanExecuteChangedFor(nameof(ReadCommand))]
     private int _eligibleCount;
 
     /// <summary>选中的关键帧缓动不全相同。</summary>
@@ -393,6 +399,8 @@ public sealed partial class EasingPanelViewModel : ObservableObject
         if (eligible.Count > 0 && flips > 0) text += $" (另有 {flips} 个缩放关键帧: 合法模式下只能定格)";
         SelectionText = text;
         ApplyCommand.NotifyCanExecuteChanged();
+        // 候选是按当时选中的关键帧列的: 选择或关键帧 (的缓动) 变了就过时, 收起
+        if (_candidateSource is not null && !_candidateSource.SetEquals(eligible)) CloseCandidates();
     }
 
     private void SelectSelf(IEnumerable<KeyframeRef> refs)
@@ -441,6 +449,123 @@ public sealed partial class EasingPanelViewModel : ObservableObject
         ApplyCore(_curve, "应用缓动");
     }
 
+    // ================= 读取 (选中关键帧的缓动 → 当前曲线) =================
+
+    private HashSet<KeyframeRef>? _candidateSource;
+
+    /// <summary>"读取"能否点: 有选中且支持缓动的关键帧。</summary>
+    public bool CanRead => HasKeyframes;
+
+    /// <summary>
+    /// 读取选中关键帧的缓动作为当前曲线 (只改当前曲线, 不写关键帧), 并切到对应的分栏 (<see cref="TabFor"/>):
+    /// 一个关键帧读它的; 两个关键帧读它们之间那一段的 (见 <see cref="PickForRead"/>); 更多时缓动都相同就读它,
+    /// 否则列出候选 (<see cref="Candidates"/>), 由用户点选 (<see cref="UseCandidateCommand"/>)。
+    /// </summary>
+    [RelayCommand(CanExecute = nameof(CanRead))]
+    private void Read()
+    {
+        if (_editing) return;
+        var eligible = Timeline.SelectedKeyframes.Where(IsEligible).ToList();
+        if (eligible.Count == 0) return;
+        if (PickForRead(eligible) is { } easing)
+        {
+            CloseCandidates();
+            LoadCurve(easing);
+            return;
+        }
+        ShowCandidates(eligible);
+    }
+
+    /// <summary>
+    /// 不用挑就能确定的缓动: 只有一个关键帧; 缓动全相同; 或两个时刻不同的关键帧 (读它们之间那一段的缓动:
+    /// 缓动方向为"到下一个"时是前一个关键帧的, "从上一个"时是后一个的)。否则 (要用户挑) 为 null。
+    /// </summary>
+    internal Easing? PickForRead(IReadOnlyList<KeyframeRef> eligible)
+    {
+        if (eligible.Count == 0) return null;
+        var first = eligible[0].Keyframe.Easing;
+        if (eligible.All(r => r.Keyframe.Easing.Equals(first))) return first;
+        if (eligible.Count == 2)
+        {
+            double t0 = Session.Chart.Rulers.ToMs(eligible[0].Keyframe.Time), t1 = Session.Chart.Rulers.ToMs(eligible[1].Keyframe.Time);
+            if (t0 != t1)
+            {
+                bool fromPrevious = Session.Chart.EasingDirection == EasingDirection.FromPrevious;
+                bool pickFirst = (t0 < t1) != fromPrevious;
+                return eligible[pickFirst ? 0 : 1].Keyframe.Easing;
+            }
+        }
+        return null;
+    }
+
+    /// <summary>曲线所在的分栏: 特殊缓动 → 特殊, 公式 → 自定义, 其余 (贝塞尔、线性、定格) → 贝塞尔。</summary>
+    public static int TabFor(Easing easing) => easing switch
+    {
+        PresetEasing => SpecialTabIndex,
+        MathEasing => CustomTabIndex,
+        _ => BezierTabIndex,
+    };
+
+    /// <summary>
+    /// 载入一条曲线 (读取、点候选): 设为当前曲线并切到它所在的分栏; 公式曲线同时填回自定义栏
+    /// (即使与当前曲线相同, 也把自定义栏里可能输错的文字换成它)。不写关键帧。
+    /// </summary>
+    public void LoadCurve(Easing easing)
+    {
+        if (_editing) return;
+        SetCurveCore(easing);
+        if (easing is MathEasing m) LoadCustomFields(m);
+        PresetTabIndex = TabFor(easing);
+    }
+
+    /// <summary>读取时选中的关键帧缓动不止一种: 每种一项, 按使用的关键帧数从多到少排 (一样多时按最早的关键帧排)。</summary>
+    public ObservableCollection<EasingCandidate> Candidates { get; } = [];
+
+    /// <summary>候选列表是否展开。</summary>
+    [ObservableProperty] private bool _hasCandidates;
+
+    /// <summary>候选列表的说明, 例如 "6 个关键帧有 4 种缓动, 点一种读取"。</summary>
+    [ObservableProperty] private string _candidatesTitle = "";
+
+    private void ShowCandidates(List<KeyframeRef> eligible)
+    {
+        var groups = eligible
+            .GroupBy(r => r.Keyframe.Easing)
+            .Select(g => (Easing: g.Key, Count: g.Count(), First: g.Min(r => Session.Chart.Rulers.ToMs(r.Keyframe.Time))))
+            .OrderByDescending(g => g.Count).ThenBy(g => g.First)
+            .ToList();
+        Candidates.Clear();
+        foreach (var g in groups) Candidates.Add(new EasingCandidate(g.Easing, CandidateName(g.Easing), g.Count));
+        _candidateSource = [.. eligible];
+        CandidatesTitle = $"{eligible.Count} 个关键帧有 {groups.Count} 种缓动, 点一种读取";
+        HasCandidates = true;
+    }
+
+    /// <summary>候选的名字: 预设名; 不是预设但收藏过的用收藏名; 否则同 <see cref="EasingPresets.DisplayName"/>。</summary>
+    private string CandidateName(Easing e)
+    {
+        if (EasingPresets.All.FirstOrDefault(p => p.Easing.Equals(e)) is { } preset) return preset.Name;
+        if (Favorites.FirstOrDefault(f => f.Easing.Equals(e)) is { } fav) return fav.Name;
+        return EasingPresets.DisplayName(e);
+    }
+
+    /// <summary>点候选: 载入它 (同 <see cref="LoadCurve"/>)。列表保持展开, 可以接着点别的比较。</summary>
+    [RelayCommand]
+    private void UseCandidate(EasingCandidate? candidate)
+    {
+        if (candidate is not null && Candidates.Contains(candidate)) LoadCurve(candidate.Easing);
+    }
+
+    /// <summary>收起候选列表。</summary>
+    [RelayCommand]
+    private void CloseCandidates()
+    {
+        _candidateSource = null;
+        Candidates.Clear();
+        HasCandidates = false;
+        CandidatesTitle = "";
+    }
+
     // ================= 预设 (分栏: 特殊缓动 / 贝塞尔预设 / 收藏) =================
 
     /// <summary>特殊缓动栏上组: 官谱用到的 12 个 Penner 缓动。</summary>
@@ -461,7 +586,7 @@ public sealed partial class EasingPanelViewModel : ObservableObject
     // ================= 自定义 (公式 + 定义域) =================
 
     /// <summary>预设分栏的序号: 0 特殊, 1 贝塞尔, 2 收藏, 3 自定义。</summary>
-    public const int CustomTabIndex = 3;
+    public const int SpecialTabIndex = 0, BezierTabIndex = 1, FavoritesTabIndex = 2, CustomTabIndex = 3;
 
     private string _customFormula = "";
     private string _customStart = "0";
@@ -474,6 +599,7 @@ public sealed partial class EasingPanelViewModel : ObservableObject
     [NotifyPropertyChangedFor(nameof(IsCustomTabActive))]
     [NotifyPropertyChangedFor(nameof(CanApply))]
     [NotifyCanExecuteChangedFor(nameof(ApplyCommand))]
+    [NotifyCanExecuteChangedFor(nameof(AddCurrentToFavoritesCommand))]
     private int _presetTabIndex;
 
     public bool IsCustomTabActive => PresetTabIndex == CustomTabIndex;
@@ -530,6 +656,7 @@ public sealed partial class EasingPanelViewModel : ObservableObject
     [NotifyPropertyChangedFor(nameof(HasCustomError))]
     [NotifyPropertyChangedFor(nameof(CanApply))]
     [NotifyCanExecuteChangedFor(nameof(ApplyCommand))]
+    [NotifyCanExecuteChangedFor(nameof(AddCurrentToFavoritesCommand))]
     private string _customError = "";
 
     public bool HasCustomError => CustomError.Length > 0;
@@ -541,10 +668,24 @@ public sealed partial class EasingPanelViewModel : ObservableObject
 
     public bool HasCustomHint => CustomHint.Length > 0;
 
+    /// <summary>
+    /// 警告 (黄色): 公式可用, 但有值被截取 (奇点附近, 见 <see cref="MathEasing.Warning"/>)。不妨碍"应用"。
+    /// </summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasCustomWarning))]
+    private string _customWarning = "";
+
+    public bool HasCustomWarning => CustomWarning.Length > 0;
+
     /// <summary>回车或离开公式框: 把一行写法 <c>f(x); a, b</c> 拆到三个框里。</summary>
     public void CommitCustomFormula() => UpdateCustom(distribute: true);
 
     private const string MirroredHint = "f(a) > f(b): 曲线已上下翻转";
+    private const string ReversedHint = "a > b: x 从 a 倒着取到 b";
+
+    /// <summary>公式曲线的中性提示: 定义域倒着取、上下翻转 (各占一行)。</summary>
+    private static string HintFor(MathEasing m) =>
+        !m.IsValid ? "" : string.Join("\n", new[] { m.IsReversed ? ReversedHint : null, m.IsMirrored ? MirroredHint : null }.OfType<string>());
 
     private void UpdateCustom(bool distribute)
     {
@@ -582,16 +723,17 @@ public sealed partial class EasingPanelViewModel : ObservableObject
             SetCustomStatus(m.Error!, "");
             return;
         }
-        SetCustomStatus("", m.IsMirrored ? MirroredHint : "");
+        SetCustomStatus("", HintFor(m), m.Warning ?? "");
         _settingFromCustom = true;
         try { UseCurve(m); }
         finally { _settingFromCustom = false; }
     }
 
-    private void SetCustomStatus(string error, string hint)
+    private void SetCustomStatus(string error, string hint, string warning = "")
     {
         CustomError = error;
         CustomHint = hint;
+        CustomWarning = warning;
     }
 
     /// <summary>设置三个输入框而不触发求值。</summary>
@@ -611,7 +753,7 @@ public sealed partial class EasingPanelViewModel : ObservableObject
     private void LoadCustomFields(MathEasing m)
     {
         SetCustomFields(m.Expression, CustomEasingInput.Exact(m.DomainStart), CustomEasingInput.Exact(m.DomainEnd));
-        SetCustomStatus(m.Error ?? "", m.IsValid && m.IsMirrored ? MirroredHint : "");
+        SetCustomStatus(m.Error ?? "", HintFor(m), m.Warning ?? "");
     }
 
     // ================= 收藏 =================
@@ -639,6 +781,25 @@ public sealed partial class EasingPanelViewModel : ObservableObject
         SaveFavorites();
         return f;
     }
+
+    /// <summary>
+    /// "+" 按钮: 立即把当前曲线加入收藏 (默认名, 同 <see cref="AddFavorite"/> 名称留空)。已经收藏过同样的曲线时不重复添加, 只提示。
+    /// 自定义栏输入有误时不能点 (同"应用": 当前曲线还是上一条有效曲线, 不是用户以为的那条)。
+    /// </summary>
+    [RelayCommand(CanExecute = nameof(CanAddCurrentToFavorites))]
+    private void AddCurrentToFavorites()
+    {
+        if (_editing) return;
+        if (Favorites.FirstOrDefault(f => f.Easing.Equals(_curve)) is { } existing)
+        {
+            Notice = $"已在收藏里: {existing.Name}";
+            return;
+        }
+        var added = AddFavorite(null);
+        Notice = $"已收藏为「{added.Name}」";
+    }
+
+    public bool CanAddCurrentToFavorites => !(IsCustomTabActive && HasCustomError);
 
     private string UniqueName(string stem)
     {
@@ -685,6 +846,22 @@ public sealed partial class EasingPanelViewModel : ObservableObject
         int from = Favorites.IndexOf(favorite);
         if (from < 0) return false;
         int to = Math.Clamp(from + delta, 0, Favorites.Count - 1);
+        if (to == from) return false;
+        Favorites.Move(from, to);
+        SaveFavorites();
+        return true;
+    }
+
+    /// <summary>
+    /// 拖动排序: 把收藏移到插入位置 <paramref name="insertBefore"/> (0..Count, 指移动前列表里"插在第几个之前";
+    /// Count 表示放到最后)。放回原处 (自己前后) 不算移动。返回是否移动了。
+    /// </summary>
+    public bool MoveFavoriteTo(EasingFavorite favorite, int insertBefore)
+    {
+        int from = Favorites.IndexOf(favorite);
+        if (from < 0) return false;
+        insertBefore = Math.Clamp(insertBefore, 0, Favorites.Count);
+        int to = insertBefore > from ? insertBefore - 1 : insertBefore;
         if (to == from) return false;
         Favorites.Move(from, to);
         SaveFavorites();
@@ -770,4 +947,14 @@ public sealed class ControlPointValue : ObservableObject, Inspector.IScrubValue
     }
 
     internal void Refresh() => OnPropertyChanged(string.Empty);
+}
+
+/// <summary>"读取"的一个候选: 选中的关键帧里的一种缓动, 以及用它的关键帧个数。</summary>
+public sealed record EasingCandidate(Easing Easing, string Name, int Count)
+{
+    /// <summary>格子上的个数, 例如 "×12"。</summary>
+    public string CountText => $"×{Count}";
+
+    /// <summary>悬停提示: 名字、文本形式、个数 (格子上的名字可能被截断)。</summary>
+    public string ToolTip => $"{Name}\n{EasingText.Format(Easing)}\n{Count} 个关键帧";
 }

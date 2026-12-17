@@ -33,6 +33,12 @@ public sealed partial class SettingsViewModel : ObservableObject
                 case nameof(UserPreferences.ReverseLineEditorWheel):
                     OnPropertyChanged(nameof(ReverseLineEditorWheel));
                     break;
+                case nameof(UserPreferences.LineEditorWheelStep):
+                    OnPropertyChanged(nameof(LineEditorWheelStep));
+                    break;
+                case nameof(UserPreferences.LineEditorZoomStep):
+                    OnPropertyChanged(nameof(LineEditorZoomStep));
+                    break;
                 case nameof(UserPreferences.TrackpadMode):
                     OnPropertyChanged(nameof(TrackpadMode));
                     break;
@@ -181,6 +187,28 @@ public sealed partial class SettingsViewModel : ObservableObject
     {
         get => Preferences.ReverseLineEditorWheel;
         set => Preferences.ReverseLineEditorWheel = value;
+    }
+
+    /// <summary>判定线编辑区: 滚轮每格滚动的像素 (拖动时间、横向平移)。</summary>
+    public double LineEditorWheelStep
+    {
+        get => Preferences.LineEditorWheelStep;
+        set => Preferences.LineEditorWheelStep = value;
+    }
+
+    /// <summary>判定线编辑区: Ctrl / Alt + 滚轮每格缩放的倍数。</summary>
+    public double LineEditorZoomStep
+    {
+        get => Preferences.LineEditorZoomStep;
+        set => Preferences.LineEditorZoomStep = value;
+    }
+
+    /// <summary>两项滚轮设置恢复默认 (24 像素, 1.1 倍)。</summary>
+    [RelayCommand]
+    private void ResetLineEditorWheel()
+    {
+        Preferences.LineEditorWheelStep = UserPreferences.DefaultLineEditorWheelStep;
+        Preferences.LineEditorZoomStep = UserPreferences.DefaultLineEditorZoomStep;
     }
 
     /// <summary>触摸板习惯: 预览里双指滑动平移, Ctrl / ⌘ + 滑动或捏合缩放 (macOS 上默认打开)。</summary>

@@ -51,6 +51,8 @@ public enum HeaderZone
     EditLine,
     /// <summary>速度属性行: 流速模式 (积分/实时) 切换。</summary>
     SpeedMode,
+    /// <summary>速度属性行 (实时模式): Hold 尾部 (不变/变化) 切换, 在流速模式按钮左边。</summary>
+    HoldTail,
     /// <summary>属性行: 表达式按钮 ("=", 没有表达式时添加, 有时启用/停用)。</summary>
     ExpressionToggle,
     /// <summary>表达式行: 启用开关。</summary>
@@ -93,6 +95,10 @@ public readonly record struct HeaderLayout(double Width)
     /// <summary>速度属性行的流速模式按钮。</summary>
     public double SpeedModeX => NavX - 40;
     public const double SpeedModeWidth = 36;
+
+    /// <summary>速度属性行 (实时模式) 的 Hold 尾部按钮, 紧挨在流速模式按钮左边。</summary>
+    public double HoldTailX => SpeedModeX - 2 - HoldTailWidth;
+    public const double HoldTailWidth = 34;
 
     public (double X, double Width) ValueComponent(int index, int count) =>
         count <= 1 ? (ValueX, ValueWidth) : (ValueX + index * ValueWidth / 2, ValueWidth / 2);
@@ -354,6 +360,8 @@ public sealed partial class TimelineViewModel
             if (p.ExpressionTarget is not null && x >= tx - 2 && x < tx + 12) return new(row, HeaderZone.ExpressionToggle);
             if (IsSpeedModeRow(p) && x >= l.SpeedModeX && x < l.SpeedModeX + HeaderLayout.SpeedModeWidth)
                 return new(row, HeaderZone.SpeedMode);
+            if (ShowsHoldTail(p) && x >= l.HoldTailX && x < l.HoldTailX + HeaderLayout.HoldTailWidth)
+                return new(row, HeaderZone.HoldTail);
             for (int i = 0; i < 3; i++)
             {
                 double bx = l.NavX + i * HeaderLayout.NavButtonWidth;
@@ -364,7 +372,7 @@ public sealed partial class TimelineViewModel
             var valueZone = HitValue(row, x);
             if (valueZone != HeaderZone.None) return new(row, valueZone);
             // 属性名 (左边到导航按钮之间): 单击选中属性 (同 AE)
-            bool beforeButtons = x < (IsSpeedModeRow(p) ? l.SpeedModeX : l.NavX);
+            bool beforeButtons = x < (ShowsHoldTail(p) ? l.HoldTailX : IsSpeedModeRow(p) ? l.SpeedModeX : l.NavX);
             return new(row, beforeButtons ? HeaderZone.Name : HeaderZone.None);
         }
         return new(row, HeaderZone.Name);
@@ -442,6 +450,9 @@ public sealed partial class TimelineViewModel
                 return;
             case HeaderZone.SpeedMode:
                 ToggleSpeedMode(((PropertyRow)hit.Row).Owner!);
+                return;
+            case HeaderZone.HoldTail:
+                ToggleHoldTail(((PropertyRow)hit.Row).Owner!);
                 return;
             case HeaderZone.EditLine:
                 var editRow = (LineRow)hit.Row;

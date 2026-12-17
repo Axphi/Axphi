@@ -13,6 +13,9 @@ namespace Axphi.Core.Scene;
 /// <para>判定线变换: 绕锚点缩放、旋转, 再平移到位置, 再乘父线的世界变换。不透明度不继承。
 /// note 在所属判定线的局部坐标里: 自然位置 = 位置偏移 + (0, 距离), 距离由流速决定:
 /// 实时模式 = 当前线速 × 当前 note 速 × 剩余时间; 积分模式 = 线速对时间的积分 × 当前 note 速。</para>
+/// <para>Hold 的长度: 积分模式 = 积分的差 (打击前不变, 按住期间随线速缩短)。实时模式看判定线的 <see cref="JudgeLine.HoldTail"/>:
+/// 不变 = 打击时刻的流速 (线速 × note 速) × Hold 时长, 打击前不随流速变化, 按住期间匀速缩短 (与官谱导出一致);
+/// 变化 = 当前流速 × 剩余时间, 跟着当前流速伸缩。</para>
 /// <para>非法模式关闭时忽略非法属性 (note 缩放、note 不透明度), 判定线缩放按正负号取 ±1 (翻转, 见 <see cref="SignScale"/>),
 /// 预览即导出效果。</para>
 /// </summary>
@@ -33,6 +36,11 @@ public sealed class SceneEvaluator(Chart chart)
     private readonly List<HitEffectVisual> _effectBuffer = [];
 
     public Chart Chart { get; } = chart;
+
+    /// <summary>
+    /// 所有实时线的 Hold 尾部都按"不变"求值, 不管线上的设置 (导出官谱用: 官谱表达不了"变化")。
+    /// </summary>
+    public bool ForceFixedHoldTails { get; init; }
 
     private ITimeResolver Time => Chart.Rulers;
 
@@ -226,6 +234,13 @@ public sealed class SceneEvaluator(Chart chart)
         double head = holding ? 0 : Dist(hit);
         double tail = hold ? Dist(end) : head;
         bool below = lineSpeed * noteSpeed < 0 || (lineSpeed * noteSpeed == 0 && head < 0);
+        if (hold && !integral && (ForceFixedHoldTails || line.HoldTail == HoldTailMode.Fixed))
+        {
+            // 实时模式, Hold 尾部不变: 长度按打击时刻的流速定下来, 按住期间匀速缩短; 身体朝向也按打击时刻
+            double rate = SceneMetrics.FlowPerSecond * line.Properties.Speed.Evaluate(hit, Time) * np.Speed.Evaluate(hit, Time) / 1000.0;
+            tail = holding ? rate * (end - ms) : head + rate * (end - hit);
+            below = rate < 0;
+        }
 
         var pos = np.Position.Evaluate(ms, Time);
         var natural = new Vec2(pos.X, pos.Y + head);

@@ -27,6 +27,8 @@ namespace Axphi.Core.IO.Official;
 /// 静态的翻转因此是精确的。官谱 note 的 positionX 和所在的侧是固定的, 所以按打击时刻的翻转状态放置;
 /// 翻转会变化时不走"无需校验"的捷径, 逐刻校验, note 在画面上时线翻转了就校验不过, 改用载体线 (载体线的变换就是 note 在预览里的变换, 也是精确的)。
 /// 载体线上的 Hold 按打击时刻的身体朝向放在线的上方或下方, 之后身体朝向翻转时载体线转 180° 补偿, 所以也精确。</para>
+/// <para><b>实时模式的 Hold 长度</b>: 官谱的 Hold 长度在打击前固定, 按住期间匀速缩短, 所以一律按"Hold 尾部 = 不变"求值
+/// (见 <see cref="SceneEvaluator.ForceFixedHoldTails"/>)。设为"变化"的线上, 长度会因此与预览不同的 Hold 给出提示。</para>
 /// </summary>
 public static class OfficialChartExporter
 {
@@ -108,7 +110,10 @@ public static class OfficialChartExporter
         /// <summary>寻找 note 何时出现时的粗扫步长 (刻)。</summary>
         private const int CoarseTicks = 8;
 
-        private readonly SceneEvaluator _ev = new(chart);
+        /// <summary>
+        /// 导出用的求值器: Hold 尾部一律按"不变" (官谱能表达的样子), 预览的"变化"在这里烘焙掉。
+        /// </summary>
+        private readonly SceneEvaluator _ev = new(chart) { ForceFixedHoldTails = true };
         private readonly ITimeResolver _time = chart.Rulers;
         private readonly bool _illegal = chart.IsIllegalMode;
         private readonly Dictionary<string, int> _warnings = new();
@@ -137,6 +142,7 @@ public static class OfficialChartExporter
             BuildChains();
             var notes = CollectExportedNotes(out int omitted);
             ChooseTimebase(notes);
+            int bakedHolds = WarnVaryingHoldTails(notes);
             _total = lines.Count * 2L + notes.Count * 2L + 4;
 
             // 1. 判定线本身
@@ -201,6 +207,7 @@ public static class OfficialChartExporter
                 InlineNotes = inline,
                 CarriedNotes = carriers.Count,
                 OmittedNotes = omitted,
+                BakedHoldTails = bakedHolds,
                 CarriersBeforeOptimization = carriers.Count,
                 CarriersAfterGrouping = groups.Count,
                 CarrierLines = schedule.Count,
@@ -304,6 +311,41 @@ public static class OfficialChartExporter
             double endMs = o.EndMs ?? Math.Max(_time.ToMs(chart.Duration), times.Count == 0 ? 0 : times.Max());
             if (!double.IsFinite(endMs) || endMs < 0) endMs = 0;
             _endT = Math.Ceiling(ToT(endMs) / _step + 1) * _step;
+        }
+
+        /// <summary>
+        /// "Hold 尾部 = 变化"的实时线: 找出长度在画面上会与预览不同的 Hold (按"不变"导出), 有的话提示, 列出判定线。返回这样的 Hold 数。
+        /// </summary>
+        private int WarnVaryingHoldTails(List<(int Line, int Note)> notes)
+        {
+            if (!chart.Lines.Any(l => l.HasVaryingHoldTails)) return 0;
+            var live = new SceneEvaluator(chart);
+            var lines = new SortedSet<int>();
+            int count = 0;
+            double coarse = CoarseTicks * _step;
+            foreach (var (i, j) in notes)
+            {
+                if (!chart.Lines[i].HasVaryingHoldTails) continue;
+                var (_, endMs, isHold, _) = _ev.NoteTiming(i, j);
+                if (!isHold) continue;
+                ct.ThrowIfCancellationRequested();
+                double endT = ToT(endMs);
+                for (double T = LineStartT(i); T < endT; T += coarse)
+                {
+                    double ms = ToMs(T);
+                    if (!live.TryEvaluateNote(i, j, ms, out var a) || !_ev.TryEvaluateNote(i, j, ms, out var b)) continue;
+                    if (!OnScreen(a, true) && !OnScreen(b, true)) continue;
+                    if (Math.Abs(a.HoldLength - b.HoldLength) <= o.InlineTolerance && a.Below == b.Below) continue;
+                    lines.Add(i);
+                    count++;
+                    break;
+                }
+            }
+            if (count == 0) return 0;
+            var names = lines.Select(i => string.IsNullOrEmpty(chart.Lines[i].Name) ? $"#{i + 1}" : chart.Lines[i].Name).ToList();
+            string list = names.Count <= 5 ? string.Join("、", names) : string.Join("、", names.Take(5)) + $" 等 {names.Count} 条";
+            _warnings[$"判定线 {list} 的 Hold 尾部设为\"变化\" (长度跟着流速变), 官谱表达不了: {count} 个 Hold 已按\"不变\"导出 (长度按打击时刻的流速, 打击前不变)"] = 1;
+            return count;
         }
 
         // ================= 判定线 =================
@@ -411,8 +453,10 @@ public static class OfficialChartExporter
             double speed = Math.Abs(ns);
             if (isHold)
             {
-                // 身体长度 = 积分 (与预览一致, 打击前不随时间变化)
-                double integral = _ev.SpeedIntegral(i, endMs) - _ev.SpeedIntegral(i, hitMs);
+                // 身体长度 (与预览一致, 打击前不随时间变化): 积分模式 = 速度积分的差; 实时模式 (尾部不变) = 打击时刻的线速 × 时长
+                double integral = line.SpeedMode == SpeedMode.Integral
+                    ? _ev.SpeedIntegral(i, endMs) - _ev.SpeedIntegral(i, hitMs)
+                    : line.Properties.Speed.Evaluate(hitMs, _time) * (endMs - hitMs) / 1000.0;
                 speed = Math.Abs(ns) * integral / (holdT * _secPerT);
             }
             var official = new OfficialNote
@@ -455,6 +499,8 @@ public static class OfficialChartExporter
             double ns = np.Speed.InitialValue, x = np.Position.InitialValue.X;
             bool integral = chart.Lines[i].SpeedMode == SpeedMode.Integral;
             double fHit = _ev.SpeedIntegral(i, hitMs), fEnd = _ev.SpeedIntegral(i, endMs);
+            // 实时模式的 Hold 长度按打击时刻的流速 (尾部不变, 同 _ev)
+            double holdRate = SceneMetrics.FlowPerSecond * chart.Lines[i].Properties.Speed.Evaluate(hitMs, _time) * ns / 1000.0;
             bool AxOnCoarse(int k)
             {
                 double ms = cache.Ms[k];
@@ -466,7 +512,7 @@ public static class OfficialChartExporter
                 var w = cache.World[k];
                 if (OnScreen(w.Transform(new Vec2(x, head)))) return true;
                 if (!isHold) return false;
-                double tail = Dist(endMs, fEnd);
+                double tail = integral ? Dist(endMs, fEnd) : ms >= hitMs ? holdRate * (endMs - ms) : head + holdRate * (endMs - hitMs);
                 for (int q = 1; q <= 4; q++)
                     if (OnScreen(w.Transform(new Vec2(x, head + (tail - head) * q / 4)))) return true;
                 return false;

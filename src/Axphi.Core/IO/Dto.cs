@@ -125,6 +125,8 @@ internal sealed class LineDto
     public TimeRef? Start { get; set; }
     public TimeRef? End { get; set; }
     public SpeedMode SpeedMode { get; set; }
+    /// <summary>实时模式下 Hold 的长度是否随流速变化。版本 5 加入; 省略 (旧文件) = 不变。</summary>
+    public HoldTailMode HoldTail { get; set; } = HoldTailMode.Fixed;
     public LinePropsDto Props { get; set; } = new();
     public List<NoteDto> Notes { get; set; } = [];
 }

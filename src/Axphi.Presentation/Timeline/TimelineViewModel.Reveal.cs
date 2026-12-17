@@ -161,7 +161,7 @@ public sealed partial class TimelineViewModel
 
     /// <summary>
     /// 属性是否要显示: 有动画 = 有关键帧或有表达式 (停用的也算, 同 AE); 改过 = 有动画, 或初始值不是默认值
-    /// (速度属性的流速模式改过也算)。
+    /// (速度属性的流速模式、Hold 尾部改过也算)。
     /// </summary>
     private static bool IsRevealed(PropertyDescriptor<JudgeLine> d, JudgeLine line, JudgeLine defaults, RevealMode mode)
     {
@@ -169,6 +169,6 @@ public sealed partial class TimelineViewModel
         bool animated = prop.IsAnimated || prop is IExpressionTarget t && HasExpression(t);
         if (animated || mode == RevealMode.Animated) return animated;
         if (!Equals(prop.BoxedInitialValue, d.Get(defaults).BoxedInitialValue)) return true;
-        return d.Id == "speed" && line.SpeedMode != defaults.SpeedMode;
+        return d.Id == "speed" && (line.SpeedMode != defaults.SpeedMode || line.HoldTail != defaults.HoldTail);
     }
 }

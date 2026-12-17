@@ -387,7 +387,7 @@ public sealed class KeyframeExpressionTests
         Assert.DoesNotContain("\"inExpr\"", json);
         foreach (int version in new[] { 2, 3 })
         {
-            var old = LoadChartJson(json.Replace("\"formatVersion\":4", $"\"formatVersion\":{version}"));
+            var old = LoadChartJson(json.Replace($"\"formatVersion\":{AxpFile.CurrentFormatVersion}", $"\"formatVersion\":{version}"));
             Assert.IsFalse(old.Lines[0].Properties.Rotation.HasKeyframeExpressions, $"v{version}");
             Assert.HasCount(3, old.Lines[0].Properties.Rotation.Keyframes);
         }

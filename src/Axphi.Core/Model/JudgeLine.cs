@@ -37,6 +37,12 @@ public sealed class JudgeLine
 
     public SpeedMode SpeedMode { get; set; } = SpeedMode.Realtime;
 
+    /// <summary>实时模式下 Hold 的长度是否随流速变化 (积分模式下不起作用)。</summary>
+    public HoldTailMode HoldTail { get; set; } = HoldTailMode.Fixed;
+
+    /// <summary>Hold 的长度跟着当前流速伸缩 (实时模式且 Hold 尾部 = 变化)。</summary>
+    public bool HasVaryingHoldTails => SpeedMode == SpeedMode.Realtime && HoldTail == HoldTailMode.Varying;
+
     public LineProperties Properties { get; } = new();
 
     public IReadOnlyList<Note> Notes => _notes;

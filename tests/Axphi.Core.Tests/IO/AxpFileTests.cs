@@ -209,7 +209,7 @@ public sealed class AxpFileTests
         }
 
         Assert.ThrowsExactly<InvalidDataException>(() => AxpFile.Load(Make("{\"formatVersion\":99}")));
-        Assert.ThrowsExactly<InvalidDataException>(() => AxpFile.Load(Make("{\"formatVersion\":5}")));
+        Assert.ThrowsExactly<InvalidDataException>(() => AxpFile.Load(Make("{\"formatVersion\":6}")));
         // 旧版 (WPF) 工程: 交给 LegacyAxpImporter 转换
         Assert.ThrowsExactly<LegacyAxpFormatException>(() => AxpFile.Load(Make("{\"judgementLines\":[]}")));
         Assert.ThrowsExactly<LegacyAxpFormatException>(() => AxpFile.Load(Make("{\"Duration\":0,\"JudgementLines\":[],\"formatVersion\":\"1.0\"}")));
@@ -217,13 +217,41 @@ public sealed class AxpFileTests
     }
 
     [TestMethod]
-    public void Version4_Written_Version2And3StillLoad()
+    public void Version5_Written_Version2To4StillLoad()
     {
-        StringAssert.StartsWith(ChartJson(new Chart()), "{\"formatVersion\":4");
+        StringAssert.StartsWith(ChartJson(new Chart()), "{\"formatVersion\":5");
         var v2 = AxpFile.Load(ZipWithChart("{\"formatVersion\":2,\"lines\":[]}"));
         Assert.IsNotNull(v2.Chart);
         var v3 = AxpFile.Load(ZipWithChart("{\"formatVersion\":3,\"lines\":[]}"));
         Assert.IsNotNull(v3.Chart);
+        var v4 = AxpFile.Load(ZipWithChart("{\"formatVersion\":4,\"lines\":[]}"));
+        Assert.IsNotNull(v4.Chart);
+    }
+
+    [TestMethod]
+    public void HoldTail_RoundTrip_OldFilesAreFixed()
+    {
+        var chart = new Chart();
+        var fixedLine = new JudgeLine { Name = "a" };
+        var varying = new JudgeLine { Name = "b", HoldTail = HoldTailMode.Varying };
+        chart.AddLine(fixedLine);
+        chart.AddLine(varying);
+        Assert.AreEqual(HoldTailMode.Fixed, fixedLine.HoldTail, "新判定线默认不变");
+
+        string json = ChartJson(chart);
+        StringAssert.Contains(json, "\"holdTail\":\"Varying\"");
+        var loaded = AxpFile.Load(ZipWithChart(json)).Chart;
+        Assert.AreEqual(HoldTailMode.Fixed, loaded.Lines[0].HoldTail);
+        Assert.AreEqual(HoldTailMode.Varying, loaded.Lines[1].HoldTail);
+        // 深拷贝 (后台任务、导出用) 也带着
+        Assert.AreEqual(HoldTailMode.Varying, AxpFile.CloneChart(chart).Lines[1].HoldTail);
+
+        // 旧文件 (版本 4, 没有 holdTail 字段) 的线一律是不变, 不管流速模式
+        var old = AxpFile.Load(ZipWithChart(
+            "{\"formatVersion\":4,\"lines\":[{\"id\":\"x\",\"speedMode\":\"Realtime\",\"props\":{},\"notes\":[]},{\"id\":\"y\",\"speedMode\":\"Integral\",\"props\":{},\"notes\":[]}]}")).Chart;
+        Assert.HasCount(2, old.Lines);
+        Assert.AreEqual(SpeedMode.Realtime, old.Lines[0].SpeedMode);
+        Assert.IsTrue(old.Lines.All(l => l.HoldTail == HoldTailMode.Fixed));
     }
 
     [TestMethod]

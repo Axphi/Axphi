@@ -19,9 +19,11 @@ public static class AxpFile
     /// <item>4: 关键帧表达式 (关键帧的 <c>expr</c>、<c>inExpr</c>, 省略表示常量); 表达式缓动可带定义域
     /// <c>{"math": "sin(x)", "domain": [5, 10]}</c> (曲线按定义域归一化) 和截取倍数 <c>"limit"</c> (奇点附近的截取界限)。版本 2、3 的文件照常读;
     /// 旧程序会忽略这些字段而算错, 所以提升版本让它拒绝打开。</item>
+    /// <item>5: 判定线的 Hold 尾部 <c>holdTail</c> (<c>Fixed</c> = 不变, <c>Varying</c> = 变化; 省略 = 不变, 所以旧文件的线都是不变)。
+    /// 旧程序会忽略它, 再保存就把"变化"悄悄丢掉, 所以提升版本让它拒绝打开。</item>
     /// </list>
     /// </summary>
-    public const int CurrentFormatVersion = 4;
+    public const int CurrentFormatVersion = 5;
 
     /// <summary>能读取的最低版本; 更低的是旧版 (WPF) 工程。</summary>
     public const int MinSupportedFormatVersion = 2;

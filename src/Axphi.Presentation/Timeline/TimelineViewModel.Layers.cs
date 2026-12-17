@@ -480,4 +480,25 @@ public sealed partial class TimelineViewModel
         var next = line.SpeedMode == SpeedMode.Integral ? SpeedMode.Realtime : SpeedMode.Integral;
         Session.Execute(new SetValueCommand<SpeedMode>("切换流速模式", line, "speedMode", v => line.SpeedMode = v, line.SpeedMode, next));
     }
+
+    // ================= Hold 尾部 (实时模式) =================
+
+    /// <summary>速度行上显示 Hold 尾部开关: 只在实时模式 (积分模式下 Hold 的长度本来就不随流速变化)。</summary>
+    public static bool ShowsHoldTail(PropertyRow row) => IsSpeedModeRow(row) && row.Owner!.SpeedMode == SpeedMode.Realtime;
+
+    /// <summary>开关上的文字。</summary>
+    public static string HoldTailName(HoldTailMode mode) => mode == HoldTailMode.Varying ? "尾变化" : "尾不变";
+
+    /// <summary>开关的提示 (说明两种设置, 当前是哪一种)。</summary>
+    public static string HoldTailTooltip(HoldTailMode mode) =>
+        (mode == HoldTailMode.Varying ? "Hold 尾部: 变化 (单击改成不变)" : "Hold 尾部: 不变 (单击改成变化)") + "\n"
+        + "不变: Hold 的长度在被打到之前固定不变 (按被打到那一刻的流速), 按住时匀速变短。和导出的官谱一模一样。\n"
+        + "变化: Hold 的长度跟着当前流速一起伸缩。官谱做不到, 导出官谱时会提示, 并按\"不变\"导出。";
+
+    /// <summary>切换判定线的 Hold 尾部 (不变 / 变化)。</summary>
+    public void ToggleHoldTail(JudgeLine line)
+    {
+        var next = line.HoldTail == HoldTailMode.Varying ? HoldTailMode.Fixed : HoldTailMode.Varying;
+        Session.Execute(new SetValueCommand<HoldTailMode>("切换 Hold 尾部", line, "holdTail", v => line.HoldTail = v, line.HoldTail, next));
+    }
 }

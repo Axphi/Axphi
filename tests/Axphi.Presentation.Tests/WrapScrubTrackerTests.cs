@@ -142,6 +142,31 @@ public sealed class WrapScrubTrackerTests
     }
 
     [TestMethod]
+    public void WarpThatNeverArrives_RetriedAfterStaleLimit_NotStuckAtWall()
+    {
+        var t = new WrapScrubTracker();
+        t.Begin(1900, 300, Screen);
+        Assert.IsTrue(t.Move(1917, 300).Warp);
+        t.Warped(4, 300); // 系统说落在了 4, 其实光标还在右墙边 (瞬移丢了)
+        WrapMove m = default;
+        for (int i = 0; i < WrapScrubTracker.StalePendingLimit; i++) m = t.Move(1919, 300);
+        Assert.IsTrue(m.Warp, "一直停在右墙边: 不再等那次瞬移, 再回环一次");
+        Assert.AreEqual(4, m.WarpX);
+    }
+
+    [TestMethod]
+    public void PinnedAtWall_ZeroDelta_StillWarps()
+    {
+        // 回环被跳过 (例如还在等上一次瞬移) 时光标已经贴墙; 之后再往外推, 系统报告的 x 不变 (位移 0)
+        var t = new WrapScrubTracker();
+        t.Begin(1919, 500, Screen);
+        var m = t.Move(1919, 502); // 横向位移 0, 但贴在最右一像素上
+        Assert.IsTrue(m.Warp);
+        Assert.AreEqual(4, m.WarpX);
+        Assert.AreEqual(502, m.WarpY);
+    }
+
+    [TestMethod]
     public void LandedPositionDiffersFromRequest_UsesActualLanding()
     {
         var t = new WrapScrubTracker();

@@ -274,7 +274,7 @@ public sealed class TimelineHeaderCanvas : TimelineCanvasBase
         e.Handled = true;
     }
 
-    private readonly WrapScrubTracker _wrap = new();
+    private readonly WrapScrubTracker _wrap = new() { Log = CursorWarp.Log };
     private double _scrubX;
 
     /// <summary>拖动表头数值时的 x: 按屏幕位移累加 (光标回环后照样连续); 其他拖动用真实位置。</summary>

@@ -26,10 +26,46 @@ internal static class CursorWarp
     public static Presentation.Input.WrapArea? AreaAt(Visual visual, PixelPoint screenPoint)
     {
         if (!IsSupported) return null;
+        if (OperatingSystem.IsWindows() && WindowsMonitorAt(screenPoint) is { } monitor) return monitor;
         if (Avalonia.Controls.TopLevel.GetTopLevel(visual)?.Screens?.ScreenFromPoint(screenPoint) is not { } screen) return null;
         if (OperatingSystem.IsMacOS() && !CalibrateMac(screenPoint, screen.Scaling)) return null;
         var b = screen.Bounds;
         return new Presentation.Input.WrapArea(b.X, b.Y, b.Right, b.Bottom);
+    }
+
+    /// <summary>
+    /// Windows: 光标所在显示器的范围, 直接问系统 (MonitorFromPoint), 和 SetCursorPos / GetCursorPos 是同一套坐标,
+    /// 不经过 Avalonia 的屏幕列表 (多显示器、不同缩放时那边的范围可能和光标坐标对不上, 光标就会在边缘 "撞墙")。
+    /// </summary>
+    private static Presentation.Input.WrapArea? WindowsMonitorAt(PixelPoint p)
+    {
+        try
+        {
+            var monitor = MonitorFromPoint(new POINT { X = p.X, Y = p.Y }, MonitorDefaultToNearest);
+            var info = new MONITORINFO { Size = Marshal.SizeOf<MONITORINFO>() };
+            if (monitor == IntPtr.Zero || !GetMonitorInfo(monitor, ref info)) return null;
+            var r = info.Monitor;
+            return new Presentation.Input.WrapArea(r.Left, r.Top, r.Right, r.Bottom);
+        }
+        catch (Exception e) when (e is DllNotFoundException or EntryPointNotFoundException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>回环诊断日志: 每次回环 / 异常情况一行, 写到临时目录的 Axphi\wrap-log.txt (超过 256 KB 时清空重写)。</summary>
+    public static void Log(string message)
+    {
+        try
+        {
+            var dir = Path.Combine(Path.GetTempPath(), "Axphi");
+            Directory.CreateDirectory(dir);
+            var file = Path.Combine(dir, "wrap-log.txt");
+            if (File.Exists(file) && new FileInfo(file).Length > 256 * 1024) File.Delete(file);
+            File.AppendAllText(file, $"{DateTime.Now:HH:mm:ss.fff} {message}{Environment.NewLine}");
+        }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
     }
 
     /// <summary>把光标移到 <paramref name="target"/> (Avalonia 屏幕坐标), 成功时 <paramref name="landed"/> 为实际落点。</summary>
@@ -40,7 +76,11 @@ internal static class CursorWarp
         {
             if (OperatingSystem.IsWindows())
             {
-                if (!SetCursorPos(target.X, target.Y)) return false;
+                if (!SetCursorPos(target.X, target.Y))
+                {
+                    Log($"SetCursorPos({target.X}, {target.Y}) failed: {Marshal.GetLastWin32Error()}");
+                    return false;
+                }
                 if (GetCursorPos(out var p)) landed = new PixelPoint(p.X, p.Y);
                 return true;
             }
@@ -115,6 +155,30 @@ internal static class CursorWarp
     [DllImport("user32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool GetCursorPos(out POINT point);
+
+    private const uint MonitorDefaultToNearest = 2;
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct RECT
+    {
+        public int Left, Top, Right, Bottom;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MONITORINFO
+    {
+        public int Size;
+        public RECT Monitor;
+        public RECT Work;
+        public uint Flags;
+    }
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr MonitorFromPoint(POINT pt, uint flags);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetMonitorInfo(IntPtr monitor, ref MONITORINFO info);
 
     // ---------- macOS ----------
 

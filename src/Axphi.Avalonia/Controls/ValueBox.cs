@@ -32,7 +32,7 @@ public class ValueBox : Border
 
     private readonly TextBlock _text;
     private readonly TextBox _editor;
-    private readonly WrapScrubTracker _wrap = new();
+    private readonly WrapScrubTracker _wrap = new() { Log = CursorWarp.Log };
     private IScrubValue? _subscribed;
     private State _state;
     private double _pressX, _delta;

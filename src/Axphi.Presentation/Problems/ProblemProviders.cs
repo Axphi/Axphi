@@ -1,4 +1,4 @@
-using Axphi.Core.Animation;
+﻿using Axphi.Core.Animation;
 using Axphi.Core.Mathematics;
 using Axphi.Core.Model;
 using Axphi.Core.Timing;
@@ -13,10 +13,12 @@ public readonly record struct ProblemProperty(JudgeLine? Line, Note? Note, strin
         new(Line, Note, Property, Id, Name) { Keyframe = keyframe, InSlot = inSlot, TimeMs = ms };
 }
 
-/// <summary>一次检查用到的东西: 谱面、表达式引擎、游标时刻 (属性表达式在这一刻求值, 同时间线轨道头)。</summary>
-public sealed class ProblemContext(Chart chart, ExpressionRuntime expressions, double playheadMs)
+/// <summary>一次检查用到的东西: 谱面、表达式引擎、游标时刻 (属性表达式在这一刻求值, 同时间线轨道头)、工程元数据 (工作区等, 可以没有)。</summary>
+public sealed class ProblemContext(Chart chart, ExpressionRuntime expressions, double playheadMs, ProjectMetadata? metadata = null)
 {
     public Chart Chart { get; } = chart;
+
+    public ProjectMetadata? Metadata { get; } = metadata;
 
     public ExpressionRuntime Expressions { get; } = expressions;
 
@@ -148,4 +150,86 @@ public sealed class EasingProblems : IProblemProvider
             }
         }
     }
+}
+
+/// <summary>
+/// 不在刻度上的时间 (警告; 见 <see cref="TimeTicks.IsOnTick"/>): 工程里所有的时间位置 (<see cref="ProjectTimeRefs"/> 的唯一清单:
+/// note 的时刻和 Hold 尾、判定线入点 / 出点、所有关键帧 (含 BPM)、拍号点、合成结尾、工作区两端), 母尺上不在最小单位上的、
+/// 派生尺子上不在整数格上的、T0 和自由尺上不是整毫秒的。时间是准确的 (例如删除尺子时改挂到母尺上的三连音刻度), 只是不能再通过放置得到。
+/// <para>
+/// 同一处的合成一条 (几千个也不会刷屏), 跳到其中最早的一个: 每条判定线 (和 BPM) 的每个属性的关键帧一条 (这条线上所有 note 的同一属性合在一起),
+/// 每条判定线上的 note (时刻和 Hold 尾) 一条, 拍号点一条; 判定线入点、出点, 合成结尾, 工作区开头、结尾各自一条。
+/// </para>
+/// </summary>
+public sealed class OffTickProblems : IProblemProvider
+{
+    public bool DependsOnPlayhead => false;
+
+    /// <summary>落在母尺 (B0 / T0) 上的: 多半是删除尺子时改挂过来的。</summary>
+    public const string RootMessage = "不在刻度上 (删除尺子时改挂到母尺, 时间不变)";
+
+    /// <summary>别的尺子上的 (原因不明)。</summary>
+    public const string OtherMessage = "不在任何刻度上";
+
+    public void Collect(ProblemContext context, List<Problem> into)
+    {
+        var chart = context.Chart;
+        var rulers = chart.Rulers;
+        var sites = ProjectTimeRefs.SitesInChart(chart);
+        if (context.Metadata is { } meta) sites = sites.Concat(ProjectTimeRefs.SitesInMetadata(meta));
+        var groups = new Dictionary<(TimeRefKind Kind, JudgeLine? Line, bool NoteProperty, string? Property), List<TimeRefSite>>();
+        var order = new List<(TimeRefKind Kind, JudgeLine? Line, bool NoteProperty, string? Property)>();
+        foreach (var s in sites)
+        {
+            if (TimeTicks.IsOnTick(s.Time, rulers)) continue;
+            var key = s.Kind switch
+            {
+                TimeRefKind.Keyframe => (s.Kind, s.Line, s.Note is not null, s.PropertyId),
+                TimeRefKind.NoteHoldEnd => (TimeRefKind.NoteHit, s.Line, false, (string?)null),
+                _ => (s.Kind, s.Line, false, (string?)null),
+            };
+            if (!groups.TryGetValue(key, out var list))
+            {
+                groups[key] = list = [];
+                order.Add(key);
+            }
+            list.Add(s);
+        }
+        foreach (var key in order)
+        {
+            var list = groups[key];
+            var first = list.MinBy(s => Ms(s.Time));
+            double ms = Ms(first.Time);
+            string reason = list.All(s => s.Time.Ruler.IsRoot) ? RootMessage : OtherMessage;
+            string what = key.Kind switch
+            {
+                TimeRefKind.Keyframe => "关键帧",
+                TimeRefKind.NoteHit => " note ",
+                TimeRefKind.MeterPoint => "拍号点",
+                _ => "",
+            };
+            string message = list.Count > 1 ? $"{list.Count} 个{what}{reason} (跳到最早的一个)" : what.TrimStart() + reason;
+            var location = first.Kind == TimeRefKind.Keyframe
+                ? new ProblemLocation(first.Line, first.Note, first.Property, first.PropertyId ?? "", first.PropertyName ?? "")
+                    { Keyframe = first.Keyframe, TimeMs = ms }
+                : new ProblemLocation(first.Line, first.Note, null, "", SiteName(first.Kind)) { Site = first.Kind, Time = first.Time, TimeMs = ms };
+            into.Add(new Problem(ProblemLevel.Warning, ProblemSource.OffTick, message, location));
+        }
+
+        double Ms(TimeRef t) => context.Time.ToMs(t);
+    }
+
+    /// <summary>不是属性的时间位置的说法 (位置文字里用)。</summary>
+    public static string SiteName(TimeRefKind kind) => kind switch
+    {
+        TimeRefKind.Duration => "合成结尾",
+        TimeRefKind.MeterPoint => "拍号点",
+        TimeRefKind.LineStart => "入点",
+        TimeRefKind.LineEnd => "出点",
+        TimeRefKind.NoteHit => "note 时刻",
+        TimeRefKind.NoteHoldEnd => "Hold 尾",
+        TimeRefKind.WorkAreaStart => "工作区开头",
+        TimeRefKind.WorkAreaEnd => "工作区结尾",
+        _ => "关键帧",
+    };
 }

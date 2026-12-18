@@ -1,4 +1,4 @@
-using Axphi.Core.Editing;
+﻿using Axphi.Core.Editing;
 using Axphi.Core.Model;
 using Axphi.Core.Timing;
 using Axphi.Presentation.Documents;
@@ -125,62 +125,10 @@ public sealed class RulerLaneTests
         Assert.AreEqual(12, s.Chart.Rulers.Find(r.Id)!.Segments);
         Assert.AreEqual(new TimeRef(r.Id, 3), note.HitTime);
 
-        // 被用着的尺子不能删 (同时间尺的菜单)
-        Assert.IsFalse(Find(t.RulerLaneContextActions(300, RowY(0)), "删除这把尺子").IsEnabled);
+        // 被用着的尺子也能删 (上面的东西改挂到母尺)
+        Assert.IsTrue(Find(t.RulerLaneContextActions(300, RowY(0)), "删除这把尺子").IsEnabled);
         // 空白处: 同时间尺的右键菜单
         Assert.IsTrue(t.RulerLaneContextActions(700, RowY(0)).Any(a => a.Header.Contains("变成连音")));
-    }
-
-    [TestMethod]
-    public void DragEnd_SnapsToBarLine_PreviewUntilRelease_OneUndo()
-    {
-        var (s, t) = Create();
-        t.RulerService.MakeTuplet(1, 2, TupletMode.PerPulse, 3);  // 第 4~8 拍 (x 200~400)
-        var r = s.Chart.Rulers.Rulers.Single(x => !x.IsRoot);
-        int undoCount = s.History.UndoCount;
-
-        Assert.IsTrue(t.RulerLanePointerPressed(399, RowY(0)));
-        t.RulerLanePointerMoved(560); // 第 11.2 拍: 最近的小节线是第 12 拍
-        Assert.AreEqual(TimeRef.Beat(8), s.Chart.Rulers.Find(r.Id)!.End, "松开前只是预览");
-        var preview = t.RulerLaneBars().Single();
-        Assert.IsTrue(preview.IsPreview);
-        Assert.AreEqual(600, preview.X1, 1e-6);
-        StringAssert.StartsWith(t.RulerLaneTooltip(560, RowY(0)), "第 2–3 小节");
-        t.RulerLanePointerReleased();
-
-        var changed = s.Chart.Rulers.Find(r.Id)!;
-        Assert.AreEqual(TimeRef.Beat(12), changed.End);
-        Assert.AreEqual(24, changed.Segments, "刻度间距不变 (每拍 3 等分)");
-        StringAssert.Contains(changed.Name, "第 2–3 小节");
-        Assert.AreEqual(undoCount + 1, s.History.UndoCount);
-        s.History.Undo();
-        Assert.AreEqual(TimeRef.Beat(8), s.Chart.Rulers.Find(r.Id)!.End);
-
-        // 起点拖过终点: 停在终点前的小节线上; 取消就不改
-        Assert.IsTrue(t.RulerLanePointerPressed(201, RowY(0)));
-        t.RulerLanePointerMoved(900);
-        Assert.AreEqual(200, t.RulerLaneBars().Single().X0, 1e-6, "第 2 小节只有一小节, 起点没有别处可去");
-        t.RulerLanePointerMoved(10);
-        Assert.AreEqual(0, t.RulerLaneBars().Single().X0, 1e-6);
-        t.CancelRulerLaneDrag();
-        Assert.AreEqual(TimeRef.Beat(4), s.Chart.Rulers.Find(r.Id)!.Start);
-        Assert.AreEqual(undoCount, s.History.UndoCount);
-    }
-
-    [TestMethod]
-    public void ResizedRuler_OnlyBarLinesKeepingTheGridEven()
-    {
-        var (s, t) = Create();
-        // 4/4 两小节, 第 8 拍起 3/4
-        s.Chart.Meters.SetPoints([new MeterPoint(0, TimeSignature.Common), new MeterPoint(8, new TimeSignature(3, 4))]);
-        // 第 1 小节 (0~4 拍) 每小节 5 等分: 一格 0.8 拍; 拖到第 8 拍可以 (10 格), 第 11 拍 (11 拍 / 0.8 不是整数) 不行
-        var r = new Ruler { Id = new RulerId("R1"), Start = TimeRef.Beat(0), End = TimeRef.Beat(4), DivisionsPerBeat = 5, Beats = 1 };
-        s.Execute(new AddRulersCommand(s.Chart.Rulers, [r], "x"));
-        Assert.AreEqual(TimeRef.Beat(8), t.RulerService.Resized(r, start: false, 8.3)!.End);
-        Assert.AreEqual(TimeRef.Beat(8), t.RulerService.Resized(r, start: false, 10.6)!.End, "第 11 拍对不上刻度, 取更近的能用的");
-        Assert.AreEqual(2, t.RulerService.Resized(r, start: false, 8)!.Beats);
-        Assert.AreEqual(TimeRef.Beat(4), t.RulerService.Resized(r, start: false, 4.4)!.End, "回到原位");
-        Assert.AreSame(r, t.RulerService.Resized(r, start: false, 4.4), "原位不改名");
     }
 
     [TestMethod]

@@ -1,4 +1,4 @@
-using Avalonia;
+﻿using Avalonia;
 using Avalonia.Input;
 using Avalonia.Media;
 using Axphi.Presentation.Timeline;
@@ -121,10 +121,10 @@ public sealed class TimelineRulerCanvas : TimelineCanvasBase
         }
     }
 
-    /// <summary>左把手上写等分数的小牌子 (相对时间尺): 在把手右边、时间刻度那一半里。</summary>
+    /// <summary>左把手上写等分数 (自由尺是 "自由") 的小牌子 (相对时间尺): 在把手右边、时间刻度那一半里。</summary>
     internal static Rect DraftLabelRect(RulerDraftView draft, double width)
     {
-        double w = Math.Max(22, P.TextOf(draft.Divisions.ToString(System.Globalization.CultureInfo.InvariantCulture), P.RulerColor(draft.ColorIndex).DraftLabelText, 11).Width + 10);
+        double w = Math.Max(22, P.TextOf(draft.Label, P.RulerColor(draft.ColorIndex).DraftLabelText, 11).Width + 10);
         double x = Math.Clamp(draft.X0 + 4, 2, Math.Max(2, width - w - 2));
         return new Rect(Math.Round(x) + 0.5, 1.5, w, 15);
     }
@@ -149,7 +149,7 @@ public sealed class TimelineRulerCanvas : TimelineCanvasBase
         }
         var box = DraftLabelRect(draft, b.Width);
         dc.DrawRectangle(P.DraftLabelBg, ink.Handle, box, 2, 2);
-        var text = P.TextOf(draft.Divisions.ToString(System.Globalization.CultureInfo.InvariantCulture), ink.DraftLabelText, 11);
+        var text = P.TextOf(draft.Label, ink.DraftLabelText, 11);
         var at = new Point(Math.Round(box.X + (box.Width - text.Width) / 2), Math.Round(box.Y + (box.Height - text.Height) / 2));
         dc.DrawText(text, at);
         // 正在输入: 数字后面一个光标

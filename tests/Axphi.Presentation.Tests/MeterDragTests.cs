@@ -1,4 +1,4 @@
-using Axphi.Core.Animation;
+﻿using Axphi.Core.Animation;
 using Axphi.Core.Model;
 using Axphi.Core.Timing;
 using Axphi.Presentation.Audio;
@@ -105,9 +105,11 @@ public sealed class MeterDragTests
         var bar = s.Chart.Meters.Bar(1);
         Assert.IsTrue(bar.IsTruncated);
         Assert.AreEqual(11.0 / 3, bar.Length, 1e-12);
-        // 被拍号点用着的连音尺不能删
-        Assert.IsNotNull(t.RulerService.RemovalBlocker(r));
-        StringAssert.Contains(t.RulerService.RemovalBlocker(r)!, "拍号点");
+        // 被拍号点用着的连音尺也能删: 拍号点改挂到母尺上的同一时刻, 小节不变
+        Assert.IsNull(t.RulerService.RemovalBlocker(r));
+        Assert.IsTrue(t.RulerService.Remove(r));
+        Assert.AreEqual(RulerId.Beat, s.Chart.Meters.Points[1].Time.Ruler);
+        Assert.AreEqual(11.0 / 3, s.Chart.Meters.Bar(1).Length, 1e-9);
     }
 
     [TestMethod]
@@ -319,17 +321,15 @@ public sealed class MeterDragTests
     }
 
     [TestMethod]
-    public void TruncatedBar_RulerLaneDragStopsAtIt()
+    public void TruncatedBar_RulerSpanningItIsNamedByBars()
     {
         var (s, t, _) = Create();
         SetMeterAt(t, 16, Sig(3, 4)); // 第 5 小节 (第 14 拍起, 4/4) 只有 2 拍
-        // 第 4 小节 (3/4, 第 11~14 拍) 每拍 2 等分; 尺子道上把终点拖到第 16.3 拍附近: 停在截短的小节线 (第 16 拍) 上
+        // 第 4 小节 (3/4, 第 11~14 拍) 每拍 2 等分; 范围延长到截短的小节线 (第 16 拍), 每拍仍 2 等分
         Assert.IsTrue(t.RulerService.MakeTuplet(3, 4, TupletMode.PerPulse, 2));
         var r = s.Chart.Rulers.Rulers.Single(x => !x.IsRoot);
         Assert.AreEqual(TimeRef.Beat(14), r.End);
-        var resized = t.RulerService.Resized(r, start: false, 16.3);
-        Assert.IsNotNull(resized);
-        Assert.AreEqual(TimeRef.Beat(16), resized.End);
+        var resized = r with { End = TimeRef.Beat(16), Beats = 5 };
         Assert.AreEqual(10, resized.Segments);
         Assert.AreEqual("第 4–5 小节", t.RulerService.RangeName(resized));
         StringAssert.Contains(t.RulerService.DivisionName(resized), "每拍 2 等分");

@@ -1,4 +1,4 @@
-namespace Axphi.Core.Timing;
+﻿namespace Axphi.Core.Timing;
 
 /// <summary>把 <see cref="TimeRef"/> 解析成毫秒。<see cref="Version"/> 变化意味着之前的解析结果可能失效。</summary>
 public interface ITimeResolver
@@ -107,14 +107,24 @@ public sealed class RulerGraph : ITimeResolver
             System.Globalization.CultureInfo.InvariantCulture, out int n) && n > 0 ? n : null;
     }
 
-    public void Add(Ruler ruler)
+    public void Add(Ruler ruler) => Insert(_order.Count, ruler);
+
+    /// <summary>
+    /// 把尺子加在添加顺序的第 <paramref name="index"/> 位 (撤销删除时放回原处: 显示尺"后创建的优先"和尺子道的排法都看这个顺序)。
+    /// </summary>
+    public void Insert(int index, Ruler ruler)
     {
         if (_rulers.ContainsKey(ruler.Id))
             throw new InvalidOperationException($"尺子 {ruler.Id} 已存在。");
         if (Validate(ruler) is { } error) throw new InvalidOperationException(error);
-        AddUnchecked(ruler);
+        _rulers[ruler.Id] = ruler;
+        _order.Insert(Math.Clamp(index, 0, _order.Count), ruler.Id);
+        ReserveId(ruler.Id);
         _ownVersion++;
     }
+
+    /// <summary>尺子在添加顺序里的位置 (含两把根尺子); 不存在时为 -1。</summary>
+    public int IndexOf(RulerId id) => _order.IndexOf(id);
 
     /// <summary>用同标识的新定义替换。根尺子只能改名称/显隐/吸附。</summary>
     public void Replace(Ruler ruler)
@@ -140,7 +150,8 @@ public sealed class RulerGraph : ITimeResolver
         foreach (var dep in new[] { ruler.Start.Ruler, ruler.End.Ruler })
         {
             if (dep == ruler.Id) return $"尺子 {ruler.Id} 不能引用自己。";
-            if (!_rulers.ContainsKey(dep)) return $"引用了不存在的尺子 {dep}。";
+            if (!_rulers.TryGetValue(dep, out var target)) return $"引用了不存在的尺子 {dep}。";
+            if (target.IsFree) return $"不能挂在自由尺 {dep} 上。";
             if (DependsOn(dep, ruler.Id)) return $"引用 {dep} 会形成循环依赖。";
         }
         return null;
@@ -213,12 +224,28 @@ public sealed class RulerGraph : ITimeResolver
 
         EnsureResolved();
         var e = _cache[id];
+        if (r.IsFree) return ms - e.Start.Ms;
         double f = r.Domain == RulerDomain.Beat
             ? Fraction(_tempo.MsToBeat(ms), e.Start.Beat, e.End.Beat)
             : Fraction(ms, e.Start.Ms, e.End.Ms);
         return f * r.Segments;
 
         static double Fraction(double v, double a, double b) => b == a ? 0 : (v - a) / (b - a);
+    }
+
+    /// <summary>
+    /// 尺子上局部坐标的上限 (刻度 0 ~ 它): 等分尺是总份数 <see cref="Ruler.Segments"/>; 自由尺是跨度的毫秒数 (不一定是整数; 端点反了时是 0);
+    /// 根尺子没有上限 (+∞)。
+    /// </summary>
+    public double MaxLocal(RulerId id)
+    {
+        var r = GetRuler(id);
+        if (r.IsRoot) return double.PositiveInfinity;
+        if (!r.IsFree) return r.Segments;
+        EnsureResolved();
+        var e = _cache[id];
+        double len = e.End.Ms - e.Start.Ms;
+        return double.IsFinite(len) ? Math.Max(0, len) : 0;
     }
 
     private Point Resolve(TimeRef time)
@@ -230,6 +257,11 @@ public sealed class RulerGraph : ITimeResolver
 
         EnsureResolved();
         var e = _cache[r.Id];
+        if (r.IsFree)
+        {
+            double at = e.Start.Ms + local;
+            return local == 0 ? e.Start : new Point(at, _tempo.MsToBeat(at));
+        }
         int n = r.Segments;
         if (local == 0) return e.Start;
         if (local == n) return e.End;

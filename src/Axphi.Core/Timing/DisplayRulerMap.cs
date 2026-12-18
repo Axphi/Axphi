@@ -1,4 +1,4 @@
-namespace Axphi.Core.Timing;
+﻿namespace Axphi.Core.Timing;
 
 /// <summary>时间线上的一段 [<see cref="StartMs"/>, <see cref="EndMs"/>], 这一段的显示尺是 <see cref="Ruler"/>。</summary>
 public readonly record struct DisplaySpan(double StartMs, double EndMs, RulerId Ruler);
@@ -37,7 +37,10 @@ public sealed class DisplayRulerMap
     public IReadOnlyList<DisplaySpan> Spans => _spans;
 
     /// <param name="chosen">用户指定的显示尺 (不存在、不可见的忽略); null 或空表示都用默认的。</param>
-    public static DisplayRulerMap Build(RulerGraph graph, IReadOnlyCollection<RulerId>? chosen = null)
+    /// <param name="include">
+    /// 只用这些派生尺子 (返回 false 的当作不存在, 例如拖动尺子端点时排除它自己和挂在它上面的, 见 <see cref="RulerEdits.LandingTargets"/>); null 表示都用。
+    /// </param>
+    public static DisplayRulerMap Build(RulerGraph graph, IReadOnlyCollection<RulerId>? chosen = null, Func<Ruler, bool>? include = null)
     {
         var order = new List<Ruler>();
         var range = new Dictionary<RulerId, (double A, double B)>();
@@ -49,7 +52,7 @@ public sealed class DisplayRulerMap
                 order.Add(r);
                 continue;
             }
-            if (r.IsRoot || !r.Visible || r.Segments <= 0) continue;
+            if (r.IsRoot || !r.Visible || r.Segments <= 0 || include is not null && !include(r)) continue;
             double a = graph.ToMs(r.Start), b = graph.ToMs(r.End);
             if (!double.IsFinite(a) || !double.IsFinite(b)) continue;
             if (b < a) (a, b) = (b, a);
@@ -158,7 +161,7 @@ public sealed class DisplayRulerMap
         if (span.Ruler != RulerId.Beat && _graph.Find(span.Ruler) is { } r)
         {
             kMin = Math.Max(kMin, 0);
-            kMax = Math.Min(kMax, r.Segments);
+            kMax = Math.Min(kMax, _graph.MaxLocal(r.Id));
         }
         if (!(kMin <= kMax)) yield break;
         double l = Local(ms);
@@ -189,7 +192,7 @@ public sealed class DisplayRulerMap
         if (span.Ruler != RulerId.Beat && _graph.Find(span.Ruler) is { } r)
         {
             k0 = Math.Max(k0, 0);
-            k1 = Math.Min(k1, r.Segments);
+            k1 = Math.Min(k1, _graph.MaxLocal(r.Id));
         }
         if (!double.IsFinite(k0) || !double.IsFinite(k1)) return result;
         if (k1 - k0 + 1 > max) return null;

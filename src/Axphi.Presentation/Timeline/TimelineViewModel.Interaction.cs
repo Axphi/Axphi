@@ -1,4 +1,4 @@
-using Axphi.Core.Timing;
+﻿using Axphi.Core.Timing;
 using Axphi.Core.Animation;
 using Axphi.Core.Editing;
 using Axphi.Core.History;
@@ -155,7 +155,12 @@ public sealed partial class TimelineViewModel
     internal TimelineGesture? Gesture => _gestures.Current;
 
     /// <summary>开始一个手势 (还有没结束的先取消)。</summary>
-    private void StartGesture(TimelineGesture gesture) => _gestures.Start(gesture);
+    private void StartGesture(TimelineGesture gesture)
+    {
+        // 别的操作: 取消等着确认的删除尺子
+        RulerService.CancelDelete();
+        _gestures.Start(gesture);
+    }
 
     /// <summary>当前手势接收 <paramref name="surface"/> 来的移动、松开时返回它。</summary>
     private TimelineGesture? GestureOn(TimelineSurface surface) =>

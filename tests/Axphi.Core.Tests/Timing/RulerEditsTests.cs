@@ -1,8 +1,8 @@
-using Axphi.Core.Timing;
+﻿using Axphi.Core.Timing;
 
 namespace Axphi.Core.Tests.Timing;
 
-/// <summary>尺子的纯计算: 连音尺生成、改范围、改等分数、创建尺子、名字、颜色、尺子道的排法。</summary>
+/// <summary>尺子的纯计算: 连音尺生成、改等分数、创建尺子、名字、颜色、尺子道的排法 (拖动见 <see cref="RulerMoveTests"/>)。</summary>
 [TestClass]
 public sealed class RulerEditsTests
 {
@@ -76,26 +76,7 @@ public sealed class RulerEditsTests
         Assert.IsEmpty(RulerEdits.DerivedAt(g, 9));
     }
 
-    // ================= 改范围、等分数 =================
-
-    [TestMethod]
-    public void Resized_SnapsToBarLinesKeepingTickSpacing()
-    {
-        var (g, m) = New();
-        var r = Add(g, TimeRef.Beat(0), TimeRef.Beat(8), 3, 8);
-        Assert.IsTrue(RulerEdits.CanResize(r));
-        var longer = RulerEdits.Resized(g, m, r, start: false, beat: 11.2)!;
-        Assert.AreEqual(TimeRef.Beat(12), longer.End);
-        Assert.AreEqual(12, longer.Beats);
-        Assert.AreEqual(TimeRef.Beat(0), longer.Start);
-        Assert.AreEqual("三连音 (每拍 3 等分) 第 1–3 小节", longer.Name);
-        Assert.AreSame(r, RulerEdits.Resized(g, m, r, start: false, beat: 8.3), "回到原来的位置");
-        Assert.IsNull(RulerEdits.Resized(g, m, r, start: true, beat: double.NaN));
-
-        var child = Add(g, new TimeRef(r.Id, 0), new TimeRef(r.Id, 12), 2);
-        Assert.IsFalse(RulerEdits.CanResize(child), "端点不直接在拍子上");
-        Assert.IsNull(RulerEdits.Resized(g, m, child, start: false, beat: 12));
-    }
+    // ================= 等分数 =================
 
     [TestMethod]
     public void WithDivisions_RenamesAndRejectsSameOrOutOfRange()

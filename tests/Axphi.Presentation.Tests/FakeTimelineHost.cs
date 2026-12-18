@@ -1,4 +1,4 @@
-using Axphi.Core.Timing;
+﻿using Axphi.Core.Timing;
 using Axphi.Presentation.Timeline;
 
 namespace Axphi.Presentation.Tests;
@@ -42,6 +42,15 @@ internal sealed class FakeTimelineHost : ITimelineHost
     {
         Notices.Add(notice);
         Record(nameof(ShowNotice), OnShowNotice, notice);
+    }
+
+    /// <summary>收起了一直显示的提示的次数。</summary>
+    public int HiddenNotices { get; private set; }
+
+    public void HideNotice()
+    {
+        HiddenNotices++;
+        Calls.Add(nameof(HideNotice));
     }
 
     private void Record<T>(string name, Action<T>? callback, T arg)

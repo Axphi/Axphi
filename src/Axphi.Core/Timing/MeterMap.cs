@@ -1,4 +1,4 @@
-using System.Diagnostics.CodeAnalysis;
+﻿using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 
 namespace Axphi.Core.Timing;
@@ -487,7 +487,7 @@ public sealed class MeterMap
         {
             double local = graph.ToLocal(ruler.Id, graph.ToMs(TimeRef.Beat(beat)));
             double k = Math.Round(local);
-            if (double.IsFinite(local) && k >= 0 && k <= ruler.Segments && Math.Abs(graph.ToBeat(new TimeRef(ruler.Id, k)) - beat) < 1e-9)
+            if (double.IsFinite(local) && k >= 0 && k <= graph.MaxLocal(ruler.Id) && Math.Abs(graph.ToBeat(new TimeRef(ruler.Id, k)) - beat) < 1e-9)
                 return new TimeRef(ruler.Id, k);
         }
         double units = beat * UnitsPerBeat;

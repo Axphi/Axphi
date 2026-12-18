@@ -1,4 +1,4 @@
-using Axphi.Core.Animation;
+﻿using Axphi.Core.Animation;
 using Axphi.Core.Editing;
 using Axphi.Core.History;
 using Axphi.Core.Model;
@@ -87,6 +87,13 @@ public sealed partial class TimelineViewModel : ObservableObject
         rulers.DraftChanged += (_, _) => Invalidate();
         // 创建 / 删除尺子等的简短提示: 和设置父级的警告走同一个通道
         rulers.NoticeRaised += (_, message) => Host?.ShowNotice(new TimelineNotice(message, NoticeLevel.Hint));
+        // 删除尺子等着确认: 一直显示的提示 (null: 收起), 尺子道里标出要删的尺子
+        rulers.ConfirmationChanged += (_, message) =>
+        {
+            if (message is null) Host?.HideNotice();
+            else Host?.ShowNotice(new TimelineNotice(message, NoticeLevel.Confirm));
+            Invalidate();
+        };
         // 拖动把手的时候确定 / 取消了创建尺子: 结束拖动
         rulers.HandleDragInterrupted += (_, _) => CancelInteraction();
         selection.Changed += (_, _) => OnSelectionChanged();

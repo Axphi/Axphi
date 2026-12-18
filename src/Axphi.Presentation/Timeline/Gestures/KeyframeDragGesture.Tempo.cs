@@ -1,4 +1,4 @@
-using Axphi.Core.Animation;
+﻿using Axphi.Core.Animation;
 using Axphi.Core.Timing;
 
 namespace Axphi.Presentation.Timeline.Gestures;
@@ -205,7 +205,7 @@ internal sealed partial class KeyframeDragGesture
             if (r.IsRoot || !r.SnapEnabled || !r.Visible) continue;
             double local = Math.Round(scratch.ToLocal(r.Id, anchorMs));
             for (double k = local - 1; k <= local + 1; k++)
-                if (k >= 0 && k <= r.Segments) candidates.Add(new TimeRef(r.Id, k));
+                if (k >= 0 && k <= scratch.MaxLocal(r.Id)) candidates.Add(new TimeRef(r.Id, k));
         }
         int gridCount = candidates.Count;
         if (SnapTargets is { } targets)

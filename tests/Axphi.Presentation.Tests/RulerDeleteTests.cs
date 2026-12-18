@@ -1,4 +1,4 @@
-using Axphi.Core.Animation;
+﻿using Axphi.Core.Animation;
 using Axphi.Core.Editing;
 using Axphi.Core.Model;
 using Axphi.Core.Timing;
@@ -156,7 +156,7 @@ public sealed class RulerDeleteTests
     }
 
     [TestMethod]
-    public void Delete_RulerOthersHangOn_IsRefused_NothingDangles()
+    public void Delete_RulerOthersHangOn_AsksFirst_ThenRemovesAll_NothingDangles()
     {
         var (s, t) = Create();
         t.RulerService.MakeTuplet(1, 2, TupletMode.PerPulse, 3);
@@ -167,21 +167,17 @@ public sealed class RulerDeleteTests
         var child = Derived(s);
         Assert.AreEqual(tri.Id, child.Start.Ruler, "Ctrl+R 在三连音尺里: 挂在它上面");
 
-        StringAssert.Contains(t.RulerService.RemovalBlocker(tri), "被其他尺子引用");
-        StringAssert.Contains(t.RulerService.RemovalBlocker(tri), child.Id.Value);
-        Assert.IsFalse(t.RulerService.Remove(tri));
-        Assert.IsFalse(s.Chart.TryRemoveRuler(tri.Id, out var reason));
+        Assert.IsNull(t.RulerService.RemovalBlocker(tri), "挂在它上面的尺子不挡删除");
+        Assert.IsFalse(s.Chart.TryRemoveRuler(tri.Id, out var reason), "不进撤销栈的删除仍然拒绝");
         StringAssert.Contains(reason, "被其他尺子引用");
         t.Selection.SelectRuler(tri.Id);
         t.DeleteSelectedRulerCommand.Execute(null);
-        Assert.IsTrue(s.Chart.Rulers.Contains(tri.Id));
-        StringAssert.Contains(t.RulerService.LastNotice, "被其他尺子引用");
-
-        // 先删挂在上面的, 再删它
-        Assert.IsTrue(t.RulerService.Remove(child));
-        Assert.IsTrue(t.RulerService.Remove(tri));
+        Assert.IsTrue(s.Chart.Rulers.Contains(tri.Id), "第一次: 等着确认");
+        Assert.IsNotNull(t.RulerService.PendingDelete);
+        t.DeleteSelectedRulerCommand.Execute(null);
+        Assert.IsFalse(s.Chart.Rulers.Contains(tri.Id));
+        Assert.IsFalse(s.Chart.Rulers.Contains(child.Id));
         Render(t);
-        s.History.Undo();
         s.History.Undo();
         Assert.AreEqual(tri.Id, s.Chart.Rulers.Find(child.Id)!.Start.Ruler);
         Render(t);
@@ -231,7 +227,8 @@ public sealed class RulerDeleteTests
         t.RulerService.CommitCreation();
         var child = Derived(s);
 
-        Assert.IsFalse(t.RulerLanePointerPressed(300, RowY(0)));
+        Assert.IsTrue(t.RulerLanePointerPressed(300, RowY(0)), "按在尺子上: 准备拖动");
+        t.RulerLanePointerReleased();
         Assert.AreEqual(tri.Id, t.Selection.Ruler);
         Assert.IsFalse(t.Grid.IsDisplayRulerChosen(tri.Id), "单击尺子只是选中, 不改显示尺");
         var bars = t.RulerLaneBars();

@@ -1,4 +1,4 @@
-using Axphi.Core.Animation;
+﻿using Axphi.Core.Animation;
 using Axphi.Core.Model;
 using Axphi.Core.Timing;
 
@@ -121,7 +121,7 @@ internal static class ChartMapper
 
     internal static List<RulerDto> ToDto(RulerGraph rulers) => rulers.Rulers.Select(r => new RulerDto
     {
-        Id = r.Id.Value, Name = r.Name, Domain = r.Domain, Start = r.Start, End = r.End,
+        Id = r.Id.Value, Name = r.Name, Domain = r.Domain, Kind = r.IsFree ? RulerKind.Free : null, Start = r.Start, End = r.End,
         Divisions = r.DivisionsPerBeat, Beats = r.Beats, Visible = r.Visible, Snap = r.SnapEnabled,
     }).ToList();
 
@@ -199,7 +199,7 @@ internal static class ChartMapper
         {
             var ruler = new Ruler
             {
-                Id = new RulerId(r.Id), Name = r.Name, Domain = r.Domain, Start = r.Start, End = r.End,
+                Id = new RulerId(r.Id), Name = r.Name, Domain = r.Domain, Kind = r.Kind ?? RulerKind.Divided, Start = r.Start, End = r.End,
                 DivisionsPerBeat = r.Divisions, Beats = r.Beats, Visible = r.Visible, SnapEnabled = r.Snap,
             };
             if (ruler.IsRoot) graph.Replace(ruler);

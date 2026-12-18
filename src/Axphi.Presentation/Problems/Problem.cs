@@ -1,4 +1,4 @@
-using Axphi.Core.Animation;
+﻿using Axphi.Core.Animation;
 using Axphi.Core.Model;
 
 namespace Axphi.Presentation.Problems;
@@ -9,7 +9,7 @@ public enum ProblemLevel
     /// <summary>错误: 有东西算不出来 (表达式语法 / 运行错误、循环引用、超时停用, 缓动公式非法), 用了退路值。</summary>
     Error,
 
-    /// <summary>警告: 还能用, 但效果打了折扣 (缓动和关键帧冲突退化为线性, 缓动公式的值被截取)。</summary>
+    /// <summary>警告: 还能用, 但效果打了折扣 (缓动和关键帧冲突退化为线性, 缓动公式的值被截取), 或者时间不在刻度上。</summary>
     Warning,
 }
 
@@ -27,14 +27,25 @@ public enum ProblemSource
 
     /// <summary>缓动和关键帧冲突 (公式两端值相同而前后关键帧的值不同, 退化为线性)。</summary>
     EasingConflict,
+
+    /// <summary>时间不在刻度上 (例如删除尺子时改挂到母尺的三连音刻度; 见 <see cref="OffTickProblems"/>)。</summary>
+    OffTick,
 }
 
 /// <summary>
 /// 问题的位置 (模型对象的引用, 不是界面对象): 属性所属的判定线 (谱面级属性 BPM 为 null)、note (判定线属性为 null)、
 /// 属性和它的 Id、关键帧 (属性表达式为 null) 和值槽 (<see cref="InSlot"/>: 双向关键帧的进入值)。
+/// 不是属性的时间位置 (<see cref="Site"/> 不为 null: note 的时刻、判定线入点 / 出点、拍号点、合成结尾、工作区两端) 没有属性,
+/// <see cref="PropertyName"/> 是它的说法 (例如 "入点")。
 /// </summary>
-public sealed record ProblemLocation(JudgeLine? Line, Note? Note, IAnimatedProperty Property, string PropertyId, string PropertyName)
+public sealed record ProblemLocation(JudgeLine? Line, Note? Note, IAnimatedProperty? Property, string PropertyId, string PropertyName)
 {
+    /// <summary>不是属性的时间位置的种类 (关键帧和属性的问题为 null)。</summary>
+    public TimeRefKind? Site { get; init; }
+
+    /// <summary>时间位置的时间引用 (<see cref="Site"/> 的; 拍号点按它找)。</summary>
+    public Core.Timing.TimeRef? Time { get; init; }
+
     public IKeyframe? Keyframe { get; init; }
 
     public bool InSlot { get; init; }
@@ -61,6 +72,7 @@ public sealed record Problem(ProblemLevel Level, ProblemSource Source, string Me
         ProblemSource.PropertyExpression => "表达式",
         ProblemSource.KeyframeExpression => "关键帧表达式",
         ProblemSource.EasingFormula => "缓动公式",
+        ProblemSource.OffTick => "刻度",
         _ => "缓动",
     };
 

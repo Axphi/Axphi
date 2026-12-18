@@ -1,4 +1,4 @@
-using Avalonia;
+﻿using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Media;
@@ -11,7 +11,8 @@ namespace Axphi.Controls.Timeline;
 /// <summary>
 /// 尺子道 (时间尺正下方, 横跨轨道头和关键帧区域): 左边轨道头的位置是 "▾ 尺子" (点击展开 / 收起), 右边最上面是母尺,
 /// 每把派生尺子 (连音尺等) 画成它自己颜色的梯子挂在下面 (见 <see cref="TimelineViewModel"/> 的尺子道部分), 只写等分数。
-/// 单击数字设为显示尺, 单击尺子选中 (Esc 取消); 悬停显示范围和等分方式; 右键菜单改等分数、删除 (空白处同时间尺的右键菜单); 拖两端改范围。
+/// 单击数字设为显示尺, 单击尺子选中 (Esc 取消); 悬停显示范围和等分方式; 右键菜单改等分数、删除 (空白处同时间尺的右键菜单);
+/// 拖动尺子整体移动落点, 拖两端只移动那一端。自由尺画成没有刻度的横条, 左边写 "自由"。等着确认删除时要删的尺子画成红色。
 /// 有 BPM 曲线时最下面一排是曲线生成的等分尺 (淡色, 只显示; 右键是这段曲线的菜单)。
 /// 逻辑都在 <see cref="TimelineViewModel"/> (RulerLane); 这里只负责绘制和转交指针。ViewModel 取自 DataContext。高度跟着排数变。
 /// </summary>
@@ -137,7 +138,7 @@ public sealed class TimelineRulerLaneCanvas : TimelineCanvasBase
             double y = LineY(bar.Row);
             double x0 = Math.Max(-2, bar.X0), x1 = Math.Min(width + 2, bar.X1);
             if (x1 < x0) continue;
-            var shown = bar.IsPreview ? [(bar.X0, bar.X1)] : bar.Shown ?? [];
+            var shown = bar.Shown ?? [];
             bool Bright(double x) => shown.Any(s => x >= s.X0 - 0.5 && x <= s.X1 + 0.5);
             IPen PenAt(double x) => Bright(x) ? ink.LaneLine : ink.LaneLineDim;
 
@@ -145,8 +146,13 @@ public sealed class TimelineRulerLaneCanvas : TimelineCanvasBase
             double FootTop(bool start) => arrows.Any(f => f.Ruler == bar.Ruler.Id && f.IsStart == start) ? y - FootPx : y - pitch;
             var feet = new[] { (X: bar.X0, Top: FootTop(true)), (X: bar.X1, Top: FootTop(false)) };
 
-            // 选中: 先垫一层白色实线高亮; 受影响: 青色光晕 + 青色虚线 (和选中的一眼分开)
-            if (bar.IsSelected) DrawGlow(P.RulerSelectedGlow);
+            // 要删: 红色光晕 + 红线; 选中: 先垫一层白色实线高亮; 受影响: 青色光晕 + 青色虚线 (和选中的一眼分开)
+            if (bar.IsDoomed)
+            {
+                DrawGlow(P.RulerDoomedHalo);
+                DrawGlow(P.RulerDoomedGlow);
+            }
+            else if (bar.IsSelected) DrawGlow(P.RulerSelectedGlow);
             else if (bar.IsAffected)
             {
                 DrawGlow(P.RulerAffectedHalo);
@@ -269,7 +275,7 @@ public sealed class TimelineRulerLaneCanvas : TimelineCanvasBase
         double gx = p.X - HeaderWidth;
         if (vm.IsDraggingRulerLane)
         {
-            vm.RulerLanePointerMoved(gx);
+            vm.RulerLanePointerMoved(gx, Mods(e.KeyModifiers));
             SetTip(vm.RulerLaneTooltip(gx, p.Y));
             return;
         }

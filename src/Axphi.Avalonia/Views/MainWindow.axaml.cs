@@ -123,8 +123,35 @@ public partial class MainWindow : Window
 
     private void OnKeyDownTunnel(object? sender, KeyEventArgs e)
     {
+        if (!e.Handled && HandleRulerDeleteConfirmKey(e)) return;
         if (!e.Handled && HandleRulerDraftKey(e)) return;
         OnEscapeTunnel(e);
+    }
+
+    /// <summary>
+    /// 删除尺子等着确认时的按键: X / Delete / Enter 确认, Esc 取消; 别的键 (单独的修饰键除外) 也取消, 并照常交给别人。返回是否处理了。
+    /// </summary>
+    private bool HandleRulerDeleteConfirmKey(KeyEventArgs e)
+    {
+        if (ViewModel?.Timeline.RulerService is not { PendingDelete: not null } rulers) return false;
+        if (e.Key is Key.LeftShift or Key.RightShift or Key.LeftCtrl or Key.RightCtrl or Key.LeftAlt or Key.RightAlt or Key.LWin or Key.RWin)
+            return false;
+        if (e.KeyModifiers == KeyModifiers.None)
+        {
+            switch (e.Key)
+            {
+                case Key.X or Key.Delete or Key.Enter:
+                    rulers.ConfirmDelete();
+                    e.Handled = true;
+                    return true;
+                case Key.Escape:
+                    rulers.CancelDelete();
+                    e.Handled = true;
+                    return true;
+            }
+        }
+        rulers.CancelDelete();
+        return false;
     }
 
     /// <summary>创建尺子状态里的按键 (焦点在输入框里时不管)。返回是否处理了。</summary>
@@ -143,6 +170,7 @@ public partial class MainWindow : Window
             Key.Back => t.RulerService.DraftKeyDown(Presentation.Timeline.RulerDraftKey.Backspace),
             Key.Enter => t.RulerService.DraftKeyDown(Presentation.Timeline.RulerDraftKey.Enter),
             Key.Escape => t.RulerService.DraftKeyDown(Presentation.Timeline.RulerDraftKey.Escape),
+            Key.F => t.RulerService.DraftKeyDown(Presentation.Timeline.RulerDraftKey.Free),
             _ => false,
         };
         if (handled) e.Handled = true;

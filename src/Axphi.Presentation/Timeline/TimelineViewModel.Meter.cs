@@ -1,4 +1,4 @@
-using Axphi.Core.Editing;
+﻿using Axphi.Core.Editing;
 using Axphi.Core.Timing;
 using Axphi.Presentation.Timeline.Gestures;
 
@@ -401,7 +401,7 @@ public sealed partial class TimelineViewModel
             double s = Rulers.ToMs(r.Start), e = Rulers.ToMs(r.End);
             if (e < s) (s, e) = (e, s);
             var ticks = new List<double>();
-            int n = r.Segments;
+            double n = Rulers.MaxLocal(r.Id); // 自由尺: 整毫秒
             if (n > 0 && (MsToX(e) - MsToX(s)) / n >= MinGridPx && display.TicksIn(span, msL, msR, 1) is { } list)
                 ticks.AddRange(list.Where(t => t.Time.Local > 0 && t.Time.Local < n).Select(t => MsToX(t.Ms))); // 尺子的两端画成端点
             result.Add(new DerivedRulerView(MsToX(span.StartMs), MsToX(span.EndMs), RulerNames.Display(r), ticks,
@@ -456,9 +456,13 @@ public sealed partial class TimelineViewModel
 
         foreach (var r in RulerService.DerivedRulersAt(beat).ToList())
         {
-            var blocker = RulerService.RemovalBlocker(r);
-            list.Add(new($"删除连音尺「{RulerNames.Display(r)}」" + (blocker is null ? "" : $" ({blocker})"),
-                () => RulerService.Remove(r), blocker is null));
+            var plan = RulerService.PlanDelete(r);
+            int others = plan is null ? 0 : plan.Rulers.Count - 1;
+            list.Add(new($"删除连音尺「{RulerNames.Display(r)}」" + (others > 0 ? $" (连同挂在它上面的 {others} 把, 先确认)" : ""), () =>
+            {
+                Selection.SelectRuler(r.Id);
+                RulerService.RequestDelete(r);
+            }, plan is not null));
         }
         return list;
     }

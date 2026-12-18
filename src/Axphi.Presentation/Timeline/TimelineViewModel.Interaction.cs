@@ -3,6 +3,8 @@ using Axphi.Core.Animation;
 using Axphi.Core.Editing;
 using Axphi.Core.History;
 using Axphi.Core.Model;
+using Axphi.Presentation.Input;
+using Axphi.Presentation.Timeline.Gestures;
 using CommunityToolkit.Mvvm.Input;
 
 namespace Axphi.Presentation.Timeline;
@@ -137,43 +139,24 @@ public sealed record TimelineAction(string Header, Action? Execute, bool IsEnabl
 
 public sealed partial class TimelineViewModel
 {
-    private const double DragThreshold = 4;
+    /// <summary>
+    /// 当前的指针手势 (每种拖动一个类, 见 <see cref="TimelineGesture"/>): 按下时开始, 松开时结束;
+    /// Esc、失去指针捕获走 <see cref="CancelInteraction"/> (回滚), 换了工程走 <see cref="AbandonInteraction"/>。结束后重画。
+    /// </summary>
+    private readonly GestureSlot<TimelineGesture> _gestures;
+
+    /// <summary>当前的指针手势 (没有时为 null)。</summary>
+    internal TimelineGesture? Gesture => _gestures.Current;
+
+    /// <summary>开始一个手势 (还有没结束的先取消)。</summary>
+    private void StartGesture(TimelineGesture gesture) => _gestures.Start(gesture);
+
+    /// <summary>当前手势接收 <paramref name="surface"/> 来的移动、松开时返回它。</summary>
+    private TimelineGesture? GestureOn(TimelineSurface surface) =>
+        Gesture is { } g && (g.Surface & surface) != 0 ? g : null;
 
     /// <summary>正在 (或准备) 拖动表头的数值 (属性值、音频偏移/音量): 视图据此让光标在屏幕边缘回环。</summary>
-    public bool IsHeaderScrubbing => _drag is DragKind.PendingScrub or DragKind.Scrub or DragKind.PendingAudioScrub or DragKind.AudioScrub;
-
-    private enum DragKind
-    {
-        None, PendingRowDrag, RowDrag, PendingScrub, Scrub, PendingAudioScrub, AudioScrub,
-        PendingKeyframeDrag, KeyframeDrag, Marquee, Playhead, PendingAudioDrag, AudioDrag,
-        PendingLayerMove, LayerMove, PendingTrim, Trim, WorkArea, PickWhip,
-        PendingNoteDrag, NoteDrag, PendingHoldTail, HoldTail, PendingDurationDrag, DurationDrag, NoteRowResize,
-        PendingMeterDrag, MeterDrag, RulerHandle,
-    }
-
-    private sealed class DragItem(IAnimatedProperty property, IKeyframe original)
-    {
-        public IAnimatedProperty Property { get; } = property;
-        public IKeyframe Original { get; } = original;
-        public IKeyframe Current { get; set; } = original;
-    }
-
-    private DragKind _drag;
-    private double _pressX, _pressY;
-    private Transaction? _tx;
-    private TimelineRow? _pressRow;
-    private int _scrubComponent;
-    /// <summary>拖动的是双向关键帧的进入值。</summary>
-    private bool _scrubIn;
-    private object? _scrubStart;
-    private List<DragItem> _dragItems = [];
-    private DragItem? _dragAnchor;
-    private double _dragAnchorMs;
-    private HashSet<KeyframeRef> _marqueeBase = [];
-    private List<TrackNode> _marqueeNodeBase = [];
-    private bool _marqueeAdditive;
-    private HeaderZone _audioZone;
-    private double _audioStart;
+    public bool IsHeaderScrubbing => Gesture is { IsHeaderScrub: true };
 
     public HeaderLayout Layout => new(HeaderWidth);
 
@@ -287,31 +270,42 @@ public sealed partial class TimelineViewModel
     }
 
     /// <summary>拖动图层时的放置位置 (null 表示无效位置)。</summary>
-    public DropTarget? CurrentDrop { get; private set; }
+    public DropTarget? CurrentDrop => (Gesture as RowDragGesture)?.Drop;
 
     /// <summary>
     /// 框选矩形 (视图坐标)。同 AE: 起点固定在内容坐标 (时刻 + 内容 y) 上, 另一角跟着指针;
     /// 框选中滚动 (滚轮、自动滚动、缩放) 时框随内容伸缩, 画出来的框始终就是选中的范围。
     /// </summary>
-    public (double X0, double Y0, double X1, double Y1)? Marquee =>
-        _drag == DragKind.Marquee ? (MsToX(_marqueeAnchorMs), _marqueeAnchorY - ScrollY, _lastX, _lastY) : null;
-
-    /// <summary>框选起点: 时刻 (毫秒) 和内容 y (未减滚动)。</summary>
-    private double _marqueeAnchorMs, _marqueeAnchorY;
+    public (double X0, double Y0, double X1, double Y1)? Marquee => (Gesture as MarqueeGesture)?.Rect;
 
     /// <summary>框选时关键帧图形的半径 (像素): 框碰到菱形就选中, 与画出来的样子一致。</summary>
     public const double MarqueeKeyframeReach = 5;
 
-    public bool IsInteracting => _drag != DragKind.None;
+    /// <summary>正在拖动 (Esc 取消它; 播放时时间轴不跟着滚动, 与时间无关的纵向拖动除外; 不显示悬停提示)。</summary>
+    public bool IsInteracting => Gesture is { IsInteraction: true };
+
+    /// <summary>拖动 BPM 关键帧中, 而且是冻结网格的方式: 时间线按拖动开始时的 BPM 画和换算 (网格不动)。</summary>
+    public bool IsTempoFrozen => Grid.HasSnapshot;
 
     /// <summary>
-    /// 当前的拖动与时间 (横向位置) 无关, 播放时时间轴照常跟着游标滚动:
-    /// 拖动 note 行的下边缘改高度、在轨道头上下拖动调整图层顺序 (都只在纵向)。
+    /// 实时 A (实验功能, 见 <see cref="TempoDragMode.PointerFollowsKeyframe"/>): 上一次移动后要把鼠标横向移动多少像素 (移到被拖的关键帧上);
+    /// 取出后清零。视图在每次 <see cref="GraphPointerMoved"/> 之后取, 不为 0 时移动系统光标 (不能移动光标的系统上忽略, 下一次移动照常按鼠标处计算)。
     /// </summary>
-    private bool InteractionIgnoresTime => _drag is DragKind.NoteRowResize or DragKind.PendingRowDrag or DragKind.RowDrag;
+    public double TakePointerCorrection() => (Gesture as KeyframeDragGesture)?.TakePointerCorrection() ?? 0;
 
     /// <summary>请求视图在音频行的偏移或音量上显示数值输入框。</summary>
     public event EventHandler<HeaderZone>? AudioValueEditRequested;
+
+    internal void RequestAudioValueEdit(HeaderZone zone) => AudioValueEditRequested?.Invoke(this, zone);
+
+    /// <summary>请求视图在属性行的数值 (第 <paramref name="component"/> 个分量, -1 表示整个值) 上显示输入框。</summary>
+    internal void RequestValueEdit(PropertyRow row, int component) => ValueEditRequested?.Invoke(this, (row, component));
+
+    /// <summary>请求视图在游标处双向关键帧的进入值上显示输入框。</summary>
+    internal void RequestInValueEdit(PropertyRow row, int component) => InValueEditRequested?.Invoke(this, (row, component));
+
+    /// <summary>请求视图在判定线行的父级列弹出父级菜单。</summary>
+    internal void RequestParentMenu(LineRow row) => ParentMenuRequested?.Invoke(this, row);
 
     // ================= 轨道头 =================
 
@@ -381,14 +375,13 @@ public sealed partial class TimelineViewModel
 
     public void HeaderPointerPressed(double x, double y, InputModifiers mods, PointerButton button, int clickCount)
     {
+        // 新的按下: 上一个手势没收到松开 (不应发生) 时取消它
+        if (button == PointerButton.Left) _gestures.Cancel();
         var hit = HitTestHeader(x, y);
-        _pressX = x;
-        _pressY = y;
-        _pressRow = hit.Row;
         // note 行的下边缘: 拖动改行高
         if (button == PointerButton.Left && HitTestNoteRowEdge(y) is { } edge)
         {
-            BeginNoteRowResize(edge, clickCount);
+            BeginNoteRowResize(edge, clickCount, y);
             return;
         }
         if (hit.Row is null)
@@ -468,27 +461,23 @@ public sealed partial class TimelineViewModel
                 return;
             case HeaderZone.ParentMenu:
                 // 松开时再弹出菜单 (同右键菜单)
-                _parentMenuPending = true;
+                StartGesture(new ParentMenuPressGesture(this, (LineRow)hit.Row, x, y));
                 return;
             case HeaderZone.ParentWhip:
-                _drag = DragKind.PickWhip;
-                PickWhip = (hit.Row.Top + hit.Row.Height / 2, x, y);
+                StartGesture(new PickWhipGesture(this, (LineRow)hit.Row, x, y));
                 Invalidate();
                 return;
             case HeaderZone.AudioOffset or HeaderZone.AudioVolume:
-                _audioZone = hit.Zone;
-                _drag = DragKind.PendingAudioScrub;
+                StartGesture(new AudioScrubGesture(this, hit.Zone, x, y));
                 return;
             case HeaderZone.InValue0 or HeaderZone.InValue1:
-                _scrubComponent = hit.Zone == HeaderZone.InValue0 ? 0 : 1;
-                _scrubIn = true;
-                _drag = DragKind.PendingScrub;
+                StartGesture(new ValueScrubGesture(this, (PropertyRow)hit.Row, hit.Zone == HeaderZone.InValue0 ? 0 : 1, inValue: true, x, y));
                 return;
             case HeaderZone.Value0 or HeaderZone.Value1:
-                _scrubComponent = hit.Zone == HeaderZone.Value0 ? 0 : 1;
-                _scrubIn = false;
-                _drag = ValueFormat.ScrubComponents(((PropertyRow)hit.Row).Property.ValueType) > 0 ? DragKind.PendingScrub : DragKind.None;
-                if (_drag == DragKind.None) ValueEditRequested?.Invoke(this, ((PropertyRow)hit.Row, -1));
+                var valueRow = (PropertyRow)hit.Row;
+                if (ValueFormat.ScrubComponents(valueRow.Property.ValueType) > 0)
+                    StartGesture(new ValueScrubGesture(this, valueRow, hit.Zone == HeaderZone.Value0 ? 0 : 1, inValue: false, x, y));
+                else RequestValueEdit(valueRow, -1);
                 return;
             case HeaderZone.Name:
                 if (hit.Row is ExpressionRow exprRow)
@@ -509,119 +498,21 @@ public sealed partial class TimelineViewModel
                     return;
                 }
                 if (toggle || range || !IsSelected(hit.Row)) SelectRow(hit.Row, toggle, range);
-                if (NodeOf(hit.Row) is not null && !toggle && !range) _drag = DragKind.PendingRowDrag;
+                if (NodeOf(hit.Row) is not null && !toggle && !range) StartGesture(new RowDragGesture(this, x, y));
                 return;
         }
     }
 
-    public void HeaderPointerMoved(double x, double y, InputModifiers mods)
-    {
-        switch (_drag)
-        {
-            case DragKind.NoteRowResize:
-                ResizeNoteRowTo(y);
-                break;
-            case DragKind.PendingRowDrag when Math.Abs(y - _pressY) > DragThreshold:
-                _drag = DragKind.RowDrag;
-                goto case DragKind.RowDrag;
-            case DragKind.RowDrag:
-                CurrentDrop = ComputeDrop(y);
-                Invalidate();
-                break;
-            case DragKind.PickWhip when PickWhip is { } w:
-                PickWhip = w with { X = x, Y = y };
-                Invalidate();
-                break;
-            case DragKind.PendingScrub when Math.Abs(x - _pressX) > 2:
-                var scrubRow = (PropertyRow)_pressRow!;
-                if (_scrubIn)
-                {
-                    // 进入值: 从游标处双向关键帧的进入值开始拖 (中途游标被移走等情况下不再拖动)
-                    if (SplitKeyframeAtPlayhead(scrubRow)?.BoxedInValue is not { } inValue) break;
-                    _scrubStart = inValue;
-                }
-                else _scrubStart = EditBaseValue(scrubRow); // 关键帧表达式: 改存的常量
-                _drag = DragKind.Scrub;
-                _tx = Session.BeginInteractiveEdit("修改" + scrubRow.Name + (_scrubIn ? "进入值" : ""));
-                goto case DragKind.Scrub;
-            case DragKind.Scrub:
-                var row = (PropertyRow)_pressRow!;
-                object scrubbed;
-                if (IsSignScale(row))
-                {
-                    // 合法模式的缩放只有 ±100%: 拖到按下处左边是 -100%, 右边是 100%
-                    scrubbed = ValueFormat.WithComponent(_scrubStart!, _scrubComponent, x < _pressX ? -1 : 1);
-                }
-                else
-                {
-                    // 按显示的数加减 (百分比、坐标写法换算后的数): 向右拖总是让显示的数变大, 例如 Y 向下的写法里向右拖 = 往下移
-                    double step = ScrubStep(row) * (mods.HasFlag(InputModifiers.Shift) ? 10 : mods.HasFlag(InputModifiers.Ctrl) ? 0.1 : 1);
-                    var display = DisplayOf(row);
-                    double start = display.ToDisplay(ValueFormat.Component(_scrubStart!, _scrubComponent), _scrubComponent);
-                    double shown = start + (x - _pressX) * step;
-                    // 显示的数取整 (百分比到 0.01%), 免得出现 24.500000001% 或换算后的零碎小数; 没有换算时保持原样
-                    if (!display.Axis(_scrubComponent).IsIdentity) shown = Math.Round(shown, display.Unit == ValueUnit.Percent ? 2 : 4);
-                    scrubbed = ValueFormat.WithComponent(_scrubStart!, _scrubComponent, display.FromDisplay(shown, _scrubComponent));
-                }
-                if (_scrubIn) SetInValueAtPlayhead(row, scrubbed, "scrub");
-                else SetValue(row, scrubbed, "scrub");
-                break;
-            case DragKind.PendingAudioScrub when Math.Abs(x - _pressX) > 2:
-                _drag = DragKind.AudioScrub;
-                _audioStart = _audioZone == HeaderZone.AudioOffset ? Audio.OffsetMs : Audio.Volume;
-                if (_audioZone == HeaderZone.AudioOffset) _tx = Session.BeginInteractiveEdit("修改音频偏移");
-                goto case DragKind.AudioScrub;
-            case DragKind.AudioScrub:
-                double f = mods.HasFlag(InputModifiers.Shift) ? 10 : mods.HasFlag(InputModifiers.Ctrl) ? 0.1 : 1;
-                double dx = x - _pressX;
-                if (_audioZone == HeaderZone.AudioOffset) Audio.SetOffset(Math.Round(_audioStart + dx * f, f < 1 ? 1 : 0));
-                else Audio.SetVolume(_audioStart + dx * 0.005 * f);
-                break;
-        }
-    }
+    public void HeaderPointerMoved(double x, double y, InputModifiers mods) => GestureOn(TimelineSurface.Header)?.Move(x, y, mods);
 
-    public void HeaderPointerReleased(double x, double y, InputModifiers mods)
-    {
-        if (_parentMenuPending && _pressRow is LineRow pr && ReferenceEquals(RowAtY(y), pr))
-            ParentMenuRequested?.Invoke(this, pr);
-        _parentMenuPending = false;
-        switch (_drag)
-        {
-            case DragKind.RowDrag:
-                if (CurrentDrop is { } drop) MoveSelectedTo(drop);
-                break;
-            case DragKind.PickWhip when _pressRow is LineRow child && LineAtY(y) is { } parent:
-                // 拖的是选中的线之一时, 所有选中的线都设为这个父级 (同 AE); 按住 Shift 时与设置相反
-                if (!ReferenceEquals(parent, child.Line)) SetParents(ParentTargets(child.Line), parent, mods.HasFlag(InputModifiers.Shift));
-                break;
-            case DragKind.PendingScrub when IsSignScale((PropertyRow)_pressRow!):
-                ToggleSignAtPlayhead((PropertyRow)_pressRow!, _scrubComponent, _scrubIn);
-                break;
-            case DragKind.PendingScrub when _scrubIn:
-                if (SplitKeyframeAtPlayhead((PropertyRow)_pressRow!) is not null)
-                    InValueEditRequested?.Invoke(this, ((PropertyRow)_pressRow!, _scrubComponent));
-                break;
-            case DragKind.PendingScrub:
-                ValueEditRequested?.Invoke(this, ((PropertyRow)_pressRow!, _scrubComponent));
-                break;
-            case DragKind.Scrub or DragKind.AudioScrub:
-                _tx?.Commit();
-                break;
-            case DragKind.PendingAudioScrub:
-                AudioValueEditRequested?.Invoke(this, _audioZone);
-                break;
-        }
-        EndInteraction();
-    }
+    public void HeaderPointerReleased(double x, double y, InputModifiers mods) => ReleaseOn(TimelineSurface.Header, x, y, mods);
 
-    /// <summary>拖动数值时每像素变化的显示值 (百分比的属性每像素 1%, 角度 1°, 像素单位的坐标 1 像素)。</summary>
-    private double ScrubStep(PropertyRow row) => row.Id switch
+    /// <summary>松开: 当前手势是从 <paramref name="surface"/> 开始的就松开它 (提交), 否则只重画。</summary>
+    private void ReleaseOn(TimelineSurface surface, double x, double y, InputModifiers mods)
     {
-        TimelineViewModel.BpmRowId => 0.5,
-        _ when ValueFormat.UnitOf(row.Property) == ValueUnit.Percent => 1,
-        "rotation" => 1,
-        _ => Coordinates.ScrubStep(CoordinateKindOf(row), 0.02),
-    };
+        if (GestureOn(surface) is not null) _gestures.Release(x, y, mods);
+        else Invalidate();
+    }
 
     /// <summary>
     /// 合法模式的缩放: 单击数值把这个分量翻转 (100% ↔ -100%)。<paramref name="inValue"/> 为 true 时翻转游标处双向关键帧的进入值。
@@ -638,7 +529,7 @@ public sealed partial class TimelineViewModel
         SetValue(row, ValueFormat.WithComponent(current, component, -SignScale.Sign(ValueFormat.Component(current, component))));
     }
 
-    private DropTarget? ComputeDrop(double y)
+    internal DropTarget? ComputeDrop(double y)
     {
         var rows = Rows;
         double cy = y + ScrollY;
@@ -694,7 +585,7 @@ public sealed partial class TimelineViewModel
     private bool IsInGroup(string lineId, LineGroup g) =>
         Chart.Layout.FindTrack(lineId)?.Parent is { } p && (ReferenceEquals(p, g) || p.IsDescendantOf(g));
 
-    private void MoveSelectedTo(DropTarget drop)
+    internal void MoveSelectedTo(DropTarget drop)
     {
         var nodes = Selection.TopLevelNodes();
         if (nodes.Count == 0) return;
@@ -726,16 +617,15 @@ public sealed partial class TimelineViewModel
         return null;
     }
 
+
     public void GraphPointerPressed(double x, double y, InputModifiers mods, PointerButton button, int clickCount)
     {
-        _pressX = x;
-        _pressY = y;
         _lastX = x;
         _lastY = y;
         _lastMods = mods;
-        _rulerDrag = false;
-        _pressTimeMs = XToMs(x);
         if (button != PointerButton.Left) return;
+        // 新的按下: 上一个手势没收到松开 (不应发生) 时取消它
+        _gestures.Cancel();
         bool toggle = mods.HasFlag(InputModifiers.Ctrl), add = mods.HasFlag(InputModifiers.Shift);
 
         // Alt+单击叠在一起的 note: 轮流选中
@@ -754,7 +644,7 @@ public sealed partial class TimelineViewModel
         // note 行的下边缘 (没有按在 note 上时): 拖动改行高
         if (HitTestNoteRowEdge(y) is { } edge)
         {
-            BeginNoteRowResize(edge, clickCount);
+            BeginNoteRowResize(edge, clickCount, y);
             return;
         }
 
@@ -791,10 +681,7 @@ public sealed partial class TimelineViewModel
                 if (!add) Selection.DropNotesForNewKeyframes(); // note 和关键帧同等: 不按修饰键单击换成只选这个关键帧
                 Selection.NotifyChanged();
             }
-            _dragItems = Selection.Keyframes.Select(k => new DragItem(k.Property, k.Keyframe)).ToList();
-            _dragAnchor = _dragItems.First(d => ReferenceEquals(d.Original, hit.Keyframe) && ReferenceEquals(d.Property, hit.Property));
-            _dragAnchorMs = Rulers.ToMs(hit.Keyframe.Time);
-            _drag = DragKind.PendingKeyframeDrag;
+            StartGesture(new KeyframeDragGesture(this, Selection.Keyframes, hit, x, y));
             return;
         }
 
@@ -803,24 +690,20 @@ public sealed partial class TimelineViewModel
 
         if (!toggle && !add && HitTestDurationEnd(x, y))
         {
-            BeginDurationPress();
+            StartGesture(new DurationDragGesture(this, x, y));
             return;
         }
 
         var row = RowAtY(y);
         if (row is AudioRow or AudioVolumeRow && HitTestAudioBar(x))
         {
-            if (!Audio.IsLocked)
-            {
-                _audioStart = Audio.OffsetMs;
-                _drag = DragKind.PendingAudioDrag;
-            }
+            if (!Audio.IsLocked) StartGesture(new AudioDragGesture(this, x, y));
             return;
         }
         if (row is MeterRow && MeterMarkerAt(x) is >= 0 and var meterIdx)
         {
             // 拍号点: 同关键帧一样选择 (Delete / X 删除)、拖动; 单击还把游标移到它上面 (轨道头的数值就改它), 双击输入拍号
-            PressMeterPoint(meterIdx, toggle, add, clickCount);
+            PressMeterPoint(meterIdx, x, y, toggle, add, clickCount);
             return;
         }
         if (row is ExpressionRow exprRow)
@@ -829,29 +712,23 @@ public sealed partial class TimelineViewModel
             ExpressionEditRequested?.Invoke(this, exprRow);
             return;
         }
-        if (row is LineRow lr && !toggle && TryBeginLayerBarDrag(lr, x, add, clickCount)) return;
+        if (row is LineRow lr && !toggle && TryBeginLayerBarDrag(lr, x, y, add, clickCount)) return;
         if (row is LineRow or GroupRow)
         {
             if (clickCount >= 2) ToggleExpand(row);
             else SelectRow(row, toggle, add);
         }
 
-        // 空白处: 开始框选
-        _marqueeBase = toggle || add ? [.. Selection.Keyframes] : [];
-        _marqueeMeterBase = toggle || add ? [.. Selection.MeterPoints] : [];
-        _marqueeNodeBase = [.. Selection.Nodes];
-        _marqueeAdditive = toggle || add;
+        // 空白处: 开始框选 (按下时的选择先记在框选里, Ctrl / Shift 时框到的加在上面)
+        var marquee = new MarqueeGesture(this, additive: toggle || add, x, y);
         if (!toggle && !add)
         {
             Selection.PropertySet.Clear();
             Selection.ClearKeyframes();
+            // 不按修饰键在空白处按下: 取消选中 note (和关键帧一样; 否则之前在预览、判定线编辑区选的 note 会和框到的关键帧一起被复制)
+            Notes.Clear();
         }
-        BeginNoteMarquee(keep: toggle || add);
-        // 不按修饰键在空白处按下: 取消选中 note (和关键帧一样; 否则之前在预览、判定线编辑区选的 note 会和框到的关键帧一起被复制)
-        if (!toggle && !add) Notes.Clear();
-        _drag = DragKind.Marquee;
-        _marqueeAnchorMs = XToMs(x);
-        _marqueeAnchorY = y + ScrollY;
+        StartGesture(marquee);
         Invalidate();
     }
 
@@ -860,108 +737,10 @@ public sealed partial class TimelineViewModel
         _lastX = x;
         _lastY = y;
         _lastMods = mods;
-        switch (_drag)
-        {
-            case DragKind.NoteRowResize:
-                ResizeNoteRowTo(y);
-                break;
-            case DragKind.PendingKeyframeDrag when Math.Abs(x - _pressX) > 2:
-                _drag = DragKind.KeyframeDrag;
-                _tx = Session.BeginInteractiveEdit("移动关键帧");
-                BeginTempoDrag();
-                _snapTargets = CollectSnapTargets(
-                    excludeKeyframes: _dragItems.Select(d => d.Original).ToHashSet<IKeyframe>(ReferenceEqualityComparer.Instance));
-                goto case DragKind.KeyframeDrag;
-            case DragKind.PendingLayerMove when Math.Abs(x - _pressX) > 2:
-                _drag = DragKind.LayerMove;
-                _tx = Session.BeginInteractiveEdit("移动图层");
-                goto case DragKind.LayerMove;
-            case DragKind.LayerMove:
-                MoveLayersTo(x, snap: Snapper.ShouldSnap(mods));
-                break;
-            case DragKind.PendingTrim when Math.Abs(x - _pressX) > 2:
-                _drag = DragKind.Trim;
-                _tx = Session.BeginInteractiveEdit(_trimStart ? "修改入点" : "修改出点");
-                goto case DragKind.Trim;
-            case DragKind.Trim:
-                TrimTo(x, snap: Snapper.ShouldSnap(mods));
-                break;
-            case DragKind.KeyframeDrag:
-                DragKeyframesTo(x, snap: Snapper.ShouldSnap(mods));
-                break;
-            case DragKind.PendingMeterDrag when Math.Abs(x - _pressX) > 2 && _meterDragAnchor is not null:
-                BeginMeterDrag();
-                goto case DragKind.MeterDrag;
-            case DragKind.MeterDrag:
-                DragMetersTo(x, snap: Snapper.ShouldSnap(mods));
-                break;
-            case DragKind.PendingDurationDrag when Math.Abs(x - _pressX) > 2:
-                BeginDurationDrag();
-                goto case DragKind.DurationDrag;
-            case DragKind.DurationDrag:
-                DragDurationTo(x, snap: Snapper.ShouldSnap(mods));
-                break;
-            case DragKind.PendingNoteDrag when Math.Abs(x - _pressX) > 2:
-                BeginNoteDrag();
-                goto case DragKind.NoteDrag;
-            case DragKind.NoteDrag:
-                DragNotesTo(x, snap: Snapper.ShouldSnap(mods));
-                break;
-            case DragKind.PendingHoldTail when Math.Abs(x - _pressX) > 2:
-                BeginNoteDrag();
-                goto case DragKind.HoldTail;
-            case DragKind.HoldTail:
-                DragHoldTailTo(x, snap: Snapper.ShouldSnap(mods));
-                break;
-            case DragKind.Marquee:
-                UpdateMarqueeSelection();
-                Invalidate();
-                break;
-            case DragKind.PendingAudioDrag when Math.Abs(x - _pressX) > 2:
-                _drag = DragKind.AudioDrag;
-                _tx = Session.BeginInteractiveEdit("移动音频");
-                _snapTargets = CollectSnapTargets();
-                goto case DragKind.AudioDrag;
-            case DragKind.AudioDrag:
-            {
-                // 音频起点吸附到网格、关键帧、note 等 (同旧版, 按住 Shift)
-                double start = _audioStart + (x - _pressX) / PxPerMs;
-                if (Snapper.ShouldSnap(mods) && Snapper.TrySnap(start, Rulers, PxPerMs, out var at, out _, Playhead.Ms, targets: _snapTargets))
-                    start = Rulers.ToMs(at);
-                Audio.SetOffset(Math.Round(start));
-                break;
-            }
-        }
+        GestureOn(TimelineSurface.Graph)?.Move(x, y, mods);
     }
 
-    public void GraphPointerReleased(double x, double y, InputModifiers mods)
-    {
-        if (_drag == DragKind.KeyframeDrag)
-        {
-            // 拖的是 BPM 关键帧 (冻结网格): 按新的 BPM 重新排布, 抓着的关键帧留在指针下
-            EndTempoDrag();
-            ResolveKeyframeCollisions();
-        }
-        if (_drag is DragKind.MeterDrag or DragKind.PendingMeterDrag) EndMeterPress();
-        if (_drag is DragKind.KeyframeDrag or DragKind.AudioDrag or DragKind.LayerMove or DragKind.Trim or DragKind.NoteDrag or DragKind.HoldTail
-            or DragKind.DurationDrag) _tx?.Commit();
-        else if (_drag == DragKind.PendingNoteDrag) ClickNoteWithoutDrag(mods);
-        else if (_drag == DragKind.PendingKeyframeDrag && !mods.HasFlag(InputModifiers.Shift))
-        {
-            // 单击已选中的关键帧 (没有拖动): 只选它
-            var hit = HitTestKeyframe(x, y);
-            if (hit is { } h && Selection.Keyframes.Count > 1)
-            {
-                Selection.KeyframeSet.Clear();
-                Selection.KeyframeSet.Add(h);
-                Selection.PropertySet.Clear();
-                if ((RowAtY(y) as PropertyRow)?.Owner is { } owner) Selection.SelectOwnerLayers([owner], []);
-                Selection.DropNotesForNewKeyframes();
-                Selection.NotifyChanged();
-            }
-        }
-        EndInteraction();
-    }
+    public void GraphPointerReleased(double x, double y, InputModifiers mods) => ReleaseOn(TimelineSurface.Graph, x, y, mods);
 
     /// <summary>音频条在时间线上的范围 (毫秒)。音频还没解码完时长度未知, 一直延伸到右边。</summary>
     public (double Start, double End)? AudioBarSpan()
@@ -994,138 +773,24 @@ public sealed partial class TimelineViewModel
         }
     }
 
-    /// <summary>
-    /// 拖动关键帧。拖的有 BPM 关键帧时按设置 (<see cref="TempoDragMode"/>):
-    /// 冻结网格时 <see cref="Rulers"/> 是拖动开始时的网格, 指针位置、吸附、整体平移都按画出来的网格算, 落点存成拍
-    /// (例如放在第 4 小节线上就是第 4 小节的那一拍); 实时 A 按当前画出来的网格; 实时 B 解出"放上去以后画在指针下"的位置 (<see cref="SolveAnchorUnderPointer"/>)。
-    /// </summary>
-    private void DragKeyframesTo(double x, bool snap)
-    {
-        if (_dragAnchor is null) return;
-        _pointerCorrection = 0;
-        var items = _dragItems.Select(d => d.Original.Time).ToList();
-        int grabbed = _dragItems.IndexOf(_dragAnchor);
-        RulerGraph rulers;
-        TimeRef[] placed;
-        if (_tempoDrag && _tempoDragMode == TempoDragMode.KeyframeFollowsPointer)
-        {
-            // 实时 B 按拖动开始时的映射试放, 其他一起拖的关键帧也按它平移 (和试放一致)
-            rulers = _dragStartRulers!;
-            placed = GroupTimeDrag.ShiftAll(items, grabbed, SolveAnchorUnderPointer(x - _grabPx, snap), rulers);
-        }
-        else
-        {
-            // 按当前的网格: 抓着的 (普通关键帧设置为谁近吸谁时离吸附点最近的) 吸附, 其余等量平移 (见 GroupTimeDrag)。
-            // 实时 A 的网格会移动, 按关键帧和指针的像素距离; 其他情况按按下以来指针移动的时间
-            rulers = Rulers;
-            bool live = _tempoDrag && _tempoDragMode != TempoDragMode.FrozenGrid;
-            double ms = live ? XToMs(x - _grabPx) : _dragAnchorMs + XToMs(x) - _pressTimeMs;
-            placed = PlaceGroup(items, grabbed, ms, snap, _tempoDrag ? GroupDragSnap.Grabbed : Preferences.GroupDragSnap);
-        }
-        var targets = _dragItems.Select((d, i) => (d, CoerceDragTime(d.Property, placed[i], rulers))).ToList();
-        KeepTempoKeyframesReachable(targets, rulers);
-        MoveDragItems(targets);
-        AfterTempoDragMove(x);
-    }
-
-    /// <summary>把拖动的关键帧移到新时刻 (同一个拖动事务里合并成一步)。</summary>
-    private void MoveDragItems(List<(DragItem Item, TimeRef Time)> targets)
-    {
-        var changes = new List<KeyframeChange>();
-        foreach (var (d, t) in targets)
-        {
-            if (t == d.Current.Time) continue;
-            var nk = d.Current.WithTime(t);
-            changes.Add(new KeyframeChange(d.Property, d.Current, nk));
-            d.Current = nk;
-        }
-        if (changes.Count > 0) Session.Execute(new KeyframesCommand("移动关键帧", changes, "kf-drag"));
-    }
+    // ================= 拖动的落点 (手势共用) =================
 
     /// <summary>
     /// 时间线上整组拖动的落点: 第 <paramref name="grabbed"/> 个 (抓着的) 被指针拖到 <paramref name="grabbedMs"/>。
     /// 吸附哪一个: 给了 <paramref name="mode"/> 时按它, 否则按设置 (<see cref="Services.UserPreferences.GroupDragSnap"/>); 谁近吸谁时只看视图里的。
     /// </summary>
-    private TimeRef[] PlaceGroup(IReadOnlyList<TimeRef> items, int grabbed, double grabbedMs, bool snap, GroupDragSnap? mode = null) =>
+    internal TimeRef[] PlaceGroup(IReadOnlyList<TimeRef> items, int grabbed, double grabbedMs, bool snap, IReadOnlyCollection<TimeRef>? targets,
+        GroupDragSnap? mode = null) =>
         GroupTimeDrag.Place(Snapper, Rulers, items, grabbed, grabbedMs, snap, mode ?? Preferences.GroupDragSnap,
-            DragSnapOptions with { IsCandidate = ms => IsVisibleX(MsToX(ms)) });
+            DragSnapOptions(targets) with { IsCandidate = ms => IsVisibleX(MsToX(ms)) });
 
-    /// <summary>时间线上拖动一个时间的落点 (吸附时吸到网格、<see cref="_snapTargets"/>、游标; 否则放到刻度上)。</summary>
-    private TimeRef PlaceTime(double ms, bool snap) => GroupTimeDrag.PlaceOne(Snapper, Rulers, ms, snap, DragSnapOptions);
+    /// <summary>时间线上拖动一个时间的落点 (吸附时吸到网格、<paramref name="targets"/>、游标; 否则放到刻度上)。</summary>
+    internal TimeRef PlaceTime(double ms, bool snap, IReadOnlyCollection<TimeRef>? targets) =>
+        GroupTimeDrag.PlaceOne(Snapper, Rulers, ms, snap, DragSnapOptions(targets));
 
-    /// <summary>时间线上拖动时的吸附参数: 按现在的缩放, 吸附目标是拖动开始时收集的 <see cref="_snapTargets"/> 和游标。</summary>
-    private GroupTimeDrag.SnapOptions DragSnapOptions => new(PxPerMs, PlayheadMs: Playhead.Ms, Targets: _snapTargets);
-
-    /// <summary>
-    /// 拖动结束时, 同一属性在同一时刻只能有一个关键帧: 拖过去的关键帧覆盖原来在那里的 (同 AE);
-    /// 拖动的关键帧彼此落到同一时刻时 (例如跨过 BPM 为 0 的冻结段) 保留拖动锚点那个, 否则保留后面的。
-    /// 在拖动的事务里执行, 撤销时一起恢复。
-    /// </summary>
-    private void ResolveKeyframeCollisions()
-    {
-        var removed = new List<KeyframeChange>();
-        foreach (var group in _dragItems.GroupBy(d => d.Property, ReferenceEqualityComparer.Instance))
-        {
-            var prop = (IAnimatedProperty)group.Key!;
-            var dragged = group.ToList();
-            var (kfs, times) = prop.ResolveSorted(Rulers);
-            for (int i = 0; i < kfs.Count;)
-            {
-                int j = i;
-                while (j + 1 < kfs.Count && Math.Abs(times[j + 1] - times[i]) <= KeyframeJumps.SameTimeEps) j++;
-                if (j > i)
-                {
-                    var same = Enumerable.Range(i, j - i + 1).Select(k => kfs[k]).ToList();
-                    var keep = dragged.FirstOrDefault(d => ReferenceEquals(d, _dragAnchor) && same.Contains(d.Current, ReferenceEqualityComparer.Instance))?.Current
-                               ?? same.LastOrDefault(k => dragged.Any(d => ReferenceEquals(d.Current, k)))
-                               ?? same[^1];
-                    foreach (var k in same)
-                        if (!ReferenceEquals(k, keep)) removed.Add(new KeyframeChange(prop, k, null));
-                }
-                i = j + 1;
-            }
-        }
-        if (removed.Count == 0) return;
-        Session.Execute(new KeyframesCommand("覆盖同一时刻的关键帧", removed));
-    }
-
-    /// <summary>框选范围 (内容坐标): 时刻区间和内容 y 区间。由固定的起点和指针当前位置算出。</summary>
-    private (double MsA, double MsB, double Top, double Bottom) MarqueeContentRect()
-    {
-        double ms = XToMs(_lastX), cy = _lastY + ScrollY;
-        return (Math.Min(_marqueeAnchorMs, ms), Math.Max(_marqueeAnchorMs, ms),
-            Math.Min(_marqueeAnchorY, cy), Math.Max(_marqueeAnchorY, cy));
-    }
-
-    private void UpdateMarqueeSelection()
-    {
-        if (_drag != DragKind.Marquee) return;
-        var (msA, msB, top, bottom) = MarqueeContentRect();
-        double reachMs = MarqueeKeyframeReach / PxPerMs;
-        Selection.KeyframeSet.Clear();
-        Selection.KeyframeSet.UnionWith(_marqueeBase);
-        var owners = new HashSet<JudgeLine>(ReferenceEqualityComparer.Instance);
-        foreach (var row in Rows.OfType<PropertyRow>())
-        {
-            // 关键帧画在行的中线上: 框碰到菱形 (中心 ± 半径) 才算
-            double cy = row.Top + row.Height / 2;
-            if (cy + MarqueeKeyframeReach < top || cy - MarqueeKeyframeReach > bottom) continue;
-            var (kfs, times) = KeyframesOf(row);
-            for (int i = 0; i < times.Count; i++)
-            {
-                if (times[i] < msA - reachMs || times[i] > msB + reachMs) continue;
-                Selection.KeyframeSet.Add(new KeyframeRef(row.Property, kfs[i]));
-                if (row.Owner is { } o) owners.Add(o);
-            }
-        }
-        // 框到的关键帧所在的图层也选中 (同 AE); 一个都没框到时保持按下时的图层选择
-        Selection.NodeSet.Clear();
-        Selection.NodeSet.UnionWith(_marqueeNodeBase);
-        if (owners.Count > 0) Selection.SelectOwnerLayers(owners, _marqueeAdditive ? _marqueeNodeBase : []);
-        UpdateMarqueeMeters(msA, msB, top, bottom);
-        Selection.NotifyChanged();
-        UpdateMarqueeNotes(msA, msB, top, bottom);
-    }
+    /// <summary>时间线上拖动时的吸附参数: 按现在的缩放, 吸附目标是拖动开始时收集的 <paramref name="targets"/> 和游标。</summary>
+    internal GroupTimeDrag.SnapOptions DragSnapOptions(IReadOnlyCollection<TimeRef>? targets) =>
+        new(PxPerMs, PlayheadMs: Playhead.Ms, Targets: targets);
 
     // ================= 时间尺 =================
 
@@ -1135,15 +800,14 @@ public sealed partial class TimelineViewModel
     /// </summary>
     public void RulerPointerPressed(double x, InputModifiers mods, bool onWorkAreaBar = false, int clickCount = 1)
     {
-        _pressX = x;
-        _pressTimeMs = XToMs(x);
+        // 新的按下: 上一个手势没收到松开 (不应发生) 时取消它
+        _gestures.Cancel();
         _lastX = x;
         _lastMods = mods;
-        _rulerDrag = true;
         // 创建尺子状态: 按在把手上时拖动把手 (工作区条上也是: 把手优先于工作区的手柄)
         if (HitTestRulerHandle(x) is >= 0 and var handle)
         {
-            BeginRulerHandleDrag(handle);
+            if (RulerService.IsCreating) StartGesture(new RulerHandleGesture(this, handle, x));
             return;
         }
         if (onWorkAreaBar)
@@ -1156,90 +820,37 @@ public sealed partial class TimelineViewModel
             var zone = HitTestWorkArea(x);
             if (zone != WorkAreaZone.None)
             {
-                BeginWorkAreaDrag(zone);
+                StartGesture(new WorkAreaDragGesture(this, zone, x));
                 return;
             }
         }
-        _drag = DragKind.Playhead;
-        _snapTargets = CollectSnapTargets();
+        StartGesture(new PlayheadScrubGesture(this, x));
         RulerPointerMoved(x, mods);
     }
 
-    /// <summary>拖动游标 (按住 Shift 吸附, 见 <see cref="SnapPlayhead"/>) 或工作区手柄。</summary>
+    /// <summary>拖动游标 (按住 Shift 吸附)、工作区手柄或创建尺子的把手。</summary>
     public void RulerPointerMoved(double x, InputModifiers mods)
     {
         _lastX = x;
         _lastMods = mods;
-        if (_drag == DragKind.WorkArea)
-        {
-            DragWorkAreaTo(x, snap: Snapper.ShouldSnap(mods));
-            return;
-        }
-        if (_drag == DragKind.RulerHandle)
-        {
-            DragRulerHandleTo(x, snap: Snapper.ShouldSnap(mods));
-            return;
-        }
-        if (_drag != DragKind.Playhead) return;
-        double ms = XToMs(x);
-        Playhead.Ms = Grid.ClampTime(mods.HasFlag(InputModifiers.Shift) ? SnapPlayhead(ms) : Grid.QuantizeTime(ms));
+        GestureOn(TimelineSurface.Ruler)?.Move(x, 0, mods);
     }
 
-    public void RulerPointerReleased()
-    {
-        if (_drag == DragKind.WorkArea) CommitWorkAreaDrag();
-        if (_drag == DragKind.RulerHandle) RulerService.EndHandleDrag();
-        EndInteraction();
-    }
+    public void RulerPointerReleased() => ReleaseOn(TimelineSurface.Ruler, _lastX, 0, _lastMods);
 
     // ================= 通用 =================
 
     /// <summary>取消当前交互 (Esc、失去鼠标捕获): 拖动中的修改全部回滚。</summary>
     public void CancelInteraction()
     {
-        if (_drag == DragKind.AudioScrub && _audioZone == HeaderZone.AudioVolume) Audio.SetVolume(_audioStart);
-        if (_drag == DragKind.WorkArea) RestoreWorkArea();
-        if (_drag == DragKind.RulerHandle) RulerService.RestoreHandle();
-        if (_drag == DragKind.NoteRowResize && _resizeLine is { } resized) SetNoteRowHeight(resized, _resizeStartHeight);
-        if (_drag is DragKind.MeterDrag or DragKind.PendingMeterDrag) CancelMeterDrag();
-        _tx?.Rollback(); // 选中的关键帧跟着换回原来的 (见 SelectionService)
-        CancelTempoDrag();
-        EndInteraction();
+        if (!_gestures.Cancel()) Invalidate();
     }
 
-    private void EndInteraction()
-    {
-        // 拖动 note 行高度结束 (取消时已先恢复原高度): 高度真的变了才算修改
-        if (_drag == DragKind.NoteRowResize && _resizeLine is { } resized && NoteRowHeightOf(resized) != _resizeStartHeight)
-            Session.MarkViewStateDirty();
-        _tx = null;
-        _drag = DragKind.None;
-        RulerService.ClearHandle();
-        _scrubIn = false;
-        _dragItems = [];
-        _dragAnchor = null;
-        _pressRow = null;
-        _snapTargets = null;
-        _layerLines = [];
-        _layerNotes = [];
-        _layerAnchor = null;
-        _trimLine = null;
-        _noteDrag = [];
-        _noteAnchor = null;
-        _pressCycleStack = null;
-        _resizeLine = null;
-        UnfreezeNoteLanes();
-        ResetTempoDrag();
-        PickWhip = null;
-        CurrentDrop = null;
-        if (!double.IsNaN(_scrollExtentHoldMs))
-        {
-            // 拖动合成结尾结束: 滚动范围恢复为新的时长
-            _scrollExtentHoldMs = double.NaN;
-            ClampScroll();
-        }
-        Invalidate();
-    }
+    /// <summary>
+    /// 换了工程: 结束当前手势, 只做清理 (解冻网格、恢复滚动范围等), 不回滚 —— 它改的是旧工程, 旧的撤销栈已经丢掉了,
+    /// 回滚还会把拖动前的游标、工作区等写到新工程上。
+    /// </summary>
+    private void AbandonInteraction() => _gestures.End();
 
     /// <summary>
     /// 滚轮 (同 AE 的时间轴面板): Alt (或在时间尺上) → 以鼠标处为中心缩放时间; Shift → 横向滚动; 不按修饰键 → 纵向滚动。

@@ -6,8 +6,10 @@ using Axphi.Core.Timing;
 using Axphi.Presentation.Audio;
 using Axphi.Presentation.Documents;
 using Axphi.Presentation.Editing;
+using Axphi.Presentation.Input;
 using Axphi.Presentation.Preview;
 using Axphi.Presentation.Services;
+using Axphi.Presentation.Timeline.Gestures;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 
@@ -51,6 +53,7 @@ public sealed partial class TimelineViewModel : ObservableObject
     public TimelineViewModel(DocumentSession session, Playhead playhead, TimeGrid grid, SelectionService selection, RulerService rulers,
         AudioTrack audio, PlaybackController playback, FrameCache cache, UserPreferences? preferences = null)
     {
+        _gestures = new(Invalidate);
         Preferences = preferences ?? new UserPreferences();
         // 坐标写法改了: 轨道头上的数值立刻按新写法显示
         Preferences.PropertyChanged += (_, e) =>
@@ -110,7 +113,11 @@ public sealed partial class TimelineViewModel : ObservableObject
         };
         // note 时间改了 (拖动、撤销) 时版本号不变, 按谱面修改清掉缓存
         session.ModelChanged += (_, _) => { _noteTimes.Clear(); _noteSpans.Clear(); _snapCache = null; };
-        session.DocumentReplaced += (_, _) => ResetForNewDocument();
+        session.DocumentReplaced += (_, _) =>
+        {
+            AbandonInteraction();
+            ResetForNewDocument();
+        };
         playhead.PropertyChanged += (_, _) =>
         {
             Session.Metadata.PlayheadMs = playhead.Ms;
@@ -156,7 +163,7 @@ public sealed partial class TimelineViewModel : ObservableObject
     public Chart Chart => Session.Chart;
     /// <summary>
     /// 时间线换算时间、画网格和所有东西用的尺子 (<see cref="TimeGrid.Rulers"/>)。平时就是谱面的尺子; 拖动 BPM 关键帧时是拖动开始时的副本
-    /// (见 <see cref="FreezeTempo"/>), 网格和画出来的东西都不动, 被拖的关键帧沿着这个网格移动、吸附。
+    /// (见 <see cref="TimeGrid.UseSnapshot"/>), 网格和画出来的东西都不动, 被拖的关键帧沿着这个网格移动、吸附。
     /// </summary>
     public RulerGraph Rulers => Grid.Rulers;
 
@@ -233,6 +240,19 @@ public sealed partial class TimelineViewModel : ObservableObject
 
     /// <summary>拖动合成结尾期间保持的滚动范围右端 (NaN 表示不保持)。</summary>
     private double _scrollExtentHoldMs = double.NaN;
+
+    /// <summary>拖动合成结尾期间保持的滚动范围右端 (NaN 表示不保持; 设回 NaN 时滚动范围恢复为新的时长)。</summary>
+    internal double ScrollExtentHoldMs
+    {
+        get => _scrollExtentHoldMs;
+        set
+        {
+            bool released = !double.IsNaN(_scrollExtentHoldMs) && double.IsNaN(value);
+            _scrollExtentHoldMs = value;
+            if (released) ClampScroll();
+        }
+    }
+
     /// <summary>竖直滚动上限: 内容下面留一行空白; 浮动编辑框伸出内容底部时也要能滚到它的底边。</summary>
     public double MaxScrollY => Math.Max(0, Math.Max(ContentHeight + RowHeight, OverlayBottom + OverlayMargin) - ViewportHeight);
 
@@ -336,6 +356,20 @@ public sealed partial class TimelineViewModel : ObservableObject
     private double _lastFollowMs;
 
     private bool IsVisibleX(double x) => x >= 0 && x <= ViewportWidth - 4;
+
+    /// <summary>横向滚动 <paramref name="deltaMs"/> 毫秒 (不重画)。</summary>
+    internal void ScrollByMs(double deltaMs)
+    {
+        ScrollMs += deltaMs;
+        ClampScroll();
+    }
+
+    /// <summary>时间线用的网格换了 (拖动 BPM 关键帧解冻): 游标的拍、整个画面要更新。</summary>
+    internal void OnTempoGridChanged()
+    {
+        OnPropertyChanged(nameof(PlayheadBeat));
+        Invalidate();
+    }
 
     private void ClampScroll()
     {

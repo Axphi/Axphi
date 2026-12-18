@@ -4,6 +4,7 @@ using Axphi.Core.History;
 using Axphi.Core.Model;
 using Axphi.Core.Timing;
 using Axphi.Presentation.Services;
+using Axphi.Presentation.Timeline.Gestures;
 using CommunityToolkit.Mvvm.Input;
 
 namespace Axphi.Presentation.Timeline;
@@ -23,17 +24,8 @@ public sealed partial class TimelineViewModel
     /// <summary>图层条两端可拖动修剪的宽度 (像素, 单侧)。</summary>
     public const double BarEdgeWidth = 6;
 
-    private List<(JudgeLine Line, TimeRef? Start, TimeRef? End)> _layerLines = [];
-    private List<(Note Note, TimeRef Hit, TimeRef? End)> _layerNotes = [];
-    private JudgeLine? _layerAnchor;
-    private JudgeLine? _trimLine;
-    private bool _trimStart;
-    private double _trimOriginMs;
-    private List<TimeRef>? _snapTargets;
-    private bool _parentMenuPending;
-
     /// <summary>父级关联器拖动中: 起点行中心 (内容坐标 y) 与当前指针 (视图坐标)。</summary>
-    public (double FromY, double X, double Y)? PickWhip { get; private set; }
+    public (double FromY, double X, double Y)? PickWhip => (Gesture as PickWhipGesture)?.Whip;
 
     /// <summary>请求视图在判定线行的父级列弹出父级菜单 (<see cref="ParentChoices"/>)。</summary>
     public event EventHandler<LineRow>? ParentMenuRequested;
@@ -58,7 +50,7 @@ public sealed partial class TimelineViewModel
     }
 
     /// <summary>按在图层条上: 准备移动或修剪。返回 false 表示没按在图层条上 (或双击主体, 交给原来的展开/折叠)。</summary>
-    private bool TryBeginLayerBarDrag(LineRow row, double x, bool add, int clickCount)
+    private bool TryBeginLayerBarDrag(LineRow row, double x, double y, bool add, int clickCount)
     {
         var zone = HitTestLayerBar(row, x);
         if (zone == LayerBarZone.None) return false;
@@ -76,81 +68,18 @@ public sealed partial class TimelineViewModel
         {
             // 拖动的是选中的判定线之一时整体移动所有选中的判定线
             var lines = Selection.IsLineSelected(line) ? Selection.Lines.ToList() : [line];
-            _layerLines = lines.Select(l => (l, l.Start, l.End)).ToList();
-            _layerNotes = lines.SelectMany(l => l.Notes).Select(n => (n, n.HitTime, n.HoldEnd)).ToList();
-            _dragItems = lines.SelectMany(AllProperties)
-                .SelectMany(p => p.KeyframeList.Select(k => new DragItem(p, k)))
-                .ToList();
-            _layerAnchor = line;
-            _snapTargets = CollectSnapTargets(excludeLines: lines.ToHashSet<JudgeLine>(ReferenceEqualityComparer.Instance));
-            _drag = DragKind.PendingLayerMove;
+            StartGesture(new LayerMoveGesture(this, lines, line, x, y));
         }
-        else
-        {
-            _trimLine = line;
-            _trimStart = zone == LayerBarZone.StartEdge;
-            var (es, ee) = EdgesOf(line);
-            _trimOriginMs = _trimStart ? es : ee;
-            _snapTargets = CollectSnapTargets(excludeEdge: (line, _trimStart));
-            _drag = DragKind.PendingTrim;
-        }
+        else StartGesture(new LayerTrimGesture(this, line, zone == LayerBarZone.StartEdge, x, y));
         return true;
     }
 
     /// <summary>判定线及其所有 note 的全部可动画属性 (不论当前是否可见)。</summary>
-    private static IEnumerable<IAnimatedProperty> AllProperties(JudgeLine line) =>
+    internal static IEnumerable<IAnimatedProperty> AllProperties(JudgeLine line) =>
         PropertyCatalog.Line.Select(d => d.Get(line))
             .Concat(line.Notes.SelectMany(n => PropertyCatalog.Note.Select(d => d.Get(n))));
 
-    /// <summary>
-    /// 把被拖动的判定线整体平移到指针处。吸附时按锚点判定线的入点或出点 (取离吸附目标较近的一端, 见 <see cref="GroupTimeDrag.PlaceEdges"/>);
-    /// 两端都无限时按按下处的时刻。其余时间都按 <see cref="TimePlacement.Shift"/> 等量平移。
-    /// </summary>
-    private void MoveLayersTo(double x, bool snap)
-    {
-        if (_layerAnchor is null) return;
-        double delta = XToMs(x) - _pressTimeMs;
-        var anchor = _layerLines.First(l => ReferenceEquals(l.Line, _layerAnchor));
-        // 两端都无限时按按下处的时刻
-        TimeRef[] edges = anchor is { Start: { } s0, End: { } e0 } ? [s0, e0] : [anchor.Start ?? anchor.End ?? Snapper.Place(_pressTimeMs, Rulers)];
-        var (anchorFrom, anchorTo) = GroupTimeDrag.PlaceEdges(Snapper, Rulers, edges, delta, snap, DragSnapOptions);
-
-        TimeRef Shift(TimeRef t) => TimePlacement.Shift(t, anchorFrom, anchorTo, Rulers);
-
-        var spans = _layerLines.Select(l => (l.Line, l.Start is { } s ? Shift(s) : (TimeRef?)null, l.End is { } e ? Shift(e) : (TimeRef?)null)).ToList();
-        var changes = new List<KeyframeChange>();
-        foreach (var d in _dragItems)
-        {
-            var nk = d.Current.WithTime(d.Property.CoerceTime(Shift(d.Original.Time)));
-            changes.Add(new KeyframeChange(d.Property, d.Current, nk));
-            d.Current = nk;
-        }
-        var notes = _layerNotes.Select(n => (n.Note, Shift(n.Hit), n.End is { } e ? Shift(e) : (TimeRef?)null)).ToList();
-
-        const string desc = "移动图层";
-        Session.Execute(new LineTimingCommand(desc, spans,
-            changes.Count > 0 ? new KeyframesCommand(desc, changes, "layer-move") : null,
-            notes.Count > 0 ? new SetNoteTimesCommand(notes, desc) : null));
-    }
-
-    /// <summary>修剪入点/出点到指针处 (不能越过另一端)。</summary>
-    private void TrimTo(double x, bool snap)
-    {
-        if (_trimLine is not { } line) return;
-        double ms = _trimOriginMs + XToMs(x) - _pressTimeMs;
-        var to = PlaceTime(ms, snap);
-
-        // 至少留 1 像素
-        double minLen = 1 / PxPerMs;
-        if (_trimStart && line.End is { } end && Rulers.ToMs(to) > Rulers.ToMs(end) - minLen)
-            to = Snapper.Place(Rulers.ToMs(end) - minLen, Rulers, -1);
-        if (!_trimStart && line.Start is { } start && Rulers.ToMs(to) < Rulers.ToMs(start) + minLen)
-            to = Snapper.Place(Rulers.ToMs(start) + minLen, Rulers, +1);
-
-        SetLineEdge(line, _trimStart, to);
-    }
-
-    private void SetLineEdge(JudgeLine line, bool start, TimeRef? value)
+    internal void SetLineEdge(JudgeLine line, bool start, TimeRef? value)
     {
         var old = start ? line.Start : line.End;
         if (old == value) return;
@@ -432,7 +361,7 @@ public sealed partial class TimelineViewModel
         line.ParentId is { } id && Chart.FindLine(id) is { } p ? (string.IsNullOrEmpty(p.Name) ? "判定线" : p.Name) : "无";
 
     /// <summary>设置父级时作用的判定线 (同 AE): 这条线是选中的线之一时是所有选中的线, 否则只是它。</summary>
-    private List<JudgeLine> ParentTargets(JudgeLine line) => Selection.IsLineSelected(line) ? Selection.Lines.ToList() : [line];
+    internal List<JudgeLine> ParentTargets(JudgeLine line) => Selection.IsLineSelected(line) ? Selection.Lines.ToList() : [line];
 
     /// <summary>父级菜单: "无" + 其他判定线 (会成环的禁用), 当前父级打勾。选中多条线时对所有选中的线生效。</summary>
     public IReadOnlyList<TimelineAction> ParentChoices(JudgeLine line)

@@ -4,6 +4,7 @@ using Axphi.Core.Editing;
 using Axphi.Core.History;
 using Axphi.Core.Timing;
 using Axphi.Presentation.Easings;
+using Axphi.Presentation.Timeline.Gestures;
 
 namespace Axphi.Presentation.Timeline;
 
@@ -64,8 +65,6 @@ public sealed partial class TimelineViewModel
 
     private TempoKeyframe? _rampHover;
     private TempoKeyframe? _rampEditor;
-    private TempoKeyframe? _blendDragKey;
-    private Transaction? _blendTx;
 
     /// <summary>请求视图在连接条的数字上显示输入框 (改等分数)。</summary>
     public event EventHandler<BpmStepsEdit>? BpmStepsEditRequested;
@@ -87,7 +86,7 @@ public sealed partial class TimelineViewModel
         if (BpmRow is not { } row) return result;
         double cy = row.Top - ScrollY + row.Height / 2;
         if (cy < -row.Height || cy > ViewportHeight + row.Height) return result;
-        var active = RampOf(_blendDragKey) ?? RampOf(_rampEditor);
+        var active = RampOf(BlendDrag?.Key) ?? RampOf(_rampEditor);
         foreach (var ramp in Chart.Tempo.Ramps)
         {
             double x0 = MsToX(RampBoundaryMs(ramp, 0)), x1 = MsToX(RampBoundaryMs(ramp, ramp.Steps));
@@ -119,7 +118,7 @@ public sealed partial class TimelineViewModel
 
     /// <summary>
     /// 曲线段第 <paramref name="i"/> 个等分点 (0 和 N 是两端) 在时间线上的毫秒。
-    /// 拖动 BPM 关键帧时 (网格冻结, 见 <see cref="FreezeTempo"/>) 按冻结的网格换算: 两端在两个关键帧画出来的位置上,
+    /// 拖动 BPM 关键帧时 (网格冻结, 见 <see cref="TimeGrid.UseSnapshot"/>) 按冻结的网格换算: 两端在两个关键帧画出来的位置上,
     /// 等分点在它的拍在冻结网格上的位置 (和拍线对得上), 这样连接条跟着被拖的关键帧伸缩, 别处不动。
     /// </summary>
     private double RampBoundaryMs(TempoRamp ramp, int i)
@@ -188,7 +187,7 @@ public sealed partial class TimelineViewModel
     /// </summary>
     public BpmRampPopup? BpmRampPopupView()
     {
-        var ramp = RampOf(_blendDragKey) ?? RampOf(_rampEditor) ?? RampOf(_rampHover);
+        var ramp = RampOf(BlendDrag?.Key) ?? RampOf(_rampEditor) ?? RampOf(_rampHover);
         if (ramp is null || BpmRow is not { } row) return null;
         double w = BpmRampPopupWidth, h = BpmRampPopupHeight;
         double cx = (MsToX(RampBoundaryMs(ramp, 0)) + MsToX(RampBoundaryMs(ramp, ramp.Steps))) / 2;
@@ -226,14 +225,14 @@ public sealed partial class TimelineViewModel
     // ================= 修改 =================
 
     /// <summary>把起点关键帧 <paramref name="start"/> 换成 <paramref name="changed"/> (一步撤销), 跟踪悬停、编辑中的引用 (选择自动跟着换, 见 SelectionService)。返回新关键帧。</summary>
-    private TempoKeyframe? ReplaceTempoKeyframe(TempoKeyframe start, TempoKeyframe changed, string description, string? mergeKey = null)
+    internal TempoKeyframe? ReplaceTempoKeyframe(TempoKeyframe start, TempoKeyframe changed, string description, string? mergeKey = null)
     {
         if (Chart.Tempo.IndexOf(start) < 0) return null;
         if (changed.SameCurve(start) && changed.Bpm == start.Bpm && changed.Time == start.Time) return start;
         // 先把引用换成新关键帧再执行
         if (ReferenceEquals(_rampHover, start)) _rampHover = changed;
         if (ReferenceEquals(_rampEditor, start)) _rampEditor = changed;
-        if (ReferenceEquals(_blendDragKey, start)) _blendDragKey = changed;
+        if (BlendDrag is { } blend && ReferenceEquals(blend.Key, start)) blend.Key = changed;
         bool selected = Selection.IsSelected(new KeyframeRef(Chart.TempoProperty, start));
         Session.Execute(new KeyframesCommand(description, [new KeyframeChange(Chart.TempoProperty, start, changed)], mergeKey));
         if (selected) Selection.NotifyChanged();
@@ -261,48 +260,40 @@ public sealed partial class TimelineViewModel
     public TempoKeyframe? RemoveBpmRampCurve(TempoKeyframe start) =>
         ReplaceTempoKeyframe(start, start with { Easing = Easing.Hold }, "去掉 BPM 曲线");
 
-    // ---------------- 采样滑条 ----------------
+    // ---------------- 采样滑条 (见 BpmBlendGesture) ----------------
+
+    private BpmBlendGesture? BlendDrag => Gesture as BpmBlendGesture;
 
     /// <summary>正在拖动采样滑条 (浮出小图一直显示那一段)。</summary>
-    public bool IsDraggingBpmBlend => _blendTx is not null;
+    public bool IsDraggingBpmBlend => BlendDrag is not null;
 
     /// <summary>开始拖动采样滑条: 之后的 <see cref="UpdateBpmBlendDrag"/> 合成一步撤销, 到 <see cref="EndBpmBlendDrag"/> 为止。</summary>
     public void BeginBpmBlendDrag(TempoKeyframe start)
     {
-        if (_blendTx is not null || Chart.Tempo.IndexOf(start) < 0) return;
-        _blendDragKey = start;
-        _blendTx = Session.BeginInteractiveEdit("修改 BPM 曲线采样方式");
+        if (BlendDrag is not null || Chart.Tempo.IndexOf(start) < 0) return;
+        StartGesture(new BpmBlendGesture(this, start));
         Invalidate();
     }
 
     /// <summary>拖动中: 实时改成下和 → 上和的比例 <paramref name="blend"/>。</summary>
-    public void UpdateBpmBlendDrag(double blend)
-    {
-        if (_blendTx is null || _blendDragKey is not { } key) return;
-        // 拖动期间的修改在事务里链式合并成一条
-        ReplaceTempoKeyframe(key, key with { Blend = Math.Clamp(blend, 0, 1) }, "修改 BPM 曲线采样方式", "bpm-blend");
-    }
+    public void UpdateBpmBlendDrag(double blend) => BlendDrag?.SetBlend(blend);
 
     /// <summary>松开滑条: 拖动期间的修改成为一步撤销。</summary>
     public void EndBpmBlendDrag()
     {
-        if (_blendTx is not { } tx) return;
-        _blendTx = null;
-        _blendDragKey = null;
-        tx.Commit();
-        Invalidate();
+        if (BlendDrag is not null) _gestures.Release(0, 0, InputModifiers.None);
     }
 
     /// <summary>取消拖动: 回到拖动前。</summary>
     public void CancelBpmBlendDrag()
     {
-        if (_blendTx is not { } tx) return;
-        var key = _blendDragKey;
-        _blendTx = null;
-        _blendDragKey = null;
-        tx.Dispose();
-        // 回滚后编辑框指向的关键帧换回原来的那个
-        if (_rampEditor is not null && key is not null && Chart.Tempo.IndexOf(_rampEditor) < 0)
+        if (BlendDrag is not null) CancelInteraction();
+    }
+
+    /// <summary>采样滑条的拖动取消了 (已回滚): 编辑框指向的关键帧换回原来的那个。</summary>
+    internal void AfterBpmBlendCancelled(TempoKeyframe key)
+    {
+        if (_rampEditor is not null && Chart.Tempo.IndexOf(_rampEditor) < 0)
             _rampEditor = Chart.Tempo.Ramps.FirstOrDefault(r => r.From.Time == key.Time)?.From;
         Invalidate();
     }

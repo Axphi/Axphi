@@ -1,5 +1,6 @@
 using Axphi.Core.Editing;
 using Axphi.Core.Timing;
+using Axphi.Presentation.Timeline.Gestures;
 
 namespace Axphi.Presentation.Timeline;
 
@@ -44,7 +45,6 @@ public sealed partial class TimelineViewModel
 
     // ================= 拍号点 =================
 
-    private HashSet<TimeRef> _marqueeMeterBase = [];
 
     /// <summary>选中的拍号点 (见 <see cref="SelectionService.MeterPoints"/>) 所在的拍, 按拍排序。</summary>
     public IReadOnlyCollection<double> SelectedMeterBeats =>
@@ -61,13 +61,13 @@ public sealed partial class TimelineViewModel
     }
 
     /// <summary>拍号点在时间线上的时刻 (毫秒)。</summary>
-    private double MeterMs(int index) => Rulers.ToMs(Meters.Points[index].Time);
+    internal double MeterMs(int index) => Rulers.ToMs(Meters.Points[index].Time);
 
     /// <summary>
     /// 按下拍号点: 同关键帧 (Ctrl 切换, Shift 加选; 否则没选中时只选它, 已选中时保持, 松开时没拖动才只选它);
-    /// 不加修饰键时游标移到它上面 (轨道头的数值就改它); 双击输入拍号。之后可以拖动 (第 0 拍的不能拖, 见 <see cref="BeginMeterPress"/>)。
+    /// 不加修饰键时游标移到它上面 (轨道头的数值就改它); 双击输入拍号。之后可以拖动 (第 0 拍的不能拖, 见 <see cref="MeterDragGesture"/>)。
     /// </summary>
-    private void PressMeterPoint(int index, bool toggle, bool add, int clickCount)
+    private void PressMeterPoint(int index, double x, double y, bool toggle, bool add, int clickCount)
     {
         var time = Meters.Points[index].Time;
         if (toggle)
@@ -94,11 +94,11 @@ public sealed partial class TimelineViewModel
                 return;
             }
         }
-        BeginMeterPress(index, collapseOnClick: !add && wasSelected, movePlayhead: !add);
+        StartGesture(new MeterDragGesture(this, index, collapseOnClick: !add && wasSelected, movePlayhead: !add, x, y));
     }
 
     /// <summary>只选中时刻为 <paramref name="time"/> 的拍号点。</summary>
-    private void SelectOnlyMeter(TimeRef time)
+    internal void SelectOnlyMeter(TimeRef time)
     {
         if (Selection.Keyframes.Count == 0 && Selection.MeterPoints.Count == 1 && Selection.MeterPoints.Contains(time)) return;
         Selection.KeyframeSet.Clear();
@@ -107,70 +107,13 @@ public sealed partial class TimelineViewModel
         Selection.NotifyChanged();
     }
 
-    // ---------------- 拖动拍号点 ----------------
-
-    /// <summary>拖动开始时的全部拍号点。</summary>
-    private IReadOnlyList<MeterPoint> _meterDragBase = [];
-
-    /// <summary>被拖动的拍号点 (选中的, 第 0 拍的除外)。</summary>
-    private List<MeterPoint> _meterDragItems = [];
-
-    private MeterPoint? _meterDragAnchor;
-    private double _meterDragAnchorMs;
-
-    /// <summary>按下的拍号点的时刻。</summary>
-    private TimeRef _meterPressTime;
-
-    /// <summary>锚点 (按下的拍号点) 现在拖到的时刻。</summary>
-    private TimeRef? _meterDragAnchorTo;
-
-    /// <summary>拖动时不跟着动的那部分选择 (第 0 拍的拍号点)。</summary>
-    private List<TimeRef> _meterDragKeptSelection = [];
-
-    /// <summary>松开时游标移到锚点的新位置 (按下时游标移到了它上面)。</summary>
-    private bool _meterDragMovesPlayhead;
-
-    /// <summary>没有拖动就松开时只选按下的那个 (按下时它已经和别的一起选中)。</summary>
-    private bool _meterDragCollapse;
-
-    /// <summary>
-    /// 准备拖动: 按下的不是第 0 拍的拍号点时, 选中的拍号点 (第 0 拍的除外) 一起拖动。
-    /// 拖动同关键帧: 吸附看工具条的"吸附"开关 (Shift 反转), 吸附目标同关键帧 (网格、连音尺、关键帧、note、其他拍号点、游标……);
-    /// 不吸附时落到这一时刻生效的尺子的刻度上。拖到别的拍号点上时代替它 (同关键帧)。拖不到第 0 拍及以前。一步撤销。
-    /// 没拖动的拍号点保持拖动开始时的小节号和小节内的位置 (见 <see cref="MeterMap.Rearrange"/>), 拖动时就跟着移动。
-    /// </summary>
-    private void BeginMeterPress(int index, bool collapseOnClick, bool movePlayhead)
-    {
-        var points = Meters.Points;
-        _meterDragCollapse = collapseOnClick;
-        _meterDragMovesPlayhead = movePlayhead;
-        _meterDragBase = points.ToList();
-        _meterDragItems = points.Where((p, i) => i > 0 && Selection.MeterPoints.Contains(p.Time)).ToList();
-        _meterDragKeptSelection = Selection.MeterPoints.Where(t => !_meterDragItems.Any(p => p.Time == t)).ToList();
-        _meterDragAnchor = index > 0 ? points[index] : null;
-        _meterPressTime = points[index].Time;
-        _meterDragAnchorTo = null;
-        _meterDragAnchorMs = MeterMs(index);
-        _drag = DragKind.PendingMeterDrag;
-    }
-
-    private void BeginMeterDrag()
-    {
-        _drag = DragKind.MeterDrag;
-        _tx = Session.BeginInteractiveEdit(MeterDragDescription);
-        // 排除拖动的拍号点自己, 以及会跟着它们移动的小节线和拍号点 (第一个拖动的点之后的)
-        double first = _meterDragItems.Min(p => Rulers.ToBeat(p.Time));
-        var following = _meterDragBase.Select((p, i) => (p, i)).Where(x => x.i > 0 && Meters.BeatOf(x.i) > first + MeterMap.Epsilon).Select(x => x.p.Time);
-        var exclude = _meterDragItems.Select(p => p.Time).Concat(following)
-            .Concat(OffGridBarLines().Where(t => t.Local > first - MeterMap.Epsilon)).ToList();
-        _snapTargets = CollectSnapTargets(excludeTimes: exclude);
-    }
+    // ---------------- 拖动拍号点 (见 MeterDragGesture) ----------------
 
     /// <summary>
     /// 不在最小单位 (1/32 拍) 上的小节线 (第 0 拍到合成结尾, 最多 4096 条)。拍号点放在连音尺的刻度或自由位置上之后, 后面的小节线不在网格上,
     /// 把它们加进吸附目标, 关键帧、note 才吸得上小节的开头。拍号点本身已经是吸附目标, 不重复。
     /// </summary>
-    private List<TimeRef> OffGridBarLines()
+    internal List<TimeRef> OffGridBarLines()
     {
         var list = new List<TimeRef>();
         if (!Meters.HasChanges) return list;
@@ -185,97 +128,6 @@ public sealed partial class TimelineViewModel
                 list.Add(TimeRef.Beat(bar.Start));
         }
         return list;
-    }
-
-    private const string MeterDragDescription = "移动拍号点";
-
-    /// <summary>
-    /// 拖到 <paramref name="x"/>: 从拖动开始时的拍号表算起 (经过别的拍号点时不会把它吃掉);
-    /// 别的拍号点保持拖动开始时的小节号和小节内的位置 (拖动时就跟着移动)。
-    /// </summary>
-    private void DragMetersTo(double x, bool snap)
-    {
-        if (_meterDragAnchor is not { } anchor || _meterDragItems.Count == 0) return;
-        double ms = _meterDragAnchorMs + XToMs(x) - _pressTimeMs;
-        // 抓着的吸附, 其余等量平移 (见 GroupTimeDrag)
-        var times = _meterDragItems.Select(p => p.Time).ToList();
-        int grabbed = _meterDragItems.FindIndex(p => ReferenceEquals(p, anchor));
-        if (grabbed < 0)
-        {
-            // 按下的没有一起拖 (没选中): 仍按它算平移
-            times.Add(anchor.Time);
-            grabbed = times.Count - 1;
-        }
-        var placed = PlaceGroup(times, grabbed, ms, snap, GroupDragSnap.Grabbed);
-        var anchorTo = placed[grabbed];
-        var moved = new List<MeterPoint>(_meterDragItems.Count);
-        for (int i = 0; i < _meterDragItems.Count; i++)
-        {
-            // 第 0 拍是全曲的基础拍号: 拖不到它上面及以前
-            if (!(Rulers.ToBeat(placed[i]) > MeterMap.Epsilon)) return;
-            moved.Add(_meterDragItems[i] with { Time = placed[i] });
-        }
-        // 拖动的放在自己的时刻 (落到别的拍号点上时代替它), 别的拍号点跟着小节
-        var points = Meters.Rearrange(_meterDragItems, moved, before: _meterDragBase);
-        var cmd = new SetMetersCommand(Meters, points, MeterDragDescription);
-        if (cmd.ChangesAnything) Session.Execute(cmd);
-        _meterDragAnchorTo = anchorTo;
-        Selection.MeterSet.Clear();
-        Selection.MeterSet.UnionWith(_meterDragKeptSelection);
-        Selection.MeterSet.UnionWith(moved.Select(p => p.Time));
-        Selection.NotifyChanged();
-    }
-
-    /// <summary>松开: 拖动过就提交 (游标跟到锚点的新位置); 没拖动且按下时已和别的一起选中就只选它。</summary>
-    private void EndMeterPress()
-    {
-        if (_drag == DragKind.MeterDrag)
-        {
-            _tx?.Commit();
-            if (_meterDragMovesPlayhead && _meterDragAnchorTo is { } to) Playhead.Ms = Grid.ClampTime(Rulers.ToMs(to));
-        }
-        else if (_drag == DragKind.PendingMeterDrag && _meterDragCollapse)
-        {
-            SelectOnlyMeter(_meterPressTime);
-        }
-        ResetMeterDrag();
-    }
-
-    private void ResetMeterDrag()
-    {
-        _meterDragBase = [];
-        _meterDragItems = [];
-        _meterDragKeptSelection = [];
-        _meterDragAnchor = null;
-        _meterDragAnchorTo = null;
-        _meterDragCollapse = false;
-        _meterDragMovesPlayhead = false;
-    }
-
-    /// <summary>取消拖动 (回滚由调用方做): 选择放回拖动前的拍号点。</summary>
-    private void CancelMeterDrag()
-    {
-        if (_drag is DragKind.MeterDrag)
-        {
-            Selection.MeterSet.Clear();
-            Selection.MeterSet.UnionWith(_meterDragKeptSelection);
-            Selection.MeterSet.UnionWith(_meterDragItems.Select(p => p.Time));
-        }
-        ResetMeterDrag();
-    }
-
-    /// <summary>框选时把范围内的拍号点也选上 (拍号行在框选的纵向范围内时)。</summary>
-    private void UpdateMarqueeMeters(double msA, double msB, double top, double bottom)
-    {
-        Selection.MeterSet.Clear();
-        Selection.MeterSet.UnionWith(_marqueeMeterBase);
-        if (Rows.OfType<MeterRow>().FirstOrDefault() is not { } row || row.Bottom < top || row.Top > bottom) return;
-        var points = Meters.Points;
-        for (int i = 0; i < points.Count; i++)
-        {
-            double ms = MeterMs(i);
-            if (ms >= msA && ms <= msB) Selection.MeterSet.Add(points[i].Time);
-        }
     }
 
     /// <summary>

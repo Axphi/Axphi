@@ -1,4 +1,5 @@
 using Axphi.Core.Timing;
+using Axphi.Presentation.Timeline.Gestures;
 using CommunityToolkit.Mvvm.Input;
 
 namespace Axphi.Presentation.Timeline;
@@ -135,7 +136,7 @@ public sealed partial class TimelineViewModel
     // ================= 摆放 =================
 
     /// <summary>所有派生尺子 (按添加顺序) 和各自所在的排 (见 <see cref="RulerService.Layout"/>; 拖动端点期间用按下时的, 不重排)。</summary>
-    private RulerLaneLayout LaneLayout() => _laneDrag?.Layout ?? RulerService.Layout;
+    private RulerLaneLayout LaneLayout() => LaneDrag?.Layout ?? RulerService.Layout;
 
     /// <summary>派生尺子的把数。</summary>
     public int DerivedRulerCount => LaneLayout().Rulers.Count;
@@ -175,7 +176,7 @@ public sealed partial class TimelineViewModel
         {
             if (Rulers.Find(rulers[i].Id) is not { } r) continue;
             bool preview = false;
-            if (_laneDrag is { } d && d.Original.Id == r.Id)
+            if (LaneDrag is { } d && d.Original.Id == r.Id)
             {
                 r = d.Preview;
                 preview = true;
@@ -309,7 +310,7 @@ public sealed partial class TimelineViewModel
     /// <summary>尺子道的悬停提示: 尺子上是它的范围和等分方式 (和操作说明); 收起时列出指针处所有的尺子。</summary>
     public string? RulerLaneTooltip(double x, double ly)
     {
-        if (_laneDrag is { } d) return RulerService.Describe(d.Preview);
+        if (LaneDrag is { } d) return RulerService.Describe(d.Preview);
         if (!RulerLaneExpanded)
         {
             double ms = XToMs(x);
@@ -376,15 +377,12 @@ public sealed partial class TimelineViewModel
         return list;
     }
 
-    // ================= 拖动端点 =================
+    // ================= 拖动端点 (见 RulerLaneDragGesture) =================
 
-    /// <summary>拖动端点: 原来的尺子、拖的哪一端、松开后的样子, 和按下时尺子道的排法 (拖动期间不重排)。</summary>
-    private sealed record LaneDrag(Ruler Original, RulerBarZone Zone, Ruler Preview, RulerLaneLayout Layout);
-
-    private LaneDrag? _laneDrag;
+    private RulerLaneDragGesture? LaneDrag => Gesture as RulerLaneDragGesture;
 
     /// <summary>正在拖动尺子道上横条的端点。</summary>
-    public bool IsDraggingRulerLane => _laneDrag is not null;
+    public bool IsDraggingRulerLane => LaneDrag is not null;
 
     /// <summary>
     /// 尺子道上按下: 在左边的等分数 (母尺左端的名字) 上时把它设为显示尺 / 取消 (见 <see cref="TimeGrid.ToggleDisplayRuler"/>);
@@ -392,7 +390,7 @@ public sealed partial class TimelineViewModel
     /// </summary>
     public bool RulerLanePointerPressed(double x, double ly)
     {
-        _laneDrag = null;
+        if (LaneDrag is not null) _gestures.End();
         var at = HitTestRulerLane(x, ly);
         switch (at)
         {
@@ -408,36 +406,26 @@ public sealed partial class TimelineViewModel
         }
         if (at is not { } hit || !RulerEdits.CanResize(hit.Ruler)) return false;
         Selection.SelectRuler(hit.Ruler.Id);
-        _laneDrag = new LaneDrag(hit.Ruler, hit.Zone, hit.Ruler, LaneLayout());
+        StartGesture(new RulerLaneDragGesture(this, hit.Ruler, hit.Zone, LaneLayout(), x, ly));
         Invalidate();
         return true;
     }
 
     /// <summary>拖动端点: 端点吸附到最近的、能让刻度保持均匀的小节线 (见 <see cref="RulerEdits.Resized"/>); 松开前只是预览。</summary>
-    public void RulerLanePointerMoved(double x)
-    {
-        if (_laneDrag is not { } d) return;
-        double beat = Rulers.ToLocal(RulerId.Beat, XToMs(x));
-        var preview = RulerService.Resized(d.Original, d.Zone == RulerBarZone.StartEdge, beat) ?? d.Original;
-        if (preview == d.Preview) return;
-        _laneDrag = d with { Preview = preview };
-        Invalidate();
-    }
+    public void RulerLanePointerMoved(double x) => LaneDrag?.Move(x, 0, InputModifiers.None);
 
     /// <summary>松开: 范围变了就一步撤销地改掉。</summary>
     public void RulerLanePointerReleased()
     {
-        if (_laneDrag is not { } d) return;
-        _laneDrag = null;
-        RulerService.CommitResize(d.Original, d.Preview);
+        if (LaneDrag is not { } d) return;
+        _gestures.End();
+        d.Commit();
         Invalidate();
     }
 
     /// <summary>取消拖动 (Esc、失去指针捕获)。</summary>
     public void CancelRulerLaneDrag()
     {
-        if (_laneDrag is null) return;
-        _laneDrag = null;
-        Invalidate();
+        if (LaneDrag is not null) CancelInteraction();
     }
 }

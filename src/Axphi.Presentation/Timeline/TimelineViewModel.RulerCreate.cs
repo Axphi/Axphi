@@ -11,7 +11,7 @@ namespace Axphi.Presentation.Timeline;
 public sealed record RulerDraftView(double X0, double X1, int Divisions, bool Typing, IReadOnlyList<double> Ticks, int DraggingHandle, int ColorIndex = 0);
 
 /// <summary>
-/// 时间线: 创建尺子 (状态和规则在 <see cref="RulerService"/>) 的绘制数据、工具条按钮, 和在时间尺上拖动把手的手势:
+/// 时间线: 创建尺子 (状态和规则在 <see cref="RulerService"/>) 的绘制数据、工具条按钮; 在时间尺上拖动把手的手势见 <see cref="Gestures.RulerHandleGesture"/>:
 /// 落点同关键帧 (吸附看工具条的"吸附", Shift 反转; 只落在显示尺的刻度上)。点别处不影响创建尺子状态
 /// (可以照常移动游标、滚动、缩放, 然后再拖把手)。
 /// </summary>
@@ -64,33 +64,5 @@ public sealed partial class TimelineViewModel
         if (Math.Min(d0, d1) > RulerHandleGrabPx) return -1;
         // 重合时: 往右拖的是右把手 (指针在右边), 否则左把手
         return d0 < d1 || d0 == d1 && x < v.X0 ? 0 : 1;
-    }
-
-    // ---------------- 拖动把手 ----------------
-
-    /// <summary>开始拖动把手 (时间尺上按下时, 由 <see cref="RulerPointerPressed"/> 调用)。</summary>
-    private void BeginRulerHandleDrag(int handle)
-    {
-        if (!RulerService.IsCreating) return;
-        _drag = DragKind.RulerHandle;
-        // 吸附目标同关键帧, 只取落在刻度上的 (尺子的端点要在刻度上)
-        _snapTargets = CollectSnapTargets().Where(IsOnRulerTick).ToList();
-        RulerService.BeginHandleDrag(handle);
-    }
-
-    /// <summary>时间引用落在某把尺子的刻度上 (母尺: 最小单位上; 毫秒尺不算)。</summary>
-    private static bool IsOnRulerTick(TimeRef t) =>
-        t.Ruler == RulerId.Beat ? Math.Abs(t.Local * MeterMap.UnitsPerBeat - Math.Round(t.Local * MeterMap.UnitsPerBeat)) < 1e-9
-        : t.Ruler != RulerId.Time && t.IsOnTick;
-
-    /// <summary>
-    /// 把手拖到 <paramref name="x"/>: 落点同关键帧 (吸附时吸到显示尺的刻度、关键帧等, 否则落到显示尺最近的刻度上);
-    /// 不能落的位置由 <see cref="RulerService.DragHandleTo"/> 处理。
-    /// </summary>
-    private void DragRulerHandleTo(double x, bool snap)
-    {
-        if (!RulerService.IsCreating || RulerService.DraggingHandle < 0) return;
-        double ms = Rulers.ToMs(RulerService.HandleFrom) + XToMs(x) - _pressTimeMs;
-        RulerService.DragHandleTo(PlaceTime(ms, snap));
     }
 }

@@ -2,6 +2,7 @@ using Axphi.Core.Editing;
 using Axphi.Core.History;
 using Axphi.Core.Model;
 using Axphi.Core.Timing;
+using Axphi.Presentation.Timeline.Gestures;
 
 namespace Axphi.Presentation.Timeline;
 
@@ -31,10 +32,6 @@ public sealed partial class TimelineViewModel
 
     /// <summary>拖动 note 期间冻结的分道 (拖动开始时的样子); 不在拖动时为 null。</summary>
     private Dictionary<JudgeLine, Dictionary<Note, LaneSlot>>? _frozenLanes;
-    private List<(Note Note, TimeRef Hit, TimeRef? End)> _noteDrag = [];
-    private NoteHit? _noteAnchor;
-    private HashSet<Note> _marqueeNoteBase = new(ReferenceEqualityComparer.Instance);
-    private bool _marqueeTouchedNotes;
 
     /// <summary>
     /// 判定线上所有 note 的区间, 按 (打击时间, 在判定线里的先后) 排序, 带分道 (谱面修改时清空缓存)。
@@ -217,7 +214,7 @@ public sealed partial class TimelineViewModel
     }
 
     /// <summary>Alt+单击叠在一起的 note: 选中上次选中的那个的下一个 (都没选中时选第一个)。</summary>
-    private void CycleStackedNotes(IReadOnlyList<Note> stack)
+    internal void CycleStackedNotes(IReadOnlyList<Note> stack)
     {
         int last = -1;
         for (int i = 0; i < stack.Count; i++)
@@ -225,8 +222,8 @@ public sealed partial class TimelineViewModel
         Notes.Set([stack[(last + 1) % stack.Count]]);
     }
 
-    /// <summary>拖动 note 开始: 冻结所有显示着的 note 行 (和被拖的 note 所在的线) 的分道, 拖动中谁都不换道。</summary>
-    private void FreezeNoteLanes()
+    /// <summary>拖动 note 开始: 冻结所有显示着的 note 行 (和被拖的 <paramref name="dragged"/> 所在的线) 的分道, 拖动中谁都不换道。</summary>
+    internal void FreezeNoteLanes(IEnumerable<Note> dragged)
     {
         var frozen = new Dictionary<JudgeLine, Dictionary<Note, LaneSlot>>(ReferenceEqualityComparer.Instance);
         void Freeze(JudgeLine line)
@@ -237,25 +234,20 @@ public sealed partial class TimelineViewModel
             frozen[line] = map;
         }
         foreach (var row in Rows.OfType<NoteRow>()) Freeze(row.Line);
-        foreach (var (note, _, _) in _noteDrag)
+        foreach (var note in dragged)
             if (Notes.Locate(note) is { } loc) Freeze(loc.Line);
         _frozenLanes = frozen;
     }
 
     /// <summary>拖动结束 (松开或取消): 重新分道。</summary>
-    private void UnfreezeNoteLanes()
+    internal void UnfreezeNoteLanes()
     {
         if (_frozenLanes is null) return;
         _frozenLanes = null;
         _noteSpans.Clear();
     }
 
-    /// <summary>
-    /// 按在收起的簇上已经选中的 note 时, 指针处叠在一起的 note: 单击 (没有拖动) 时轮流选中下一个 (同 Alt+单击)。否则为 null。
-    /// </summary>
-    private IReadOnlyList<Note>? _pressCycleStack;
-
-    /// <summary>按下 note: 选中 (Ctrl 切换、Shift 加选), 准备拖动。</summary>
+    /// <summary>按下 note: 选中 (Ctrl 切换、Shift 加选), 准备拖动 (见 <see cref="NoteDragGesture"/>)。</summary>
     private void BeginNotePress(NoteHit hit, double x, double y, bool toggle, bool add)
     {
         if (toggle)
@@ -263,99 +255,19 @@ public sealed partial class TimelineViewModel
             Notes.Toggle(hit.Note);
             return;
         }
-        _pressCycleStack = null;
+        // 按在收起的簇上已经选中的 note: 单击 (没有拖动) 时轮流选中下一个 (同 Alt+单击)
+        IReadOnlyList<Note>? cycleStack = null;
         if (Notes.Contains(hit.Note) && !hit.Tail && !add && NotesStackedAt(x, y) is { Count: >= 2 } stack)
-            _pressCycleStack = stack;
+            cycleStack = stack;
         if (!Notes.Contains(hit.Note))
         {
             if (add) Notes.Add([hit.Note]);
             else Notes.Set([hit.Note]);
         }
-        _noteAnchor = hit;
-        if (hit.Tail)
-        {
-            _noteDrag = [(hit.Note, hit.Note.HitTime, hit.Note.HoldEnd)];
-            _drag = DragKind.PendingHoldTail;
-        }
-        else
-        {
-            _noteDrag = Notes.Items.Select(n => (n, n.HitTime, n.HoldEnd)).ToList();
-            _drag = DragKind.PendingNoteDrag;
-        }
-    }
-
-    private void BeginNoteDrag()
-    {
-        bool tail = _drag == DragKind.PendingHoldTail;
-        _drag = tail ? DragKind.HoldTail : DragKind.NoteDrag;
-        FreezeNoteLanes();
-        _tx = Session.BeginInteractiveEdit(tail ? "修改 Hold 长度" : "移动 note");
-        _snapTargets = CollectSnapTargets(excludeNotes: _noteDrag.Select(d => d.Note).ToHashSet<Note>(ReferenceEqualityComparer.Instance));
-    }
-
-    private void DragNotesTo(double x, bool snap)
-    {
-        if (_noteAnchor is not { } a) return;
-        int grabbed = _noteDrag.FindIndex(d => ReferenceEquals(d.Note, a.Note));
-        if (grabbed < 0) return;
-        double ms = Rulers.ToMs(_noteDrag[grabbed].Hit) + XToMs(x) - _pressTimeMs;
-        // 抓着的 note (或设置为谁近吸谁时离吸附点最近的打击时刻 / Hold 尾) 吸附, 其余等量平移; Hold 尾在打击时刻之后排着
-        var items = _noteDrag.Select(d => d.Hit).Concat(_noteDrag.Where(d => d.End is not null).Select(d => d.End!.Value)).ToList();
-        var placed = PlaceGroup(items, grabbed, ms, snap);
-        var times = new List<(Note Note, TimeRef Hit, TimeRef? End)>(_noteDrag.Count);
-        for (int i = 0, end = _noteDrag.Count; i < _noteDrag.Count; i++)
-            times.Add((_noteDrag[i].Note, placed[i], _noteDrag[i].End is null ? null : placed[end++]));
-        if (times.Any(t => t.Note.HitTime != t.Hit || t.Note.HoldEnd != t.End))
-            Session.Execute(new SetNoteTimesCommand(times));
-    }
-
-    private void DragHoldTailTo(double x, bool snap)
-    {
-        if (_noteDrag is not [var d] || d.End is not { } end0) return;
-        double ms = Rulers.ToMs(end0) + XToMs(x) - _pressTimeMs;
-        // 最短一个节拍细分
-        var end = TimePlacement.ClampHoldEnd(d.Note.HitTime, PlaceTime(ms, snap), Rulers, Snapper.BeatDivision);
-        if (d.Note.HoldEnd != end)
-            Session.Execute(new SetNoteTimesCommand([(d.Note, d.Note.HitTime, end)], "修改 Hold 长度"));
-    }
-
-    /// <summary>
-    /// 单击 (没有拖动) 已选中的 note: 只选它 (同关键帧); 已经只选中它、而它的簇里叠着别的 note 时, 轮流选中下一个。
-    /// </summary>
-    private void ClickNoteWithoutDrag(InputModifiers mods)
-    {
-        if (mods.HasFlag(InputModifiers.Shift) || _noteAnchor is not { } a) return;
-        if (Notes.Count > 1) Notes.Set([a.Note]);
-        else if (_pressCycleStack is { } stack) CycleStackedNotes(stack);
-    }
-
-    private void BeginNoteMarquee(bool keep)
-    {
-        _marqueeNoteBase = keep ? Notes.Items.ToHashSet<Note>(ReferenceEqualityComparer.Instance) : new(ReferenceEqualityComparer.Instance);
-        _marqueeTouchedNotes = false;
-    }
-
-    /// <summary>
-    /// 框选覆盖到 note 行时选中框内的 note (分道时要碰到 note 所在的道, 收起的簇按整行); 没碰到 note 行时不动 note 的选择。
-    /// </summary>
-    private void UpdateMarqueeNotes(double msA, double msB, double top, double bottom)
-    {
-        var picked = new HashSet<Note>(_marqueeNoteBase, ReferenceEqualityComparer.Instance);
-        bool touched = false;
-        foreach (var row in Rows.OfType<NoteRow>())
-        {
-            if (row.Bottom < top || row.Top > bottom) continue;
-            touched = true;
-            foreach (var s in NoteSpansOf(row.Line))
-            {
-                if (s.HitMs < msA || s.HitMs > msB) continue;
-                var (off, h) = NoteBand(row, s);
-                if (row.Top + off <= bottom && row.Top + off + h >= top) picked.Add(s.Note);
-            }
-        }
-        if (!touched && !_marqueeTouchedNotes) return;
-        _marqueeTouchedNotes = true;
-        Selection.SelectNotesAlongsideKeyframes(picked, _marqueeAdditive); // 框到的关键帧保留
+        var notes = hit.Tail
+            ? [(hit.Note, hit.Note.HitTime, hit.Note.HoldEnd)]
+            : Notes.Items.Select(n => (n, n.HitTime, n.HoldEnd)).ToList();
+        StartGesture(new NoteDragGesture(this, hit, notes, cycleStack, x, y));
     }
 
     // ================= note 行的高度 =================
@@ -369,8 +281,6 @@ public sealed partial class TimelineViewModel
     /// <summary>note 行下边缘的抓取范围: 边缘以下 (下一行) 多少像素。</summary>
     public const double NoteRowGripOutside = 2;
 
-    private JudgeLine? _resizeLine;
-    private double _resizeStartHeight;
 
     /// <summary>
     /// 判定线 note 行的高度 (像素)。存在工程的编辑器元数据里 (<see cref="ProjectMetadata.NoteRowHeights"/>, 按判定线 Id),
@@ -399,7 +309,7 @@ public sealed partial class TimelineViewModel
     }
 
     /// <summary>正在拖动下边缘改高度的 note 行所属的判定线 (视图据此高亮那条边); 不在拖动时为 null。</summary>
-    public JudgeLine? ResizingNoteRowLine => _drag == DragKind.NoteRowResize ? _resizeLine : null;
+    public JudgeLine? ResizingNoteRowLine => (Gesture as NoteRowResizeGesture)?.Line;
 
     /// <summary>视图 y 处是否是某个 note 行的下边缘 (可以上下拖动改行高, 轨道头和关键帧区域都可以)。</summary>
     public NoteRow? HitTestNoteRowEdge(double y)
@@ -410,8 +320,8 @@ public sealed partial class TimelineViewModel
         return null;
     }
 
-    /// <summary>按下 note 行的下边缘: 开始拖动改高度; 双击恢复默认高度。</summary>
-    private void BeginNoteRowResize(NoteRow row, int clickCount)
+    /// <summary>按下 note 行的下边缘: 开始拖动改高度 (见 <see cref="NoteRowResizeGesture"/>); 双击恢复默认高度。</summary>
+    private void BeginNoteRowResize(NoteRow row, int clickCount, double y)
     {
         if (clickCount >= 2)
         {
@@ -419,15 +329,7 @@ public sealed partial class TimelineViewModel
             SetNoteRowHeight(row.Line, RowHeight);
             return;
         }
-        _resizeLine = row.Line;
-        _resizeStartHeight = row.Height;
-        _drag = DragKind.NoteRowResize;
+        StartGesture(new NoteRowResizeGesture(this, row, y));
         Invalidate();
-    }
-
-    /// <summary>拖动 note 行的下边缘: 行高跟着指针 (分道随之实时变化)。</summary>
-    private void ResizeNoteRowTo(double y)
-    {
-        if (_resizeLine is { } line) SetNoteRowHeight(line, _resizeStartHeight + y - _pressY);
     }
 }

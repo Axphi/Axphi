@@ -8,7 +8,7 @@
              x:Class="Axphi.Views.ProblemsBar"
              x:DataType="pb:ProblemsViewModel">
 
-    <!-- 主窗口右上角的问题栏: 错误 / 警告的图标和个数 (没有问题时一个灰色的 ✓), 点开是问题列表, 点一条跳过去 -->
+    <!-- 主窗口右上角的问题栏: 错误 / 警告的图标和个数 (没有问题时一个绿色的 ✓), 点开是问题列表, 点一条跳过去 -->
     <UserControl.Styles>
         <Style Selector="Button.problemsBar">
             <Setter Property="Background" Value="Transparent" />

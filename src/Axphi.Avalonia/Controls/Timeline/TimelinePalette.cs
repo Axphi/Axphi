@@ -76,7 +76,7 @@ internal static class TimelinePalette
     public static readonly IBrush SpeedModeBg = Brush("#303030");
     public static readonly IBrush EditLineActiveBg = Brush("#2D5A8C");
 
-    // 表达式: 由表达式决定的值用橙红色 (同 AE), 出错用黄色警告
+    // 表达式: 由表达式决定的值用橙红色 (同 AE); 出错是错误 (同问题栏: 红色的错误图标 / 颜色, 见 ProblemIcon)
     public static readonly IBrush ExpressionValue = Brush("#F0704A");
     public static readonly IBrush ExpressionMarkIdle = Brush("#4A4A4A");
     public static readonly IBrush ExpressionWarning = Brush("#F2C14E");
@@ -124,9 +124,10 @@ internal static class TimelinePalette
     /// <summary>双向关键帧中间的竖缝。</summary>
     public static readonly IPen SplitSeam = Pen("#101010", 2);
 
-    /// <summary>带表达式的关键帧: 表达式颜色的描边 (出错时换成警告色), 中间 (双向关键帧是对应的半边) 一个小圆点。</summary>
+    /// <summary>带表达式的关键帧: 表达式颜色的描边 (出错时换成错误的红色, 同问题栏的错误图标), 中间 (双向关键帧是对应的半边) 一个小圆点。</summary>
     public static readonly IPen KeyframeExpressionOutline = Pen("#F0704A", 1.3);
-    public static readonly IPen KeyframeExpressionErrorOutline = Pen("#F2C14E", 1.3);
+    public static readonly IPen KeyframeExpressionErrorOutline = Pen("#FF3B46", 1.5);
+    public static readonly IBrush KeyframeExpressionError = Brush("#FF3B46");
     public static readonly IPen NoteSelectedOutline = Pen("#FFFFFF", 1.5);
     /// <summary>选中的 note 中间本色小菱形的描边 (画的时候缩小一半, 实际约 1 像素), 把它和绿色分开。</summary>
     public static readonly IPen NoteCoreOutline = Pen("#101010", 1.6);
@@ -201,9 +202,13 @@ internal static class TimelinePalette
     public static readonly IBrush MotherLabel = Brush("#C8C8C8");
     public static readonly IBrush MotherLabelDim = Brush("#6A6A6A");
 
-    /// <summary>尺子道里选中的尺子 (白色高亮, 垫在线下面) 和受它影响的尺子 (淡一些)。</summary>
+    /// <summary>
+    /// 尺子道里选中的尺子: 白色实线高亮 (垫在线下面)。受它影响的尺子: 青色的光晕 + 青色虚线 (一样醒目, 但一眼和选中的分开)。
+    /// </summary>
     public static readonly IPen RulerSelectedGlow = Pen("#E6FFFFFF", 3);
-    public static readonly IPen RulerAffectedGlow = Pen("#59FFFFFF", 3);
+    public static readonly IPen RulerAffectedHalo = Pen("#5538C8F0", 7);
+    public static readonly IPen RulerAffectedGlow = new ImmutablePen(new ImmutableSolidColorBrush(Color.Parse("#F038C8F0")), 3,
+        new ImmutableDashStyle([1.4, 1], 0));
 
     /// <summary>BPM 曲线生成的等分尺在尺子道里的线和字。</summary>
     public static readonly IPen GeneratedRulerLine = Pen("#8890D0C4", 1);
@@ -304,7 +309,7 @@ internal static class TimelinePalette
     public static void DrawExpressionDots(DrawingContext dc, Axphi.Core.Animation.IKeyframe k, bool error, double x, double y, double halfOffset,
         double radius = 1.7)
     {
-        var brush = error ? ExpressionWarning : ExpressionValue;
+        var brush = error ? KeyframeExpressionError : ExpressionValue;
         if (!k.IsSplit)
         {
             if (k.ValueExpression is not null) dc.DrawEllipse(brush, null, new Point(x, y), radius, radius);

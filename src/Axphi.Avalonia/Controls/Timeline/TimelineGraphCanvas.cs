@@ -404,10 +404,13 @@ public sealed class TimelineGraphCanvas : TimelineCanvasBase
         if (enabled && vm.ExpressionErrorOf(row.PropertyRow) is { } error)
         {
             int nl = error.IndexOfAny(['\r', '\n']);
-            var et = P.TextOf("⚠ " + (nl >= 0 ? error[..nl] : error), P.ErrorText, 11);
-            double ex = Math.Max(field.X + field.Width * 0.45, field.Right - 6 - et.Width);
+            // 错误图标 (同问题栏) + 第一行错误信息
+            var et = P.TextOf(nl >= 0 ? error[..nl] : error, P.ErrorText, 11);
+            const double icon = 12, iconGap = 4;
+            double ex = Math.Max(field.X + field.Width * 0.45 + icon + iconGap, field.Right - 6 - et.Width);
+            ProblemIcon.Draw(dc, ProblemIconKind.Error, new Point(ex - iconGap - icon / 2, cy), icon);
             P.DrawTextClipped(dc, et, ex, cy, field.Right - 6);
-            textRight = ex - 12;
+            textRight = ex - icon - iconGap - 12;
         }
         // 启用时语法高亮 (同编辑框), 停用时整段暗色
         var tokens = enabled ? vm.ExpressionPreviewTokens(row) : null;

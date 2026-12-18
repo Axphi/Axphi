@@ -109,7 +109,7 @@ public sealed class TimelineRulerLaneCanvas : TimelineCanvasBase
 
     /// <summary>
     /// 展开: 最上面母尺 (一条线和它的小刻度, 左端短名字), 下面每把尺子画成梯子: 一条横线, 两端向上的脚, 中间向上的小刻度,
-    /// 左脚左边写等分数。显示尺的部分画亮, 其余画暗; 选中的尺子垫一层白色高亮, 受它影响的淡一些。
+    /// 左脚左边写等分数。显示尺的部分画亮, 其余画暗; 选中的尺子垫一层白色高亮, 受它影响的垫青色光晕和虚线。
     /// 脚落在正上方一排的尺子上时正好碰到它; 落在更上面的尺子上时一条细线 (带箭头) 往上指过去。
     /// </summary>
     private static void DrawExpanded(DrawingContext dc, TimelineViewModel vm, double width)
@@ -145,10 +145,15 @@ public sealed class TimelineRulerLaneCanvas : TimelineCanvasBase
             double FootTop(bool start) => arrows.Any(f => f.Ruler == bar.Ruler.Id && f.IsStart == start) ? y - FootPx : y - pitch;
             var feet = new[] { (X: bar.X0, Top: FootTop(true)), (X: bar.X1, Top: FootTop(false)) };
 
-            // 选中 / 受影响: 先垫一层白色高亮
-            if (bar.IsSelected || bar.IsAffected)
+            // 选中: 先垫一层白色实线高亮; 受影响: 青色光晕 + 青色虚线 (和选中的一眼分开)
+            if (bar.IsSelected) DrawGlow(P.RulerSelectedGlow);
+            else if (bar.IsAffected)
             {
-                var glow = bar.IsSelected ? P.RulerSelectedGlow : P.RulerAffectedGlow;
+                DrawGlow(P.RulerAffectedHalo);
+                DrawGlow(P.RulerAffectedGlow);
+            }
+            void DrawGlow(IPen glow)
+            {
                 dc.DrawLine(glow, new Point(x0, y), new Point(x1, y));
                 foreach (var (fx, top) in feet)
                     if (fx >= -2 && fx <= width + 2) dc.DrawLine(glow, new Point(Px(fx), y + 1), new Point(Px(fx), top));

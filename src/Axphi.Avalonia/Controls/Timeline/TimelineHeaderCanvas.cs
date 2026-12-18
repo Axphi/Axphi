@@ -153,18 +153,18 @@ public sealed class TimelineHeaderCanvas : TimelineCanvasBase
                 P.DrawExpressionDots(dc, keyAtPlayhead!, kfExpr == KeyframeExpressionState.Error, dx, cy, 2.2, keyAtPlayhead!.IsSplit ? 1.2 : 1.5);
             if (animated) P.DrawAt(dc, P.NavNext, P.TextDim, null, nx + HeaderLayout.NavButtonWidth * 2, cy);
 
-            // 表达式按钮: 没有表达式时很淡; 启用时橙红色 (值也是), 出错时换成警告标记
+            // 表达式按钮: 没有表达式时很淡; 启用时橙红色 (值也是), 出错时换成错误图标 (同问题栏)
             var state = p.ExpressionTarget is null ? ExpressionState.None : vm.ExpressionStateOf(p);
-            if (p.ExpressionTarget is not null)
+            if (state == ExpressionState.Error) ProblemIcon.Draw(dc, ProblemIconKind.Error, new Point(tx + 5, cy), 11);
+            else if (p.ExpressionTarget is not null)
             {
-                var (glyph, brush) = state switch
+                var brush = state switch
                 {
-                    ExpressionState.Active => ("=", P.ExpressionValue),
-                    ExpressionState.Error => ("⚠", P.ExpressionWarning),
-                    ExpressionState.Disabled => ("=", P.TextDim),
-                    _ => ("=", P.ExpressionMarkIdle),
+                    ExpressionState.Active => P.ExpressionValue,
+                    ExpressionState.Disabled => P.TextDim,
+                    _ => P.ExpressionMarkIdle,
                 };
-                DrawGlyph(dc, glyph, brush, tx + 5, cy);
+                DrawGlyph(dc, "=", brush, tx + 5, cy);
             }
             bool split = vm.SplitKeyframeAtPlayhead(p) is not null;
             // 双向关键帧上是 "进入值 → 离开值" (表达式启用时不会分开)
@@ -185,7 +185,10 @@ public sealed class TimelineHeaderCanvas : TimelineCanvasBase
             if (!enabled)
                 P.DrawTextClipped(dc, P.TextOf("已停用", P.TextDim), layout.ValueX, cy, width - 4);
             else if (vm.ExpressionErrorOf(e.PropertyRow) is not null)
-                P.DrawTextClipped(dc, P.TextOf("⚠ 表达式出错", P.ExpressionWarning), layout.ValueX, cy, width - 4);
+            {
+                ProblemIcon.Draw(dc, ProblemIconKind.Error, new Point(layout.ValueX + 6, cy), 12);
+                P.DrawTextClipped(dc, P.TextOf("表达式出错", P.ErrorText), layout.ValueX + 16, cy, width - 4);
+            }
         }
         else if (row is AudioRow)
         {

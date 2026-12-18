@@ -25,7 +25,7 @@ public readonly record struct RulerBarHit(Ruler Ruler, RulerBarZone Zone);
 /// <see cref="Label"/>: 唯一的字, 等分数 N, 写在左脚左边 (<see cref="LabelInside"/>: 左边紧挨着同一排的另一把尺子, 改写在左脚右边)。
 /// <see cref="IsPreview"/>: 正在拖动端点, 画的是松开后的样子。<see cref="ColorIndex"/>: 这把尺子的颜色 (时间尺、网格上它的刻度和底色用同一个颜色)。
 /// <see cref="IsChosen"/>: 用户把它指定为显示尺 (等分数画亮, 否则暗)。<see cref="Shown"/>: 它是显示尺的那几段 (视图 x; 画亮, 其余画暗)。
-/// <see cref="IsSelected"/>: 选中了它 (白色高亮); <see cref="IsAffected"/>: 选中的尺子改了它会跟着变 (它直接或间接挂在选中的尺子上, 淡一些的高亮)。
+/// <see cref="IsSelected"/>: 选中了它 (白色高亮); <see cref="IsAffected"/>: 选中的尺子改了它会跟着变 (它直接或间接挂在选中的尺子上, 青色光晕 + 虚线, 和选中的区分开)。
 /// </summary>
 public sealed record RulerLaneBar(Ruler Ruler, int Row, double X0, double X1, string Label, bool CanResize, bool IsPreview,
     int ColorIndex = 0, bool IsChosen = false, IReadOnlyList<(double X0, double X1)>? Shown = null, IReadOnlyList<double>? Ticks = null,

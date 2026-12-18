@@ -154,7 +154,41 @@ internal static class ChartMapper
         chart.Normalize();
         // 旧版本 (导入官谱时) 用同一时刻的两个关键帧表示跳变, 合并成双向关键帧
         KeyframeJumps.NormalizeChart(chart);
+        // 版本 8 之前默认定义域的公式缓动有特殊求值规则: 换成现在规则下的等价曲线
+        if (dto.FormatVersion < 8) UpgradeLegacyEasings(chart);
         return chart;
+    }
+
+    /// <summary>
+    /// 把谱面里 (判定线、note 的属性和 BPM 关键帧) 按旧规则求值的公式缓动换成等价曲线 (见 <see cref="MathEasing.UpgradeLegacy"/>)。
+    /// 返回换了几个关键帧。
+    /// </summary>
+    public static int UpgradeLegacyEasings(Chart chart)
+    {
+        int n = 0;
+        void Do(IAnimatedProperty p)
+        {
+            foreach (var k in p.KeyframeList.ToList())
+                if (k.Easing is MathEasing m && MathEasing.UpgradeLegacy(m) is { } up)
+                {
+                    p.ReplaceKeyframe(k, k.WithEasing(up));
+                    n++;
+                }
+        }
+        foreach (var line in chart.Lines)
+        {
+            foreach (var d in PropertyCatalog.Line) Do(d.Get(line));
+            foreach (var note in line.Notes)
+                foreach (var d in PropertyCatalog.Note) Do(d.Get(note));
+        }
+        var tempo = chart.Tempo;
+        for (int i = 0; i < tempo.Keyframes.Count; i++)
+            if (tempo.Keyframes[i].Easing is MathEasing m && MathEasing.UpgradeLegacy(m) is { } up)
+            {
+                tempo.ReplaceKeyframe(i, tempo.Keyframes[i] with { Easing = up });
+                n++;
+            }
+        return n;
     }
 
     /// <summary>按依赖顺序添加尺子 (文件里的顺序不保证依赖在前)。</summary>

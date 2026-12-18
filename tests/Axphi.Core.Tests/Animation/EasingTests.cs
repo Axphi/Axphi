@@ -117,8 +117,6 @@ public sealed class EasingTests
     }
 
     [TestMethod]
-    [DataRow("sin(pi * x)", 0, 1, "太接近")]
-    [DataRow("x^2", -1, 1, "太接近")]
     [DataRow("sqrt(x - 0.5)", 0, 1, "f(a) 无定义: f(0) = NaN")]
     [DataRow("sqrt(0.5 - x)", 0, 1, "f(b) 无定义: f(1) = NaN")]
     [DataRow("0 / (x - 0.5)", 0, 1, "定义域内有无定义的值 (x = 0.5)")]
@@ -127,7 +125,6 @@ public sealed class EasingTests
     [DataRow("sqrt(1 - x^2)", -1.5, 1, "f(a) 无定义")]
     [DataRow("x", 1, 1, "定义域两端不能相同 (a = b)")]
     [DataRow("x", -2.5, -2.5, "a = b")]
-    [DataRow("1 / x^2", -1, 1, "f(a) 和 f(b) 太接近")]
     [DataRow("1 / (x * (1 - x))", 0, 1, "f(a) 和 f(b) 都取值过大 (同为 +∞ 方向)")]
     [DataRow("-1 / (x * (1 - x))", 0, 1, "f(a) 和 f(b) 都取值过大 (同为 −∞ 方向)")]
     [DataRow("x +", 0, 1, "")]
@@ -391,21 +388,22 @@ public sealed class EasingTests
     [TestMethod]
     public void MathEasing_Domain_EndpointGapThreshold()
     {
-        // |f(b) − f(a)| ≤ 1e-6 · max(1, |f(a)|, |f(b)|) 算太接近
+        // |f(b) − f(a)| ≤ 1e-6 · max(1, |f(a)|, |f(b)|) 算两端相同 (不是错误, 按幅度 k 动)
         Assert.AreEqual(1e-6, MathEasing.MinEndpointGap);
         var at = new MathEasing("1e-6 * x", 0, 1); // 正好等于阈值
-        Assert.IsFalse(at.IsValid);
-        StringAssert.Contains(at.Error, "f(a) 和 f(b) 太接近, 无法归一化");
+        Assert.IsTrue(at.IsValid, at.Error);
+        Assert.IsTrue(at.HasFlatEnds);
         var past = new MathEasing("1.01e-6 * x", 0, 1); // 刚超过
         Assert.IsTrue(past.IsValid, past.Error);
+        Assert.IsFalse(past.HasFlatEnds);
         Assert.AreEqual(0.5, past.Evaluate(0.5), 1e-9);
-        Assert.IsFalse(new MathEasing("1e-12 * x", 0, 1).IsValid);
+        Assert.IsTrue(new MathEasing("1e-12 * x", 0, 1).HasFlatEnds);
 
         // 大数值时按 max(|f(a)|, |f(b)|) 相对计算: 1000 附近阈值是 1e-3
-        Assert.IsFalse(new MathEasing("1000 + 0.5e-3 * x", 0, 1).IsValid);
-        Assert.IsTrue(new MathEasing("1000 + 2e-3 * x", 0, 1).IsValid);
+        Assert.IsTrue(new MathEasing("1000 + 0.5e-3 * x", 0, 1).HasFlatEnds);
+        Assert.IsFalse(new MathEasing("1000 + 2e-3 * x", 0, 1).HasFlatEnds);
         // 反向 (f(a) > f(b)) 同样适用
-        Assert.IsFalse(new MathEasing("-1e-6 * x", 0, 1).IsValid);
+        Assert.IsTrue(new MathEasing("-1e-6 * x", 0, 1).HasFlatEnds);
         Assert.IsTrue(new MathEasing("-1.01e-6 * x", 0, 1).IsMirrored);
     }
 

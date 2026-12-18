@@ -177,4 +177,24 @@ public static class Interpolation
         }
         return a;
     }
+
+    /// <summary>
+    /// 两端值相同的公式曲线 (<see cref="MathEasing.HasFlatEnds"/>) 一段的值: 每个分量各按 <see cref="MathEasing.Mix"/>
+    /// (该分量 A = B 时用幅度 k 动, 否则走退路)。标量和 Vec2 的 x 用 <see cref="MathEasing.AmplitudeX"/>, Vec2 的 y 用 <see cref="MathEasing.AmplitudeY"/>。
+    /// </summary>
+    public static T MixFlat<T>(T a, T b, MathEasing easing, double u) where T : struct
+    {
+        if (typeof(T) == typeof(double))
+        {
+            double r = easing.Mix(Unsafe.As<T, double>(ref a), Unsafe.As<T, double>(ref b), easing.AmplitudeX, u);
+            return Unsafe.As<double, T>(ref r);
+        }
+        if (typeof(T) == typeof(Vec2))
+        {
+            Vec2 x = Unsafe.As<T, Vec2>(ref a), y = Unsafe.As<T, Vec2>(ref b);
+            var r = new Vec2(easing.Mix(x.X, y.X, easing.AmplitudeX, u), easing.Mix(x.Y, y.Y, easing.AmplitudeY, u));
+            return Unsafe.As<Vec2, T>(ref r);
+        }
+        return a;
+    }
 }

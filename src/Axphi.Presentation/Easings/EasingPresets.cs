@@ -97,7 +97,8 @@ public static class EasingPresets
         return e switch
         {
             MathEasing m => "自定义: " + m.Expression + (m.HasDomain ? $", [{CustomEasingInput.Short(m.DomainStart)}, {CustomEasingInput.Short(m.DomainEnd)}]" : "")
-                            + (m.IsClamped && m.LimitFactor != MathEasing.DefaultLimitFactor ? $", 限制倍数 {MathEasing.FactorText(m.LimitFactor)}" : ""),
+                            + (m.IsClamped && m.LimitFactor != MathEasing.DefaultLimitFactor ? $", 限制倍数 {MathEasing.FactorText(m.LimitFactor)}" : "")
+                            + (m.StoresAmplitude ? ", k = " + EasingText.AmplitudeText(m, CustomEasingInput.Short) : ""),
             _ => EasingText.Format(e),
         };
     }
@@ -151,7 +152,8 @@ public static class EasingPresets
 /// 缓动的文本形式 (复制到系统剪贴板、从剪贴板粘贴):
 /// <c>cubic-bezier(x1, y1, x2, y2)</c>、<c>linear</c>、<c>hold</c>、CSS 关键字 (<c>ease</c>、<c>ease-in</c> …)、
 /// 预设名 (如 <c>cubicOut</c>, 同工程文件)、<c>math: 表达式</c> (有定义域时 <c>math: sin(x); 5, 10</c>;
-/// 截取倍数影响曲线或不是默认值时再加 <c>; limit 1e4</c>, 规则同工程文件, 见 <see cref="MathEasing.FromStored"/>)。
+/// 截取倍数影响曲线或不是默认值时再加 <c>; limit 1e4</c>, 规则同工程文件, 见 <see cref="MathEasing.FromStored"/>;
+/// 两端值相同的公式的幅度不是 1 时再加 <c>; k 50</c> 或 <c>; k 50, 20</c> (x, y), 见 <see cref="MathEasing.AmplitudeX"/>)。
 /// 也接受 4 个逗号分隔的数 (可带方括号)。
 /// </summary>
 public static class EasingText
@@ -167,9 +169,16 @@ public static class EasingText
         PresetEasing p => JsonNamingPolicy.CamelCase.ConvertName(p.Preset.ToString()),
         MathEasing m => MathPrefix + " " + m.Expression
                         + (m.HasDomain || m.StoresLimitFactor ? $"; {CustomEasingInput.Exact(m.DomainStart)}, {CustomEasingInput.Exact(m.DomainEnd)}" : "")
-                        + (m.StoresLimitFactor ? $"; {LimitKeyword} {MathEasing.FactorText(m.LimitFactor)}" : ""),
+                        + (m.StoresLimitFactor ? $"; {LimitKeyword} {MathEasing.FactorText(m.LimitFactor)}" : "")
+                        + (m.StoresAmplitude ? $"; {AmplitudeKeyword} {AmplitudeText(m, CustomEasingInput.Exact)}" : ""),
         _ => e.ToString(),
     };
+
+    private const string AmplitudeKeyword = "k";
+
+    /// <summary>幅度的文字: 两个分量相同时写一个数, 否则 <c>kx, ky</c>。</summary>
+    public static string AmplitudeText(MathEasing m, Func<double, string> number) =>
+        m.AmplitudeX.Equals(m.AmplitudeY) ? number(m.AmplitudeX) : $"{number(m.AmplitudeX)}, {number(m.AmplitudeY)}";
 
     private static string N(double v) => Math.Round(v, 4).ToString("0.####", CultureInfo.InvariantCulture);
 
@@ -184,10 +193,17 @@ public static class EasingText
             var body = s[MathPrefix.Length..].Trim();
             double a = 0, b = 1;
             double? limit = null;
-            if (CustomEasingInput.TrySplitLimit(body, out var rest, out var limitText))
+            double kx = 1, ky = 1;
+            if (CustomEasingInput.TrySplitSuffixes(body, out var rest, out var limitText, out var amplitude))
             {
-                if (!CustomEasingInput.TryParseNumber(limitText, out double f)) return false;
-                limit = f;
+                if (limitText is not null)
+                {
+                    if (!CustomEasingInput.TryParseNumber(limitText, out double f)) return false;
+                    limit = f;
+                }
+                if (amplitude is { } k
+                    && (!CustomEasingInput.TryParseNumber(k.X, out kx) || !CustomEasingInput.TryParseNumber(k.Y, out ky)))
+                    return false;
                 body = rest;
             }
             if (body.Contains(';'))
@@ -197,7 +213,7 @@ public static class EasingText
                     return false;
                 body = f;
             }
-            var m = MathEasing.FromStored(body, a, b, limit);
+            var m = MathEasing.FromStored(body, a, b, limit).WithAmplitude(kx, ky);
             if (!m.IsValid) return false;
             easing = m;
             return true;

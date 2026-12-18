@@ -695,8 +695,8 @@ public sealed class EasingPanelTests
         Assert.IsFalse(e.P.CanApply);
         Assert.IsFalse(e.P.ApplyCommand.CanExecute(null));
 
-        e.P.CustomFormula = "sin(pi*x)";
-        StringAssert.Contains(e.P.CustomError, "太接近");
+        e.P.CustomFormula = "1/(x*(1-x))";
+        StringAssert.Contains(e.P.CustomError, "都取值过大");
         e.P.CustomFormula = "0/(x-0.5)";
         StringAssert.Contains(e.P.CustomError, "定义域内有无定义的值 (x = 0.5)");
         e.P.CustomStart = "abc";
@@ -818,7 +818,9 @@ public sealed class EasingPanelTests
         Assert.AreEqual("math: sin(x); 5, 10.5", EasingText.Format(m));
         Assert.IsTrue(EasingText.TryParse(EasingText.Format(m), out var back));
         Assert.AreEqual(m, back);
-        Assert.IsFalse(EasingText.TryParse("math: sin(pi*x)", out _), "无法归一化");
+        // 两端值相同: 不是错误 (按幅度 k 动)
+        Assert.IsTrue(EasingText.TryParse("math: sin(pi*x)", out var flat));
+        Assert.IsTrue(((MathEasing)flat).HasFlatEnds);
         Assert.IsFalse(EasingText.TryParse("math: sin(x); 5", out _));
     }
 

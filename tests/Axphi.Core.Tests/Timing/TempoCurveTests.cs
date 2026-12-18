@@ -57,8 +57,8 @@ public sealed class TempoCurveTests
     [TestMethod]
     public void LowerUpperSums_NonMonotonic_UseExtremumInsideThePart()
     {
-        // 4x(1−x): 两端都是 0 (默认定义域下按原样求值), x = 0.5 处最大 1
-        var bump = MathEasing.FromStored("4*x*(1-x)", 0, 1, null);
+        // 4x(1−x) 段内按原样求值 (段末跳到 1; 即旧文件里两端相同的默认定义域公式换算后的形式), x = 0.5 处最大 1
+        var bump = MathEasing.UpgradeLegacy(MathEasing.FromStored("4*x*(1-x)", 0, 1, null))!;
         Assert.AreEqual(1, bump.Evaluate(0.5), 1e-12);
         var lower = TempoCurve.StepValues(100, 200, bump, 3, 0);
         var upper = TempoCurve.StepValues(100, 200, bump, 3, 1);

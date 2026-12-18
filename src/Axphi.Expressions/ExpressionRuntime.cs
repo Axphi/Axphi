@@ -2,7 +2,10 @@ using Axphi.Core.Animation;
 using Axphi.Core.Mathematics;
 using Axphi.Core.Model;
 using Axphi.Core.Timing;
+using System.Diagnostics;
+using System.Runtime.CompilerServices;
 using Jint;
+using Jint.Constraints;
 using Jint.Native;
 
 namespace Axphi.Expressions;
@@ -35,12 +38,35 @@ public sealed record ExpressionError(IAnimatedProperty Property, string Owner, s
 /// <para>关键帧表达式 (关键帧的值槽是表达式, 见 <see cref="Keyframe{T}.ValueExpression"/>) 也在这里求值:
 /// 可用的量相同, 只是 <c>value</c> 是这个值槽存的常量。属性的关键帧里有表达式时挂上 <see cref="IKeyframeExpressionBinding"/>。</para>
 /// 线程: 所有求值串行 (一把锁); 同一线程里的嵌套求值 (表达式引用别的表达式) 允许, 深度超过限制视为循环引用。
+/// <para>死循环保护: 一次求值 (连同它引用的别的表达式) 最多 <see cref="TimeLimitMs"/> 毫秒 (跑过 <see cref="StatementsBeforeClock"/> 条语句后才计时)、
+/// <see cref="MaxStatements"/> 条语句。
+/// 超出的表达式 (嵌套时是正在运行的最里面那个) 被停用: 之后不再运行, 直接取它的退路值 (属性表达式是关键帧插值的原值,
+/// 关键帧表达式是值槽存的常量), 错误是 <see cref="TimeoutError"/>。停用按 (属性, 表达式文本) 记住, 重新挂接
+/// (谱面的其他修改) 不会解除; 只有改了表达式的文本才重新运行。</para>
 /// </summary>
 public sealed class ExpressionRuntime
 {
     private const int MaxDepth = 24;
     private const int MaxCompiledCache = 512;
     private const string CycleError = "表达式循环引用或嵌套过深。";
+
+    /// <summary>一次求值 (含嵌套) 的时间上限 (毫秒)。正常的表达式远在 1 毫秒以内; 50 毫秒足以分辨死循环, 卡顿也只是几帧。</summary>
+    public const int TimeLimitMs = 50;
+
+    /// <summary>一次求值 (含嵌套) 的语句数上限。</summary>
+    public const int MaxStatements = 200_000;
+
+    /// <summary>
+    /// 跑过这么多条语句之后才看钟: 正常的表达式只有几条到几百条语句, 不会因为第一次运行时 JIT 编译慢 (冷启动可达上百毫秒) 被误停;
+    /// 死循环不到一毫秒就跑过这个数, 之后按 <see cref="TimeLimitMs"/> 判断。
+    /// </summary>
+    public const int StatementsBeforeClock = 10_000;
+
+    /// <summary>超时或语句太多而停用的表达式的错误。</summary>
+    public const string TimeoutError = "表达式执行超时 (可能是死循环), 已停用, 修改后重新启用";
+
+    /// <summary>引用的别的表达式超时 (那个表达式已停用, 这一次取退路值; 下一次照常运行)。</summary>
+    private const string NestedTimeoutError = "引用的表达式执行超时, 已停用";
 
     private const string Prelude = """
         function vec(x, y) { return { x: x, y: y }; }
@@ -86,10 +112,17 @@ public sealed class ExpressionRuntime
     private int _depth;
     private int _cycleHits;
     private Chart? _chart;
+    private readonly Budget _budget = new();
+    /// <summary>正在运行的表达式 (最里面的在顶上), 超时时停用顶上那个。</summary>
+    private readonly Stack<ExpressionKey> _running = new();
+    private ExpressionKey? _culprit;
+    /// <summary>停用的表达式: 按属性 (弱引用, 属性随谱面释放) 记表达式文本 (属性表达式与关键帧表达式分开)。</summary>
+    private readonly ConditionalWeakTable<IAnimatedProperty, HashSet<string>> _disabled = new();
 
     public ExpressionRuntime()
     {
-        _engine = new Engine(o => o.LimitRecursion(256).MaxStatements(200_000).Strict(false));
+        // 语句数与时间由 Budget 按一次求值 (含嵌套) 计; Jint 自带的限制每次 Invoke 都重新计数, 嵌套调用会把它清零
+        _engine = new Engine(o => o.LimitRecursion(256).Constraint(_budget).Strict(false));
         _engine.SetValue("__prop", new Func<double, double, double, string, double, JsValue>(HostProperty));
         _engine.SetValue("__now", new Func<double>(() => _now.Count > 0 ? _now.Peek() : 0));
         _engine.SetValue("__find", new Func<string, double>(FindLine));
@@ -228,7 +261,7 @@ public sealed class ExpressionRuntime
             _compileErrors.Add(new(prop, ownerName, id, error!));
             return 0;
         }
-        target.ExpressionBinding = new Binding(this, fn, owner, prop.ValueType);
+        target.ExpressionBinding = new Binding(this, fn, owner, prop.ValueType, ExpressionKey.Property(prop, target.ExpressionText));
         return 1;
     }
 
@@ -241,13 +274,14 @@ public sealed class ExpressionRuntime
             target.KeyframeExpressionBinding = null;
             return;
         }
-        var binding = new KeyframeBinding(this, owner, prop.ValueType);
+        var binding = new KeyframeBinding(this, owner, prop.ValueType, prop);
         foreach (var k in prop.KeyframeList)
             foreach (bool inSlot in (ReadOnlySpan<bool>)[false, true])
             {
                 if (k.ExpressionOf(inSlot) is not { } source) continue;
                 KeyframeExpressionCount++;
-                if (Compile(source).Error is { } error) binding.SetError(k, inSlot, error);
+                if (IsDisabled(ExpressionKey.Keyframe(prop, source))) binding.SetError(k, inSlot, TimeoutError);
+                else if (Compile(source).Error is { } error) binding.SetError(k, inSlot, error);
             }
         target.KeyframeExpressionBinding = binding;
     }
@@ -311,11 +345,16 @@ public sealed class ExpressionRuntime
     /// <summary>
     /// 运行一个已编译的表达式 (调用方已持有锁)。<paramref name="value"/> 是表达式里的 value; 出错时返回它, 错误写进 <paramref name="error"/>。
     /// </summary>
-    private object Run(JsValue function, OwnerScope scope, Type valueType, double ms, object value, out string? error)
+    private object Run(JsValue function, OwnerScope scope, Type valueType, double ms, object value, ExpressionKey key, out string? error)
     {
         if (_chart is not { } chart)
         {
             error = null;
+            return value;
+        }
+        if (IsDisabled(key))
+        {
+            error = TimeoutError;
             return value;
         }
         if (_depth >= MaxDepth)
@@ -325,8 +364,14 @@ public sealed class ExpressionRuntime
             return value;
         }
         int cyclesBefore = _cycleHits;
+        if (_depth == 0)
+        {
+            _budget.Start();
+            _culprit = null;
+        }
         _depth++;
         _now.Push(ms);
+        _running.Push(key);
         try
         {
             var e = _engine;
@@ -341,6 +386,15 @@ public sealed class ExpressionRuntime
             error = _cycleHits != cyclesBefore ? CycleError : null;
             return converted;
         }
+        catch (Exception) when (_budget.Exceeded)
+        {
+            // 超时: 停用正在运行的最里面那个; 嵌套时一直抛到最外层 (外层的表达式这一次也算不出来)
+            _culprit ??= key;
+            if (_depth > 1) throw;
+            Disable(_culprit.Value);
+            error = _culprit.Value == key ? TimeoutError : NestedTimeoutError;
+            return value;
+        }
         catch (Exception ex)
         {
             error = ex is ExpressionValueException ? ex.Message : "运行错误: " + ex.Message;
@@ -348,25 +402,87 @@ public sealed class ExpressionRuntime
         }
         finally
         {
+            _running.Pop();
             _now.Pop();
             _depth--;
+            if (_depth == 0) _budget.Stop();
         }
     }
 
-    private sealed class Binding(ExpressionRuntime runtime, JsValue function, Owner owner, Type valueType) : IExpressionBinding
+    // ================= 死循环保护 =================
+
+    /// <summary>停用的键: 所属属性 + 表达式文本 (属性表达式和关键帧表达式分开记)。</summary>
+    private readonly record struct ExpressionKey(IAnimatedProperty Owner, string Source)
+    {
+        public static ExpressionKey Property(IAnimatedProperty owner, string source) => new(owner, "P:" + source);
+        public static ExpressionKey Keyframe(IAnimatedProperty owner, string source) => new(owner, "K:" + source);
+
+        public bool Equals(ExpressionKey other) => ReferenceEquals(Owner, other.Owner) && Source == other.Source;
+        public override int GetHashCode() => HashCode.Combine(RuntimeHelpers.GetHashCode(Owner), Source);
+    }
+
+    private bool IsDisabled(ExpressionKey key) => _disabled.TryGetValue(key.Owner, out var set) && set.Contains(key.Source);
+
+    private void Disable(ExpressionKey key) => _disabled.GetOrCreateValue(key.Owner).Add(key.Source);
+
+    /// <summary>
+    /// 一次求值 (含嵌套) 的预算: 语句数和时间。Jint 每条语句前调用 <see cref="Check"/>; 只在 <see cref="Start"/> 与 <see cref="Stop"/> 之间生效
+    /// (编译等其他调用不计)。超出后每条语句都抛出, JS 里的 try/catch 也拦不住。<see cref="Reset"/> (Jint 每次 Invoke 调用) 不清零。
+    /// </summary>
+    private sealed class Budget : Constraint
+    {
+        private bool _active;
+        private long _deadline;
+        private int _statements;
+
+        public bool Exceeded { get; private set; }
+
+        public void Start()
+        {
+            _active = true;
+            Exceeded = false;
+            _statements = 0;
+            _deadline = Stopwatch.GetTimestamp() + Stopwatch.Frequency * TimeLimitMs / 1000;
+        }
+
+        public void Stop()
+        {
+            _active = false;
+            Exceeded = false;
+        }
+
+        public override void Check()
+        {
+            if (!_active) return;
+            if (!Exceeded)
+            {
+                _statements++;
+                // 跑过一定条数后, 每 64 条语句看一次钟
+                if (_statements > MaxStatements
+                    || (_statements > StatementsBeforeClock && (_statements & 63) == 0 && Stopwatch.GetTimestamp() > _deadline))
+                    Exceeded = true;
+                else return;
+            }
+            throw new TimeoutException(TimeoutError);
+        }
+
+        public override void Reset() { }
+    }
+
+    private sealed class Binding(ExpressionRuntime runtime, JsValue function, Owner owner, Type valueType, ExpressionKey key) : IExpressionBinding
     {
         private readonly OwnerScope _scope = new(owner);
 
         public long Generation => runtime.Generation;
 
-        /// <summary>最近一次运行错误 (成功求值后清除)。</summary>
-        public string? Error { get; private set; }
+        /// <summary>最近一次运行错误 (成功求值后清除); 已停用的表达式挂接时就带着停用的错误。</summary>
+        public string? Error { get; private set; } = runtime.IsDisabled(key) ? TimeoutError : null;
 
         public object Apply(double ms, ITimeResolver time, object value)
         {
             lock (runtime._gate)
             {
-                var result = runtime.Run(function, _scope, valueType, ms, value, out var error);
+                var result = runtime.Run(function, _scope, valueType, ms, value, key, out var error);
                 Error = error;
                 return result;
             }
@@ -377,7 +493,7 @@ public sealed class ExpressionRuntime
     /// 一个属性上所有关键帧表达式的求值器。表达式按文本编译 (共用编译缓存); 错误按 (关键帧, 值槽) 记录:
     /// 编译错误在挂接时写入, 运行错误在每次求值后更新 (成功则清除)。关键帧是不可变的, 改动后是新的对象, 旧的记录自然作废。
     /// </summary>
-    private sealed class KeyframeBinding(ExpressionRuntime runtime, Owner owner, Type valueType) : IKeyframeExpressionBinding
+    private sealed class KeyframeBinding(ExpressionRuntime runtime, Owner owner, Type valueType, IAnimatedProperty property) : IKeyframeExpressionBinding
     {
         private readonly OwnerScope _scope = new(owner);
         private readonly Dictionary<(IKeyframe Keyframe, bool InSlot), string> _errors = new(SlotComparer.Instance);
@@ -391,7 +507,7 @@ public sealed class ExpressionRuntime
                 var (fn, compileError) = runtime.Compile(expression);
                 string? error = compileError;
                 object result = value;
-                if (fn is not null) result = runtime.Run(fn, _scope, valueType, ms, value, out error);
+                if (fn is not null) result = runtime.Run(fn, _scope, valueType, ms, value, ExpressionKey.Keyframe(property, expression), out error);
                 if (error is null) _errors.Remove((keyframe, inSlot));
                 else _errors[(keyframe, inSlot)] = error;
                 return result;

@@ -150,6 +150,11 @@
             <Setter Property="Width" Value="64" />
             <Setter Property="TextAlignment" Value="Center" />
         </Style>
+        <!-- 幅度 k: 能装下"自动 = -1234.5" -->
+        <Style Selector="TextBox.kInput">
+            <Setter Property="Width" Value="92" />
+            <Setter Property="TextAlignment" Value="Center" />
+        </Style>
         <Style Selector="TextBlock.customLabel">
             <Setter Property="FontSize" Value="12" />
             <Setter Property="VerticalAlignment" Value="Center" />
@@ -198,8 +203,15 @@
                         Focusable="False" Command="{Binding AddCurrentToFavoritesCommand}"
                         ToolTip.Tip="收藏当前曲线 (立即加入收藏栏, 自动命名; 在收藏栏里右键可改名)" />
             </Grid>
+            <!-- 选中的段现有的缓动 → 关键帧表达式 (与当前曲线无关) -->
+            <Button Content="转成表达式" HorizontalAlignment="Center" Height="24" Padding="12,0" FontSize="12" CornerRadius="4"
+                    VerticalContentAlignment="Center" Margin="0,6,0,0" Focusable="False" Command="{Binding ConvertToExpressionCommand}"
+                    ToolTip.Tip="把选中的段现有的缓动 (不是上面的当前曲线) 写进两端关键帧的值表达式, 这些段的缓动改成线性, 动画不变。表达式自成一体, 不依赖预设和收藏, 分享工程也不会丢。时刻和两端的值按现在的关键帧: 之后挪动关键帧、改值, 曲线不跟着变 (可撤销后重新转换)。两端已有表达式的段不转换" />
             <TextBlock Text="{Binding Message}" Foreground="#E07070" TextWrapping="Wrap" FontSize="11" TextAlignment="Center" Margin="0,6,0,0"
                        IsVisible="{Binding Message, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+            <TextBlock Text="{Binding AmplitudeWarning}" Foreground="#E0B050" TextWrapping="Wrap" FontSize="11" TextAlignment="Center" Margin="0,6,0,0"
+                       IsVisible="{Binding HasAmplitudeWarning}"
+                       ToolTip.Tip="当前曲线的公式两端值相同 (f(a) = f(b)), 而选中的段前后关键帧的值不同: 公式本身回到起点, 到不了下一个关键帧的值, 所以这样的段按直线从前一个值走到后一个值。前后值相同的段才能用这条曲线 (按幅度 k 动)" />
             <TextBlock Text="{Binding Notice}" Foreground="{StaticResource AxTextDimBrush}" TextWrapping="Wrap" FontSize="11" TextAlignment="Center" Margin="0,6,0,0"
                        IsVisible="{Binding Notice, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
 
@@ -305,6 +317,16 @@
                             <TextBlock Classes="customLabel" Text="," />
                             <TextBox Classes="customInput domainInput" Text="{Binding CustomEnd}" ToolTip.Tip="定义域终点 b (不能等于 a; 小于 a 时 x 从 a 倒着取到 b)" />
                             <TextBlock Classes="customLabel" Text="]" />
+                        </StackPanel>
+                        <!-- 幅度 k: 公式两端值相同、选中的段前后值也相同时才能填 (A + k·(f(x) − f(a))), 否则是自动的 -->
+                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Spacing="4">
+                            <TextBlock Classes="customLabel" Text="幅度 k" />
+                            <TextBlock Classes="customLabel" Text="x" Margin="4,0,0,0" IsVisible="{Binding ShowKy}" />
+                            <TextBox Classes="customInput kInput" Text="{Binding CustomKx}" IsEnabled="{Binding IsKxEnabled}" PlaceholderText="1"
+                                     ToolTip.Tip="一段的值 = A + k·(f(x) − f(a))。通常 k 是自动的 ((B − A) / (f(b) − f(a)), 即归一化); 公式两端值相同 (例如 sin 在 [0, 2π] 上) 且前后关键帧值也相同时无法自动, 在这里填 k (1 = 公式的输出就是属性的单位)" />
+                            <TextBlock Classes="customLabel" Text="y" Margin="4,0,0,0" IsVisible="{Binding ShowKy}" />
+                            <TextBox Classes="customInput kInput" Text="{Binding CustomKy}" IsEnabled="{Binding IsKyEnabled}" IsVisible="{Binding ShowKy}" PlaceholderText="1"
+                                     ToolTip.Tip="二维属性 (例如位置) y 分量的 k, 同 x" />
                         </StackPanel>
                         <TextBlock Classes="customNote" Foreground="#E07070" Text="{Binding CustomError}" IsVisible="{Binding HasCustomError}" />
                         <TextBlock Classes="customNote" Foreground="#E0B050" Text="{Binding CustomWarning}" IsVisible="{Binding HasCustomWarning}"

@@ -32,6 +32,8 @@ public static class SignScale
         var kfs = p.Keyframes;
         if (!kfs.All(k => IsSign(k.Value) && IsSign(k.ValueIn))) return false;
         if (kfs.All(k => k.Easing is HoldEasing)) return true;
+        // 两端值相同的公式缓动在值相同的两个关键帧之间也会动 (幅度 k)
+        if (kfs.Any(k => k.Easing is MathEasing { HasFlatEnds: true })) return false;
         var first = kfs[0].Value;
         return kfs.All(k => k.Value == first && k.ValueIn == first);
     }

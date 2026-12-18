@@ -94,18 +94,33 @@ internal sealed class RulerHandleGesture : TimelineGesture
 }
 
 /// <summary>
-/// 尺子道上拖动一把尺子的端点: 端点吸附到最近的、能让刻度保持均匀的小节线 (见 <see cref="RulerEdits.Resized"/>); 松开前只是预览,
-/// 松开时范围变了就一步撤销地改掉 (<see cref="RulerService.CommitResize"/>)。拖动期间尺子道按按下时的排法画, 不重排。
+/// 尺子道上按下一把尺子 (已选中它) 之后拖动 (超过拖动阈值才算), 等分数都不变:
+/// <list type="bullet">
+/// <item>按在尺子本身 (<see cref="RulerBarZone.Body"/>): 整体移动它的落点 (见 <see cref="RulerEdits.Shifted"/>) —— 两端沿着它们挂的尺子一起移动,
+/// 落在那里显示的刻度上; 挂在它刻度上的尺子、note、关键帧引用的是刻度, 跟着移动 (挂在它上面的尺子一直高亮)。</item>
+/// <item>按在一端 (<see cref="RulerBarZone.StartEdge"/> / <see cref="RulerBarZone.EndEdge"/>): 只移动这一端的落点 (见 <see cref="RulerEdits.EndpointMoved"/>),
+/// 刻度跟着拉伸。</item>
+/// </list>
+/// 能落的刻度见 <see cref="RulerEdits.LandingTargets"/> (不能落在它自己、挂在它上面的尺子、自由尺上, 不能进 BPM 为 0 的冻结);
+/// 母尺上是吸附细分 (显示的网格), 按住 Shift 是最小单位。不合法的位置 (起点越过终点、长度为 0 等) 停在上一个合法的位置。
+/// 拖动时直接改 (在事务里, 一步撤销), 时间线上跟着它的东西随之移动; Esc 回到原样。拖动期间尺子道按按下时的排法画, 不重排。
 /// </summary>
 internal sealed class RulerLaneDragGesture : TimelineGesture
 {
+    private readonly DisplayRulerMap _targets;
+    private readonly double _startMs, _endMs;
+    private Core.History.Transaction? _tx;
+
     public RulerLaneDragGesture(TimelineViewModel timeline, Ruler ruler, RulerBarZone zone, RulerLaneLayout layout, double pressX, double pressY)
         : base(timeline, TimelineSurface.RulerLane, pressX, pressY)
     {
         Original = ruler;
+        Current = ruler;
         Zone = zone;
-        Preview = ruler;
         Layout = layout;
+        _targets = timeline.RulerService.LandingTargets(ruler);
+        _startMs = timeline.Rulers.ToMs(ruler.Start);
+        _endMs = timeline.Rulers.ToMs(ruler.End);
     }
 
     /// <summary>播放时时间轴照常跟着游标滚动 (同以前)。</summary>
@@ -114,24 +129,45 @@ internal sealed class RulerLaneDragGesture : TimelineGesture
     /// <summary>原来的尺子。</summary>
     public Ruler Original { get; }
 
-    /// <summary>拖的是哪一端。</summary>
+    /// <summary>现在的样子 (已经改到谱面里)。</summary>
+    public Ruler Current { get; private set; }
+
+    /// <summary>拖的是哪里: 尺子本身 (整体移动) 或哪一端。</summary>
     public RulerBarZone Zone { get; }
 
-    /// <summary>松开后的样子。</summary>
-    public Ruler Preview { get; private set; }
+    /// <summary>超过了拖动阈值, 开始拖动了。</summary>
+    public bool Started => _tx is not null;
 
     /// <summary>按下时尺子道的排法 (拖动期间不重排)。</summary>
     public RulerLaneLayout Layout { get; }
 
+    private string Description => Zone == RulerBarZone.Body ? "移动尺子" : "拖动尺子端点";
+
     public override void Move(double x, double y, InputModifiers mods)
     {
-        double beat = T.Rulers.ToLocal(RulerId.Beat, T.XToMs(x));
-        var preview = T.RulerService.Resized(Original, Zone == RulerBarZone.StartEdge, beat) ?? Original;
-        if (preview == Preview) return;
-        Preview = preview;
+        if (_tx is null)
+        {
+            if (!PastThresholdX(x) || !T.Rulers.Contains(Original.Id)) return;
+            _tx = T.Session.BeginInteractiveEdit(Description);
+        }
+        var rulers = T.Rulers;
+        double delta = T.XToMs(x) - PressTimeMs;
+        int division = T.RulerService.LandingDivision(fine: mods.HasFlag(InputModifiers.Shift));
+        var changed = Zone switch
+        {
+            RulerBarZone.StartEdge => RulerEdits.EndpointMoved(rulers, _targets, Original, true, _startMs + delta, division),
+            RulerBarZone.EndEdge => RulerEdits.EndpointMoved(rulers, _targets, Original, false, _endMs + delta, division),
+            _ => RulerEdits.Shifted(rulers, _targets, Original, delta, division),
+        };
+        if (changed is null || changed == Current) return;
+        T.RulerService.ApplyMove(Original, changed, Description);
+        Current = changed;
         T.Invalidate();
     }
 
-    /// <summary>松开 (手势已经结束, 尺子道按新的排法): 范围变了就一步撤销地改掉。</summary>
-    public void Commit() => T.RulerService.CommitResize(Original, Preview);
+    /// <summary>松开: 拖动过就提交 (一步撤销); 没拖动只是选中。</summary>
+    public override void Release(double x, double y, InputModifiers mods) => _tx?.Commit();
+
+    /// <summary>Esc、失去指针捕获: 回到原样。</summary>
+    public override void Cancel() => _tx?.Rollback();
 }

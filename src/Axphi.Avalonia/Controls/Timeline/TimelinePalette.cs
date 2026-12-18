@@ -210,6 +210,10 @@ internal static class TimelinePalette
     public static readonly IPen RulerAffectedGlow = new ImmutablePen(new ImmutableSolidColorBrush(Color.Parse("#F038C8F0")), 3,
         new ImmutableDashStyle([1.4, 1], 0));
 
+    /// <summary>等着确认的删除会删掉的尺子: 红色光晕 + 红色实线 (盖过选中 / 受影响的高亮)。</summary>
+    public static readonly IPen RulerDoomedHalo = Pen("#66FF4040", 8);
+    public static readonly IPen RulerDoomedGlow = Pen("#F0FF5050", 3);
+
     /// <summary>BPM 曲线生成的等分尺在尺子道里的线和字。</summary>
     public static readonly IPen GeneratedRulerLine = Pen("#8890D0C4", 1);
     public static readonly IBrush GeneratedRulerLabel = Brush("#9090D0C4");

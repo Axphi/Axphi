@@ -73,19 +73,21 @@ public sealed class RulerServiceTests
 
         rulers.MakeTuplet(1, 2, TupletMode.PerPulse, 3);
         var r = s.Chart.Rulers.Rulers.Single(x => !x.IsRoot);
-        // 另一把尺子挂在它上面: 不能删
+        // 另一把尺子挂在它上面: 先确认
         var child = new Ruler { Id = s.Chart.Rulers.NextFreeId(), Start = new TimeRef(r.Id, 0), End = new TimeRef(r.Id, 6), DivisionsPerBeat = 2 };
         s.Chart.Rulers.Add(child);
         t.Selection.SelectRuler(r.Id);
         Assert.IsFalse(rulers.DeleteSelected());
-        StringAssert.StartsWith(rulers.LastNotice, "不能删除这把尺子: ");
-        Assert.AreEqual(r.Id, t.Selection.Ruler, "删不掉时保持选中");
+        Assert.IsTrue(s.Chart.Rulers.Contains(r.Id));
+        Assert.HasCount(2, rulers.PendingDelete!.Rulers);
+        Assert.AreEqual(r.Id, t.Selection.Ruler, "等着确认时保持选中");
 
-        Assert.IsTrue(s.Chart.Rulers.TryRemove(child.Id, out _));
-        Assert.IsTrue(rulers.DeleteSelected());
+        Assert.IsTrue(rulers.DeleteSelected(), "再按一次: 确认");
         Assert.IsFalse(s.Chart.Rulers.Contains(r.Id));
+        Assert.IsFalse(s.Chart.Rulers.Contains(child.Id));
         Assert.IsNull(t.Selection.Ruler);
-        Assert.AreEqual("删除连音尺", s.History.UndoDescription);
+        Assert.IsNull(rulers.PendingDelete);
+        Assert.AreEqual("删除尺子", s.History.UndoDescription);
     }
 
     [TestMethod]

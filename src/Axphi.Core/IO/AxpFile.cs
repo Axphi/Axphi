@@ -33,9 +33,11 @@ public static class AxpFile
     /// 所以旧文件里几乎没有这样的曲线); 旧程序会把这样的曲线当成错误 (按直线或原样求值), 所以提升版本让它拒绝打开。
     /// 同时默认定义域 [0, 1] 不再有特殊求值规则 (以前两端相同时按原样 f(t) 求值): 版本 2~7 的文件里这样的曲线读入时换成等价曲线
     /// (见 <see cref="Animation.MathEasing.UpgradeLegacy"/>, <see cref="ChartMapper.UpgradeLegacyEasings"/>)。</item>
+    /// <item>9: 自由尺 (毫秒尺): 尺子可带种类 <c>"kind": "Free"</c> (省略 = 等分尺), 自由尺上的时间引用的局部坐标是离尺子起点的毫秒数。
+    /// 版本 2~8 的文件照常读 (都是等分尺); 旧程序会忽略种类, 把自由尺当成整段 1 等分的尺子 (上面的时间全都错位), 所以提升版本让它拒绝打开。</item>
     /// </list>
     /// </summary>
-    public const int CurrentFormatVersion = 8;
+    public const int CurrentFormatVersion = 9;
 
     /// <summary>能读取的最低版本; 更低的是旧版 (WPF) 工程。</summary>
     public const int MinSupportedFormatVersion = 2;

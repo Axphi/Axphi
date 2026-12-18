@@ -10,6 +10,9 @@ public enum NoticeLevel
 
     /// <summary>需要用户看到的警告 (例如设置父级时无法完全保持位置; 操作已经完成, 可以撤销): 弹出对话框。</summary>
     Warning,
+
+    /// <summary>等着用户确认的操作 (例如删除尺子): 一直显示, 直到 <see cref="ITimelineHost.HideNotice"/> 或换了一条提示。</summary>
+    Confirm,
 }
 
 /// <summary>时间线给用户的一条提示 (创建 / 删除尺子的提示、设置父级的警告……都走这一个通道)。</summary>
@@ -54,4 +57,9 @@ public interface ITimelineHost
 
     /// <summary>给用户一条提示 (见 <see cref="TimelineNotice"/>)。</summary>
     void ShowNotice(TimelineNotice notice);
+
+    /// <summary>收起一直显示的提示 (<see cref="NoticeLevel.Confirm"/>: 确认了或取消了)。</summary>
+    void HideNotice()
+    {
+    }
 }

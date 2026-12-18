@@ -4,6 +4,7 @@ using Avalonia.Controls.Primitives;
 using Avalonia.Controls.Primitives.PopupPositioning;
 using Avalonia.Input;
 using Avalonia.Interactivity;
+using Avalonia.Media;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using AvaloniaEdit.Rendering;
@@ -464,28 +465,53 @@ public partial class TimelineView : UserControl, ITimelineHost
         menu.Open(Header);
     }
 
-    /// <summary>提示: 简短的在 "创建尺子" 按钮下面浮出一下, 警告弹出对话框。</summary>
+    /// <summary>提示: 简短的在 "创建尺子" 按钮下面浮出一下, 等着确认的一直浮着 (直到 <see cref="ITimelineHost.HideNotice"/>), 警告弹出对话框。</summary>
     void ITimelineHost.ShowNotice(TimelineNotice notice)
     {
         if (notice.Level == NoticeLevel.Warning) ShowWarning(notice.Title ?? "提示", notice.Message);
-        else ShowHint(notice.Message);
+        else ShowHint(notice.Message, sticky: notice.Level == NoticeLevel.Confirm);
+    }
+
+    void ITimelineHost.HideNotice()
+    {
+        _rulerNoticeTimer?.Stop();
+        var flyout = _rulerNotice;
+        _rulerNotice = null;
+        flyout?.Hide();
     }
 
     private Flyout? _rulerNotice;
     private DispatcherTimer? _rulerNoticeTimer;
 
-    /// <summary>简短提示 (例如"此处不允许创建尺子"): 在 "创建尺子" 按钮下面浮出, 2 秒后消失。</summary>
-    private void ShowHint(string message)
+    /// <summary>
+    /// 简短提示 (例如"此处不允许创建尺子"): 在 "创建尺子" 按钮下面浮出, 2 秒后消失。<paramref name="sticky"/> (等着确认): 一直浮着,
+    /// 点到别处不会收起它 (点击照常传下去); 被别的原因关掉时取消等着确认的删除。
+    /// </summary>
+    private void ShowHint(string message, bool sticky = false)
     {
-        _rulerNotice?.Hide();
-        _rulerNotice = new Flyout
+        var old = _rulerNotice;
+        _rulerNotice = null;
+        old?.Hide();
+        _rulerNoticeTimer?.Stop();
+        var text = new TextBlock { Text = message, FontSize = 12, Margin = new Thickness(2), TextWrapping = TextWrapping.Wrap, MaxWidth = 400 };
+        // 宽度留在 FlyoutPresenter 的最大宽度以内 (否则右边被截掉); 前景色不设成 null: 本地值 null 会盖掉继承的前景色, 字就看不见了
+        if (sticky) text.Foreground = new SolidColorBrush(Color.Parse("#FFB0A0"));
+        var flyout = _rulerNotice = new Flyout
         {
-            Content = new TextBlock { Text = message, FontSize = 12, Margin = new Thickness(2) },
+            Content = text,
             Placement = PlacementMode.Bottom,
             ShowMode = FlyoutShowMode.Transient,
+            OverlayDismissEventPassThrough = sticky,
         };
-        _rulerNotice.ShowAt(CreateRulerButton);
-        _rulerNoticeTimer?.Stop();
+        if (sticky)
+        {
+            flyout.Closed += (_, _) =>
+            {
+                if (ReferenceEquals(_rulerNotice, flyout)) _vm?.RulerService.CancelDelete();
+            };
+        }
+        flyout.ShowAt(CreateRulerButton);
+        if (sticky) return;
         _rulerNoticeTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
         _rulerNoticeTimer.Tick += (_, _) =>
         {

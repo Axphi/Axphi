@@ -9,7 +9,7 @@ namespace Axphi.Presentation.Problems;
 
 /// <summary>
 /// 谱面里的问题 (错误和警告) 汇总, 给主窗口右上角的问题栏 (单例服务)。问题由几个来源 (<see cref="IProblemProvider"/>) 找出:
-/// 属性表达式、关键帧表达式、缓动 (公式非法、值被截取、和关键帧冲突)。各处原有的就地提示 (时间线上的错误标记、缓动面板的提示)
+/// 属性表达式、关键帧表达式、缓动 (公式非法、值被截取、和关键帧冲突)、不在刻度上的时间 (<see cref="OffTickProblems"/>)。各处原有的就地提示 (时间线上的错误标记、缓动面板的提示)
 /// 和这里用同一套检查 (<see cref="ExpressionChecks"/>、<see cref="Core.Animation.EasingConflicts"/>), 两处结论一致。
 /// <para>什么时候重新检查 (节流, 不会每帧都查): 谱面变了 (<see cref="DocumentSession.ModelChanged"/>, 含换工程) 之后全部重查;
 /// 游标停着时移动、播放停下时只重查和游标时刻有关的来源 (属性表达式在游标处求值, 同时间线轨道头)。
@@ -36,7 +36,7 @@ public sealed partial class ProblemService : ObservableObject
         _playhead = playhead;
         _playback = playback;
         _scheduler = scheduler ?? ImmediateScheduler.Instance;
-        _providers = [new PropertyExpressionProblems(), new KeyframeExpressionProblems(), new EasingProblems()];
+        _providers = [new PropertyExpressionProblems(), new KeyframeExpressionProblems(), new EasingProblems(), new OffTickProblems()];
         _results = new List<Problem>?[_providers.Length];
 
         session.ModelChanged += (_, _) => Invalidate(playheadOnly: false);
@@ -91,7 +91,7 @@ public sealed partial class ProblemService : ObservableObject
     /// <summary>重查标记过的来源, 合并、排序; 结果有变化时更新列表和计数。</summary>
     private void Update()
     {
-        var context = new ProblemContext(_session.Chart, _session.Expressions, _playhead.Ms);
+        var context = new ProblemContext(_session.Chart, _session.Expressions, _playhead.Ms, _session.Metadata);
         for (int i = 0; i < _providers.Length; i++)
         {
             if (_results[i] is not null) continue;

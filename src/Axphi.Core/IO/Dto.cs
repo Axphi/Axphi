@@ -86,6 +86,10 @@ internal sealed class RulerDto
     public string Id { get; set; } = string.Empty;
     public string Name { get; set; } = string.Empty;
     public RulerDomain Domain { get; set; }
+
+    /// <summary>种类; 省略表示等分尺 (版本 8 及以前只有等分尺)。自由尺写 <c>"Free"</c>。</summary>
+    public RulerKind? Kind { get; set; }
+
     public TimeRef Start { get; set; }
     public TimeRef End { get; set; }
     public int Divisions { get; set; } = 1;

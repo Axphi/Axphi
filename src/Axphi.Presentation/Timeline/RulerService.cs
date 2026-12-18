@@ -15,7 +15,16 @@ public enum RulerDraftKey
     Backspace,
     Enter,
     Escape,
+
+    /// <summary>F: 等分尺 / 自由尺互换。</summary>
+    Free,
 }
+
+/// <summary>
+/// 删除一把尺子要做的事 (见 <see cref="RemoveRulersCommand"/>): 删除的尺子 (它和挂在它上面的), 改挂到母尺上的东西的个数 (所有种类),
+/// 其中改挂后不在刻度上的个数 (会显示在问题栏里)。
+/// </summary>
+public sealed record RulerDeletePlan(RulerId Ruler, IReadOnlyList<RulerId> Rulers, int Rebound, int OffTick);
 
 /// <summary>
 /// 尺子服务 (单例): 编辑尺子的地方都走这里 —— "变成 N 连音"、删除、改等分数、改范围, 创建尺子 (工具条上的 "创建尺子" 按钮, Ctrl+R),
@@ -28,7 +37,13 @@ public enum RulerDraftKey
 /// 两个临时把手 (像两根游标) 夹着这个范围, 可以在时间尺上拖动 (时间线的手势, 落点同关键帧; 左右不能交换, 左把手停在右把手前面的刻度上)。
 /// 左把手上的数字是等分数 N: 这个状态里数字键输入、↑ / ↓ ±1、退格删掉最后一位 (<see cref="DraftKeyDown"/>)。
 /// 再按 Ctrl+R、按钮或 Enter 确定 (一步撤销); Esc 取消。新尺子的两端是把手所在的那把尺子 (显示尺) 上的刻度, 所以它挂在那把尺子下面。
-/// 撤销等改了尺子、把手所在的尺子不在了时取消; 换了文档时取消。
+/// 撤销等改了尺子、把手所在的尺子不在了时取消; 换了文档时取消。F 键把它变成自由尺 (再按变回来; 自由尺不看等分数, 数字键不起作用)。
+/// </para>
+/// <para>
+/// 删除 (<see cref="RequestDelete"/>, Delete / X): 有尺子挂在它上面时第一次不删, 先给一条一直显示的确认提示
+/// (<see cref="ConfirmationChanged"/>; 尺子道里要删的尺子标出来, <see cref="PendingDelete"/>), 再按 X / Delete / Enter
+/// (<see cref="ConfirmDelete"/>) 连同挂在它上面的一起删掉 (一步撤销), Esc、别的操作、改了选择都取消 (<see cref="CancelDelete"/>)。
+/// 没有尺子挂在它上面时直接删。落在删掉的尺子上的东西都改挂到母尺上的同一时刻 (时间不变), 有的话提示个数。
 /// </para>
 /// </summary>
 public sealed class RulerService
@@ -51,8 +66,21 @@ public sealed class RulerService
         _grid = grid;
         _selection = selection;
         _playhead = playhead;
-        session.ChartChanged += (_, _) => ValidateDraft();
-        session.DocumentReplaced += (_, _) => CancelCreation();
+        session.ChartChanged += (_, _) =>
+        {
+            ValidateDraft();
+            CancelDelete();
+        };
+        session.DocumentReplaced += (_, _) =>
+        {
+            CancelCreation();
+            CancelDelete();
+        };
+        selection.RulerChanged += (_, _) =>
+        {
+            if (_pendingDelete is { } p && _selection.Ruler != p.Ruler) CancelDelete();
+        };
+        selection.Changed += (_, _) => CancelDelete();
     }
 
     private Chart Chart => _session.Chart;
@@ -118,16 +146,37 @@ public sealed class RulerService
     /// <summary>包含第 <paramref name="beat"/> 拍的派生尺子 (拍域)。</summary>
     public IEnumerable<Ruler> DerivedRulersAt(double beat) => RulerEdits.DerivedAt(Rulers, beat);
 
-    // ================= 删除、修改 =================
+    // ================= 删除 =================
 
-    /// <summary>尺子不能删除的原因 (仍被使用), 能删除返回 null。</summary>
-    public string? RemovalBlocker(Ruler ruler) => Chart.RulerInUse(ruler.Id);
+    private RulerDeletePlan? _pendingDelete;
 
-    /// <summary>删除一把没有被使用的派生尺子 (一步撤销)。返回是否删除了。</summary>
+    /// <summary>等着确认的删除 (尺子道里把要删的尺子标出来); 没有时为 null。</summary>
+    public RulerDeletePlan? PendingDelete => _pendingDelete;
+
+    /// <summary>
+    /// 等着确认的删除开始 (参数是一直显示的确认提示) / 结束 (参数为 null: 收起提示)。也要重画尺子道 (标出要删的尺子)。
+    /// </summary>
+    public event EventHandler<string?>? ConfirmationChanged;
+
+    /// <summary>尺子不能删除的原因 (母尺), 能删除返回 null。挂在它上面的尺子和落在它上面的东西不挡删除 (一起删 / 改挂到母尺)。</summary>
+    public string? RemovalBlocker(Ruler ruler) => ruler.IsRoot ? "母尺不能删除" : null;
+
+    /// <summary>删除这把尺子要做的事 (见 <see cref="RulerDeletePlan"/>); 母尺、不存在的尺子为 null。</summary>
+    public RulerDeletePlan? PlanDelete(Ruler ruler) => ruler.IsRoot || !Chart.Rulers.Contains(ruler.Id) ? null : PlanOf(RemoveCommand(ruler.Id));
+
+    private RemoveRulersCommand RemoveCommand(RulerId id) => new(Chart, id, "删除尺子", _session.Metadata);
+
+    private static RulerDeletePlan PlanOf(RemoveRulersCommand c) => new(c.Removed[0], c.Removed, c.Rebound, c.OffTick);
+
+    /// <summary>
+    /// 直接删除尺子和挂在它上面的尺子 (一步撤销, 不确认; 界面上的删除走 <see cref="RequestDelete"/>)。
+    /// 落在它们上面的东西改挂到母尺 (时间不变)。返回是否删除了。
+    /// </summary>
     public bool Remove(Ruler ruler)
     {
-        if (ruler.IsRoot || !Rulers.Contains(ruler.Id) || RemovalBlocker(ruler) is not null) return false;
-        _session.Execute(new RemoveRulerCommand(Chart.Rulers, ruler, "删除连音尺", _session.Metadata));
+        if (ruler.IsRoot || !Chart.Rulers.Contains(ruler.Id)) return false;
+        CancelDelete();
+        _session.Execute(RemoveCommand(ruler.Id));
         return true;
     }
 
@@ -135,24 +184,74 @@ public sealed class RulerService
     public IReadOnlySet<RulerId> AffectedBySelection() =>
         _selection.Ruler is { } sel ? Rulers.GetDependents(sel).ToHashSet() : new HashSet<RulerId>();
 
-    /// <summary>删除选中的尺子 (快捷键 Delete / X): 母尺不能删; 仍被使用的提示原因。返回是否删除了。</summary>
-    public bool DeleteSelected()
+    /// <summary>删除选中的尺子 (快捷键 Delete / X, 见 <see cref="RequestDelete"/>)。返回是否删除了。</summary>
+    public bool DeleteSelected() => _selection.Ruler is { } id && Rulers.Find(id) is { } r && RequestDelete(r);
+
+    /// <summary>
+    /// 界面上的删除 (Delete / X、尺子道右键菜单): 母尺不能删 (提示)。正等着确认删除这把尺子时就是确认 (<see cref="ConfirmDelete"/>)。
+    /// 有尺子挂在它上面时先不删, 等着确认: 给一条一直显示的提示 (删几把尺子、改挂几个东西), 把要删的尺子标出来, 返回 false。
+    /// 否则直接删 (落在它上面的东西改挂到母尺时提示个数)。
+    /// </summary>
+    public bool RequestDelete(Ruler ruler)
     {
-        if (_selection.Ruler is not { } id || Rulers.Find(id) is not { } r) return false;
-        if (r.IsRoot)
+        if (ruler.IsRoot)
         {
             RaiseNotice("母尺不能删除");
             return false;
         }
-        if (RemovalBlocker(r) is { } blocker)
+        if (!Chart.Rulers.Contains(ruler.Id)) return false;
+        if (_pendingDelete?.Ruler == ruler.Id) return ConfirmDelete();
+        CancelDelete();
+        var command = RemoveCommand(ruler.Id);
+        var plan = PlanOf(command);
+        if (plan.Rulers.Count > 1)
         {
-            RaiseNotice($"不能删除这把尺子: {blocker}");
+            _pendingDelete = plan;
+            ConfirmationChanged?.Invoke(this, ConfirmationText(plan));
             return false;
         }
-        bool removed = Remove(r);
-        _selection.SelectRuler(null);
-        return removed;
+        Execute(command, plan);
+        return true;
     }
+
+    /// <summary>确认等着的删除: 连同挂在它上面的尺子一起删掉 (一步撤销)。没有等着的删除时返回 false。</summary>
+    public bool ConfirmDelete()
+    {
+        if (_pendingDelete is not { } pending) return false;
+        CancelDelete();
+        if (!Chart.Rulers.Contains(pending.Ruler)) return false;
+        var command = RemoveCommand(pending.Ruler);
+        Execute(command, PlanOf(command));
+        return true;
+    }
+
+    /// <summary>取消等着的删除 (Esc、别的操作、改了选择), 收起确认提示。</summary>
+    public void CancelDelete()
+    {
+        if (_pendingDelete is null) return;
+        _pendingDelete = null;
+        ConfirmationChanged?.Invoke(this, null);
+    }
+
+    private void Execute(RemoveRulersCommand command, RulerDeletePlan plan)
+    {
+        _session.Execute(command);
+        _selection.SelectRuler(null);
+        if (plan.Rebound > 0)
+            RaiseNotice((plan.Rulers.Count > 1 ? $"已删除 {plan.Rulers.Count} 把尺子" : "已删除尺子") + ", " + ReboundText(plan));
+    }
+
+    /// <summary>等着确认时的提示, 例如 "确定删除? 此操作会删除 3 把尺子, 12 个 note / 关键帧等改挂到母尺 (时间不变) (再按 X / Delete / Enter 确认, Esc 取消)"。</summary>
+    public static string ConfirmationText(RulerDeletePlan plan) =>
+        $"确定删除? 此操作会删除 {plan.Rulers.Count} 把尺子" + (plan.Rebound > 0 ? ", " + ReboundText(plan) : "")
+        + " (再按 X / Delete / Enter 确认, Esc 取消)";
+
+    /// <summary>"12 个 note / 关键帧等改挂到母尺 (时间不变; 其中 5 个不在刻度上, 会显示在问题栏里)"。</summary>
+    private static string ReboundText(RulerDeletePlan plan) =>
+        $"{plan.Rebound} 个 note / 关键帧等改挂到母尺 (时间不变"
+        + (plan.OffTick > 0 ? $"; 其中 {plan.OffTick} 个不在刻度上, 会显示在问题栏里)" : ")");
+
+    // ================= 修改 =================
 
     /// <summary>把尺子改成每份 <paramref name="divisions"/> 等分 (见 <see cref="RulerEdits.WithDivisions"/>)。一步撤销; 返回是否改了。</summary>
     public bool SetDivision(Ruler ruler, int divisions)
@@ -162,16 +261,20 @@ public sealed class RulerService
         return true;
     }
 
-    /// <summary>把尺子的起点 (<paramref name="start"/>) 或终点拖到第 <paramref name="beat"/> 拍附近后的新定义 (见 <see cref="RulerEdits.Resized"/>)。</summary>
-    public Ruler? Resized(Ruler ruler, bool start, double beat) => RulerEdits.Resized(Rulers, Meters, ruler, start, beat);
+    // ================= 在尺子道里拖动 (见 Gestures.RulerLaneDragGesture) =================
 
-    /// <summary>拖两端改范围松开: 范围变了 (尺子还在) 就一步撤销地改成 <paramref name="changed"/>。返回是否改了。</summary>
-    public bool CommitResize(Ruler original, Ruler changed)
-    {
-        if (changed.Equals(original) || !Rulers.Contains(original.Id)) return false;
-        _session.Execute(new EditRulerCommand(Chart, changed, "修改连音尺范围", _session.Metadata));
-        return true;
-    }
+    /// <summary>拖动尺子 <paramref name="ruler"/> 的端点时能落的刻度 (见 <see cref="RulerEdits.LandingTargets"/>; 看用户指定的显示尺)。</summary>
+    public DisplayRulerMap LandingTargets(Ruler ruler) => RulerEdits.LandingTargets(Chart.Rulers, ruler.Id, _grid.ChosenDisplayRulers);
+
+    /// <summary>拖动尺子时母尺的刻度: 平时是吸附细分 (显示的网格); <paramref name="fine"/> (按住 Shift) 时是最小单位。</summary>
+    public int LandingDivision(bool fine) => fine ? TimePlacement.UnitsPerBeat : _grid.Snapper.BeatDivision;
+
+    /// <summary>
+    /// 把尺子从 <paramref name="original"/> 移成 <paramref name="changed"/> (见 <see cref="MoveRulerCommand"/>; 自动取的名字跟着改)。
+    /// 拖动时在手势的事务里, 连续的移动合并成一步。
+    /// </summary>
+    public void ApplyMove(Ruler original, Ruler changed, string description) =>
+        _session.Execute(new MoveRulerCommand(Chart.Rulers, RulerEdits.MoveChanges(Chart.Rulers, Meters, original, changed), description));
 
     // ================= 创建尺子 =================
 
@@ -206,6 +309,7 @@ public sealed class RulerService
     public bool BeginCreation()
     {
         if (IsCreating) return true;
+        CancelDelete();
         if (!ReferenceEquals(Rulers, Chart.Rulers)) return false; // 正在拖动 BPM 关键帧
         var (draft, problem) = RulerEdits.DefaultDraft(Rulers, Meters, _grid.DisplayRulers.At(_playhead.Ms), _playhead.Ms);
         if (draft is null)
@@ -260,13 +364,19 @@ public sealed class RulerService
 
     /// <summary>
     /// 创建尺子状态里的按键: 数字键 (<paramref name="digit"/>) 输入等分数 (接着上一次输入的; 超过上限时从这一位重新开始),
-    /// ↑ / ↓ ±1, 退格删掉最后一位, Enter 确定, Esc 取消。不在这个状态时返回 false (按键交给别人)。
+    /// ↑ / ↓ ±1, 退格删掉最后一位 (自由尺时这些都不起作用), F 切换自由尺, Enter 确定, Esc 取消。不在这个状态时返回 false (按键交给别人)。
     /// </summary>
     public bool DraftKeyDown(RulerDraftKey key, int digit = 0)
     {
         if (_draft is not { } d) return false;
+        // 自由尺没有等分数: 数字键、↑ / ↓、退格不起作用 (但不交给别人)
+        if (d.Free && key is RulerDraftKey.Digit or RulerDraftKey.Up or RulerDraftKey.Down or RulerDraftKey.Backspace)
+            return key != RulerDraftKey.Digit || digit is >= 0 and <= 9;
         switch (key)
         {
+            case RulerDraftKey.Free:
+                ToggleDraftFree();
+                return true;
             case RulerDraftKey.Digit:
             {
                 if (digit is < 0 or > 9) return false;
@@ -296,6 +406,15 @@ public sealed class RulerService
         return false;
     }
 
+    /// <summary>把创建中的尺子在等分尺 / 自由尺之间切换 (F 键)。</summary>
+    public void ToggleDraftFree()
+    {
+        if (_draft is not { } d) return;
+        _draft = d with { Free = !d.Free };
+        DraftTyping = false;
+        DraftChanged?.Invoke(this, EventArgs.Empty);
+    }
+
     private void SetDraftDivisions(int n)
     {
         if (_draft is not { } d) return;
@@ -317,7 +436,7 @@ public sealed class RulerService
     }
 
     /// <summary>
-    /// 正在拖动的把手落到 <paramref name="to"/> (调用方按关键帧的规则放好的位置): 落到毫秒尺上 (冻结里) 时不动;
+    /// 正在拖动的把手落到 <paramref name="to"/> (调用方按关键帧的规则放好的位置): 落到毫秒尺上 (冻结里) 或自由尺上时不动;
     /// 越过另一个把手时停在它前面 (后面) 的刻度上。
     /// </summary>
     public void DragHandleTo(TimeRef to)
@@ -325,7 +444,7 @@ public sealed class RulerService
         if (_draft is not { } d || _handle < 0) return;
         bool left = _handle == 0;
         double other = Rulers.ToMs(left ? d.End : d.Start);
-        bool Valid(TimeRef t) => t.Ruler != RulerId.Time && double.IsFinite(Rulers.ToMs(t))
+        bool Valid(TimeRef t) => t.Ruler != RulerId.Time && Rulers.Find(t.Ruler) is { IsFree: false } && double.IsFinite(Rulers.ToMs(t))
                                  && (left ? Rulers.ToMs(t) < other - 1e-6 : Rulers.ToMs(t) > other + 1e-6);
         if (!Valid(to)) to = _grid.Snapper.Place(left ? other - 1e-3 : other + 1e-3, Rulers, left ? -1 : +1);
         if (!Valid(to) || to == (left ? d.Start : d.End)) return;

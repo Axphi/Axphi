@@ -107,6 +107,8 @@ public sealed partial class ProblemsViewModel : ObservableObject
             if (line is not null) selection.SelectLine(line, toggle: false);
         }
 
+        if (loc.Site is not null) return NavigateToSite(loc, line);
+        if (loc.Property is null) return false;
         var row = t.RevealPropertyRow(loc.Property, line, note, loc.PropertyId);
         if (row is null) return false;
 
@@ -135,5 +137,27 @@ public sealed partial class ProblemsViewModel : ObservableObject
                 break;
         }
         return true;
+    }
+
+    /// <summary>
+    /// 跳到不是属性的时间位置 (见 <see cref="ProblemLocation.Site"/>; 所属的 note / 判定线已经选中): 拍号点只选中它 (展开音频行);
+    /// 游标移到它的时刻并滚进可见区域。
+    /// </summary>
+    private bool NavigateToSite(ProblemLocation loc, Core.Model.JudgeLine? line)
+    {
+        var t = _timeline;
+        t.Selection.ClearKeyframes();
+        if (loc.Site == Core.Model.TimeRefKind.MeterPoint && loc.Time is { } mt)
+        {
+            if (!t.Meters.Points.Any(p => p.Time == mt)) return false;
+            t.ExpandAudio();
+            t.SelectOnlyMeter(mt);
+        }
+        if (loc.Time is not { } time || !t.Rulers.Contains(time.Ruler)) return false;
+        double ms = t.Rulers.ToMs(time);
+        if (!double.IsFinite(ms)) return false;
+        t.Playhead.Ms = ms;
+        t.EnsurePlayheadVisible();
+        return line is not null || loc.Line is null;
     }
 }

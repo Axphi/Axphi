@@ -7,8 +7,14 @@ namespace Axphi.Presentation.Timeline;
 /// 正在创建的尺子在视图里的样子 (绘制用): 两个把手的 x (<see cref="X0"/> 左, <see cref="X1"/> 右), 左把手上的数字 <see cref="Divisions"/>
 /// (<see cref="Typing"/>: 正在用数字键输入), 松开后的刻度 (<see cref="Ticks"/>, 不含两端; 太密时为空),
 /// 正在拖动的把手 (0 左, 1 右, -1 没有), 新尺子将用的颜色 (<see cref="ColorIndex"/>, 见 <see cref="RulerColors"/>: 把手、刻度都用它)。
+/// <see cref="IsFree"/>: 建成自由尺 (没有刻度, 把手上写 <see cref="Label"/> = "自由"; 否则 <see cref="Label"/> 是等分数)。
 /// </summary>
-public sealed record RulerDraftView(double X0, double X1, int Divisions, bool Typing, IReadOnlyList<double> Ticks, int DraggingHandle, int ColorIndex = 0);
+public sealed record RulerDraftView(double X0, double X1, int Divisions, bool Typing, IReadOnlyList<double> Ticks, int DraggingHandle, int ColorIndex = 0,
+    bool IsFree = false)
+{
+    /// <summary>左把手上写的字: 等分数, 自由尺是 "自由"。</summary>
+    public string Label => IsFree ? RulerNames.FreeLabel : Divisions.ToString(System.Globalization.CultureInfo.InvariantCulture);
+}
 
 /// <summary>
 /// 时间线: 创建尺子 (状态和规则在 <see cref="RulerService"/>) 的绘制数据、工具条按钮; 在时间尺上拖动把手的手势见 <see cref="Gestures.RulerHandleGesture"/>:
@@ -44,7 +50,7 @@ public sealed partial class TimelineViewModel
         if (!double.IsFinite(a) || !double.IsFinite(b)) return null;
         double x0 = MsToX(a), x1 = MsToX(b);
         var ticks = new List<double>();
-        if ((x1 - x0) / d.Divisions >= 3)
+        if (!d.Free && (x1 - x0) / d.Divisions >= 3)
         {
             double sb = Rulers.ToBeat(d.Start), eb = Rulers.ToBeat(d.End);
             for (int k = 1; k < d.Divisions; k++)
@@ -53,7 +59,7 @@ public sealed partial class TimelineViewModel
                 if (x >= -1 && x <= ViewportWidth + 1) ticks.Add(x);
             }
         }
-        return new RulerDraftView(x0, x1, d.Divisions, RulerService.DraftTyping, ticks, RulerService.DraggingHandle, RulerService.DraftColorIndex);
+        return new RulerDraftView(x0, x1, d.Divisions, RulerService.DraftTyping, ticks, RulerService.DraggingHandle, RulerService.DraftColorIndex, d.Free);
     }
 
     /// <summary>时间尺上 <paramref name="x"/> 处的把手 (0 左, 1 右; 都在附近时取近的), 没有时返回 -1。</summary>

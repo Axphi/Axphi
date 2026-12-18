@@ -375,7 +375,7 @@ public sealed partial class LineEditorViewModel : ObservableObject
         {
             if (span.Ruler.IsRoot || span.EndMs < lo || span.StartMs > hi || Rulers.Find(span.Ruler) is not { } r) continue;
             double s = Rulers.ToMs(r.Start), e = Rulers.ToMs(r.End);
-            if (!double.IsFinite(s) || !double.IsFinite(e) || Math.Abs(MsToY(e) - MsToY(s)) / Math.Max(1, r.Segments) < 6) continue;
+            if (!double.IsFinite(s) || !double.IsFinite(e) || Math.Abs(MsToY(e) - MsToY(s)) / Math.Max(1, Rulers.MaxLocal(r.Id)) < 6) continue;
             if (display.TicksIn(span, lo, hi, 1) is { } ticks) result.AddRange(ticks.Select(t => MsToY(t.Ms)));
         }
         return result;

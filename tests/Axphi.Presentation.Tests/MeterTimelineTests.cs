@@ -202,18 +202,18 @@ public sealed class MeterTimelineTests
         Assert.AreEqual(2, r.Segments);
         Assert.AreEqual(1.5, s.Chart.Rulers.ToBeat(new TimeRef(r.Id, 1)), 1e-9);
 
-        // 被 note 用着时不能删
+        // 被 note 用着时也能删: note 改挂到母尺上的同一时刻
         var line = s.Chart.Lines[0];
-        line.AddNote(new Core.Model.Note(Core.Model.NoteKind.Tap, new TimeRef(r.Id, 1)));
-        var blocked = Find(t.RulerContextActions(50), "删除连音尺");
-        Assert.IsFalse(blocked.IsEnabled);
-        line.RemoveNote(line.Notes[0]);
+        var note = new Core.Model.Note(Core.Model.NoteKind.Tap, new TimeRef(r.Id, 1));
+        line.AddNote(note);
         var remove = Find(t.RulerContextActions(50), "删除连音尺");
         Assert.IsTrue(remove.IsEnabled);
         remove.Execute!();
         Assert.IsFalse(s.Chart.Rulers.Contains(r.Id));
+        Assert.AreEqual(TimeRef.Beat(1.5), note.HitTime);
         s.History.Undo();
         Assert.IsTrue(s.Chart.Rulers.Contains(r.Id));
+        Assert.AreEqual(new TimeRef(r.Id, 1), note.HitTime);
     }
 
     [TestMethod]

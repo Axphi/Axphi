@@ -9,7 +9,7 @@ public readonly record struct PlacementTick(TimeRef Time, double Ms);
 /// 离散 (同 AE 的帧): 关键帧、note、图层等一切位置都落在尺子的离散点上 —— 显示尺 (<see cref="DisplayRulerMap"/>) 的刻度,
 /// 母尺的段里是 B0 的最小单位 (每拍 <see cref="UnitsPerBeat"/> 份, 4/4 拍即 1/128 小节)。
 /// 时间线上的"自由"只影响游标 (可以停在单位之间, 视觉用), 不影响物体的位置;
-/// 想要连续的时间位置, 将来要声明一把自由尺并在其中放置 (随处自由会破坏音乐的小节性)。
+/// 想要连续的时间位置, 声明一把自由尺 (<see cref="RulerKind.Free"/>) 并在其中放置: 它是显示尺的地方刻度是整毫秒 (同 T0; 随处自由会破坏音乐的小节性)。
 /// </para>
 /// <para>
 /// BPM=0 冻结: 冻结期间拍子分不出时刻 (<see cref="BeatAt"/> 为 NaN), 用 T0 整毫秒。冻结结束的那一刻 (拍子从冻结的那一拍接着走,
@@ -161,7 +161,7 @@ public static class TimePlacement
     /// <item>和 anchor 在同一把尺子上: 按这把尺子的局部坐标差。</item>
     /// <item>存成拍 (B0): 按拍差 (变速前后仍落在同样的拍上)。</item>
     /// <item>存成毫秒 (T0): 按毫秒差。</item>
-    /// <item>别的尺子: 仍留在自己的尺子上; 按拍等分的尺子按拍差平移 (变速前后仍在刻度上), 按毫秒等分的按毫秒差。
+    /// <item>别的尺子: 仍留在自己的尺子上; 按拍等分的尺子按拍差平移 (变速前后仍在刻度上), 按毫秒等分的和自由尺按毫秒差。
     /// anchor 在 T0 上 (BPM 为 0 的冻结里, 拍子分不出移动量) 时都按毫秒差。</item>
     /// </list>
     /// </summary>
@@ -178,7 +178,7 @@ public static class TimePlacement
         if (original.Ruler == RulerId.Time)
             return original with { Local = Normalize(original.Local + msDelta) };
 
-        bool byBeat = rulers.Find(original.Ruler) is { Domain: RulerDomain.Beat }
+        bool byBeat = rulers.Find(original.Ruler) is { Domain: RulerDomain.Beat, IsFree: false }
                       && anchorFrom.Ruler != RulerId.Time && anchorTo.Ruler != RulerId.Time;
         double ms = byBeat ? rulers.ToMs(TimeRef.Beat(rulers.ToBeat(original) + beatDelta)) : rulers.ToMs(original) + msDelta;
         double local = rulers.ToLocal(original.Ruler, ms);

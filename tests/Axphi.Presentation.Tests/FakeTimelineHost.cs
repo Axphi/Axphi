@@ -44,6 +44,15 @@ internal sealed class FakeTimelineHost : ITimelineHost
         Record(nameof(ShowNotice), OnShowNotice, notice);
     }
 
+    /// <summary>收起了一直显示的提示的次数。</summary>
+    public int HiddenNotices { get; private set; }
+
+    public void HideNotice()
+    {
+        HiddenNotices++;
+        Calls.Add(nameof(HideNotice));
+    }
+
     private void Record<T>(string name, Action<T>? callback, T arg)
     {
         Calls.Add(name);

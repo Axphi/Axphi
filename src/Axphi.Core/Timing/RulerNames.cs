@@ -11,8 +11,11 @@ public static class RulerNames
     /// <summary>尺子的名字; 没有名字时是它的标识。</summary>
     public static string Display(Ruler r) => string.IsNullOrEmpty(r.Name) ? r.Id.Value : r.Name;
 
-    /// <summary>尺子道里尺子左边写的字: 等分数 (一共几格)。</summary>
-    public static string Label(Ruler r) => r.Segments.ToString(CultureInfo.InvariantCulture);
+    /// <summary>自由尺在尺子道里、创建时把手上写的字。</summary>
+    public const string FreeLabel = "自由";
+
+    /// <summary>尺子道里尺子左边写的字: 等分数 (一共几格); 自由尺是 "自由"。</summary>
+    public static string Label(Ruler r) => r.IsFree ? FreeLabel : r.Segments.ToString(CultureInfo.InvariantCulture);
 
     /// <summary>第 [<paramref name="first"/>, <paramref name="end"/>) 小节 (0 起): "第 5 小节"、"第 5–8 小节"。</summary>
     public static string BarRange(long first, long end) =>
@@ -24,11 +27,13 @@ public static class RulerNames
         : n switch { 3 => "三连音", 5 => "五连音", 6 => "六连音", 7 => "七连音", _ => $"{n} 连音" } + $" (每拍 {n} 等分)";
 
     /// <summary>尺子的描述, 例如 "第 41–44 小节, 三连音 (每拍 3 等分), 共 48 格"。</summary>
-    public static string Describe(RulerGraph rulers, MeterMap meters, Ruler r) =>
-        $"{Range(rulers, meters, r)}, {Division(rulers, meters, r)}, 共 {r.Segments} 格";
+    public static string Describe(RulerGraph rulers, MeterMap meters, Ruler r) => r.IsFree
+        ? $"{Range(rulers, meters, r)}, {Division(rulers, meters, r)}"
+        : $"{Range(rulers, meters, r)}, {Division(rulers, meters, r)}, 共 {r.Segments} 格";
 
     /// <summary>新定义的尺子名称: 等分方式 + 范围。</summary>
-    public static string NameFor(RulerGraph rulers, MeterMap meters, Ruler r) => $"{Division(rulers, meters, r)} {Range(rulers, meters, r)}";
+    public static string NameFor(RulerGraph rulers, MeterMap meters, Ruler r) =>
+        r.IsFree ? $"自由尺 {Range(rulers, meters, r)}" : $"{Division(rulers, meters, r)} {Range(rulers, meters, r)}";
 
     /// <summary>尺子的范围: 起止都在小节线上时是 "第 41–44 小节", 否则 "第 3 小节第 2 拍 – 第 5 小节第 1.5 拍"。</summary>
     public static string Range(RulerGraph rulers, MeterMap meters, Ruler r) => BeatRange(meters, rulers.ToBeat(r.Start), rulers.ToBeat(r.End));
@@ -45,10 +50,11 @@ public static class RulerNames
 
     /// <summary>
     /// 等分方式: 按拍号能对上 "每拍 N 等分" (格数 = 拍数 × N) 或 "每小节 N 等分" 时用连音的说法 (同"变成连音"菜单),
-    /// 否则是 "整段 N 等分" 或 "N × M 等分"。
+    /// 否则是 "整段 N 等分" 或 "N × M 等分"。自由尺是 "自由尺 (按整毫秒放置)"。
     /// </summary>
     public static string Division(RulerGraph rulers, MeterMap meters, Ruler r)
     {
+        if (r.IsFree) return "自由尺 (按整毫秒放置)";
         int n = r.DivisionsPerBeat;
         if (r.Domain == RulerDomain.Beat)
         {

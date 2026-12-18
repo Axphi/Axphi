@@ -151,10 +151,32 @@ public sealed class RulerGraphTests
         var g = NewGraph();
         g.Add(Tuplet("R1", TimeRef.Beat(0), TimeRef.Beat(4), 2));
         long v = g.Version;
-        g.Replace(g.Find(new RulerId("R1"))! with { Name = "triplets", Visible = false });
+        g.Replace(g.Find(new RulerId("R1"))! with { Name = "triplets" });
         Assert.AreEqual(v, g.Version);
         g.Replace(g.Find(new RulerId("R1"))! with { DivisionsPerBeat = 3 });
         Assert.IsGreaterThan(v, g.Version);
+    }
+
+    [TestMethod]
+    public void ChangingVisibilityOrSnap_BumpsVersion_AndVersionKeyedDisplayMapFollows()
+    {
+        var g = NewGraph();
+        var id = new RulerId("R1");
+        g.Add(Tuplet("R1", TimeRef.Beat(0), TimeRef.Beat(4), 3));
+        Assert.AreEqual(id, DisplayRulerMap.Build(g).Spans.Single(s => s.Ruler != RulerId.Beat).Ruler);
+
+        long v = g.Version;
+        g.Replace(g.Find(id)! with { Visible = false });
+        Assert.IsGreaterThan(v, g.Version, "显示尺只看可见的尺子: 按版本号缓存的显示尺要跟着变");
+        Assert.IsFalse(DisplayRulerMap.Build(g).Spans.Any(s => s.Ruler == id));
+
+        v = g.Version;
+        g.Replace(g.Find(id)! with { SnapEnabled = false });
+        Assert.IsGreaterThan(v, g.Version);
+
+        v = g.Version;
+        g.Replace(g.Find(RulerId.Beat)! with { Visible = false });
+        Assert.IsGreaterThan(v, g.Version, "根尺子的显隐也算");
     }
 
     [TestMethod]

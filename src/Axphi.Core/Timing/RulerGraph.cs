@@ -129,7 +129,8 @@ public sealed class RulerGraph : ITimeResolver
         else if (Validate(ruler) is { } error) throw new InvalidOperationException(error);
 
         _rulers[ruler.Id] = ruler;
-        if (!old.SameDefinition(ruler)) _ownVersion++;
+        // 显隐、吸附也算: 按版本号缓存的东西 (例如显示尺 DisplayRulerMap 只看可见的尺子) 会读它们; 只改名不影响任何缓存
+        if (!old.SameDefinition(ruler) || old.Visible != ruler.Visible || old.SnapEnabled != ruler.SnapEnabled) _ownVersion++;
     }
 
     /// <summary>检查一个 (新的或修改后的) 尺子定义是否合法, 合法返回 null。</summary>

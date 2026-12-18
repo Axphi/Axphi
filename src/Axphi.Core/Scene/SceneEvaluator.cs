@@ -219,6 +219,7 @@ public sealed class SceneEvaluator(Chart chart)
             LineIndex = lineIndex,
             NoteIndex = ni,
             Local = ToMatrix(g.Local),
+            Anchor = ToVector(g.Pivot),
             Opacity = (float)g.Opacity,
             HoldLength = (float)g.HoldLength,
             Kind = g.Kind,
@@ -314,6 +315,7 @@ public sealed class SceneEvaluator(Chart chart)
             Local = local,
             LineWorld = Affine2.Identity,
             Natural = natural,
+            Pivot = pivot,
             Head = head,
             Tail = tail,
             HoldLength = hold ? Math.Max(0, below ? head - tail : tail - head) : 0,
@@ -757,6 +759,8 @@ public readonly record struct NoteState
     public Affine2 LineWorld { get; init; }
     /// <summary>判定线局部坐标里的自然位置 (位置偏移 + 下落距离)。</summary>
     public Vec2 Natural { get; init; }
+    /// <summary>锚点 (缩放、旋转绕它进行; 判定线局部坐标), 按 note 的锚点模式取 (见 <see cref="NoteAnchorMode"/>)。</summary>
+    public Vec2 Pivot { get; init; }
     /// <summary>头的下落距离 (判定线局部 Y, 正 = 线的上方)。</summary>
     public double Head { get; init; }
     /// <summary>尾的下落距离 (非 Hold 等于头)。</summary>

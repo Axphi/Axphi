@@ -106,7 +106,7 @@ public class PreviewCanvas : Control, ICustomHitTest
             SelectedNotes = notes,
             ShowAuxiliaryUi = vm.ShowAuxiliaryUi,
             ShowLineNames = vm.ShowLineNames,
-            ShowNoteCenters = vm.ShowNoteCenters,
+            ShowNoteAnchors = vm.ShowNoteAnchors,
             LineNames = vm.ShowLineNames ? vm.LineNames : null,
             Hud = vm.HudFor(frame),
         };

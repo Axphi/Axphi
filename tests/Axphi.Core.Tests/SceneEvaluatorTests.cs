@@ -147,6 +147,34 @@ public sealed class SceneEvaluatorTests
     }
 
     [TestMethod]
+    public void NoteVisual_Anchor_FollowsAnchorMode()
+    {
+        var (_, line, eval) = Create();
+        line.Properties.Position.InitialValue = new Vec2(3, -1);
+        var modes = new[] { NoteAnchorMode.Self, NoteAnchorMode.LandingPoint, NoteAnchorMode.LineCenter };
+        foreach (var m in modes)
+        {
+            var n = new Note(NoteKind.Tap, TimeRef.Ms(1000)) { AnchorMode = m };
+            n.Properties.Position.InitialValue = new Vec2(1, 0.5);
+            n.Properties.Anchor.InitialValue = new Vec2(0.25, 0);
+            line.AddNote(n);
+        }
+
+        var f = eval.Evaluate(0);
+        Vector2 World(int i)
+        {
+            var v = f.Notes.Single(n => n.NoteIndex == i);
+            return Vector2.Transform(v.Anchor, f.Lines[v.LineIndex].World);
+        }
+        // 自身: 自然位置 (1, 0.5 + 下落 5.4) + 锚点偏移; 落点: (1, 0) + 偏移; 判定线中心: 偏移; 都在判定线 (3, -1) 的局部坐标里
+        AssertNear(3 + 1.25, -1 + 0.5 + Flow, World(0));
+        AssertNear(3 + 1.25, -1, World(1));
+        AssertNear(3 + 0.25, -1, World(2));
+        // 没有缩放旋转时, 自身模式的锚点就在中心 + 偏移
+        AssertNear(0.25, 0, World(0) - NoteWorldPos(f, f.Notes.ToList().FindIndex(n => n.NoteIndex == 0)));
+    }
+
+    [TestMethod]
     public void MultiHit_FakeNotes_AndHitEffects()
     {
         var (chart, line, eval) = Create();

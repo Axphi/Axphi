@@ -155,18 +155,18 @@ public sealed class PlaybackExtrasTests
             var s = new DocumentSession();
             var preview = Fakes.CreatePreview(s);
             Assert.IsTrue(preview.ShowAuxiliaryUi);
-            Assert.IsFalse(preview.ShowNoteCenters);
+            Assert.IsFalse(preview.ShowNoteAnchors);
             Assert.IsFalse(preview.ShowLineNames);
 
             int redraws = 0;
             preview.Invalidated += (_, _) => redraws++;
             preview.ToggleAuxiliaryUiCommand.Execute(null);
-            preview.ShowNoteCenters = true;
+            preview.ShowNoteAnchors = true;
             preview.ShowLineNames = true;
             preview.ShowGameHud = false;
             Assert.IsGreaterThan(0, redraws);
             Assert.IsFalse(s.Metadata.ShowAuxiliaryUi);
-            Assert.IsTrue(s.Metadata.ShowNoteCenters);
+            Assert.IsTrue(s.Metadata.ShowNoteAnchors);
             Assert.IsFalse(s.History.CanUndo); // 不进撤销栈
 
             string path = Path.Combine(dir, "d.axp");
@@ -176,11 +176,11 @@ public sealed class PlaybackExtrasTests
             s.New();
             Assert.IsTrue(preview.ShowAuxiliaryUi);
             Assert.IsTrue(preview.ShowGameHud);
-            CollectionAssert.Contains(changed, nameof(preview.ShowNoteCenters));
+            CollectionAssert.Contains(changed, nameof(preview.ShowNoteAnchors));
 
             s.Open(path);
             Assert.IsFalse(preview.ShowAuxiliaryUi);
-            Assert.IsTrue(preview.ShowNoteCenters);
+            Assert.IsTrue(preview.ShowNoteAnchors);
             Assert.IsTrue(preview.ShowLineNames);
             Assert.IsFalse(preview.ShowGameHud);
             CollectionAssert.AreEqual(s.Chart.Lines.Select(l => l.Name).ToArray(), preview.LineNames.ToArray());

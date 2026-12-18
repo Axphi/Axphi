@@ -36,8 +36,8 @@ public sealed record SceneRenderOptions
     /// <summary>在锚点旁写判定线名称 (按判定线下标取 <see cref="LineNames"/>)。</summary>
     public bool ShowLineNames { get; init; }
 
-    /// <summary>每个 note 的中心 (贴图中心, Hold 为头) 画一个点。</summary>
-    public bool ShowNoteCenters { get; init; }
+    /// <summary>每个 note 的锚点 (按锚点模式) 画一个标记, 一条淡线连到 note 中心 (贴图中心, Hold 为头); 锚点就在中心时只画标记。</summary>
+    public bool ShowNoteAnchors { get; init; }
 
     /// <summary>判定线名称 (下标 = 判定线下标)。</summary>
     public IReadOnlyList<string>? LineNames { get; init; }
@@ -59,7 +59,8 @@ public sealed class SceneRenderer : IDisposable
     private static readonly SKColor AnchorColor = new(0xFF, 0xFF, 0xFF, 0xE0);
     private static readonly SKColor AxisXColor = new(0xFF, 0x5A, 0x5A);
     private static readonly SKColor AxisYColor = new(0x5A, 0xE0, 0x6A);
-    private static readonly SKColor NoteCenterColor = new(0xFF, 0x7A, 0xE0);
+    private static readonly SKColor NoteAnchorColor = new(0xFF, 0x7A, 0xE0);
+    private static readonly SKColor NoteAnchorLinkColor = new(0xFF, 0x7A, 0xE0, 0x80);
     private const float AxisLengthPx = 36;
     private const float HitFxWorldSize = 256f * 6 / 8080 * 16;
     private const float ParticleUnit = 6f / 8080 * 16;
@@ -113,7 +114,7 @@ public sealed class SceneRenderer : IDisposable
             canvas.DrawRect(screen, _stroke);
         }
 
-        if (o.ShowNoteCenters) DrawNoteCenters(canvas, frame, o);
+        if (o.ShowNoteAnchors) DrawNoteAnchors(canvas, frame, o);
         if (o.ShowAuxiliaryUi || o.ShowLineNames) DrawLineOverlay(canvas, frame, o);
         canvas.Restore();
     }
@@ -221,19 +222,42 @@ public sealed class SceneRenderer : IDisposable
 
     // ================= 辅助 UI (屏幕坐标, 大小与缩放无关) =================
 
-    private void DrawNoteCenters(SKCanvas canvas, SceneFrame frame, SceneRenderOptions o)
+    /// <summary>
+    /// 每个 note 的锚点 (按锚点模式: 自身 / 落点 / 判定线中心): 一个小圆圈加点, 一条淡淡的细线连到 note 中心,
+    /// 看得出锚点是哪个 note 的; 锚点就在中心 (不到 1 像素) 时只画标记。
+    /// </summary>
+    private void DrawNoteAnchors(SKCanvas canvas, SceneFrame frame, SceneRenderOptions o)
     {
+        // 先画所有连线 (在标记下面), 再画标记
+        _stroke.StrokeWidth = 1;
+        _stroke.Color = NoteAnchorLinkColor;
         foreach (ref readonly var n in frame.Notes.AsSpan())
         {
             if (n.Opacity <= 0) continue;
-            var p = Vector2.Transform(Vector2.Transform(Vector2.Zero, frame.NoteWorld(n)), o.WorldToScreen);
+            var (anchor, center) = AnchorAndCenter(frame, n, o);
+            if (!float.IsFinite(anchor.X + anchor.Y + center.X + center.Y) || Vector2.DistanceSquared(anchor, center) < 1) continue;
+            canvas.DrawLine(anchor.X, anchor.Y, center.X, center.Y, _stroke);
+        }
+        foreach (ref readonly var n in frame.Notes.AsSpan())
+        {
+            if (n.Opacity <= 0) continue;
+            var (p, _) = AnchorAndCenter(frame, n, o);
             if (!float.IsFinite(p.X + p.Y)) continue;
-            _fill.Color = OverlayShadow;
-            canvas.DrawCircle(p.X, p.Y, 4, _fill);
-            _fill.Color = NoteCenterColor;
-            canvas.DrawCircle(p.X, p.Y, 2.5f, _fill);
+            _stroke.Color = OverlayShadow;
+            _stroke.StrokeWidth = 3;
+            canvas.DrawCircle(p.X, p.Y, 3.5f, _stroke);
+            _stroke.Color = NoteAnchorColor;
+            _stroke.StrokeWidth = 1.3f;
+            canvas.DrawCircle(p.X, p.Y, 3.5f, _stroke);
+            _fill.Color = NoteAnchorColor;
+            canvas.DrawCircle(p.X, p.Y, 1.2f, _fill);
         }
     }
+
+    /// <summary>note 的锚点和中心 (屏幕坐标)。</summary>
+    private static (Vector2 Anchor, Vector2 Center) AnchorAndCenter(SceneFrame frame, in NoteVisual n, SceneRenderOptions o) =>
+        (Vector2.Transform(Vector2.Transform(n.Anchor, frame.Lines[n.LineIndex].World), o.WorldToScreen),
+         Vector2.Transform(Vector2.Transform(Vector2.Zero, frame.NoteWorld(n)), o.WorldToScreen));
 
     private void DrawLineOverlay(SKCanvas canvas, SceneFrame frame, SceneRenderOptions o)
     {

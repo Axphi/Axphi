@@ -76,6 +76,11 @@ public struct NoteVisual
     public int NoteIndex;
     /// <summary>note 局部坐标 (贴图中心为原点; Hold 为头的位置, 身体沿 +Y 延伸) → 所属判定线局部坐标。</summary>
     public Matrix3x2 Local;
+    /// <summary>
+    /// 锚点 (缩放、旋转绕它进行), 所属判定线局部坐标; 按 note 的锚点模式 (自身 / 落点 / 判定线中心) 取。
+    /// 世界坐标为 <c>Vector2.Transform(Anchor, Lines[LineIndex].World)</c>。
+    /// </summary>
+    public Vector2 Anchor;
     public float Opacity;
     /// <summary>Hold 身体的长度 (note 局部坐标)。</summary>
     public float HoldLength;

@@ -47,7 +47,7 @@ public sealed partial class PreviewViewModel : ObservableObject
             OnPropertyChanged(nameof(BackgroundDim));
             OnPropertyChanged(nameof(ShowAuxiliaryUi));
             OnPropertyChanged(nameof(ShowLineNames));
-            OnPropertyChanged(nameof(ShowNoteCenters));
+            OnPropertyChanged(nameof(ShowNoteAnchors));
             OnPropertyChanged(nameof(ShowGameHud));
         };
         cache.Changed += (_, _) => OnPropertyChanged(nameof(CacheInfo));
@@ -117,11 +117,11 @@ public sealed partial class PreviewViewModel : ObservableObject
         set => SetDisplayOption(Session.Metadata.ShowLineNames, value, v => Session.Metadata.ShowLineNames = v);
     }
 
-    /// <summary>显示 note 中心点。</summary>
-    public bool ShowNoteCenters
+    /// <summary>显示每个 note 的锚点位置 (按锚点模式), 一条淡线连到 note 中心。</summary>
+    public bool ShowNoteAnchors
     {
-        get => Session.Metadata.ShowNoteCenters;
-        set => SetDisplayOption(Session.Metadata.ShowNoteCenters, value, v => Session.Metadata.ShowNoteCenters = v);
+        get => Session.Metadata.ShowNoteAnchors;
+        set => SetDisplayOption(Session.Metadata.ShowNoteAnchors, value, v => Session.Metadata.ShowNoteAnchors = v);
     }
 
     /// <summary>叠加游戏界面: 进度条、暂停按钮、分数、连击、曲名、难度 (像游戏里那样)。</summary>
@@ -141,7 +141,7 @@ public sealed partial class PreviewViewModel : ObservableObject
     private void ToggleLineNames() => ShowLineNames = !ShowLineNames;
 
     [RelayCommand]
-    private void ToggleNoteCenters() => ShowNoteCenters = !ShowNoteCenters;
+    private void ToggleNoteAnchors() => ShowNoteAnchors = !ShowNoteAnchors;
 
     private void SetDisplayOption(bool current, bool value, Action<bool> set, [System.Runtime.CompilerServices.CallerMemberName] string? name = null)
     {

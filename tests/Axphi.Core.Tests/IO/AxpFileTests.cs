@@ -426,6 +426,28 @@ public sealed class AxpFileTests
     }
 
     [TestMethod]
+    public void ShowNoteAnchors_StoredUnderOldName_OldFilesKeepTheirSetting()
+    {
+        var project = BuildProject();
+        project.Metadata.ShowNoteAnchors = true;
+        Assert.Contains("\"showNoteCenters\":true", MetadataJson(project));
+        using var ms = new MemoryStream();
+        AxpFile.Save(project, ms);
+        ms.Position = 0;
+        Assert.IsTrue(AxpFile.Load(ms).Metadata.ShowNoteAnchors);
+
+        // 以前的文件 (选项叫 "显示 note 中心")
+        var ms2 = new MemoryStream();
+        using (var zip = new ZipArchive(ms2, ZipArchiveMode.Create, leaveOpen: true))
+        {
+            using (var w = new StreamWriter(zip.CreateEntry("chart.json").Open())) w.Write("{\"formatVersion\":2,\"lines\":[]}");
+            using (var w = new StreamWriter(zip.CreateEntry("metadata.json").Open())) w.Write("{\"formatVersion\":2,\"editor\":{\"showNoteCenters\":true}}");
+        }
+        ms2.Position = 0;
+        Assert.IsTrue(AxpFile.Load(ms2).Metadata.ShowNoteAnchors);
+    }
+
+    [TestMethod]
     public void NoteRowHeights_RoundTrip_OptionalField()
     {
         // 都是默认高度时不写出

@@ -49,8 +49,12 @@ public sealed class ProjectMetadata
     /// <summary>预览在锚点旁显示判定线名称。</summary>
     public bool ShowLineNames { get; set; }
 
-    /// <summary>预览显示 note 中心点。</summary>
-    public bool ShowNoteCenters { get; set; }
+    /// <summary>
+    /// 预览显示每个 note 的锚点位置 (按锚点模式), 用一条淡线连到 note 中心。
+    /// 文件里仍叫 showNoteCenters (以前这个选项画的是 note 中心), 旧工程打开后照旧。
+    /// </summary>
+    [System.Text.Json.Serialization.JsonPropertyName("showNoteCenters")]
+    public bool ShowNoteAnchors { get; set; }
 
     /// <summary>预览叠加游戏界面 (进度条、暂停按钮、分数、连击、曲名、难度)。</summary>
     public bool ShowGameHud { get; set; } = true;

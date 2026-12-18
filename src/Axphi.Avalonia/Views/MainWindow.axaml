@@ -138,7 +138,7 @@
                 <Separator />
                 <MenuItem Header="显示辅助 UI" ToggleType="CheckBox" IsChecked="{Binding Preview.ShowAuxiliaryUi, Mode=OneWay}" Command="{Binding Preview.ToggleAuxiliaryUiCommand}" Tag="view.auxUi" />
                 <MenuItem Header="显示判定线名称" ToggleType="CheckBox" IsChecked="{Binding Preview.ShowLineNames, Mode=OneWay}" Command="{Binding Preview.ToggleLineNamesCommand}" Tag="view.lineNames" />
-                <MenuItem Header="显示 note 中心" ToggleType="CheckBox" IsChecked="{Binding Preview.ShowNoteCenters, Mode=OneWay}" Command="{Binding Preview.ToggleNoteCentersCommand}" Tag="view.noteCenters" />
+                <MenuItem Header="显示锚点位置" ToggleType="CheckBox" IsChecked="{Binding Preview.ShowNoteAnchors, Mode=OneWay}" Command="{Binding Preview.ToggleNoteAnchorsCommand}" Tag="view.noteCenters" />
                 <MenuItem Header="显示游戏界面" ToggleType="CheckBox" IsChecked="{Binding Preview.ShowGameHud, Mode=OneWay}" Command="{Binding Preview.ToggleGameHudCommand}" Tag="view.gameHud" />
                 <Separator />
                 <MenuItem Header="叠加判定线编辑区" Command="{Binding LineEditor.ToggleOverlayCommand}" Tag="view.editorOverlay" />
@@ -302,7 +302,8 @@
                                 <CheckBox Content="显示辅助 UI" IsChecked="{Binding Preview.ShowAuxiliaryUi}" Focusable="False"
                                           ToolTip.Tip="判定线锚点、选中判定线的坐标轴" />
                                 <CheckBox Content="显示判定线名称" IsChecked="{Binding Preview.ShowLineNames}" Focusable="False" />
-                                <CheckBox Content="显示 note 中心" IsChecked="{Binding Preview.ShowNoteCenters}" Focusable="False" />
+                                <CheckBox Content="显示锚点位置" IsChecked="{Binding Preview.ShowNoteAnchors}" Focusable="False"
+                                          ToolTip.Tip="每个 note 的锚点 (按锚点模式: 自身 / 落点 / 线中心), 淡线连到 note 中心" />
                                 <CheckBox Content="显示游戏界面 (进度条、分数、曲名)" IsChecked="{Binding Preview.ShowGameHud}" Focusable="False"
                                           ToolTip.Tip="像游戏里那样叠加进度条、暂停按钮、分数、连击、曲名与难度; 分数与连击按全 Perfect 计算" />
                                 <Grid ColumnDefinitions="Auto,72,*">

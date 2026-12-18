@@ -28,20 +28,7 @@ public static class TimeFormat
     }
 
     /// <summary>找分母不超过 <paramref name="maxDen"/> 的分数逼近 (误差 1e-6 内)。</summary>
-    public static bool TryRational(double x, int maxDen, out int num, out int den)
-    {
-        for (den = 1; den <= maxDen; den++)
-        {
-            double n = Math.Round(x * den);
-            if (Math.Abs(n / den - x) < 1e-6)
-            {
-                num = (int)n;
-                return true;
-            }
-        }
-        num = 0;
-        return false;
-    }
+    public static bool TryRational(double x, int maxDen, out int num, out int den) => Axphi.Core.Timing.TimePlacement.TryRational(x, maxDen, out num, out den);
 
     public static string Number(double v) => v.ToString("0.###", CultureInfo.InvariantCulture);
 

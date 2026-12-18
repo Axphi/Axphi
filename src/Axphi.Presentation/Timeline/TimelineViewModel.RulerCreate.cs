@@ -94,15 +94,15 @@ public sealed partial class TimelineViewModel
         int n;
         if (id == RulerId.Beat)
         {
-            double beat = Rulers.ToLocal(RulerId.Beat, ms);
-            if (Snapper.IsFrozen(ms, Rulers) || !double.IsFinite(beat))
+            double beat = TimePlacement.BeatAt(ms, Rulers);
+            if (!double.IsFinite(beat)) // BPM 为 0 的冻结里
             {
                 RaiseRulerNotice("此处不允许创建尺子");
                 return false;
             }
             var bar = Meters.BarAt(beat);
-            start = TimeRef.Beat(Snapper.Normalize(bar.Start));
-            end = TimeRef.Beat(Snapper.Normalize(bar.End));
+            start = TimeRef.Beat(TimePlacement.Normalize(bar.Start));
+            end = TimeRef.Beat(TimePlacement.Normalize(bar.End));
             // 默认每拍 3 等分 (三连音): 4/4 一小节 12 等分; 被截短的小节按它的拍数
             n = Math.Max(2, (int)Math.Round((bar.IsTruncated ? bar.Pulses : bar.Signature.Numerator) * 3));
         }
@@ -289,7 +289,7 @@ public sealed partial class TimelineViewModel
         if (_rulerDraft is not { } d || _draftHandle < 0) return;
         bool left = _draftHandle == 0;
         double ms = Rulers.ToMs(_draftHandleFrom) + XToMs(x) - _pressTimeMs;
-        var to = snap ? Snapper.Snap(ms, Rulers, PxPerMs, Playhead.Ms, targets: _snapTargets) : Snapper.Place(ms, Rulers);
+        var to = PlaceTime(ms, snap);
         double other = Rulers.ToMs(left ? d.End : d.Start);
         bool Valid(TimeRef t) => t.Ruler != RulerId.Time && double.IsFinite(Rulers.ToMs(t))
                                  && (left ? Rulers.ToMs(t) < other - 1e-6 : Rulers.ToMs(t) > other + 1e-6);

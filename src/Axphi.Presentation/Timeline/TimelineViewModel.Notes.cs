@@ -293,9 +293,6 @@ public sealed partial class TimelineViewModel
         _snapTargets = CollectSnapTargets(excludeNotes: _noteDrag.Select(d => d.Note).ToHashSet<Note>(ReferenceEqualityComparer.Instance));
     }
 
-    private TimeRef SnapNoteTime(double ms, bool snap) =>
-        snap ? Snapper.Snap(ms, Rulers, PxPerMs, Playhead.Ms, targets: _snapTargets) : Snapper.Place(ms, Rulers);
-
     private void DragNotesTo(double x, bool snap)
     {
         if (_noteAnchor is not { } a) return;
@@ -316,13 +313,8 @@ public sealed partial class TimelineViewModel
     {
         if (_noteDrag is not [var d] || d.End is not { } end0) return;
         double ms = Rulers.ToMs(end0) + XToMs(x) - _pressTimeMs;
-        var end = SnapNoteTime(ms, snap);
-        if (Rulers.ToMs(end) <= Rulers.ToMs(d.Note.HitTime))
-        {
-            // 最短一个节拍细分
-            double beat = Rulers.ToBeat(d.Note.HitTime);
-            end = TimeRef.Beat(Snapper.Normalize(beat + 1.0 / Math.Max(1, Snapper.BeatDivision)));
-        }
+        // 最短一个节拍细分
+        var end = TimePlacement.ClampHoldEnd(d.Note.HitTime, PlaceTime(ms, snap), Rulers, Snapper.BeatDivision);
         if (d.Note.HoldEnd != end)
             Session.Execute(new SetNoteTimesCommand([(d.Note, d.Note.HitTime, end)], "修改 Hold 长度"));
     }

@@ -417,9 +417,9 @@ public sealed class TimelineViewModelTests
         var s = new DocumentSession();
         s.Chart.Tempo.AddKeyframe(new TempoKeyframe(TimeRef.Ms(5000), 0));
         s.Chart.Tempo.AddKeyframe(new TempoKeyframe(TimeRef.Ms(10000), 120));
-        var r = Snapper.Free(7000, s.Chart.Rulers);
+        var r = TimePlacement.Free(7000, s.Chart.Rulers);
         Assert.AreEqual(TimeRef.Ms(7000), r);
-        Assert.AreEqual(RulerId.Beat, Snapper.Free(3000, s.Chart.Rulers).Ruler);
+        Assert.AreEqual(RulerId.Beat, TimePlacement.Free(3000, s.Chart.Rulers).Ruler);
     }
 
     [TestMethod]

@@ -103,35 +103,19 @@ public sealed partial class TimelineViewModel
             .Concat(line.Notes.SelectMany(n => PropertyCatalog.Note.Select(d => d.Get(n))));
 
     /// <summary>
-    /// 把被拖动的判定线整体平移到指针处。吸附时按锚点判定线的入点或出点 (取离吸附目标较近的一端);
-    /// 两端都无限时按按下处的时刻。其余时间都按 <see cref="Snapper.Shift"/> 等量平移。
+    /// 把被拖动的判定线整体平移到指针处。吸附时按锚点判定线的入点或出点 (取离吸附目标较近的一端, 见 <see cref="GroupTimeDrag.PlaceEdges"/>);
+    /// 两端都无限时按按下处的时刻。其余时间都按 <see cref="TimePlacement.Shift"/> 等量平移。
     /// </summary>
     private void MoveLayersTo(double x, bool snap)
     {
         if (_layerAnchor is null) return;
         double delta = XToMs(x) - _pressTimeMs;
         var anchor = _layerLines.First(l => ReferenceEquals(l.Line, _layerAnchor));
-        TimeRef? anchorStart = anchor.Start, anchorEnd = anchor.End;
+        // 两端都无限时按按下处的时刻
+        TimeRef[] edges = anchor is { Start: { } s0, End: { } e0 } ? [s0, e0] : [anchor.Start ?? anchor.End ?? Snapper.Place(_pressTimeMs, Rulers)];
+        var (anchorFrom, anchorTo) = GroupTimeDrag.PlaceEdges(Snapper, Rulers, edges, delta, snap, DragSnapOptions);
 
-        TimeRef anchorFrom = anchorStart ?? anchorEnd ?? Snapper.Place(_pressTimeMs, Rulers);
-        TimeRef anchorTo = Snapper.Place(Rulers.ToMs(anchorFrom) + delta, Rulers);
-        if (snap)
-        {
-            double best = double.PositiveInfinity;
-            foreach (var edge in new[] { anchorStart, anchorEnd, anchorStart is null && anchorEnd is null ? anchorFrom : (TimeRef?)null })
-            {
-                if (edge is not { } from) continue;
-                if (Snapper.TrySnap(Rulers.ToMs(from) + delta, Rulers, PxPerMs, out var to, out double dist, Playhead.Ms, targets: _snapTargets)
-                    && dist < best)
-                {
-                    best = dist;
-                    anchorFrom = from;
-                    anchorTo = to;
-                }
-            }
-        }
-
-        TimeRef Shift(TimeRef t) => Snapper.Shift(t, anchorFrom, anchorTo, Rulers);
+        TimeRef Shift(TimeRef t) => TimePlacement.Shift(t, anchorFrom, anchorTo, Rulers);
 
         var spans = _layerLines.Select(l => (l.Line, l.Start is { } s ? Shift(s) : (TimeRef?)null, l.End is { } e ? Shift(e) : (TimeRef?)null)).ToList();
         var changes = new List<KeyframeChange>();
@@ -155,7 +139,7 @@ public sealed partial class TimelineViewModel
     {
         if (_trimLine is not { } line) return;
         double ms = _trimOriginMs + XToMs(x) - _pressTimeMs;
-        var to = snap ? Snapper.Snap(ms, Rulers, PxPerMs, Playhead.Ms, targets: _snapTargets) : Snapper.Place(ms, Rulers);
+        var to = PlaceTime(ms, snap);
 
         // 至少留 1 像素
         double minLen = 1 / PxPerMs;
@@ -224,7 +208,7 @@ public sealed partial class TimelineViewModel
         {
             var from = (start ? line.Start : line.End) ?? Snapper.Place(start ? 0 : DurationMs, Rulers);
             if (Math.Abs(Rulers.ToMs(from) - Rulers.ToMs(to)) < 1e-9) continue;
-            TimeRef Shift(TimeRef t) => Snapper.Shift(t, from, to, Rulers);
+            TimeRef Shift(TimeRef t) => TimePlacement.Shift(t, from, to, Rulers);
 
             // 被移动的那一端无限时变为游标处; 另一端无限时仍然无限
             TimeRef? newStart = line.Start is { } s ? Shift(s) : start ? to : null;

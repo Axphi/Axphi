@@ -222,14 +222,23 @@ public sealed partial class TimelineViewModel
     {
         if (_meterDragAnchor is not { } anchor || _meterDragItems.Count == 0) return;
         double ms = _meterDragAnchorMs + XToMs(x) - _pressTimeMs;
-        var anchorTo = snap ? Snapper.Snap(ms, Rulers, PxPerMs, Playhead.Ms, targets: _snapTargets) : Snapper.Place(ms, Rulers);
-        var moved = new List<MeterPoint>(_meterDragItems.Count);
-        foreach (var p in _meterDragItems)
+        // 抓着的吸附, 其余等量平移 (见 GroupTimeDrag)
+        var times = _meterDragItems.Select(p => p.Time).ToList();
+        int grabbed = _meterDragItems.FindIndex(p => ReferenceEquals(p, anchor));
+        if (grabbed < 0)
         {
-            var t = ReferenceEquals(p, anchor) ? anchorTo : Snapper.Shift(p.Time, anchor.Time, anchorTo, Rulers);
+            // 按下的没有一起拖 (没选中): 仍按它算平移
+            times.Add(anchor.Time);
+            grabbed = times.Count - 1;
+        }
+        var placed = PlaceGroup(times, grabbed, ms, snap, GroupDragSnap.Grabbed);
+        var anchorTo = placed[grabbed];
+        var moved = new List<MeterPoint>(_meterDragItems.Count);
+        for (int i = 0; i < _meterDragItems.Count; i++)
+        {
             // 第 0 拍是全曲的基础拍号: 拖不到它上面及以前
-            if (!(Rulers.ToBeat(t) > MeterMap.Epsilon)) return;
-            moved.Add(p with { Time = t });
+            if (!(Rulers.ToBeat(placed[i]) > MeterMap.Epsilon)) return;
+            moved.Add(_meterDragItems[i] with { Time = placed[i] });
         }
         // 拖动的放在自己的时刻 (落到别的拍号点上时代替它), 别的拍号点跟着小节
         var points = Meters.Rearrange(_meterDragItems, moved, before: _meterDragBase);

@@ -78,40 +78,23 @@ public sealed partial class TimelineViewModel
         double delta = XToMs(x) - _pressTimeMs;
         double minLen = 1 / PxPerMs;
 
-        TimeRef SnapOrFree(double ms) =>
-            snap ? Snapper.Snap(ms, Rulers, PxPerMs, Playhead.Ms, targets: _snapTargets) : Snapper.Place(ms, Rulers);
-
         switch (_workZone)
         {
             case WorkAreaZone.Start:
-                var s = SnapOrFree(startMs + delta);
+                var s = PlaceTime(startMs + delta, snap);
                 if (Rulers.ToMs(s) > endMs - minLen) s = Snapper.Place(endMs - minLen, Rulers, -1);
                 meta.WorkAreaStart = s;
                 break;
             case WorkAreaZone.End:
-                var e = SnapOrFree(endMs + delta);
+                var e = PlaceTime(endMs + delta, snap);
                 if (Rulers.ToMs(e) < startMs + minLen) e = Snapper.Place(startMs + minLen, Rulers, +1);
                 meta.WorkAreaEnd = e;
                 break;
             case WorkAreaZone.Body:
                 // 整体移动: 两端中离吸附目标较近的一端吸附, 另一端等量平移
-                TimeRef from = startRef, to = Snapper.Place(startMs + delta, Rulers);
-                if (snap)
-                {
-                    double best = double.PositiveInfinity;
-                    foreach (var edge in new[] { startRef, endRef })
-                    {
-                        if (Snapper.TrySnap(Rulers.ToMs(edge) + delta, Rulers, PxPerMs, out var t, out double dist, Playhead.Ms, targets: _snapTargets)
-                            && dist < best)
-                        {
-                            best = dist;
-                            from = edge;
-                            to = t;
-                        }
-                    }
-                }
-                meta.WorkAreaStart = Snapper.Shift(startRef, from, to, Rulers);
-                meta.WorkAreaEnd = Snapper.Shift(endRef, from, to, Rulers);
+                var (from, to) = GroupTimeDrag.PlaceEdges(Snapper, Rulers, [startRef, endRef], delta, snap, DragSnapOptions);
+                meta.WorkAreaStart = TimePlacement.Shift(startRef, from, to, Rulers);
+                meta.WorkAreaEnd = TimePlacement.Shift(endRef, from, to, Rulers);
                 break;
         }
         Invalidate();
@@ -205,7 +188,7 @@ public sealed partial class TimelineViewModel
     private void DragDurationTo(double x, bool snap)
     {
         double ms = _durationOrigMs + XToMs(x) - _pressTimeMs;
-        var to = snap ? Snapper.Snap(ms, Rulers, PxPerMs, Playhead.Ms, targets: _snapTargets) : Snapper.Place(ms, Rulers);
+        var to = PlaceTime(ms, snap);
         double end = Math.Round(Math.Max(Rulers.ToMs(to), MinDurationMs), 3);
         if (!double.IsFinite(end) || Math.Abs(end - DurationMs) < 0.0005) return;
         _scrollExtentHoldMs = Math.Max(_scrollExtentHoldMs, end);

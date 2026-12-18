@@ -164,7 +164,7 @@ public sealed partial class LineEditorViewModel
         {
             // 第二次单击: 确定结尾 (不早于最短长度)
             var end = SnapTime(YToMs(y), snap);
-            if (Rulers.ToMs(end) <= Rulers.ToMs(hStart)) end = MinimumEnd(hStart);
+            end = TimePlacement.ClampHoldEnd(hStart, end, Rulers, Snapper.BeatDivision);
             var hold = CreateNote(NoteKind.Hold, hx, hStart, end);
             PendingHold = null;
             OnPropertyChanged(nameof(PlacementHint));
@@ -428,15 +428,11 @@ public sealed partial class LineEditorViewModel
     }
 
     /// <summary>Hold 的最短长度: 一个节拍细分。</summary>
-    private TimeRef MinimumEnd(TimeRef start)
-    {
-        double beat = Rulers.ToBeat(start);
-        return TimeRef.Beat(Snapper.Normalize(beat + 1.0 / Math.Max(1, Snapper.BeatDivision)));
-    }
+    private TimeRef MinimumEnd(TimeRef start) => TimePlacement.MinimumHoldEnd(start, Rulers, Snapper.BeatDivision);
 
     private void SetHoldEnd(Note note, TimeRef hit, TimeRef end, string description)
     {
-        if (Rulers.ToMs(end) <= Rulers.ToMs(hit)) end = MinimumEnd(hit);
+        end = TimePlacement.ClampHoldEnd(hit, end, Rulers, Snapper.BeatDivision);
         if (note.HoldEnd == end) return;
         Session.Execute(new SetNoteTimesCommand([(note, note.HitTime, end)], description));
     }

@@ -161,7 +161,7 @@ public sealed class NoteInspectorViewModel : ObservableObject
         if (kind == NoteKind.Hold)
         {
             var ends = notes.Where(n => n.HoldEnd is null)
-                .Select(n => (n, n.HitTime, (TimeRef?)TimeRef.Beat(Snapper.Normalize(Rulers.ToBeat(n.HitTime) + 1))))
+                .Select(n => (n, n.HitTime, (TimeRef?)TimeRef.Beat(TimePlacement.Normalize(Rulers.ToBeat(n.HitTime) + 1))))
                 .ToList();
             if (ends.Count > 0) Session.Execute(new SetNoteTimesCommand(ends, "修改" + Kind.Name));
         }

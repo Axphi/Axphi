@@ -556,7 +556,7 @@ public sealed partial class TimelineViewModel : ObservableObject
     /// 间距小于 <see cref="MinGridPx"/> 的层级不画。
     /// <see cref="GridLine.Level"/>: 3 小节, 2 拍 (拍号的分母音符), 1 吸附细分, 0 更细。
     /// <para>BPM 为 0 的冻结里拍子不走, 没有网格线; 冻结结束 (拍子接着走) 的地方再画一条冻结那一拍的线 (不写标签; 那一拍不在线上时按吸附细分画),
-    /// 那里是冻结 (只有毫秒) 和拍子的交界, 也是吸附目标 (见 <see cref="Snapper"/>)。最后是无限冻结时, 网格画到冻结的那一拍为止。</para>
+    /// 那里是冻结 (只有毫秒) 和拍子的交界, 也是吸附目标 (见 <see cref="TimePlacement"/>)。最后是无限冻结时, 网格画到冻结的那一拍为止。</para>
     /// </summary>
     public IReadOnlyList<GridLine> BeatGrid()
     {
@@ -1257,18 +1257,7 @@ public sealed partial class TimelineViewModel : ObservableObject
     public void StepTick(int steps)
     {
         if (steps == 0) return;
-        int div = Math.Max(1, Snapper.BeatDivision), dir = Math.Sign(steps);
-        var display = DisplayRulers;
-        double ms = Playhead.Ms;
-        for (int i = 0; i < Math.Abs(steps); i++)
-        {
-            const double eps = 1e-3;
-            double next = double.NaN;
-            foreach (var t in display.TicksAround(ms + dir * eps, div))
-                if (dir > 0 ? t.Ms > ms + eps && !(t.Ms >= next) : t.Ms < ms - eps && !(t.Ms <= next)) next = t.Ms;
-            if (!double.IsFinite(next)) break;
-            ms = next;
-        }
+        double ms = TimePlacement.Step(Playhead.Ms, steps, DisplayRulers, Snapper.BeatDivision);
         if (double.IsFinite(ms)) Playhead.Ms = ClampTime(ms);
         EnsurePlayheadVisible();
     }

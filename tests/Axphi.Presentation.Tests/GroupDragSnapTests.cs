@@ -161,14 +161,14 @@ public sealed class GroupDragSnapTests
         var to = TimeRef.Beat(10); // +6 拍, 跨过变速
 
         // R1 上的第 2 格 (第 5 拍) 跟着平移 6 拍 = 第 14 格 (第 11 拍), 不是按毫秒差 (那样会到第 12 拍)
-        var moved = Snapper.Shift(new TimeRef(id, 2), from, to, rulers);
+        var moved = TimePlacement.Shift(new TimeRef(id, 2), from, to, rulers);
         Assert.AreEqual(id, moved.Ruler, "仍留在自己的尺子上");
         Assert.AreEqual(14, moved.Local, 1e-9);
         // B0 上的按拍差
-        Assert.AreEqual(TimeRef.Beat(11), Snapper.Shift(TimeRef.Beat(5), from, to, rulers));
+        Assert.AreEqual(TimeRef.Beat(11), TimePlacement.Shift(TimeRef.Beat(5), from, to, rulers));
         // T0 上的按毫秒差
         double msDelta = rulers.ToMs(to) - rulers.ToMs(from);
-        Assert.AreEqual(TimeRef.Ms(100 + msDelta), Snapper.Shift(TimeRef.Ms(100), from, to, rulers));
+        Assert.AreEqual(TimeRef.Ms(100 + msDelta), TimePlacement.Shift(TimeRef.Ms(100), from, to, rulers));
     }
 
     // ================= 设置 =================

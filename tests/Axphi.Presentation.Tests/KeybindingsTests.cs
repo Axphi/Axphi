@@ -1021,6 +1021,35 @@ public sealed class KeybindingsTests
         }
     }
 
+    [TestMethod]
+    public void MainWindow_N_WorkAreaEndOutsideEditMode_RevealsNotesInEditMode_ShiftNAlways()
+    {
+        var main = CreateMainWindow(new NullDialogs());
+        var r = main.Registry;
+        Assert.IsEmpty(r.FindConflicts(), "N 分给了互斥的场合, 不算冲突");
+        Assert.IsFalse(r.Find("view.revealNotes")!.WorksInTextInput);
+        var line = main.Session.Chart.Lines[0];
+        main.Timeline.SelectLine(line, toggle: false);
+
+        // 预览模式: N = 设置工作区结尾 (同 AE)
+        Assert.AreEqual("time.workEnd", CommandRegistry.Pick(WithGesture(r, "N"), inTextInput: false)!.Id);
+        // Shift+N 任何时候都是 note 行
+        CommandRegistry.Pick(WithGesture(r, "Shift+N"), inTextInput: false)!.Command.Execute(null);
+        Assert.IsTrue(main.Timeline.Rows.OfType<Axphi.Presentation.Timeline.NoteRow>().Any(), "Shift+N 加入 note 行");
+        CommandRegistry.Pick(WithGesture(r, "Shift+N"), inTextInput: false)!.Command.Execute(null);
+        Assert.IsFalse(main.Timeline.Rows.OfType<Axphi.Presentation.Timeline.NoteRow>().Any());
+
+        // 判定线编辑模式: N = 只显示 note 行
+        main.LineEditor.Layout = Axphi.Presentation.LineEditor.CenterLayout.Overlay;
+        var n = CommandRegistry.Pick(WithGesture(r, "N"), inTextInput: false)!;
+        Assert.AreEqual("view.revealNotes", n.Id);
+        n.Command.Execute(null);
+        Assert.IsEmpty(Shown(main, line), "只显示 note 行, 不显示属性");
+        Assert.IsTrue(main.Timeline.Rows.OfType<Axphi.Presentation.Timeline.NoteRow>().Any());
+        CommandRegistry.Pick(WithGesture(r, "N"), inTextInput: false)!.Command.Execute(null);
+        Assert.IsFalse(main.Timeline.IsLineExpanded(line), "再按一次折叠");
+    }
+
     private static string[] Shown(MainWindowViewModel main, Axphi.Core.Model.JudgeLine line) =>
         main.Timeline.Rows.OfType<Axphi.Presentation.Timeline.PropertyRow>()
             .Where(p => ReferenceEquals(p.Owner, line) && p.NoteOwner is null).Select(p => p.Id).ToArray();

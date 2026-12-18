@@ -63,10 +63,15 @@ public sealed partial class LineEditorViewModel : ObservableObject
         Selection = selection;
         Preview = preview;
         playhead.PropertyChanged += (_, _) => Invalidate();
-        selection.Changed += (_, _) => Invalidate();
+        selection.Changed += (_, _) =>
+        {
+            Invalidate();
+            RefreshAnchorMode();
+        };
         session.ModelChanged += (_, _) =>
         {
             _notes = null;
+            RefreshAnchorMode();
             if (ActiveLine is { } l && session.Chart.FindLine(l.Id) is null) ActiveLine = null;
             Invalidate();
         };
@@ -77,6 +82,7 @@ public sealed partial class LineEditorViewModel : ObservableObject
             if (lines.Count == 1) ActiveLine = lines[0];
         };
         timeline.EditLineRequested += (_, line) => OpenFor(line);
+        timeline.StopEditLineRequested += (_, _) => Layout = CenterLayout.Preview;
         // 坐标写法改了: 放置预览旁的 x 按新写法显示
         Preferences.PropertyChanged += (_, e) =>
         {

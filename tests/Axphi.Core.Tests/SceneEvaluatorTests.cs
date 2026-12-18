@@ -267,4 +267,24 @@ public sealed class SceneEvaluatorTests
         Assert.IsEmpty(f.Notes);
         Assert.HasCount(1, eval.Evaluate(600).Notes);
     }
+
+    [TestMethod]
+    public void CullScale_NotesOutsideMultipleOfScreenSkipped_Clamped()
+    {
+        var (_, line, eval) = Create();
+        var note = new Note(NoteKind.Tap, TimeRef.Ms(1000));
+        note.Properties.Position.InitialValue = new Vec2(20, 0); // 画面半宽 8: 默认 3 倍时半宽 24, 2 倍时 16
+        line.AddNote(note);
+
+        Assert.AreEqual(SceneMetrics.DefaultCullScale, eval.CullScale);
+        Assert.HasCount(1, eval.Evaluate(0).Notes, "默认 3 倍画面: x = 20 在范围里");
+        eval.CullScale = 2;
+        Assert.IsEmpty(eval.Evaluate(0).Notes, "2 倍画面: x = 20 在范围外, 不计算");
+        eval.CullScale = 0;
+        Assert.AreEqual(SceneMetrics.MinCullScale, eval.CullScale, "夹到最小值");
+        eval.CullScale = double.NaN;
+        Assert.AreEqual(SceneMetrics.DefaultCullScale, eval.CullScale, "不是有限数: 默认值");
+        eval.CullScale = 1e9;
+        Assert.AreEqual(SceneMetrics.MaxCullScale, eval.CullScale);
+    }
 }

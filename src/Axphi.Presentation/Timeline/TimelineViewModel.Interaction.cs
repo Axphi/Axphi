@@ -457,6 +457,12 @@ public sealed partial class TimelineViewModel
                 return;
             case HeaderZone.EditLine:
                 var editRow = (LineRow)hit.Row;
+                // 正在编辑的线再点一次: 退出判定线编辑模式 (开关); 别的线: 换成编辑它
+                if (ReferenceEquals(EditingLine, editRow.Line))
+                {
+                    StopEditLineRequested?.Invoke(this, EventArgs.Empty);
+                    return;
+                }
                 if (!IsSelected(editRow)) SelectRow(editRow, false, false);
                 RequestEditLine(editRow.Line);
                 return;
@@ -1246,6 +1252,9 @@ public sealed partial class TimelineViewModel
 
     /// <summary>打开判定线编辑区编辑 <paramref name="line"/> (轨道头的编辑按钮、右键菜单)。</summary>
     public void RequestEditLine(JudgeLine line) => EditLineRequested?.Invoke(this, line);
+
+    /// <summary>请求退出判定线编辑模式 (再点一次正在编辑的线的编辑按钮; 判定线编辑区订阅它)。</summary>
+    public event EventHandler? StopEditLineRequested;
 
     /// <summary>判定线编辑区正在编辑的线 (编辑区打开时; 轨道头上它的编辑按钮高亮)。由编辑区设置。</summary>
     public JudgeLine? EditingLine

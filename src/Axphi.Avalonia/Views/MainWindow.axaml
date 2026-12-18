@@ -9,6 +9,7 @@
         xmlns:c="using:Axphi.Controls"
         xmlns:input="using:Axphi.Input"
         xmlns:tlvm="using:Axphi.Presentation.Timeline"
+        xmlns:model="using:Axphi.Core.Model"
         mc:Ignorable="d" d:DesignWidth="1600" d:DesignHeight="900"
         x:Class="Axphi.Views.MainWindow"
         x:DataType="vm:MainWindowViewModel"
@@ -126,6 +127,7 @@
                     <MenuItem Header="只显示旋转" Command="{Binding Timeline.ShowOnlyPropertyCommand}" CommandParameter="rotation" Tag="view.revealRotation" />
                     <MenuItem Header="只显示不透明度" Command="{Binding Timeline.ShowOnlyPropertyCommand}" CommandParameter="opacity" Tag="view.revealOpacity" />
                     <MenuItem Header="只显示速度" Command="{Binding Timeline.ShowOnlyPropertyCommand}" CommandParameter="speed" Tag="view.revealSpeed" />
+                    <MenuItem Header="只显示 note 行" Command="{Binding Timeline.ShowOnlyPropertyCommand}" CommandParameter="notes" Tag="view.revealNotes" />
                 </MenuItem>
                 <Separator />
                 <MenuItem Header="重置预览视图" Command="{Binding Preview.ResetViewCommand}" Tag="view.resetPreview" />
@@ -160,6 +162,18 @@
                 </Style>
                 <!-- 编辑区工具条: 当前的放置种类要一眼看出来 -->
                 <Style Selector="ToggleButton.tool:checked /template/ ContentPresenter#PART_ContentPresenter">
+                    <Setter Property="Background" Value="{StaticResource AxAccentBrush}" />
+                    <Setter Property="Foreground" Value="White" />
+                </Style>
+                <!-- 编辑区左下角的锚点模式: 选中的 note 当前的模式亮起 -->
+                <Style Selector="Button.anchorMode">
+                    <Setter Property="Focusable" Value="False" />
+                    <Setter Property="Padding" Value="6,0" />
+                    <Setter Property="FontSize" Value="11" />
+                    <Setter Property="Height" Value="20" />
+                    <Setter Property="MinHeight" Value="20" />
+                </Style>
+                <Style Selector="Button.anchorMode.on /template/ ContentPresenter#PART_ContentPresenter">
                     <Setter Property="Background" Value="{StaticResource AxAccentBrush}" />
                     <Setter Property="Foreground" Value="White" />
                 </Style>
@@ -241,6 +255,20 @@
                         <preview:PreviewCanvas x:Name="Preview" Grid.ColumnSpan="3" />
                         <GridSplitter x:Name="CenterSplitter" Grid.Column="1" ResizeDirection="Columns" IsVisible="False" />
                         <lineEditor:LineEditorCanvas x:Name="LineEditorView" Grid.ColumnSpan="3" IsVisible="False" />
+                        <!-- 编辑区左下角: 选中 note 的锚点模式 (同属性面板 Note 页; 列和显示跟着编辑区, 见 ApplyCenterLayout) -->
+                        <Border x:Name="NoteAnchorBar" Grid.ColumnSpan="3" IsVisible="False" HorizontalAlignment="Left" VerticalAlignment="Bottom"
+                                Margin="6" Padding="6,3" CornerRadius="3" Background="#D0202020"
+                                ToolTip.Tip="选中 note 的锚点模式 (变换的原点): 自身 = note 中心, 落点 = note 在判定线上的垂直落点, 线中心 = 判定线中心。没有选中 note 时不可用">
+                            <StackPanel Orientation="Horizontal" Spacing="2">
+                                <TextBlock Classes="label" Text="锚点" FontSize="11" VerticalAlignment="Center" Margin="0,0,4,0" />
+                                <Button Classes="anchorMode" Classes.on="{Binding LineEditor.IsAnchorSelf}" Content="自身"
+                                        Command="{Binding LineEditor.SetAnchorModeCommand}" CommandParameter="{x:Static model:NoteAnchorMode.Self}" />
+                                <Button Classes="anchorMode" Classes.on="{Binding LineEditor.IsAnchorLandingPoint}" Content="落点"
+                                        Command="{Binding LineEditor.SetAnchorModeCommand}" CommandParameter="{x:Static model:NoteAnchorMode.LandingPoint}" />
+                                <Button Classes="anchorMode" Classes.on="{Binding LineEditor.IsAnchorLineCenter}" Content="线中心"
+                                        Command="{Binding LineEditor.SetAnchorModeCommand}" CommandParameter="{x:Static model:NoteAnchorMode.LineCenter}" />
+                            </StackPanel>
+                        </Border>
                     </Grid>
                 </DockPanel>
             </Border>
@@ -278,6 +306,11 @@
                                     <Slider Grid.Column="2" Minimum="0" Maximum="1" Value="{Binding Preview.BackgroundDim}"
                                             Focusable="False" VerticalAlignment="Center" Margin="10,-10,0,-10" />
                                 </Grid>
+                                <WrapPanel>
+                                    <TextBlock Classes="label" Text="Note 剔除范围 (画面的几倍)" Margin="0,0,8,0" VerticalAlignment="Center" />
+                                    <c:ValueBox Width="64" Source="{Binding NoteCullScale}"
+                                                ToolTip.Tip="画面的几倍 (宽、高各乘这个数, 画面居中; 1.2 ~ 50, 默认 3)。中心在这个范围外的 note 不计算、不画, 缩小预览时才看得出区别。调大能看到更远的 note, 但 note 多时更卡。保存在本机, 所有工程共用" />
+                                </WrapPanel>
                             </StackPanel>
                         </ScrollViewer>
                     </TabItem>

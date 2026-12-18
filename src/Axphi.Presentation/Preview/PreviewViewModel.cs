@@ -44,6 +44,14 @@ public sealed partial class PreviewViewModel : ObservableObject
             OnPropertyChanged(nameof(ShowGameHud));
         };
         cache.Changed += (_, _) => OnPropertyChanged(nameof(CacheInfo));
+        // note 剔除范围 (显示面板里的设置, 存在本机): 改了以后缓存作废, 重画
+        cache.CullScale = timeline.Preferences.NoteCullScale;
+        timeline.Preferences.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName != nameof(Services.UserPreferences.NoteCullScale)) return;
+            cache.CullScale = timeline.Preferences.NoteCullScale;
+            Invalidate();
+        };
     }
 
     public DocumentSession Session { get; }

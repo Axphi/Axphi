@@ -46,6 +46,12 @@ public sealed partial class TimelineViewModel : ObservableObject
     private TrackNode? _rangeAnchor;
     private bool _noteRowsExpanded = true;
 
+    /// <summary>
+    /// 属性显示在时间线上的 note: 最近一次恰好选中的那一个。取消选中 (例如在它的属性行空白处单击) 后仍然显示,
+    /// 直到明确收起: 点 note 行的小三角折叠、折叠所在的判定线 (这两种在它没被选中时), 选中别的 note (一个或多个), 或者它被删除。
+    /// </summary>
+    private Note? _propertiesNote;
+
     public TimelineViewModel(DocumentSession session, Playhead playhead, AudioTrack audio, PlaybackController playback, FrameCache cache,
         NoteSelection notes, UserPreferences? preferences = null)
     {
@@ -70,10 +76,13 @@ public sealed partial class TimelineViewModel : ObservableObject
         Audio = audio;
         Playback = playback;
         Notes = notes;
-        // 只选中一个 note 时, 它的属性显示在所属判定线下
+        // 只选中一个 note 时, 它的属性显示在所属判定线下 (取消选中后保留, 见 _propertiesNote)
         notes.Changed += (_, e) =>
         {
             _rowsDirty = true;
+            // 单独选中一个 note: 显示它的属性; 选中多个: 不显示某一个的 (同以前); 取消选中 (没有选中的): 保留
+            if (SingleSelectedNote() is { } single) _propertiesNote = single.Note;
+            else if (notes.Count > 1) _propertiesNote = null;
             DropKeyframesForNewNotes(e is NoteSelectionChangedEventArgs { IsAdditive: true });
             Invalidate();
         };
@@ -304,6 +313,7 @@ public sealed partial class TimelineViewModel : ObservableObject
         CancelRulerCreation();
         _expandedLines.Clear();
         _revealFilters.Clear();
+        _propertiesNote = null;
         _selectedKeyframes.Clear();
         _selectedMeterBeats.Clear();
         _selectedNodes.Clear();
@@ -348,7 +358,7 @@ public sealed partial class TimelineViewModel : ObservableObject
         for (int i = 0; i < Chart.Lines.Count; i++) labelIndex[Chart.Lines[i].Id] = i;
         var props = PropertyCatalog.Visible(PropertyCatalog.Line, Chart.IsIllegalMode).ToList();
         var noteProps = PropertyCatalog.Visible(PropertyCatalog.Note, Chart.IsIllegalMode).ToList();
-        var single = SingleSelectedNote();
+        var shownNote = PropertiesNote();
         var selectedLines = Notes.WithLines().Select(x => x.Line).ToHashSet<JudgeLine>(ReferenceEqualityComparer.Instance);
 
         void Walk(LineGroup group, int depth)
@@ -368,12 +378,13 @@ public sealed partial class TimelineViewModel : ObservableObject
                         foreach (var p in props)
                             if (IsPropertyShown(line, p.Id)) AddProperty(new PropertyRow(line, p) { Depth = depth + 1 });
 
-                    // note 行 (所有 note): 判定线展开 (按 U 筛选属性时不算), 或线上有选中的 note 时显示 (选中 note 就是想看它)
-                    var sel = single is { } sn && ReferenceEquals(sn.Line, line) ? sn.Note : null;
-                    if (expanded && !IsRevealFiltered(line) || sel is not null || selectedLines.Contains(line))
+                    // note 行 (所有 note): 判定线展开 (按 U / A P S R T 筛选属性时要筛选出了 note 行, 见 N 键),
+                    // 线上有选中的 note, 或者线上的 note 正在显示属性时显示 (选中 note 就是想看它)
+                    var sel = shownNote is { } sn && ReferenceEquals(sn.Line, line) ? sn.Note : null;
+                    if (expanded && IsPropertyShown(line, NotesRevealId) || sel is not null || selectedLines.Contains(line))
                     {
                         rows.Add(new NoteRow(line, sel, _noteRowsExpanded) { Depth = depth + 1, Height = NoteRowHeightOf(line) });
-                        // 恰好选中一个 note 时, 下面是它的属性
+                        // 显示属性的那个 note (见 PropertiesNote) 在这条线上时, 下面是它的属性
                         if (sel is not null && _noteRowsExpanded)
                             foreach (var p in noteProps) AddProperty(new PropertyRow(line, sel, p) { Depth = depth + 2 });
                     }
@@ -410,15 +421,31 @@ public sealed partial class TimelineViewModel : ObservableObject
                 // 点小三角清除 U 的筛选 (同 AE): 筛选中 (展开着) 时折叠, 再点展开全部属性
                 _revealFilters.Remove(l.Line.Id);
                 if (!_expandedLines.Remove(l.Line.Id)) _expandedLines.Add(l.Line.Id);
+                // 折叠判定线也收起它下面没选中的 note 的属性 (选中的 note 仍然显示)
+                else if (PropertiesNote() is { } pn && ReferenceEquals(pn.Line, l.Line)) UnpinPropertiesNoteIfUnselected();
                 break;
             case NoteRow { CanExpand: true }:
                 _noteRowsExpanded = !_noteRowsExpanded;
+                if (!_noteRowsExpanded) UnpinPropertiesNoteIfUnselected();
                 break;
             default:
                 return;
         }
         _rowsDirty = true;
         Session.NotifyViewStateChanged();
+    }
+
+    /// <summary>
+    /// 属性显示在时间线上的 note 和它所在的判定线 (最近一次恰好选中的那一个, 取消选中后仍然保留, 见 <see cref="_propertiesNote"/>);
+    /// 没有或它已经不在谱面里时为 null。
+    /// </summary>
+    public (JudgeLine Line, Note Note)? PropertiesNote() =>
+        _propertiesNote is { } n && Notes.Locate(n) is { } loc ? (loc.Line, n) : null;
+
+    /// <summary>明确收起 note 属性时: 它没被选中就不再显示 (选中的 note 仍然显示, 见 <see cref="RebuildRows"/>)。</summary>
+    private void UnpinPropertiesNoteIfUnselected()
+    {
+        if (_propertiesNote is { } n && !Notes.Contains(n)) _propertiesNote = null;
     }
 
     /// <summary>恰好选中一个 note 时返回它和所在的判定线。</summary>

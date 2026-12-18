@@ -1,6 +1,5 @@
 using Axphi.Core.Animation;
 using Axphi.Core.Editing;
-using Axphi.Core.History;
 using Axphi.Core.Model;
 using Axphi.Core.Timing;
 using Axphi.Presentation.Documents;
@@ -99,27 +98,15 @@ public sealed class NoteInspectorViewModel : ObservableObject
 
     // ---------------- 锚点模式 (不可动画) ----------------
 
-    public static IReadOnlyList<ChoiceOption<NoteAnchorMode>> AnchorModes { get; } =
-    [
-        new(NoteAnchorMode.Self, "自身"),
-        new(NoteAnchorMode.LandingPoint, "落点"),
-        new(NoteAnchorMode.LineCenter, "判定线中心"),
-    ];
+    public static IReadOnlyList<ChoiceOption<NoteAnchorMode>> AnchorModes => NoteAnchorModes.Options;
 
     /// <summary>锚点模式; 各 note 不同时为 null (显示"混合")。</summary>
     public ChoiceOption<NoteAnchorMode>? AnchorMode
     {
-        get => Common(n => n.AnchorMode) is { } m ? AnchorModes.First(o => o.Value == m) : null;
+        get => NoteAnchorModes.Common(_notes) is { } m ? AnchorModes.First(o => o.Value == m) : null;
         set
         {
-            if (value is null || _notes.Count == 0) return;
-            var notes = _notes.Where(n => n.AnchorMode != value.Value).ToList();
-            if (notes.Count == 0) return;
-            const string desc = "修改锚点模式";
-            using var tx = Session.BeginTransaction(desc);
-            foreach (var n in notes)
-                Session.Execute(new SetValueCommand<NoteAnchorMode>(desc, n, nameof(Note.AnchorMode), v => n.AnchorMode = v, n.AnchorMode, value.Value));
-            tx.Commit();
+            if (value is not null) NoteAnchorModes.Apply(Session, _notes.ToList(), value.Value);
         }
     }
 

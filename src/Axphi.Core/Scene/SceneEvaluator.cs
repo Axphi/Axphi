@@ -44,6 +44,21 @@ public sealed class SceneEvaluator(Chart chart)
     /// </summary>
     public bool ForceFixedHoldTails { get; init; }
 
+    /// <summary>
+    /// 保留的范围是画面的几倍 (宽、高各乘这个数, 画面居中; 默认 <see cref="SceneMetrics.DefaultCullScale"/>):
+    /// 中心在范围外的 note (Hold 要头尾都在外面) 不计算、不画。夹到 <see cref="SceneMetrics.MinCullScale"/>~<see cref="SceneMetrics.MaxCullScale"/>;
+    /// 改了以后已经求出的帧不会变, 帧缓存要清掉 (见 Presentation 的 FrameCache)。
+    /// </summary>
+    public double CullScale
+    {
+        get => _cullScale;
+        set => _cullScale = double.IsFinite(value)
+            ? Math.Clamp(value, SceneMetrics.MinCullScale, SceneMetrics.MaxCullScale)
+            : SceneMetrics.DefaultCullScale;
+    }
+
+    private double _cullScale = SceneMetrics.DefaultCullScale;
+
     private ITimeResolver Time => Chart.Rulers;
 
     /// <summary>谱面 (判定线、note、关键帧、BPM) 改了。</summary>
@@ -278,8 +293,8 @@ public sealed class SceneEvaluator(Chart chart)
         };
     }
 
-    private static bool OutOfView(Vec2 p) =>
-        Math.Abs(p.X) > SceneMetrics.CullHalfWidth || Math.Abs(p.Y) > SceneMetrics.CullHalfHeight || !double.IsFinite(p.X + p.Y);
+    private bool OutOfView(Vec2 p) =>
+        Math.Abs(p.X) > SceneMetrics.Width / 2 * _cullScale || Math.Abs(p.Y) > SceneMetrics.Height / 2 * _cullScale || !double.IsFinite(p.X + p.Y);
 
     // ================= 打击特效 =================
 

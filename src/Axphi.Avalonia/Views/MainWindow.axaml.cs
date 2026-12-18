@@ -91,6 +91,9 @@ public partial class MainWindow : Window
         Grid.SetColumnSpan(LineEditorView, split ? 1 : 3);
         CenterSplitter.IsVisible = split;
         LineEditorView.IsVisible = layout != CenterLayout.Preview;
+        Grid.SetColumn(NoteAnchorBar, split ? 2 : 0);
+        Grid.SetColumnSpan(NoteAnchorBar, split ? 1 : 3);
+        NoteAnchorBar.IsVisible = LineEditorView.IsVisible;
         LineEditorView.InvalidateVisual();
         OverlayToggle.IsChecked = layout == CenterLayout.Overlay;
         SplitToggle.IsChecked = split;

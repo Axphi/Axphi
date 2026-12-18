@@ -136,15 +136,95 @@ public sealed class ExpressionTimeoutTests
         Assert.AreEqual(ExpressionRuntime.TimeoutError, rt.ErrorOf(b.Properties.Rotation));
     }
 
+    /// <summary>
+    /// 假的钟: 每次求值开始时读一次钟 (返回现在), 之后的读数都已经过了 <see cref="NextRunTakes"/> 设的时间, 好像这一次求值跑得很慢。
+    /// 不设就不走 (只有语句数上限起作用)。和机器忙不忙无关。
+    /// </summary>
+    private sealed class SlowClock : TimeProvider
+    {
+        private long _now;
+        private long _pending;
+
+        public void NextRunTakes(long ms) => _pending = ms;
+
+        public override long TimestampFrequency => 1000;
+
+        public override long GetTimestamp()
+        {
+            long now = _now;
+            _now += _pending;
+            _pending = 0;
+            return now;
+        }
+    }
+
+    private const string Heavy = "var s = 0; for (var i = 0; i < 20000; i++) s += i % 3; return s;";
+
+    private static (Chart Chart, AnimatedProperty<double> Rot, ExpressionRuntime Rt, SlowClock Clock) CreateWithClock(string expression)
+    {
+        var chart = new Chart(120);
+        var a = new JudgeLine { Name = "A" };
+        chart.AddLine(a);
+        var clock = new SlowClock();
+        var rt = new ExpressionRuntime(clock);
+        var rot = a.Properties.Rotation;
+        rot.ExpressionText = expression;
+        rot.ExpressionEnabled = true;
+        rt.Bind(chart);
+        return (chart, rot, rt, clock);
+    }
+
     [TestMethod]
     public void NormalHeavyExpression_NotStopped()
     {
-        var (chart, a, _, rt) = Create();
-        var rot = a.Properties.Rotation;
-        rot.ExpressionText = "var s = 0; for (var i = 0; i < 20000; i++) s += i % 3; return s;";
-        rot.ExpressionEnabled = true;
-        rt.Bind(chart);
+        // 第一次运行 (冷启动, JIT) 慢: 超过平时的上限, 但在第一次运行的上限以内, 不停用
+        var (chart, rot, rt, clock) = CreateWithClock(Heavy);
+        clock.NextRunTakes((ExpressionRuntime.TimeLimitMs + ExpressionRuntime.FirstRunTimeLimitMs) / 2);
         Assert.AreEqual(19999, rot.Evaluate(0, chart.Rulers));
         Assert.IsNull(rt.ErrorOf(rot));
+        // 之后正常的速度
+        Assert.AreEqual(19999, rot.Evaluate(100, chart.Rulers));
+        Assert.IsNull(rt.ErrorOf(rot));
+    }
+
+    [TestMethod]
+    public void HeavyExpression_TooSlowAfterTheFirstRun_Stopped()
+    {
+        var (chart, rot, rt, clock) = CreateWithClock(Heavy);
+        Assert.AreEqual(19999, rot.Evaluate(0, chart.Rulers));
+        Assert.IsNull(rt.ErrorOf(rot));
+        // 已经运行过: 语句很多又超过平时的上限, 当作死循环
+        clock.NextRunTakes(ExpressionRuntime.TimeLimitMs + 1);
+        Assert.AreEqual(0, rot.Evaluate(100, chart.Rulers), "取退路值 (原值)");
+        Assert.AreEqual(ExpressionRuntime.TimeoutError, rt.ErrorOf(rot));
+    }
+
+    [TestMethod]
+    public void FewStatements_NeverStoppedByTheClock()
+    {
+        // 语句不多时不看钟: 再慢也不算死循环
+        var (chart, rot, rt, clock) = CreateWithClock("value + 1");
+        Assert.AreEqual(1, rot.Evaluate(0, chart.Rulers));
+        clock.NextRunTakes(10 * ExpressionRuntime.FirstRunTimeLimitMs);
+        Assert.AreEqual(1, rot.Evaluate(100, chart.Rulers));
+        Assert.IsNull(rt.ErrorOf(rot));
+    }
+
+    [TestMethod]
+    public void InfiniteLoop_FirstRun_StoppedByStatementsEvenIfTheClockStands()
+    {
+        var (chart, rot, rt, _) = CreateWithClock("while (true) {}");
+        Assert.AreEqual(0, rot.Evaluate(0, chart.Rulers));
+        Assert.AreEqual(ExpressionRuntime.TimeoutError, rt.ErrorOf(rot));
+    }
+
+    [TestMethod]
+    public void SlowLoop_FirstRun_StoppedAfterTheFirstRunLimit()
+    {
+        // 每条语句都很慢的死循环, 第一次运行: 超过第一次运行的上限就停
+        var (chart, rot, rt, clock) = CreateWithClock("while (true) {}");
+        clock.NextRunTakes(ExpressionRuntime.FirstRunTimeLimitMs + 1);
+        Assert.AreEqual(0, rot.Evaluate(0, chart.Rulers));
+        Assert.AreEqual(ExpressionRuntime.TimeoutError, rt.ErrorOf(rot));
     }
 }

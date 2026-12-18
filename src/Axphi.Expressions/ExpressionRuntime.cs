@@ -2,7 +2,6 @@ using Axphi.Core.Animation;
 using Axphi.Core.Mathematics;
 using Axphi.Core.Model;
 using Axphi.Core.Timing;
-using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using Jint;
 using Jint.Constraints;
@@ -39,7 +38,7 @@ public sealed record ExpressionError(IAnimatedProperty Property, string Owner, s
 /// 可用的量相同, 只是 <c>value</c> 是这个值槽存的常量。属性的关键帧里有表达式时挂上 <see cref="IKeyframeExpressionBinding"/>。</para>
 /// 线程: 所有求值串行 (一把锁); 同一线程里的嵌套求值 (表达式引用别的表达式) 允许, 深度超过限制视为循环引用。
 /// <para>死循环保护: 一次求值 (连同它引用的别的表达式) 最多 <see cref="TimeLimitMs"/> 毫秒 (跑过 <see cref="StatementsBeforeClock"/> 条语句后才计时)、
-/// <see cref="MaxStatements"/> 条语句。
+/// <see cref="MaxStatements"/> 条语句; 每个编译出来的表达式第一次运行 (冷启动) 时间上限放宽到 <see cref="FirstRunTimeLimitMs"/>。
 /// 超出的表达式 (嵌套时是正在运行的最里面那个) 被停用: 之后不再运行, 直接取它的退路值 (属性表达式是关键帧插值的原值,
 /// 关键帧表达式是值槽存的常量), 错误是 <see cref="TimeoutError"/>。停用按 (属性, 表达式文本) 记住, 重新挂接
 /// (谱面的其他修改) 不会解除; 只有改了表达式的文本才重新运行。</para>
@@ -52,6 +51,13 @@ public sealed class ExpressionRuntime
 
     /// <summary>一次求值 (含嵌套) 的时间上限 (毫秒)。正常的表达式远在 1 毫秒以内; 50 毫秒足以分辨死循环, 卡顿也只是几帧。</summary>
     public const int TimeLimitMs = 50;
+
+    /// <summary>
+    /// 一个编译出来的表达式第一次运行时的时间上限 (毫秒): 第一次运行要准备解释器的结构, 加上 .NET 的 JIT 编译, 机器忙时可以超过
+    /// <see cref="TimeLimitMs"/>, 正常但计算量大的表达式不能因此被当成死循环停用。死循环第一次运行也照样停下: 语句数上限
+    /// (<see cref="MaxStatements"/>) 通常先到, 否则最多跑这么久。
+    /// </summary>
+    public const int FirstRunTimeLimitMs = 1000;
 
     /// <summary>一次求值 (含嵌套) 的语句数上限。</summary>
     public const int MaxStatements = 200_000;
@@ -112,15 +118,21 @@ public sealed class ExpressionRuntime
     private int _depth;
     private int _cycleHits;
     private Chart? _chart;
-    private readonly Budget _budget = new();
+    private readonly Budget _budget;
+    /// <summary>运行过 (不再是冷启动) 的已编译表达式, 见 <see cref="FirstRunTimeLimitMs"/>。弱引用: 编译缓存清掉后随之释放。</summary>
+    private readonly ConditionalWeakTable<JsValue, object?> _warm = new();
     /// <summary>正在运行的表达式 (最里面的在顶上), 超时时停用顶上那个。</summary>
     private readonly Stack<ExpressionKey> _running = new();
     private ExpressionKey? _culprit;
     /// <summary>停用的表达式: 按属性 (弱引用, 属性随谱面释放) 记表达式文本 (属性表达式与关键帧表达式分开)。</summary>
     private readonly ConditionalWeakTable<IAnimatedProperty, HashSet<string>> _disabled = new();
 
-    public ExpressionRuntime()
+    public ExpressionRuntime() : this(TimeProvider.System) { }
+
+    /// <param name="time">死循环保护计时用的钟 (测试可以换成假的钟)。</param>
+    public ExpressionRuntime(TimeProvider time)
     {
+        _budget = new Budget(time);
         // 语句数与时间由 Budget 按一次求值 (含嵌套) 计; Jint 自带的限制每次 Invoke 都重新计数, 嵌套调用会把它清零
         _engine = new Engine(o => o.LimitRecursion(256).Constraint(_budget).Strict(false));
         _engine.SetValue("__prop", new Func<double, double, double, string, double, JsValue>(HostProperty));
@@ -458,6 +470,9 @@ public sealed class ExpressionRuntime
             _budget.Start();
             _culprit = null;
         }
+        // 第一次运行 (冷启动): 这一次求值 (含嵌套) 的时间上限放宽
+        bool cold = !_warm.TryGetValue(function, out _);
+        if (cold) _budget.AllowColdRun();
         _depth++;
         _now.Push(ms);
         _running.Push(key);
@@ -491,6 +506,7 @@ public sealed class ExpressionRuntime
         }
         finally
         {
+            if (cold) _warm.AddOrUpdate(function, null);
             _running.Pop();
             _now.Pop();
             _depth--;
@@ -518,9 +534,10 @@ public sealed class ExpressionRuntime
     /// 一次求值 (含嵌套) 的预算: 语句数和时间。Jint 每条语句前调用 <see cref="Check"/>; 只在 <see cref="Start"/> 与 <see cref="Stop"/> 之间生效
     /// (编译等其他调用不计)。超出后每条语句都抛出, JS 里的 try/catch 也拦不住。<see cref="Reset"/> (Jint 每次 Invoke 调用) 不清零。
     /// </summary>
-    private sealed class Budget : Constraint
+    private sealed class Budget(TimeProvider time) : Constraint
     {
         private bool _active;
+        private long _start;
         private long _deadline;
         private int _statements;
 
@@ -531,8 +548,14 @@ public sealed class ExpressionRuntime
             _active = true;
             Exceeded = false;
             _statements = 0;
-            _deadline = Stopwatch.GetTimestamp() + Stopwatch.Frequency * TimeLimitMs / 1000;
+            _start = time.GetTimestamp();
+            _deadline = DeadlineAfter(TimeLimitMs);
         }
+
+        /// <summary>这一次求值里有表达式第一次运行: 时间上限放宽到从开始算起 <see cref="FirstRunTimeLimitMs"/> (语句数上限不变)。</summary>
+        public void AllowColdRun() => _deadline = Math.Max(_deadline, DeadlineAfter(FirstRunTimeLimitMs));
+
+        private long DeadlineAfter(int ms) => _start + time.TimestampFrequency * ms / 1000;
 
         public void Stop()
         {
@@ -548,7 +571,7 @@ public sealed class ExpressionRuntime
                 _statements++;
                 // 跑过一定条数后, 每 64 条语句看一次钟
                 if (_statements > MaxStatements
-                    || (_statements > StatementsBeforeClock && (_statements & 63) == 0 && Stopwatch.GetTimestamp() > _deadline))
+                    || (_statements > StatementsBeforeClock && (_statements & 63) == 0 && time.GetTimestamp() > _deadline))
                     Exceeded = true;
                 else return;
             }

@@ -55,6 +55,8 @@ public enum HeaderZone
     SpeedMode,
     /// <summary>速度属性行 (实时模式): Hold 尾部 (不变/变化) 切换, 在流速模式按钮左边。</summary>
     HoldTail,
+    /// <summary>note 的锚点属性行: 锚点模式 (自身/落点/线中心) 切换。</summary>
+    NoteAnchorMode,
     /// <summary>属性行: 表达式按钮 ("=", 没有表达式时添加, 有时启用/停用)。</summary>
     ExpressionToggle,
     /// <summary>表达式行: 启用开关。</summary>
@@ -361,10 +363,9 @@ public sealed partial class TimelineViewModel
         if (row is PropertyRow p)
         {
             if (p.ExpressionTarget is not null && x >= tx - 2 && x < tx + 12) return new(row, HeaderZone.ExpressionToggle);
-            if (IsSpeedModeRow(p) && x >= l.SpeedModeX && x < l.SpeedModeX + HeaderLayout.SpeedModeWidth)
-                return new(row, HeaderZone.SpeedMode);
-            if (ShowsHoldTail(p) && x >= l.HoldTailX && x < l.HoldTailX + HeaderLayout.HoldTailWidth)
-                return new(row, HeaderZone.HoldTail);
+            var switches = HeaderSwitches(p);
+            foreach (var s in switches)
+                if (x >= s.X && x < s.X + s.Width) return new(row, s.Zone);
             for (int i = 0; i < 3; i++)
             {
                 double bx = l.NavX + i * HeaderLayout.NavButtonWidth;
@@ -375,7 +376,7 @@ public sealed partial class TimelineViewModel
             var valueZone = HitValue(row, x);
             if (valueZone != HeaderZone.None) return new(row, valueZone);
             // 属性名 (左边到导航按钮之间): 单击选中属性 (同 AE)
-            bool beforeButtons = x < (ShowsHoldTail(p) ? l.HoldTailX : IsSpeedModeRow(p) ? l.SpeedModeX : l.NavX);
+            bool beforeButtons = x < (switches.Count > 0 ? switches.Min(s => s.X) : l.NavX);
             return new(row, beforeButtons ? HeaderZone.Name : HeaderZone.None);
         }
         return new(row, HeaderZone.Name);
@@ -451,6 +452,9 @@ public sealed partial class TimelineViewModel
                 return;
             case HeaderZone.HoldTail:
                 ToggleHoldTail(((PropertyRow)hit.Row).Owner!);
+                return;
+            case HeaderZone.NoteAnchorMode:
+                CycleNoteAnchorMode(((PropertyRow)hit.Row).NoteOwner!);
                 return;
             case HeaderZone.EditLine:
                 var editRow = (LineRow)hit.Row;

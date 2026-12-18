@@ -107,30 +107,17 @@ public sealed class TimelineHeaderCanvas : TimelineCanvasBase
         if (row is PropertyRow p)
         {
             double nameRight = layout.NavX - 6;
-            if (TimelineViewModel.IsSpeedModeRow(p))
+            // 模式开关 (流速模式、Hold 尾部、note 锚点模式; 蓝字, 单击切换): 属性名截到最左边的开关前
+            var switches = vm.HeaderSwitches(p);
+            double nameClip = nameRight;
+            foreach (var s in switches)
             {
-                // 流速模式开关 (点击切换)
-                double sx = layout.SpeedModeX;
-                bool holdTail = TimelineViewModel.ShowsHoldTail(p);
-                P.DrawTextClipped(dc, P.TextOf(p.Name, P.TextDim), nameX - 18, cy, holdTail ? layout.HoldTailX - 2 : sx - 4);
-                dc.DrawRectangle(P.SpeedModeBg, null, new Rect(sx, cy - 8, HeaderLayout.SpeedModeWidth, 16), 3, 3);
-                var mode = P.TextOf(TimelineViewModel.SpeedModeName(p.Owner!.SpeedMode), P.Value, 11);
-                dc.DrawText(mode, new Point(Math.Round(sx + (HeaderLayout.SpeedModeWidth - mode.Width) / 2), Math.Round(cy - mode.Height / 2)));
-                if (holdTail)
-                {
-                    // Hold 尾部开关 (实时模式): "变化" 官谱表达不了, 用警示的黄色
-                    double hx = layout.HoldTailX;
-                    var tailMode = p.Owner!.HoldTail;
-                    bool varying = tailMode == Axphi.Core.Model.HoldTailMode.Varying;
-                    dc.DrawRectangle(P.SpeedModeBg, null, new Rect(hx, cy - 8, HeaderLayout.HoldTailWidth, 16), 3, 3);
-                    var tail = P.TextOf(TimelineViewModel.HoldTailName(tailMode), varying ? P.ExpressionWarning : P.Value, 10);
-                    dc.DrawText(tail, new Point(Math.Round(hx + (HeaderLayout.HoldTailWidth - tail.Width) / 2), Math.Round(cy - tail.Height / 2)));
-                }
+                nameClip = Math.Min(nameClip, s.X - 3);
+                dc.DrawRectangle(P.SpeedModeBg, null, new Rect(s.X, cy - 8, s.Width, 16), 3, 3);
+                var text = P.TextOf(s.Text, s.Warn ? P.ExpressionWarning : P.Value, s.FontSize);
+                dc.DrawText(text, new Point(Math.Round(s.X + (s.Width - text.Width) / 2), Math.Round(cy - text.Height / 2)));
             }
-            else
-            {
-                P.DrawTextClipped(dc, P.TextOf(p.Name, P.TextDim), nameX - 18, cy, nameRight);
-            }
+            P.DrawTextClipped(dc, P.TextOf(p.Name, P.TextDim), nameX - 18, cy, nameClip);
 
             bool animated = p.Property.IsAnimated;
             var keyAtPlayhead = animated ? vm.KeyframeAtPlayhead(p) : null;
@@ -336,7 +323,8 @@ public sealed class TimelineHeaderCanvas : TimelineCanvasBase
             HeaderZone.Value0 when row is MeterRow => HandCursor,
             HeaderZone.Value0 or HeaderZone.Value1 or HeaderZone.InValue0 or HeaderZone.InValue1
                 or HeaderZone.AudioOffset or HeaderZone.AudioVolume => ResizeCursor,
-            HeaderZone.ParentWhip or HeaderZone.ParentMenu or HeaderZone.SpeedMode or HeaderZone.HoldTail or HeaderZone.EditLine => HandCursor,
+            HeaderZone.ParentWhip or HeaderZone.ParentMenu or HeaderZone.SpeedMode or HeaderZone.HoldTail or HeaderZone.NoteAnchorMode
+                or HeaderZone.EditLine => HandCursor,
             HeaderZone.ExpressionToggle or HeaderZone.ExpressionEnable => HandCursor,
             _ => Cursor.Default,
         };
@@ -344,7 +332,8 @@ public sealed class TimelineHeaderCanvas : TimelineCanvasBase
         {
             HeaderZone.ExpressionToggle => "表达式: 单击添加 / 启用 / 停用, Alt+单击删除",
             HeaderZone.ExpressionEnable => "启用 / 停用表达式",
-            HeaderZone.HoldTail when row is PropertyRow { Owner: { } tailLine } => TimelineViewModel.HoldTailTooltip(tailLine.HoldTail),
+            HeaderZone.SpeedMode or HeaderZone.HoldTail or HeaderZone.NoteAnchorMode when row is PropertyRow sp
+                => vm.HeaderSwitches(sp).FirstOrDefault(s => s.Zone == zone).Tooltip,
             HeaderZone.EditLine => "编辑判定线: 打开判定线编辑区, 在里面放置 note (Q Tap  W Hold  E Drag  R Flick) · 正在编辑的线再点一次退出编辑",
             HeaderZone.KeyframeToggle when row is MeterRow => "在游标处添加 / 删除拍号点 (游标在小节中间时, 这一小节在这里被截短)",
             HeaderZone.Value0 when row is MeterRow => "游标处的拍号: 单击输入 (例如 3/4、6/8)。右键菜单: 设置拍号、变成连音",

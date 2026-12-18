@@ -10,7 +10,7 @@ using Axphi.Presentation.ViewModels;
 namespace Axphi.Presentation.Tests;
 
 /// <summary>
-/// note 属性行在取消选中后保留、N 键显示 note 行、编辑区左下角的锚点模式、轨道头编辑按钮开关、note 剔除范围设置
+/// note 属性行在取消选中后保留、N 键显示 note 行、时间线 note 锚点行的锚点模式开关、轨道头编辑按钮开关、note 剔除范围设置
 /// (视口 1000 宽, 0.1 px/ms, 从 0 开始: x = ms / 10, 120 BPM: 1 拍 = 50px)。
 /// </summary>
 [TestClass]
@@ -150,43 +150,75 @@ public sealed class TimelineNoteRevealTests
         Assert.AreEqual(1, t.Rows.OfType<NoteRow>().Count());
     }
 
-    // ================= 3. 编辑区左下角的锚点模式 =================
+    // ================= 3. 时间线 note 锚点行上的锚点模式开关 =================
 
     [TestMethod]
-    public void LineEditorAnchorMode_AppliesToSelectedNotes_OneUndoStep_DisabledWithoutSelection()
+    public void NoteAnchorRow_ModeSwitch_ClickCycles_OneUndoPerClick_ShowsModeAndTooltip()
     {
-        var (s, t, e) = Create();
+        var (s, t, _) = Create();
+        var line = s.Chart.Lines[0];
+        var a = AddNote(s, line, 4);
+        t.Notes.Set([a]);
+        var row = NotePropertyRows(t).Single(r => r.Id == "anchor");
+        double y = CenterY(t, row);
+
+        var sw = t.HeaderSwitches(row).Single();
+        Assert.AreEqual(HeaderZone.NoteAnchorMode, sw.Zone);
+        Assert.AreEqual("自身", sw.Text);
+        StringAssert.Contains(sw.Tooltip, "落点");
+        StringAssert.Contains(sw.Tooltip, "线中心");
+        Assert.AreEqual(HeaderZone.NoteAnchorMode, t.HitTestHeader(sw.X + 2, y).Zone);
+        Assert.AreEqual(HeaderZone.Name, t.HitTestHeader(sw.X - 2, y).Zone, "开关左边是属性名");
+        Assert.IsLessThanOrEqualTo(t.Layout.NavX, sw.X + sw.Width, "在导航按钮左边");
+        // 别的 note 属性行没有开关
+        Assert.IsFalse(NotePropertyRows(t).Where(r => r.Id != "anchor").Any(r => t.HeaderSwitches(r).Count > 0));
+
+        int undo = s.History.UndoCount;
+        void Click()
+        {
+            t.HeaderPointerPressed(sw.X + 2, y, InputModifiers.None, PointerButton.Left, 1);
+            t.HeaderPointerReleased(sw.X + 2, y, InputModifiers.None);
+        }
+        Click();
+        Assert.AreEqual(NoteAnchorMode.LandingPoint, a.AnchorMode);
+        Assert.AreEqual("落点", t.HeaderSwitches(row).Single().Text);
+        Click();
+        Assert.AreEqual(NoteAnchorMode.LineCenter, a.AnchorMode);
+        Assert.AreEqual("线中心", t.HeaderSwitches(row).Single().Text);
+        Click();
+        Assert.AreEqual(NoteAnchorMode.Self, a.AnchorMode, "自身 → 落点 → 线中心 → 自身");
+        Assert.AreEqual(undo + 3, s.History.UndoCount, "每次一步撤销");
+        Assert.IsTrue(s.History.Undo());
+        Assert.AreEqual(NoteAnchorMode.LineCenter, a.AnchorMode);
+    }
+
+    [TestMethod]
+    public void CycleNoteAnchorMode_SelectedNotesChangeTogether_OtherwiseOnlyThatNote()
+    {
+        var (s, t, _) = Create();
         var line = s.Chart.Lines[0];
         var a = AddNote(s, line, 4);
         var b = AddNote(s, line, 8);
-        Assert.IsFalse(e.CanSetAnchorMode);
-        Assert.IsFalse(e.SetAnchorModeCommand.CanExecute(NoteAnchorMode.LandingPoint), "没有选中 note 时不可用");
-        Assert.IsFalse(e.IsAnchorSelf || e.IsAnchorLandingPoint || e.IsAnchorLineCenter);
+        var c = AddNote(s, line, 12);
+        b.AnchorMode = NoteAnchorMode.LineCenter;
 
-        var changed = new List<string?>();
-        e.PropertyChanged += (_, ev) => changed.Add(ev.PropertyName);
+        // a 在选中的 note 里: 选中的一起改成 a 的下一个模式, 一步撤销
         t.Notes.Set([a, b]);
-        CollectionAssert.Contains(changed, nameof(LineEditorViewModel.IsAnchorSelf));
-        Assert.IsTrue(e.SetAnchorModeCommand.CanExecute(NoteAnchorMode.LandingPoint));
-        Assert.IsTrue(e.IsAnchorSelf);
-
-        e.SetAnchorModeCommand.Execute(NoteAnchorMode.LandingPoint);
+        int undo = s.History.UndoCount;
+        t.CycleNoteAnchorMode(a);
         Assert.AreEqual(NoteAnchorMode.LandingPoint, a.AnchorMode);
         Assert.AreEqual(NoteAnchorMode.LandingPoint, b.AnchorMode);
-        Assert.IsTrue(e.IsAnchorLandingPoint);
-        Assert.IsFalse(e.IsAnchorSelf);
+        Assert.AreEqual(NoteAnchorMode.Self, c.AnchorMode, "没选中的不动");
+        Assert.AreEqual(undo + 1, s.History.UndoCount);
 
+        // 不在选中的 note 里: 只改它自己
+        t.CycleNoteAnchorMode(c);
+        Assert.AreEqual(NoteAnchorMode.LandingPoint, c.AnchorMode);
+        Assert.AreEqual(NoteAnchorMode.LandingPoint, a.AnchorMode);
         Assert.IsTrue(s.History.Undo());
-        Assert.AreEqual(NoteAnchorMode.Self, a.AnchorMode, "一步撤销");
-        Assert.AreEqual(NoteAnchorMode.Self, b.AnchorMode);
-        Assert.IsTrue(e.IsAnchorSelf, "撤销后按钮跟着变");
-
-        // 不一致: 都不亮
-        t.Notes.Set([a]);
-        e.SetAnchorModeCommand.Execute(NoteAnchorMode.LineCenter);
-        t.Notes.Set([a, b]);
-        Assert.IsNull(e.SelectedAnchorMode);
-        Assert.IsFalse(e.IsAnchorSelf || e.IsAnchorLandingPoint || e.IsAnchorLineCenter);
+        Assert.IsTrue(s.History.Undo());
+        Assert.AreEqual(NoteAnchorMode.Self, a.AnchorMode);
+        Assert.AreEqual(NoteAnchorMode.LineCenter, b.AnchorMode);
     }
 
     // ================= 4. 轨道头的编辑按钮: 再点一次退出 =================

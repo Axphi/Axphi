@@ -67,15 +67,10 @@ public sealed partial class LineEditorViewModel : ObservableObject
         Selection = selection;
         Preview = preview;
         playhead.PropertyChanged += (_, _) => Invalidate();
-        selection.Changed += (_, _) =>
-        {
-            Invalidate();
-            RefreshAnchorMode();
-        };
+        selection.Changed += (_, _) => Invalidate();
         session.ModelChanged += (_, _) =>
         {
             _notes = null;
-            RefreshAnchorMode();
             if (ActiveLine is { } l && session.Chart.FindLine(l.Id) is null) ActiveLine = null;
             Invalidate();
         };

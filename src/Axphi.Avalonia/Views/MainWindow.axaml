@@ -9,7 +9,6 @@
         xmlns:c="using:Axphi.Controls"
         xmlns:input="using:Axphi.Input"
         xmlns:tlvm="using:Axphi.Presentation.Timeline"
-        xmlns:model="using:Axphi.Core.Model"
         mc:Ignorable="d" d:DesignWidth="1600" d:DesignHeight="900"
         x:Class="Axphi.Views.MainWindow"
         x:DataType="vm:MainWindowViewModel"
@@ -170,18 +169,6 @@
                     <Setter Property="Background" Value="{StaticResource AxAccentBrush}" />
                     <Setter Property="Foreground" Value="White" />
                 </Style>
-                <!-- 编辑区左下角的锚点模式: 选中的 note 当前的模式亮起 -->
-                <Style Selector="Button.anchorMode">
-                    <Setter Property="Focusable" Value="False" />
-                    <Setter Property="Padding" Value="6,0" />
-                    <Setter Property="FontSize" Value="11" />
-                    <Setter Property="Height" Value="20" />
-                    <Setter Property="MinHeight" Value="20" />
-                </Style>
-                <Style Selector="Button.anchorMode.on /template/ ContentPresenter#PART_ContentPresenter">
-                    <Setter Property="Background" Value="{StaticResource AxAccentBrush}" />
-                    <Setter Property="Foreground" Value="White" />
-                </Style>
             </Grid.Styles>
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="1*" MinWidth="220" />
@@ -260,20 +247,6 @@
                         <preview:PreviewCanvas x:Name="Preview" Grid.ColumnSpan="3" />
                         <GridSplitter x:Name="CenterSplitter" Grid.Column="1" ResizeDirection="Columns" IsVisible="False" />
                         <lineEditor:LineEditorCanvas x:Name="LineEditorView" Grid.ColumnSpan="3" IsVisible="False" />
-                        <!-- 编辑区左下角: 选中 note 的锚点模式 (同属性面板 Note 页; 列和显示跟着编辑区, 见 ApplyCenterLayout) -->
-                        <Border x:Name="NoteAnchorBar" Grid.ColumnSpan="3" IsVisible="False" HorizontalAlignment="Left" VerticalAlignment="Bottom"
-                                Margin="6" Padding="6,3" CornerRadius="3" Background="#D0202020"
-                                ToolTip.Tip="选中 note 的锚点模式 (变换的原点): 自身 = note 中心, 落点 = note 在判定线上的垂直落点, 线中心 = 判定线中心。没有选中 note 时不可用">
-                            <StackPanel Orientation="Horizontal" Spacing="2">
-                                <TextBlock Classes="label" Text="锚点" FontSize="11" VerticalAlignment="Center" Margin="0,0,4,0" />
-                                <Button Classes="anchorMode" Classes.on="{Binding LineEditor.IsAnchorSelf}" Content="自身"
-                                        Command="{Binding LineEditor.SetAnchorModeCommand}" CommandParameter="{x:Static model:NoteAnchorMode.Self}" />
-                                <Button Classes="anchorMode" Classes.on="{Binding LineEditor.IsAnchorLandingPoint}" Content="落点"
-                                        Command="{Binding LineEditor.SetAnchorModeCommand}" CommandParameter="{x:Static model:NoteAnchorMode.LandingPoint}" />
-                                <Button Classes="anchorMode" Classes.on="{Binding LineEditor.IsAnchorLineCenter}" Content="线中心"
-                                        Command="{Binding LineEditor.SetAnchorModeCommand}" CommandParameter="{x:Static model:NoteAnchorMode.LineCenter}" />
-                            </StackPanel>
-                        </Border>
                     </Grid>
                 </DockPanel>
             </Border>

@@ -43,8 +43,8 @@ public sealed class ClipboardTests
         t.SetViewport(1000, 400);
         t.ScrollTo(ms: 0, y: 0);
         var notes = t.Notes; // 同一份选择 (应用里时间线、预览、判定线编辑区、剪贴板共用)
-        var editor = new LineEditorViewModel(s, t.Playhead, t, notes);
-        return new Env(s, t, notes, editor, new ClipboardController(s, t, notes, editor, clipboard));
+        var editor = new LineEditorViewModel(s, t.Playhead, t.Grid, t, notes);
+        return new Env(s, t, notes, editor, new ClipboardController(s, t.Grid, t, notes, editor, clipboard));
     }
 
     private static JudgeLine AddLine(Env e, string name, LineGroup? group = null)

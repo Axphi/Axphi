@@ -34,9 +34,11 @@ public sealed partial class ClipboardController
 
     private readonly IClipboardService _clipboard;
 
-    public ClipboardController(DocumentSession session, TimelineViewModel timeline, NoteSelection notes, LineEditorViewModel lineEditor, IClipboardService clipboard)
+    public ClipboardController(DocumentSession session, TimeGrid grid, TimelineViewModel timeline, NoteSelection notes, LineEditorViewModel lineEditor,
+        IClipboardService clipboard)
     {
         Session = session;
+        Grid = grid;
         Timeline = timeline;
         Notes = notes;
         LineEditor = lineEditor;
@@ -46,6 +48,9 @@ public sealed partial class ClipboardController
     }
 
     public DocumentSession Session { get; }
+
+    /// <summary>时间网格: 粘贴到游标处时取游标处的时刻。</summary>
+    public TimeGrid Grid { get; }
     public TimelineViewModel Timeline { get; }
     public NoteSelection Notes { get; }
     public LineEditorViewModel LineEditor { get; }
@@ -319,7 +324,7 @@ public sealed partial class ClipboardController
         var tracks = payload.GetKeyframeTracks();
         if (tracks.Count == 0) return null;
 
-        var anchor = Timeline.PlayheadTimeRef();
+        var anchor = Grid.PlayheadTimeRef();
         double anchorMs = Rulers.ToMs(anchor), anchorBeat = Rulers.ToBeat(anchor);
 
         // 同一属性上: 已有关键帧的时刻, 以及本次粘贴已放下的关键帧 (后来的覆盖先来的)
@@ -522,7 +527,7 @@ public sealed partial class ClipboardController
         }
         if (line is null) return null;
 
-        var notes = payload.InstantiateNotes(Rulers, Timeline.PlayheadTimeRef());
+        var notes = payload.InstantiateNotes(Rulers, Grid.PlayheadTimeRef());
         if (notes.Count == 0) return null;
         Session.Execute(new AddNotesCommand(notes.Select(n => (line, n)).ToList(), "粘贴 note"));
         return notes;

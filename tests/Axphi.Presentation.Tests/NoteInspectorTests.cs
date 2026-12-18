@@ -20,7 +20,7 @@ public sealed class NoteInspectorTests
         var s = new DocumentSession();
         var t = Fakes.CreateTimeline(s);
         var sel = new NoteSelection(s);
-        var i = new NoteInspectorViewModel(s, t, sel);
+        var i = new NoteInspectorViewModel(s, t.Grid, t, sel);
         var line = s.Chart.Lines[0];
         var a = new Note(kindA, TimeRef.Beat(1));
         var b = new Note(kindB, TimeRef.Beat(2));
@@ -139,7 +139,7 @@ public sealed class NoteInspectorTests
     public void KeyframeToggle_PartialAddsMissing_ThenRemovesAll()
     {
         var (s, t, sel, i, a, b) = Create();
-        var time = t.PlayheadTimeRef();
+        var time = t.Grid.PlayheadTimeRef();
         s.Execute(new KeyframesCommand("k", [new KeyframeChange(a.Properties.Speed, null, new Keyframe<double>(time, 2))]));
         sel.Set([a, b]);
         Assert.AreEqual(KeyframeState.Partial, i.Speed.KeyframeState);

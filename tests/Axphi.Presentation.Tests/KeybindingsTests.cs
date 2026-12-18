@@ -471,10 +471,10 @@ public sealed class KeybindingsTests
         var preview = Fakes.CreatePreview(s);
         var t = preview.Timeline;
         var notes = t.Notes;
-        var editor = new LineEditorViewModel(s, t.Playhead, t, notes, preview);
+        var editor = new LineEditorViewModel(s, t.Playhead, t.Grid, t, notes, preview);
         return new MainWindowViewModel(s, dialogs, new NullLauncher(), new CommandRegistry(OverridesPath),
-            new ProjectInfoViewModel(s), t, preview, editor, new NoteInspectorViewModel(s, t, notes),
-            new ClipboardController(s, t, notes, editor, new FakeClipboard()),
+            new ProjectInfoViewModel(s), t, preview, editor, new NoteInspectorViewModel(s, t.Grid, t, notes),
+            new ClipboardController(s, t.Grid, t, notes, editor, new FakeClipboard()),
             new Axphi.Presentation.Easings.EasingPanelViewModel(s, t,
                 new Axphi.Presentation.Easings.EasingFavoritesStore(Path.Combine(Path.GetTempPath(), $"axphi-fav-{Guid.NewGuid():N}.json"))));
     }

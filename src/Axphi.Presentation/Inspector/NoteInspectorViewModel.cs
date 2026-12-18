@@ -23,9 +23,10 @@ public sealed class NoteInspectorViewModel : ObservableObject
     private readonly NoteSelection _selection;
     private List<Note> _notes = [];
 
-    public NoteInspectorViewModel(DocumentSession session, TimelineViewModel timeline, NoteSelection selection)
+    public NoteInspectorViewModel(DocumentSession session, TimeGrid grid, TimelineViewModel timeline, NoteSelection selection)
     {
         Session = session;
+        Grid = grid;
         Timeline = timeline;
         _selection = selection;
 
@@ -54,6 +55,7 @@ public sealed class NoteInspectorViewModel : ObservableObject
     }
 
     internal DocumentSession Session { get; }
+    internal TimeGrid Grid { get; }
     internal TimelineViewModel Timeline { get; }
     internal RulerGraph Rulers => Session.Chart.Rulers;
     internal double PlayheadMs => Timeline.Playhead.Ms;
@@ -181,7 +183,7 @@ public sealed class NoteInspectorViewModel : ObservableObject
             Session.Execute(new KeyframesCommand("删除关键帧", existing.Select(e => new KeyframeChange(e.Prop, e.Key, null))));
             return;
         }
-        var time = Timeline.PlayheadTimeRef();
+        var time = Grid.PlayheadTimeRef();
         var added = existing.Where(e => e.Key is null)
             .Select(e => new KeyframeChange(e.Prop, null,
                 PropertyRules.CreateKeyframe(e.Prop, IsIllegalMode, time, e.Prop.EvaluateBoxed(ms, Rulers), Easing.Linear)))

@@ -93,7 +93,7 @@ public sealed partial class TimelineViewModel
             return ApplyToKeyframes([new KeyframeRef(prop, k)], x => x.IsSplit ? x.WithInValue(null) : SplitOf(x),
                 k.IsSplit ? "转为普通关键帧" : "转为双向关键帧");
         var value = CurrentValue(row);
-        var nk = PropertyRules.CreateKeyframe(prop, Chart.IsIllegalMode, PlayheadTimeRef(), value, Easing.Linear).WithInValue(value);
+        var nk = PropertyRules.CreateKeyframe(prop, Chart.IsIllegalMode, Grid.PlayheadTimeRef(), value, Easing.Linear).WithInValue(value);
         Session.Execute(new KeyframesCommand("添加双向关键帧", [new KeyframeChange(prop, null, nk)]));
         _selectedKeyframes.Clear();
         _selectedKeyframes.Add(new KeyframeRef(prop, nk));

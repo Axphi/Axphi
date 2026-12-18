@@ -287,8 +287,8 @@ public sealed class KeyframeExpressionTimelineTests
         SetMiddle(s, rot, Middle(rot) with { InValue = 30, InValueExpression = "value * 2", ValueExpression = "value + 1" });
         var clipboard = new FakeClipboard();
         var notes = new NoteSelection(s);
-        var editor = new LineEditorViewModel(s, t.Playhead, t, notes);
-        var c = new ClipboardController(s, t, notes, editor, clipboard);
+        var editor = new LineEditorViewModel(s, t.Playhead, t.Grid, t, notes);
+        var c = new ClipboardController(s, t.Grid, t, notes, editor, clipboard);
         t.SelectKeyframes([new KeyframeRef(rot, Middle(rot))]);
         await c.CopyCommand.ExecuteAsync(null);
         Assert.AreEqual(ClipboardKind.Keyframes, ClipboardPayload.TryParse(clipboard.Text)!.Kind);

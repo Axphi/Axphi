@@ -65,7 +65,7 @@ public sealed class TimeField : ObservableObject, IScrubValue
     public void ScrubTo(double delta)
     {
         if (_scrub is null) return;
-        int div = Math.Max(1, _owner.Timeline.Snapper.BeatDivision);
+        int div = Math.Max(1, _owner.Grid.Snapper.BeatDivision);
         _scrubDelta = TimePlacement.Normalize(Math.Round(delta * div) / div);
         ApplyDelta(_scrub, _scrubDelta);
         OnPropertyChanged(nameof(DisplayText));

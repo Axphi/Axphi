@@ -64,7 +64,7 @@ public sealed class TrackpadTests
         var sel = new NoteSelection(s);
         var p = new PreviewViewModel(s, t.Playhead, t.Cache, t, sel);
         p.SetViewport(1700, 1000);
-        var e = new LineEditorViewModel(s, t.Playhead, t, sel, p);
+        var e = new LineEditorViewModel(s, t.Playhead, t.Grid, t, sel, p);
         e.SetViewport(1700, 1000);
         e.Layout = CenterLayout.Split;
 

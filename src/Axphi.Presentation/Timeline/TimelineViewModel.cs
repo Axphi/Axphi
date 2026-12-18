@@ -52,8 +52,8 @@ public sealed partial class TimelineViewModel : ObservableObject
     /// </summary>
     private Note? _propertiesNote;
 
-    public TimelineViewModel(DocumentSession session, Playhead playhead, AudioTrack audio, PlaybackController playback, FrameCache cache,
-        NoteSelection notes, UserPreferences? preferences = null)
+    public TimelineViewModel(DocumentSession session, Playhead playhead, TimeGrid grid, AudioTrack audio, PlaybackController playback,
+        FrameCache cache, NoteSelection notes, UserPreferences? preferences = null)
     {
         Preferences = preferences ?? new UserPreferences();
         // 坐标写法改了: 轨道头上的数值立刻按新写法显示
@@ -69,8 +69,10 @@ public sealed partial class TimelineViewModel : ObservableObject
         };
         Cache = cache;
         cache.Changed += (_, _) => Invalidate();
-        // 尺子道里指定的显示尺 (存在工程里) 决定吸附和落点
-        Snapper.DisplayChoice = () => ChosenDisplayRulers;
+        Grid = grid;
+        grid.DisplayRulersChanged += (_, _) => Invalidate();
+        // ← / →、判定线编辑区的滚轮等按刻度移动游标后: 游标保持可见
+        grid.PlayheadStepped += (_, _) => EnsurePlayheadVisible();
         Session = session;
         Playhead = playhead;
         Audio = audio;
@@ -109,8 +111,6 @@ public sealed partial class TimelineViewModel : ObservableObject
             Invalidate();
         };
         audio.PropertyChanged += (_, _) => Invalidate();
-        // 暂停时游标落到最近的最小单位上 (播放时连续走)
-        playback.QuantizeOnPause = ms => ClampTime(QuantizeTime(ms));
         ResetForNewDocument();
     }
 
@@ -124,7 +124,12 @@ public sealed partial class TimelineViewModel : ObservableObject
 
     /// <summary>帧缓存: 时间尺底部的绿条显示已缓存的区间。</summary>
     public FrameCache Cache { get; }
-    public Snapper Snapper { get; } = new();
+
+    /// <summary>时间网格 (吸附、显示尺、游标的落点; 判定线编辑区、属性面板等共用)。</summary>
+    public TimeGrid Grid { get; }
+
+    /// <summary>吸附器 (工具条上的吸附开关和细分, 见 <see cref="TimeGrid.Snapper"/>)。</summary>
+    public Snapper Snapper => Grid.Snapper;
 
     /// <summary>本机的使用习惯设置 (坐标写法等; 判定线编辑区、属性面板共用这一份)。</summary>
     public UserPreferences Preferences { get; }
@@ -134,10 +139,10 @@ public sealed partial class TimelineViewModel : ObservableObject
 
     public Chart Chart => Session.Chart;
     /// <summary>
-    /// 时间线换算时间、画网格和所有东西用的尺子。平时就是谱面的尺子; 拖动 BPM 关键帧时是拖动开始时的副本 (见 <see cref="FreezeTempo"/>),
-    /// 网格和画出来的东西都不动, 被拖的关键帧沿着这个网格移动、吸附。
+    /// 时间线换算时间、画网格和所有东西用的尺子 (<see cref="TimeGrid.Rulers"/>)。平时就是谱面的尺子; 拖动 BPM 关键帧时是拖动开始时的副本
+    /// (见 <see cref="FreezeTempo"/>), 网格和画出来的东西都不动, 被拖的关键帧沿着这个网格移动、吸附。
     /// </summary>
-    public RulerGraph Rulers => _frozenRulers ?? Chart.Rulers;
+    public RulerGraph Rulers => Grid.Rulers;
 
     /// <summary>需要重绘。</summary>
     public event EventHandler? Invalidated;
@@ -153,6 +158,9 @@ public sealed partial class TimelineViewModel : ObservableObject
     // ================= 视口与坐标 =================
 
     [ObservableProperty] private double _pxPerMs = 0.1;
+
+    // 游标处取时刻时的容差按时间线的缩放算 (见 TimeGrid.PxPerMs)
+    partial void OnPxPerMsChanged(double value) => Grid.PxPerMs = value;
     [ObservableProperty] private double _scrollMs;
     [ObservableProperty] private double _scrollY;
 
@@ -162,7 +170,7 @@ public sealed partial class TimelineViewModel : ObservableObject
     /// <summary>轨道头宽度 (由视图设置), 用于计算轨道头里各列的位置。</summary>
     public double HeaderWidth { get; set; } = 330;
 
-    public double DurationMs => Rulers.ToMs(Chart.Duration);
+    public double DurationMs => Grid.DurationMs;
 
     public double ContentHeight => Rows.Count == 0 ? 0 : Rows[^1].Bottom;
 
@@ -296,9 +304,6 @@ public sealed partial class TimelineViewModel : ObservableObject
     }
 
     private double _lastFollowMs;
-
-    /// <summary>游标限制在合成范围内。</summary>
-    public double ClampTime(double ms) => Math.Clamp(ms, 0, Math.Max(0, DurationMs));
 
     private bool IsVisibleX(double x) => x >= 0 && x <= ViewportWidth - 4;
 
@@ -552,7 +557,7 @@ public sealed partial class TimelineViewModel : ObservableObject
     public int UnitsPerBeat => Snapper.UnitsPerBeat;
 
     /// <summary>
-    /// 网格线 (按拍号分组, 见 <see cref="MeterGrid"/>)。放大时动态加细, 最细到 <see cref="UnitsPerBeat"/> 的一份 (1/32 拍);
+    /// 网格线 (按拍号分组, 见 <see cref="MeterGrid"/>; 算法见 <see cref="TimeGrid.BeatLines"/>)。放大时动态加细, 最细到 <see cref="UnitsPerBeat"/> 的一份 (1/32 拍);
     /// 间距小于 <see cref="MinGridPx"/> 的层级不画。
     /// <see cref="GridLine.Level"/>: 3 小节, 2 拍 (拍号的分母音符), 1 吸附细分, 0 更细。
     /// <para>BPM 为 0 的冻结里拍子不走, 没有网格线; 冻结结束 (拍子接着走) 的地方再画一条冻结那一拍的线 (不写标签; 那一拍不在线上时按吸附细分画),
@@ -561,39 +566,12 @@ public sealed partial class TimelineViewModel : ObservableObject
     public IReadOnlyList<GridLine> BeatGrid()
     {
         var result = new List<GridLine>();
-        double leftBeat = Rulers.ToLocal(RulerId.Beat, XToMs(0));
-        double rightBeat = Rulers.ToLocal(RulerId.Beat, XToMs(ViewportWidth));
-        if (!double.IsFinite(leftBeat) || !double.IsFinite(rightBeat)) return result;
-        double b0 = Math.Floor(leftBeat) - 1, b1 = Math.Min(Math.Ceiling(rightBeat) + 1, Rulers.Tempo.MaxReachableBeat);
-        if (b1 <= b0) return result;
-
-        double beatPx = (MsToX(Rulers.ToMs(TimeRef.Beat(b1))) - MsToX(Rulers.ToMs(TimeRef.Beat(b0)))) / (b1 - b0);
-        if (!double.IsFinite(beatPx) || beatPx <= 0) return result;
-
-        var display = DisplayRulers;
-        var lines = MeterGrid.Build(Meters, b0, b1, beatPx, Snapper.BeatDivision, UnitsPerBeat, MinGridPx, MinLabelPx);
-        foreach (var g in lines)
+        var style = new BeatGridStyle(null, MinGridPx, MinLabelPx, Pad: true, FreezeEnds: true);
+        foreach (var l in Grid.BeatLines(Rulers, Meters, XToMs(0), XToMs(ViewportWidth), MsToX, style))
         {
-            double ms = Rulers.ToMs(TimeRef.Beat(g.Beat));
-            double x = MsToX(ms);
-            if (!(x >= -1 && x <= ViewportWidth + 1)) continue;
-            result.Add(new GridLine(x, g.Level, g.Label, !IsMotherShown(display, ms)));
+            double x = MsToX(l.Ms);
+            if (x >= -1 && x <= ViewportWidth + 1) result.Add(new GridLine(x, l.Level, l.Label, l.Covered));
         }
-
-        // 冻结结束的地方: 冻结那一拍的线再画一次
-        bool added = false;
-        foreach (var f in Rulers.Tempo.Freezes)
-        {
-            if (f.IsEndless) continue;
-            double x = MsToX(f.EndMs);
-            if (!(x >= -1 && x <= ViewportWidth + 1)) continue;
-            int level = 1;
-            foreach (var g in lines)
-                if (Math.Abs(g.Beat - f.Beat) < 1e-9) level = Math.Max(level, g.Level);
-            result.Add(new GridLine(x, level, null, !IsMotherShown(display, f.EndMs)));
-            added = true;
-        }
-        if (added) result.Sort((a, b) => a.X.CompareTo(b.X));
         return result;
     }
 
@@ -610,13 +588,6 @@ public sealed partial class TimelineViewModel : ObservableObject
             result.Add((Math.Max(-2, x0), Math.Min(ViewportWidth + 2, x1)));
         }
         return result;
-    }
-
-    /// <summary>母尺在 <paramref name="ms"/> 处是显示尺 (或正好在母尺那一段的边上)。</summary>
-    internal static bool IsMotherShown(DisplayRulerMap display, double ms)
-    {
-        const double eps = 1e-6;
-        return display.At(ms + eps) == RulerId.Beat || display.At(ms - eps) == RulerId.Beat;
     }
 
     /// <summary>时间刻度 (秒)。</summary>
@@ -1180,7 +1151,7 @@ public sealed partial class TimelineViewModel : ObservableObject
         }
         else
         {
-            var k = PropertyRules.CreateKeyframe(prop, illegal, PlayheadTimeRef(), value, Easing.Linear);
+            var k = PropertyRules.CreateKeyframe(prop, illegal, Grid.PlayheadTimeRef(), value, Easing.Linear);
             Session.Execute(new KeyframesCommand(desc, [new KeyframeChange(prop, null, k)], mergeKey));
         }
     }
@@ -1210,14 +1181,12 @@ public sealed partial class TimelineViewModel : ObservableObject
             Session.Execute(new KeyframesCommand("删除关键帧", [new KeyframeChange(prop, k, null)]));
             return;
         }
-        var nk = PropertyRules.CreateKeyframe(prop, Chart.IsIllegalMode, PlayheadTimeRef(), CurrentValue(row), Easing.Linear);
+        var nk = PropertyRules.CreateKeyframe(prop, Chart.IsIllegalMode, Grid.PlayheadTimeRef(), CurrentValue(row), Easing.Linear);
         Session.Execute(new KeyframesCommand("添加关键帧", [new KeyframeChange(prop, null, nk)]));
         _selectedKeyframes.Clear();
         _selectedKeyframes.Add(new KeyframeRef(prop, nk));
         RaiseSelectionChanged();
     }
-
-    /// <summary>游标落在网格上时用网格时间, 否则自由时间。</summary>
 
     private void ReplaceSelected(IAnimatedProperty prop, IKeyframe oldK, IKeyframe newK)
     {
@@ -1230,16 +1199,16 @@ public sealed partial class TimelineViewModel : ObservableObject
     [RelayCommand] private void GoToStart() => Playhead.Ms = 0;
     [RelayCommand] private void GoToEnd() => Playhead.Ms = DurationMs;
 
-    /// <summary>移到上/下一个网格刻度 (细分; PageUp / PageDown、← / →, 同 AE 的上/下一帧)。</summary>
-    [RelayCommand] private void PreviousTick() => StepTick(-1);
-    [RelayCommand] private void NextTick() => StepTick(1);
+    /// <summary>移到上/下一个网格刻度 (细分; PageUp / PageDown、← / →, 同 AE 的上/下一帧; 见 <see cref="TimeGrid.StepTick"/>)。</summary>
+    [RelayCommand] private void PreviousTick() => Grid.StepTick(-1);
+    [RelayCommand] private void NextTick() => Grid.StepTick(1);
 
     /// <summary>
     /// 往前/往后移多个刻度 (Shift+PageUp / PageDown、Shift+← / →, 对应 AE 的 10 帧)。
     /// 个数是本机设置 <see cref="UserPreferences.ShiftStepTicks"/> (默认 16)。
     /// </summary>
-    [RelayCommand] private void JumpBackTicks() => StepTick(-ShiftStepTicks);
-    [RelayCommand] private void JumpForwardTicks() => StepTick(ShiftStepTicks);
+    [RelayCommand] private void JumpBackTicks() => Grid.StepTick(-ShiftStepTicks);
+    [RelayCommand] private void JumpForwardTicks() => Grid.StepTick(ShiftStepTicks);
 
     /// <summary>Shift+方向键一次移动的刻度数 (设置 → 编辑器)。</summary>
     public int ShiftStepTicks => Preferences.ShiftStepTicks;
@@ -1248,19 +1217,6 @@ public sealed partial class TimelineViewModel : ObservableObject
     public string JumpBackTicksHeader => $"往前 {ShiftStepTicks} 个刻度";
 
     public string JumpForwardTicksHeader => $"往后 {ShiftStepTicks} 个刻度";
-
-    /// <summary>
-    /// 游标移动 <paramref name="steps"/> 个网格刻度: 不在刻度上时第一步先落到前/后一个刻度上。不超出合成 (0 ~ 合成结尾)。
-    /// 刻度是显示尺的刻度 (母尺是吸附的节拍细分, 连音尺等的范围里是它们的刻度, 见 <see cref="DisplayRulerMap"/>; ← / → 一次移动一个);
-    /// 判定线编辑区的滚轮和 ↑ / ↓ 也按它移动。
-    /// </summary>
-    public void StepTick(int steps)
-    {
-        if (steps == 0) return;
-        double ms = TimePlacement.Step(Playhead.Ms, steps, DisplayRulers, Snapper.BeatDivision);
-        if (double.IsFinite(ms)) Playhead.Ms = ClampTime(ms);
-        EnsurePlayheadVisible();
-    }
 
     /// <summary>跳到上/下一个可见关键帧 (所有展开的属性行)。</summary>
     [RelayCommand] private void PreviousKeyframe() => JumpKeyframe(-1);

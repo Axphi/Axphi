@@ -110,35 +110,6 @@ public sealed partial class TimelineViewModel
     [RelayCommand]
     private void ToggleRulerLane() => RulerLaneExpanded = !RulerLaneExpanded;
 
-    // ================= 显示尺 =================
-
-    /// <summary>用户指定的显示尺 (存在工程里, 见 <see cref="DisplayRulerMap"/>); 已不存在的尺子忽略。</summary>
-    public IReadOnlyCollection<RulerId> ChosenDisplayRulers =>
-        Session.Metadata.DisplayRulers is { Count: > 0 } ids
-            ? ids.Where(RulerId.IsValid).Select(v => new RulerId(v)).Where(id => id == RulerId.Beat || Rulers.Find(id) is { IsRoot: false }).Distinct().ToList()
-            : [];
-
-    /// <summary>这把尺子被用户指定为显示尺。</summary>
-    public bool IsDisplayRulerChosen(RulerId id) => Session.Metadata.DisplayRulers?.Contains(id.Value) == true;
-
-    /// <summary>把尺子设为显示尺 / 取消 (可以有多把; 母尺 B0 也可以)。只是视图状态: 不进撤销栈, 但要保存。</summary>
-    public void SetDisplayRulerChosen(RulerId id, bool chosen)
-    {
-        if (id == RulerId.Time || IsDisplayRulerChosen(id) == chosen) return;
-        var list = Session.Metadata.DisplayRulers ??= [];
-        if (chosen) list.Add(id.Value);
-        else list.RemoveAll(v => v == id.Value);
-        if (list.Count == 0) Session.Metadata.DisplayRulers = null;
-        Session.MarkViewStateDirty();
-        Invalidate();
-    }
-
-    /// <summary>切换: 是显示尺就取消, 否则设为显示尺。</summary>
-    public void ToggleDisplayRuler(RulerId id) => SetDisplayRulerChosen(id, !IsDisplayRulerChosen(id));
-
-    /// <summary>现在的显示尺 (看用户指定的)。</summary>
-    public DisplayRulerMap DisplayRulers => Snapper.DisplayMap(Rulers);
-
     /// <summary>
     /// 尺子的颜色序号 (0 ~ <see cref="RulerColorCount"/>-1; 母尺是 -1): 按标识 R1, R2, ... 的编号轮流, 删掉别的尺子时不会变色;
     /// 别的标识按字符算一个固定的序号。
@@ -276,7 +247,7 @@ public sealed partial class TimelineViewModel
         var (rulers, rows, _) = LaneLayout();
         var result = new List<RulerLaneBar>();
         double msL = XToMs(-2), msR = XToMs(ViewportWidth + 2);
-        var display = DisplayRulers;
+        var display = Grid.DisplayRulers;
         var selected = SelectedRuler;
         var affected = RulersAffectedBySelection();
         for (int i = 0; i < rulers.Length; i++)
@@ -293,7 +264,7 @@ public sealed partial class TimelineViewModel
             if (e < s) (s, e) = (e, s);
             if (e < msL || s > msR) continue;
             result.Add(new RulerLaneBar(r, rows[i], MsToX(s), MsToX(e), RulerBarLabel(r), CanResizeRuler(r), preview,
-                RulerColorIndex(r.Id), IsDisplayRulerChosen(r.Id), preview ? [] : ShownSpans(display, r.Id), preview ? [] : LaneTicks(r, s, e),
+                RulerColorIndex(r.Id), Grid.IsDisplayRulerChosen(r.Id), preview ? [] : ShownSpans(display, r.Id), preview ? [] : LaneTicks(r, s, e),
                 r.Id == selected, affected.Contains(r.Id)));
         }
         // 等分数写在左脚左边; 同一排左边紧挨着另一把尺子 (首尾相接) 时写不下, 改写在左脚右边
@@ -339,7 +310,7 @@ public sealed partial class TimelineViewModel
     public RulerLaneMother RulerLaneMotherView()
     {
         var grid = BeatGrid();
-        return new(MotherRulerShortLabel, IsDisplayRulerChosen(RulerId.Beat), ShownSpans(DisplayRulers, RulerId.Beat),
+        return new(MotherRulerShortLabel, Grid.IsDisplayRulerChosen(RulerId.Beat), ShownSpans(Grid.DisplayRulers, RulerId.Beat),
             grid.Where(g => g.Level >= 3).Select(g => g.X).ToList(), grid.Where(g => g.Level == 2).Select(g => g.X).ToList(),
             SelectedRuler == RulerId.Beat);
     }
@@ -425,7 +396,7 @@ public sealed partial class TimelineViewModel
             return here.Count == 0 ? "尺子道 (收起): 点左边的 ▸ 展开" : string.Join("\n", here) + "\n点左边的 ▸ 展开后可以编辑";
         }
         if (HitTestRulerLane(x, ly) is not { } hit) return HitTestGeneratedRuler(x, ly) is { } g ? DescribeGeneratedRuler(g.Ramp) : null;
-        bool chosen = IsDisplayRulerChosen(hit.Ruler.Id);
+        bool chosen = Grid.IsDisplayRulerChosen(hit.Ruler.Id);
         if (hit.Ruler.IsRoot)
         {
             string tip = $"{MotherRulerLabel}: 节拍网格, 刻度是吸附细分 (工具条上的 1/N), 没有派生尺子的地方用它";
@@ -537,8 +508,8 @@ public sealed partial class TimelineViewModel
         if (HitTestRulerLane(x, ly) is not { } hit)
             return HitTestGeneratedRuler(x, ly) is { } g ? BpmRampActions(g.Ramp) : RulerContextActions(x);
         var r = hit.Ruler;
-        bool chosen = IsDisplayRulerChosen(r.Id);
-        var display = new TimelineAction(chosen ? "取消显示尺" : "设为显示尺", () => SetDisplayRulerChosen(r.Id, !chosen), true, chosen);
+        bool chosen = Grid.IsDisplayRulerChosen(r.Id);
+        var display = new TimelineAction(chosen ? "取消显示尺" : "设为显示尺", () => Grid.SetDisplayRulerChosen(r.Id, !chosen), true, chosen);
         if (r.IsRoot) return [new(MotherRulerLabel, () => { }, false), TimelineAction.Separator, display];
         var list = new List<TimelineAction>
         {
@@ -571,7 +542,7 @@ public sealed partial class TimelineViewModel
     public bool IsDraggingRulerLane => _laneDrag is not null;
 
     /// <summary>
-    /// 尺子道上按下: 在左边的等分数 (母尺左端的名字) 上时把它设为显示尺 / 取消 (见 <see cref="ToggleDisplayRuler"/>);
+    /// 尺子道上按下: 在左边的等分数 (母尺左端的名字) 上时把它设为显示尺 / 取消 (见 <see cref="TimeGrid.ToggleDisplayRuler"/>);
     /// 在尺子 (或母尺那一排) 上时选中它, 在空白处取消选中; 在能改范围的尺子端点上时开始拖动 (同时选中), 返回是否开始了拖动。
     /// </summary>
     public bool RulerLanePointerPressed(double x, double ly)
@@ -584,7 +555,7 @@ public sealed partial class TimelineViewModel
                 SelectRuler(null);
                 return false;
             case { Zone: RulerBarZone.Label } label:
-                ToggleDisplayRuler(label.Ruler.Id);
+                Grid.ToggleDisplayRuler(label.Ruler.Id);
                 return false;
             case { Zone: RulerBarZone.Body } body:
                 SelectRuler(body.Ruler.Id);

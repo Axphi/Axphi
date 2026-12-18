@@ -140,18 +140,18 @@ public sealed class RulerDeleteTests
         var (s, t) = Create();
         t.MakeTuplet(1, 2, TupletMode.PerPulse, 3);
         var tri = Derived(s);
-        t.SetDisplayRulerChosen(tri.Id, true);
-        t.SetDisplayRulerChosen(RulerId.Beat, true);
+        t.Grid.SetDisplayRulerChosen(tri.Id, true);
+        t.Grid.SetDisplayRulerChosen(RulerId.Beat, true);
         Assert.IsTrue(t.RemoveRuler(tri));
         CollectionAssert.AreEqual(new[] { "B0" }, s.Metadata.DisplayRulers);
         // 新尺子不用删掉的尺子的标识, 也就不会继承它的选择
         t.MakeTuplet(2, 3, TupletMode.PerPulse, 5);
         Assert.AreNotEqual(tri.Id, Derived(s).Id);
-        Assert.IsFalse(t.IsDisplayRulerChosen(Derived(s).Id));
-        Assert.IsFalse(t.IsDisplayRulerChosen(tri.Id));
+        Assert.IsFalse(t.Grid.IsDisplayRulerChosen(Derived(s).Id));
+        Assert.IsFalse(t.Grid.IsDisplayRulerChosen(tri.Id));
         s.History.Undo();
         s.History.Undo();
-        Assert.IsTrue(t.IsDisplayRulerChosen(tri.Id));
+        Assert.IsTrue(t.Grid.IsDisplayRulerChosen(tri.Id));
         Render(t);
     }
 
@@ -233,7 +233,7 @@ public sealed class RulerDeleteTests
 
         Assert.IsFalse(t.RulerLanePointerPressed(300, RowY(0)));
         Assert.AreEqual(tri.Id, t.SelectedRuler);
-        Assert.IsFalse(t.IsDisplayRulerChosen(tri.Id), "单击尺子只是选中, 不改显示尺");
+        Assert.IsFalse(t.Grid.IsDisplayRulerChosen(tri.Id), "单击尺子只是选中, 不改显示尺");
         var bars = t.RulerLaneBars();
         Assert.IsTrue(bars.Single(b => b.Ruler.Id == tri.Id).IsSelected);
         Assert.IsTrue(bars.Single(b => b.Ruler.Id == child.Id).IsAffected, "挂在它上面: 改它会受影响");

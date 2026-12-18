@@ -112,7 +112,7 @@ public sealed class RulerStressTests
                     var list = s.Chart.Rulers.Rulers.Where(r => r.Id != RulerId.Time).ToList();
                     var r = list[rng.Next(list.Count)];
                     Log($"{i}: 显示尺切换 {r.Id}");
-                    t.ToggleDisplayRuler(r.Id);
+                    t.Grid.ToggleDisplayRuler(r.Id);
                     break;
                 }
                 case 7:

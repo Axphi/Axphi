@@ -1184,7 +1184,7 @@ public sealed partial class TimelineViewModel
         }
         if (_drag != DragKind.Playhead) return;
         double ms = XToMs(x);
-        Playhead.Ms = ClampTime(mods.HasFlag(InputModifiers.Shift) ? SnapPlayhead(ms) : QuantizeTime(ms));
+        Playhead.Ms = Grid.ClampTime(mods.HasFlag(InputModifiers.Shift) ? SnapPlayhead(ms) : Grid.QuantizeTime(ms));
     }
 
     public void RulerPointerReleased()

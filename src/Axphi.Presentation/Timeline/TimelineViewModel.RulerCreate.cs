@@ -89,7 +89,7 @@ public sealed partial class TimelineViewModel
         if (IsCreatingRuler) return true;
         if (!ReferenceEquals(Rulers, Chart.Rulers)) return false; // 正在拖动 BPM 关键帧
         double ms = Playhead.Ms;
-        var id = DisplayRulers.At(ms);
+        var id = Grid.DisplayRulers.At(ms);
         TimeRef start, end;
         int n;
         if (id == RulerId.Beat)

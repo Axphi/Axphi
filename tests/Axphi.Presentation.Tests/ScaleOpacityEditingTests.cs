@@ -198,8 +198,8 @@ public sealed class ScaleOpacityEditingTests
         var s = new DocumentSession();
         var t = Fakes.CreateTimeline(s);
         var notes = new NoteSelection(s);
-        var editor = new LineEditor.LineEditorViewModel(s, t.Playhead, t, notes);
-        var c = new ClipboardController(s, t, notes, editor, new FakeClipboard());
+        var editor = new LineEditor.LineEditorViewModel(s, t.Playhead, t.Grid, t, notes);
+        var c = new ClipboardController(s, t.Grid, t, notes, editor, new FakeClipboard());
         var a = s.Chart.Lines[0];
         var b = new JudgeLine { Name = "B" };
         s.Chart.AddLine(b);
@@ -226,8 +226,8 @@ public sealed class ScaleOpacityEditingTests
         var s = new DocumentSession();
         var t = Fakes.CreateTimeline(s);
         var notes = new NoteSelection(s);
-        var editor = new LineEditor.LineEditorViewModel(s, t.Playhead, t, notes);
-        var c = new ClipboardController(s, t, notes, editor, new FakeClipboard());
+        var editor = new LineEditor.LineEditorViewModel(s, t.Playhead, t.Grid, t, notes);
+        var c = new ClipboardController(s, t.Grid, t, notes, editor, new FakeClipboard());
         var a = s.Chart.Lines[0];
         var b = new JudgeLine { Name = "B" };
         s.Chart.AddLine(b);
@@ -424,7 +424,7 @@ public sealed class ScaleOpacityEditingTests
         s.Chart.IsIllegalMode = true; // note 不透明度是非法属性
         var t = Fakes.CreateTimeline(s);
         var sel = new NoteSelection(s);
-        var i = new NoteInspectorViewModel(s, t, sel);
+        var i = new NoteInspectorViewModel(s, t.Grid, t, sel);
         var a = new Note(NoteKind.Tap, TimeRef.Beat(1));
         var b = new Note(NoteKind.Tap, TimeRef.Beat(2));
         s.Execute(new AddNotesCommand([(s.Chart.Lines[0], a), (s.Chart.Lines[0], b)]));

@@ -42,7 +42,7 @@ public sealed partial class TimelineViewModel
     private static readonly int[] BarTuplets = [2, 3, 4, 5, 6];
 
     /// <summary>时间线用的拍号表: 平时是谱面的; 拖动 BPM 关键帧时是按冻结的尺子 (<see cref="Rulers"/>) 解析的副本。</summary>
-    public MeterMap Meters => _frozenMeters ?? Chart.Meters;
+    public MeterMap Meters => Grid.Meters;
 
     /// <summary>请求视图显示输入框 (输入拍号、连音的等分数)。</summary>
     public event EventHandler<TimelinePrompt>? PromptRequested;
@@ -111,7 +111,7 @@ public sealed partial class TimelineViewModel
         RaiseSelectionChanged();
         if (!add)
         {
-            Playhead.Ms = ClampTime(MeterMs(index));
+            Playhead.Ms = Grid.ClampTime(MeterMs(index));
             if (clickCount >= 2)
             {
                 SelectOnlyMeter(time);
@@ -257,7 +257,7 @@ public sealed partial class TimelineViewModel
         if (_drag == DragKind.MeterDrag)
         {
             _tx?.Commit();
-            if (_meterDragMovesPlayhead && _meterDragAnchorTo is { } to) Playhead.Ms = ClampTime(Rulers.ToMs(to));
+            if (_meterDragMovesPlayhead && _meterDragAnchorTo is { } to) Playhead.Ms = Grid.ClampTime(Rulers.ToMs(to));
         }
         else if (_drag == DragKind.PendingMeterDrag && _meterDragCollapse)
         {
@@ -369,14 +369,14 @@ public sealed partial class TimelineViewModel
 
     /// <summary>
     /// 在游标处设置拍号 (同 BPM 图层改数值): 还没有别的拍号点时改第 0 拍的 (全曲); 游标在拍号点上时改它;
-    /// 否则在游标处 (同关键帧, 见 <see cref="PlayheadTimeRef"/>) 加一个拍号点 —— 游标在小节中间时, 这一小节在这里被截短。
+    /// 否则在游标处 (同关键帧, 见 <see cref="TimeGrid.PlayheadTimeRef"/>) 加一个拍号点 —— 游标在小节中间时, 这一小节在这里被截短。
     /// </summary>
     public bool SetMeterAtPlayhead(TimeSignature signature)
     {
         int idx = MeterPointAtPlayhead();
         var time = idx >= 0 ? Meters.Points[idx].Time
             : !Meters.HasChanges ? TimeRef.Beat(0)
-            : PlayheadTimeRef();
+            : Grid.PlayheadTimeRef();
         if (!(Rulers.ToBeat(time) > MeterMap.Epsilon)) time = TimeRef.Beat(0);
         var moved = new Dictionary<MeterPoint, MeterPoint>();
         return ApplyMeters(Meters.With(time, signature, moved), "设置拍号", moved);
@@ -414,7 +414,7 @@ public sealed partial class TimelineViewModel
         }
         if (!double.IsFinite(PlayheadBeatValue)) return;
         // 第 0 拍的基础拍号不能删除: 游标在它上面时加在下一条小节线上
-        var time = idx == 0 ? TimeRef.Beat(Meters.BarAt(0).End) : PlayheadTimeRef();
+        var time = idx == 0 ? TimeRef.Beat(Meters.BarAt(0).End) : Grid.PlayheadTimeRef();
         double beat = Rulers.ToBeat(time);
         if (!(beat > MeterMap.Epsilon))
         {
@@ -425,7 +425,7 @@ public sealed partial class TimelineViewModel
         if (existing < 0) ApplyMeters(Meters.With(time, Meters.SignatureAt(beat)), "添加拍号点"); // 新的拍号点被选中 (只选它), 不用跟踪别的
         else time = Meters.Points[existing].Time;
         SelectOnlyMeter(time);
-        Playhead.Ms = ClampTime(Rulers.ToMs(time));
+        Playhead.Ms = Grid.ClampTime(Rulers.ToMs(time));
         EnsurePlayheadVisible();
     }
 
@@ -442,7 +442,7 @@ public sealed partial class TimelineViewModel
             : times.Where(t => t < cur - 0.5).Cast<double?>().LastOrDefault();
         if (target is { } t2)
         {
-            Playhead.Ms = ClampTime(t2);
+            Playhead.Ms = Grid.ClampTime(t2);
             EnsurePlayheadVisible();
         }
     }
@@ -669,7 +669,7 @@ public sealed partial class TimelineViewModel
     {
         var result = new List<DerivedRulerView>();
         double msL = XToMs(-1), msR = XToMs(ViewportWidth + 1);
-        var display = DisplayRulers;
+        var display = Grid.DisplayRulers;
         foreach (var span in display.Spans)
         {
             if (span.Ruler.IsRoot || span.EndMs < msL || span.StartMs > msR || Rulers.Find(span.Ruler) is not { } r) continue;

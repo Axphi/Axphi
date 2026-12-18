@@ -25,7 +25,7 @@ public sealed class LineEditorTests
     {
         var s = new DocumentSession();
         var t = Fakes.CreateTimeline(s);
-        var e = new LineEditorViewModel(s, t.Playhead, t, new NoteSelection(s));
+        var e = new LineEditorViewModel(s, t.Playhead, t.Grid, t, new NoteSelection(s));
         e.SetViewport(1700, 1000);
         return (s, e, s.Chart.Lines[0]);
     }
@@ -71,10 +71,10 @@ public sealed class LineEditorTests
         // 三连音尺是这一小节的显示尺: 母尺的 1/4 拍被它代替, 不吸附
         Assert.AreEqual(new TimeRef(r.Id, 1), e.SnapTime(125 + 3, snap: true));
         // 把母尺设为显示尺: 又吸附到母尺的 1/4 拍 (更近)
-        e.Timeline.SetDisplayRulerChosen(RulerId.Beat, true);
+        e.Timeline.Grid.SetDisplayRulerChosen(RulerId.Beat, true);
         Assert.AreEqual(TimeRef.Beat(0.25), e.SnapTime(125 + 3, snap: true));
         Assert.IsEmpty(e.DerivedRulerGrid(), "三连音尺被盖住, 不画");
-        e.Timeline.SetDisplayRulerChosen(RulerId.Beat, false);
+        e.Timeline.Grid.SetDisplayRulerChosen(RulerId.Beat, false);
         Assert.IsNotEmpty(e.DerivedRulerGrid());
 
         // 3/4: 第 3 拍处是小节线 (2 级), 标签为小节号

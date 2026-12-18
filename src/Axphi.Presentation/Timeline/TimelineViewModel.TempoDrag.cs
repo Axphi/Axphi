@@ -35,8 +35,6 @@ public sealed partial class TimelineViewModel
     private TempoDragMode _tempoDragMode;
     /// <summary>拖动开始时的时间映射 (<see cref="RulerGraph.Snapshot"/>): 冻结网格时就是 <see cref="Rulers"/>; 实时 B 按它试放关键帧。</summary>
     private RulerGraph? _dragStartRulers;
-    private RulerGraph? _frozenRulers;
-    private MeterMap? _frozenMeters;
     /// <summary>按下处离抓着的关键帧多远 (像素, 实时方式下关键帧和鼠标保持这个距离)。</summary>
     private double _grabPx;
     private double _playheadMs0;
@@ -45,7 +43,7 @@ public sealed partial class TimelineViewModel
     private double _pointerCorrection;
 
     /// <summary>拖动 BPM 关键帧中, 而且是冻结网格的方式: 时间线按拖动开始时的 BPM 画和换算 (网格不动)。</summary>
-    public bool IsTempoFrozen => _frozenRulers is not null;
+    public bool IsTempoFrozen => Grid.HasSnapshot;
 
     /// <summary>
     /// 实时 A: 上一次移动后要把鼠标横向移动多少像素 (移到被拖的关键帧上); 取出后清零。视图在每次 <see cref="GraphPointerMoved"/> 之后取,
@@ -143,16 +141,10 @@ public sealed partial class TimelineViewModel
     // ================= 冻结网格 =================
 
     /// <summary>
-    /// 把时间线用的尺子和拍号表换成拖动开始时的副本。拖动中谱面照常实时修改 (预览、播放听到的是新的 BPM),
+    /// 把时间线用的尺子和拍号表换成拖动开始时的副本 (<see cref="TimeGrid.UseSnapshot"/>)。拖动中谱面照常实时修改 (预览、播放听到的是新的 BPM),
     /// 但时间线上的网格、刻度、尺子道、关键帧、note、连接条都按副本画, 不会跟着移动; 被拖的关键帧沿着这个网格移动、吸附。
     /// </summary>
-    private void FreezeTempo(RulerGraph rulers)
-    {
-        var meters = new MeterMap(rulers);
-        meters.SetPoints(Chart.Meters.Points);
-        _frozenRulers = rulers;
-        _frozenMeters = meters;
-    }
+    private void FreezeTempo(RulerGraph rulers) => Grid.UseSnapshot(rulers);
 
     /// <summary>
     /// 结束冻结, 时间线按新的 BPM 重新排布。<paramref name="keepAnchor"/>: 横向滚动, 让抓着的关键帧留在原来的位置 (鼠标下),
@@ -160,10 +152,9 @@ public sealed partial class TimelineViewModel
     /// </summary>
     private void ThawTempo(bool keepAnchor)
     {
-        if (_frozenRulers is null) return;
+        if (!Grid.HasSnapshot) return;
         double before = keepAnchor && _dragAnchor is { } a ? Rulers.ToMs(a.Current.Time) : double.NaN;
-        _frozenRulers = null;
-        _frozenMeters = null;
+        Grid.ClearSnapshot();
         if (_dragAnchor is { } b && double.IsFinite(before))
         {
             double after = Rulers.ToMs(b.Current.Time);

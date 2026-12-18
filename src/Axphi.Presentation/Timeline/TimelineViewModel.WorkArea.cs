@@ -133,7 +133,7 @@ public sealed partial class TimelineViewModel
         double ms = Playhead.Ms;
         if (ms >= DurationMs) return;
         var end = ms >= WorkAreaMs.End ? null : Session.Metadata.WorkAreaEnd;
-        SetWorkArea(PlayheadTimeRef(), end, "设置工作区起点");
+        SetWorkArea(Grid.PlayheadTimeRef(), end, "设置工作区起点");
     }
 
     /// <summary>把工作区终点设到游标处 (在起点之前时起点恢复为开头)。</summary>
@@ -143,7 +143,7 @@ public sealed partial class TimelineViewModel
         double ms = Playhead.Ms;
         if (ms <= 0) return;
         var start = ms <= WorkAreaMs.Start ? null : Session.Metadata.WorkAreaStart;
-        SetWorkArea(start, PlayheadTimeRef(), "设置工作区终点");
+        SetWorkArea(start, Grid.PlayheadTimeRef(), "设置工作区终点");
     }
 
     // ================= 合成结尾 (时长) =================

@@ -91,7 +91,7 @@ public sealed class RulerCreateTests
         Assert.AreEqual(1, bars.Single(b => b.Ruler.Id == child.Id).Row, "挂在三连音尺下面");
         Assert.IsEmpty(t.RulerLaneFeet(), "两端都在正上方的尺子上, 不用画辅助线");
         // 新尺子是这里的显示尺: 吸附到它的刻度
-        Assert.AreEqual(child.Id, t.DisplayRulers.At(2600));
+        Assert.AreEqual(child.Id, t.Grid.DisplayRulers.At(2600));
     }
 
     [TestMethod]
@@ -255,12 +255,12 @@ public sealed class RulerCreateTests
         // 单击母尺那一排: 只是选中母尺, 不改显示尺
         Assert.IsFalse(t.RulerLanePointerPressed(300, RowY(TimelineViewModel.RulerLaneMotherRow)));
         Assert.AreEqual(RulerId.Beat, t.SelectedRuler);
-        Assert.IsFalse(t.IsDisplayRulerChosen(RulerId.Beat));
+        Assert.IsFalse(t.Grid.IsDisplayRulerChosen(RulerId.Beat));
         // 单击母尺左端的 "1/4": 母尺设为显示尺 (盖过三连音尺)
         var (m0, m1) = t.MotherLabelSpan();
         Assert.AreEqual(RulerBarZone.Label, t.HitTestRulerLane((m0 + m1) / 2, RowY(TimelineViewModel.RulerLaneMotherRow))!.Value.Zone);
         Assert.IsFalse(t.RulerLanePointerPressed((m0 + m1) / 2, RowY(TimelineViewModel.RulerLaneMotherRow)));
-        Assert.IsTrue(t.IsDisplayRulerChosen(RulerId.Beat));
+        Assert.IsTrue(t.Grid.IsDisplayRulerChosen(RulerId.Beat));
         CollectionAssert.AreEqual(new[] { "B0" }, GetChosen(s));
         Assert.IsTrue(t.RulerLaneMotherView().IsChosen);
         Assert.IsFalse(t.BeatGrid().Any(g => g.Covered));
@@ -273,13 +273,13 @@ public sealed class RulerCreateTests
         var (l0, l1) = TimelineViewModel.RulerLabelSpan(t.RulerLaneBars().Single());
         Assert.IsLessThan(200, l1, "数字在左脚左边");
         t.RulerLanePointerPressed((l0 + l1) / 2, RowY(0));
-        Assert.IsTrue(t.IsDisplayRulerChosen(tri.Id));
-        Assert.AreEqual(tri.Id, t.DisplayRulers.At(2600));
+        Assert.IsTrue(t.Grid.IsDisplayRulerChosen(tri.Id));
+        Assert.AreEqual(tri.Id, t.Grid.DisplayRulers.At(2600));
         Assert.IsTrue(t.RulerLaneBars().Single().IsChosen);
         // 右键菜单里也能取消
         var menu = t.RulerLaneContextActions(300, RowY(0));
         menu.First(a => a.Header == "取消显示尺").Execute!();
-        Assert.IsFalse(t.IsDisplayRulerChosen(tri.Id));
+        Assert.IsFalse(t.Grid.IsDisplayRulerChosen(tri.Id));
 
         // 存进工程, 再打开还在
         try
@@ -288,9 +288,9 @@ public sealed class RulerCreateTests
             var s2 = new DocumentSession();
             var t2 = Fakes.CreateTimeline(s2);
             s2.Open(path);
-            Assert.IsTrue(t2.IsDisplayRulerChosen(RulerId.Beat));
-            Assert.IsFalse(t2.IsDisplayRulerChosen(tri.Id));
-            Assert.AreEqual(RulerId.Beat, t2.DisplayRulers.At(2600));
+            Assert.IsTrue(t2.Grid.IsDisplayRulerChosen(RulerId.Beat));
+            Assert.IsFalse(t2.Grid.IsDisplayRulerChosen(tri.Id));
+            Assert.AreEqual(RulerId.Beat, t2.Grid.DisplayRulers.At(2600));
         }
         finally
         {
@@ -307,10 +307,10 @@ public sealed class RulerCreateTests
         t.MakeTuplet(1, 2, TupletMode.PerPulse, 3);
         var tri = Derived(s);
         Assert.AreEqual(new TimeRef(tri.Id, 1), t.Snapper.Place(2000 + 150, s.Chart.Rulers));
-        t.SetDisplayRulerChosen(RulerId.Beat, true);
+        t.Grid.SetDisplayRulerChosen(RulerId.Beat, true);
         Assert.AreEqual(TimeRef.Beat(4.3125), t.Snapper.Place(2000 + 150, s.Chart.Rulers), "三连音尺被盖住: 落到母尺的最小单位上");
         // 游标停的位置也一样
-        Assert.AreEqual(s.Chart.Rulers.ToMs(TimeRef.Beat(4.3125)), t.QuantizeTime(2150), 1e-6);
+        Assert.AreEqual(s.Chart.Rulers.ToMs(TimeRef.Beat(4.3125)), t.Grid.QuantizeTime(2150), 1e-6);
     }
 
     [TestMethod]
@@ -319,9 +319,9 @@ public sealed class RulerCreateTests
         var (s, t) = Create();
         t.MakeTuplet(1, 2, TupletMode.PerPulse, 3); // 第 2 小节 (2000~4000ms) 三连音
         t.Playhead.Ms = 2000;
-        t.StepTick(1);
+        t.Grid.StepTick(1);
         Assert.AreEqual(2000 + 500.0 / 3, t.Playhead.Ms, 1e-6, "三连音尺的范围里按它的刻度走");
-        t.StepTick(-2);
+        t.Grid.StepTick(-2);
         Assert.AreEqual(1875, t.Playhead.Ms, 1e-6, "退出范围后按母尺的 1/4 拍");
 
         // 冻结 (BPM=0) 里: 往后一格走出冻结
@@ -329,7 +329,7 @@ public sealed class RulerCreateTests
         s2.Chart.Tempo.AddKeyframe(new TempoKeyframe(TimeRef.Beat(2), 0));
         s2.Chart.Tempo.AddKeyframe(new TempoKeyframe(TimeRef.Ms(2000), 120));
         t2.Playhead.Ms = 1500;
-        t2.StepTick(1);
+        t2.Grid.StepTick(1);
         Assert.AreEqual(2125, t2.Playhead.Ms, 1e-6);
     }
 

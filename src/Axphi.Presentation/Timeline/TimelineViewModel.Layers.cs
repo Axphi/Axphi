@@ -177,7 +177,7 @@ public sealed partial class TimelineViewModel
     {
         var lines = SelectedLines.ToList();
         if (lines.Count == 0) return;
-        var to = PlayheadTimeRef();
+        var to = Grid.PlayheadTimeRef();
         double ms = Rulers.ToMs(to);
         using var tx = Session.BeginTransaction(start ? "修剪入点" : "修剪出点");
         foreach (var line in lines)
@@ -201,7 +201,7 @@ public sealed partial class TimelineViewModel
     {
         var lines = SelectedLines.ToList();
         if (lines.Count == 0) return;
-        var to = PlayheadTimeRef();
+        var to = Grid.PlayheadTimeRef();
         const string desc = "移动图层";
         using var tx = Session.BeginTransaction(desc);
         foreach (var line in lines)

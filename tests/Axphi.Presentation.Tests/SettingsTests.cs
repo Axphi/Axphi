@@ -137,7 +137,7 @@ public sealed class SettingsTests
         var t = p.Timeline;
         t.SetViewport(1000, 400);
         t.ScrollTo(ms: 0, y: 0);
-        var e = new LineEditorViewModel(s, t.Playhead, t, t.Notes, p);
+        var e = new LineEditorViewModel(s, t.Playhead, t.Grid, t, t.Notes, p);
         return (s, t, e);
     }
 

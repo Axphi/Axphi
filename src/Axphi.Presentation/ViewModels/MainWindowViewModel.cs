@@ -1,3 +1,4 @@
+using Axphi.Core.Audio;
 using Axphi.Core.Editing;
 using Axphi.Core.History;
 using Axphi.Core.IO;

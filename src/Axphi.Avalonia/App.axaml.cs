@@ -2,6 +2,7 @@
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Markup.Xaml;
 using Axphi.Audio;
+using Axphi.Core.Audio;
 using Axphi.Presentation.Audio;
 using Axphi.Presentation.Documents;
 using Axphi.Presentation.Editing;

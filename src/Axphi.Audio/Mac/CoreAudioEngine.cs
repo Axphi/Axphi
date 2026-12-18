@@ -1,5 +1,5 @@
 using System.Runtime.InteropServices;
-using Axphi.Presentation.Audio;
+using Axphi.Core.Audio;
 using static Axphi.Audio.Mac.MacNative;
 
 namespace Axphi.Audio.Mac;

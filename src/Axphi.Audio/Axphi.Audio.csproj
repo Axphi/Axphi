@@ -22,7 +22,7 @@
   </ItemGroup>
 
   <ItemGroup>
-    <ProjectReference Include="..\Axphi.Presentation\Axphi.Presentation.csproj" />
+    <ProjectReference Include="..\Axphi.Core\Axphi.Core.csproj" />
   </ItemGroup>
 
 </Project>

@@ -1,4 +1,4 @@
-using Axphi.Presentation.Audio;
+using Axphi.Core.Audio;
 using NAudio.Wave;
 using NAudio.Wave.SampleProviders;
 using NVorbis;

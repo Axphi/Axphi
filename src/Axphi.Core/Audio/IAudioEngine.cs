@@ -1,4 +1,4 @@
-namespace Axphi.Presentation.Audio;
+namespace Axphi.Core.Audio;
 
 public enum HitsoundKind
 {
@@ -16,7 +16,7 @@ public readonly record struct HitsoundEvent(double ClipMs, HitsoundKind Kind);
 
 /// <summary>
 /// 音频解码与输出 (平台相关, 由各前端实现)。
-/// 播放位置是“音频时间”(毫秒, 相对于音频开头); 谱面时间 = 音频时间 + 偏移, 由 <see cref="PlaybackController"/> 换算。
+/// 播放位置是“音频时间”(毫秒, 相对于音频开头); 谱面时间 = 音频时间 + 偏移, 由界面层的播放控制换算。
 /// </summary>
 public interface IAudioEngine : IDisposable
 {

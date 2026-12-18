@@ -1,3 +1,4 @@
+using Axphi.Core.Audio;
 using Axphi.Core.IO;
 using Axphi.Presentation.Documents;
 using Axphi.Presentation.Editing;
@@ -1197,11 +1198,11 @@ public sealed class KeybindingsTests
 
     // ---------------- 分析 BPM ----------------
 
-    private static Axphi.Presentation.Audio.AudioClip ClickClip(double bpm, double offsetMs, double durationMs, int sampleRate = 22050)
+    private static Axphi.Core.Audio.AudioClip ClickClip(double bpm, double offsetMs, double durationMs, int sampleRate = 22050)
     {
         var clicks = new List<double>();
         for (double t = offsetMs; t < durationMs - 100; t += 60000 / bpm) clicks.Add(t);
-        return new Axphi.Presentation.Audio.AudioClip(BpmAnalyzerTests.ClickTrack(clicks, durationMs, sampleRate), sampleRate, 1);
+        return new Axphi.Core.Audio.AudioClip(BpmAnalyzerTests.ClickTrack(clicks, durationMs, sampleRate), sampleRate, 1);
     }
 
     [TestMethod]

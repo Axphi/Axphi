@@ -1,7 +1,7 @@
 using System.Numerics;
 using Axphi.Core.IO;
 
-namespace Axphi.Presentation.Audio;
+namespace Axphi.Core.Audio;
 
 /// <summary>BPM 分析建议里的一段恒定 BPM: 从第 <see cref="StartBeat"/> 拍 (相对第一拍, 第一拍是 0) 开始。</summary>
 public readonly record struct TempoSegmentProposal(double StartBeat, double Bpm);

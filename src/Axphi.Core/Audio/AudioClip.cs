@@ -1,4 +1,4 @@
-namespace Axphi.Presentation.Audio;
+namespace Axphi.Core.Audio;
 
 /// <summary>解码后的音频: 交错排列的 float 采样 (左右左右…)。</summary>
 public sealed class AudioClip

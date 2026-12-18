@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using Axphi.Benchmarks;
+using Axphi.Core.Audio;
 using Axphi.Core.Editing;
 using Axphi.Core.Mathematics;
 using Axphi.Core.Model;

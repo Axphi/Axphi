@@ -298,16 +298,7 @@ public sealed class SceneEvaluator(Chart chart)
 
         var pos = np.Position.Evaluate(ms, Time);
         var natural = new Vec2(pos.X, pos.Y + head);
-
-        var anchor = np.Anchor.Evaluate(ms, Time);
-        var pivot = note.AnchorMode switch
-        {
-            NoteAnchorMode.LandingPoint => new Vec2(pos.X, 0) + anchor,
-            NoteAnchorMode.LineCenter => anchor,
-            _ => natural + anchor,
-        };
-        var scale = illegal ? np.Scale.Evaluate(ms, Time) : Vec2.One;
-        var local = Affine2.Translation(natural) * Affine2.ScaleRotateAround(pivot, scale, np.Rotation.Evaluate(ms, Time));
+        var local = NoteTransform(note, pos, natural, ms, illegal, out var pivot);
         if (below) local = Affine2.Scale(1, -1) * local;
 
         return new NoteState
@@ -325,6 +316,26 @@ public sealed class SceneEvaluator(Chart chart)
             Holding = holding,
             Below = below,
         };
+    }
+
+    /// <summary>
+    /// note 局部 → 判定线局部 (不含 Below 的上下翻转): 平移到自然位置, 再绕锚点 (按锚点模式取) 缩放、旋转。
+    /// note 局部原点 (贴图中心, Hold 为头) 就落在这个变换的平移部分; 上下翻转不动原点。
+    /// </summary>
+    /// <param name="pos">位置偏移 (落点模式的锚点按它的 X)。</param>
+    /// <param name="natural">自然位置 = 位置偏移 + (0, 下落距离)。</param>
+    private Affine2 NoteTransform(Note note, Vec2 pos, Vec2 natural, double ms, bool illegal, out Vec2 pivot)
+    {
+        var np = note.Properties;
+        var anchor = np.Anchor.Evaluate(ms, Time);
+        pivot = note.AnchorMode switch
+        {
+            NoteAnchorMode.LandingPoint => new Vec2(pos.X, 0) + anchor,
+            NoteAnchorMode.LineCenter => anchor,
+            _ => natural + anchor,
+        };
+        var scale = illegal ? np.Scale.Evaluate(ms, Time) : Vec2.One;
+        return Affine2.Translation(natural) * Affine2.ScaleRotateAround(pivot, scale, np.Rotation.Evaluate(ms, Time));
     }
 
     private bool OutOfView(Vec2 p) =>
@@ -361,8 +372,7 @@ public sealed class SceneEvaluator(Chart chart)
         var line = Chart.Lines[h.Line];
         if (!line.IsActiveAt(at, Time)) return;
         var note = line.Notes[h.Note];
-        var pos = note.Properties.Position.Evaluate(at, Time);
-        var p = LineWorldAt(h.Line, at, illegal, 0).Transform(new Vec2(pos.X, pos.Y));
+        var p = LineWorldAt(h.Line, at, illegal, 0).Transform(HeadOnLine(note, at, illegal));
         _effectBuffer.Add(new HitEffectVisual
         {
             X = (float)p.X,
@@ -370,6 +380,18 @@ public sealed class SceneEvaluator(Chart chart)
             Progress = (float)Math.Clamp((now - at) / SceneMetrics.HitEffectMs, 0, 1),
             Seed = HashCode.Combine(note.Id, k),
         });
+    }
+
+    /// <summary>
+    /// 打击 (或按住) 时 note 头所在的位置 (判定线局部坐标): 下落距离为 0, 自然位置 = 位置偏移,
+    /// 再按锚点模式绕锚点缩放、旋转 (与预览里画的 note 相同)。
+    /// 打击特效放在这里: 非 Hold 是打击时刻, Hold 是按住期间每次判定的时刻 (头一直在线上, 跟着位置、角度动)。
+    /// </summary>
+    private Vec2 HeadOnLine(Note note, double ms, bool illegal)
+    {
+        var pos = note.Properties.Position.Evaluate(ms, Time);
+        var m = NoteTransform(note, pos, pos, ms, illegal, out _);
+        return new Vec2(m.M31, m.M32);
     }
 
     // ================= 准备 =================

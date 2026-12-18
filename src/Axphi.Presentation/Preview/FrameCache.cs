@@ -5,9 +5,12 @@ using Axphi.Presentation.Documents;
 namespace Axphi.Presentation.Preview;
 
 /// <summary>
-/// 帧缓存 (像 AE 那样): 时间按帧率量化, 每帧求出的场景状态 (不是位图) 缓存起来, 播放或拖动游标经过的帧之后直接取用。
+/// 帧缓存 (像 AE 那样): 时间按帧率量化, 每帧求出的场景状态 (不是位图) 缓存起来, 播放经过的帧之后直接取用。
 /// 谱面一改就全部作废。时间线上方的绿条显示 <see cref="CachedRanges"/>。
 /// 超出内存预算时先丢掉最早缓存的帧。
+/// <para>预览取帧: 停着时取游标的准确时刻 (<see cref="GetExact"/>, 不在帧的整点上时单独算、不进缓存),
+/// 调关键帧的值时看到的就是游标处的效果; 播放时取游标之后最近的一帧 (<see cref="GetPlayback"/>),
+/// 不会显示游标已经越过的关键帧之前的样子。</para>
 /// </summary>
 public sealed class FrameCache
 {
@@ -20,6 +23,8 @@ public sealed class FrameCache
     private SceneEvaluator _evaluator;
     private Chart _chart;
     private List<(double StartMs, double EndMs)>? _ranges;
+    /// <summary>最近一次 <see cref="GetExact"/> 在帧的整点之外求的场景 (只留一个, 不算在缓存里)。</summary>
+    private SceneFrame? _exact;
 
     public FrameCache(DocumentSession session, double fps = DefaultFps, long budgetBytes = DefaultBudgetBytes)
     {
@@ -77,7 +82,24 @@ public sealed class FrameCache
 
     public bool IsCached(double ms) => _frames.ContainsKey(FrameOf(ms));
 
-    /// <summary>取某一时刻所在帧的场景 (没缓存就现算并存起来)。</summary>
+    /// <summary>
+    /// 准确时刻 <paramref name="ms"/> 的场景 (停着时的预览用)。正好在帧的整点上时就是那一帧 (走缓存);
+    /// 否则单独算, 不进缓存 (绿条不变), 只记住最近的一个, 重画时不必重算。
+    /// </summary>
+    public SceneFrame GetExact(double ms)
+    {
+        if (MsOf(FrameOf(ms)) == ms) return Get(ms);
+        if (_exact is { } e && e.TimeMs == ms) return e;
+        return _exact = _evaluator.Evaluate(ms);
+    }
+
+    /// <summary>
+    /// 播放时的场景: <paramref name="ms"/> 之后 (含) 最近一个帧整点的那一帧 (走缓存)。
+    /// 向后取整: 游标已经越过的关键帧一定已经生效 (最多提前不到一帧)。
+    /// </summary>
+    public SceneFrame GetPlayback(double ms) => Get(MsOf((long)Math.Ceiling(ms * Fps / 1000 - 1e-9)));
+
+    /// <summary>取某一时刻所在帧 (向前取整到帧的整点) 的场景 (没缓存就现算并存起来)。</summary>
     public SceneFrame Get(double ms)
     {
         long f = FrameOf(ms);
@@ -95,6 +117,7 @@ public sealed class FrameCache
 
     public void Clear()
     {
+        _exact = null;
         if (_frames.Count == 0) return;
         _frames.Clear();
         _order.Clear();

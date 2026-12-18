@@ -78,6 +78,9 @@ public partial class App : Application
         s.AddSingleton<ClipboardController>();
         s.AddSingleton<Axphi.Presentation.Easings.EasingFavoritesStore>(_ => new Axphi.Presentation.Easings.EasingFavoritesStore());
         s.AddSingleton<Axphi.Presentation.Easings.EasingPanelViewModel>();
+        s.AddSingleton<IUiScheduler, AvaloniaUiScheduler>();
+        s.AddSingleton<Axphi.Presentation.Problems.ProblemService>();
+        s.AddSingleton<Axphi.Presentation.Problems.ProblemsViewModel>();
         return s.BuildServiceProvider();
     }
 }

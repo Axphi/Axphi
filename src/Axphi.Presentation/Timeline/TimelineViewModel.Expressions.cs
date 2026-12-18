@@ -1,6 +1,7 @@
 using System.Runtime.CompilerServices;
 using Axphi.Core.Animation;
 using Axphi.Core.Editing;
+using Axphi.Presentation.Problems;
 
 namespace Axphi.Presentation.Timeline;
 
@@ -83,14 +84,10 @@ public sealed partial class TimelineViewModel
 
     /// <summary>
     /// 属性的表达式错误 (语法或运行错误), 没有错误或没有启用时为 null。
-    /// 运行错误只在求值时才知道, 所以先在游标处求一次值 (轨道头本来也要显示这个值)。
+    /// 运行错误只在求值时才知道, 所以先在游标处求一次值 (轨道头本来也要显示这个值)。与问题栏用同一个检查 (<see cref="ExpressionChecks"/>)。
     /// </summary>
-    public string? ExpressionErrorOf(PropertyRow row)
-    {
-        if (row.ExpressionTarget is not { ExpressionEnabled: true }) return null;
-        row.Property.EvaluateBoxed(Playhead.Ms, Rulers);
-        return Session.Expressions.ErrorOf(row.Property);
-    }
+    public string? ExpressionErrorOf(PropertyRow row) =>
+        row.ExpressionTarget is null ? null : ExpressionChecks.PropertyError(Session.Expressions, row.Property, Playhead.Ms, Rulers);
 
     public ExpressionState ExpressionStateOf(PropertyRow row)
     {

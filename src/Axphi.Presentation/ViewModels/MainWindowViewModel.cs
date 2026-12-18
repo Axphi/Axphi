@@ -13,6 +13,7 @@ using Axphi.Presentation.Input;
 using Axphi.Presentation.Inspector;
 using Axphi.Presentation.LineEditor;
 using Axphi.Presentation.Preview;
+using Axphi.Presentation.Problems;
 using Axphi.Presentation.Services;
 using Axphi.Presentation.Timeline;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -29,8 +30,10 @@ public sealed partial class MainWindowViewModel : ObservableObject
     public MainWindowViewModel(
         DocumentSession session, IDialogService dialogs, IInstanceLauncher launcher, CommandRegistry registry,
         ProjectInfoViewModel projectInfo, SelectionService selection, TimelineViewModel timeline, PreviewViewModel preview,
-        LineEditorViewModel lineEditor, NoteInspectorViewModel inspector, ClipboardController clipboard, EasingPanelViewModel easing)
+        LineEditorViewModel lineEditor, NoteInspectorViewModel inspector, ClipboardController clipboard, EasingPanelViewModel easing,
+        ProblemsViewModel? problems = null)
     {
+        Problems = problems;
         Selection = selection;
         Inspector = inspector;
         Clipboard = clipboard;
@@ -97,6 +100,9 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
     /// <summary>缓动面板 (选中关键帧的缓动)。</summary>
     public EasingPanelViewModel Easing { get; }
+
+    /// <summary>右上角的问题栏 (谱面里的错误和警告)。</summary>
+    public ProblemsViewModel? Problems { get; }
 
     public CommandRegistry Registry { get; }
 

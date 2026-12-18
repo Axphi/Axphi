@@ -6,7 +6,7 @@ namespace Axphi.Core.Animation;
 /// <summary>
 /// 缓动和关键帧的冲突: 公式两端值相同 (<see cref="MathEasing.HasFlatEnds"/>) 的缓动, 用在前后值不同的一段上时
 /// 走不到后一个关键帧的值, 这一段退化为线性 (见 <see cref="MathEasing.Mix"/>)。
-/// 都是纯函数, 缓动面板和 (以后的) 问题栏共用。
+/// 都是纯函数, 缓动面板和问题栏共用。
 /// </summary>
 public static class EasingConflicts
 {
@@ -45,15 +45,26 @@ public static class EasingConflicts
     }
 
     /// <summary>这一段用的缓动 (按缓动方向)。</summary>
-    public static Easing EasingOf(IKeyframe from, IKeyframe to, ITimeResolver time) =>
-        time.EasingDirection == EasingDirection.FromPrevious ? to.Easing : from.Easing;
+    public static Easing EasingOf(IKeyframe from, IKeyframe to, ITimeResolver time) => OwnerOf(from, to, time).Easing;
 
-    /// <summary>属性里所有退化为线性的段 (相邻关键帧对, 按时间排序; 同一时刻的不算)。</summary>
-    public static IEnumerable<(IKeyframe From, IKeyframe To)> FindDegraded(IAnimatedProperty property, ITimeResolver time)
+    /// <summary>这一段的缓动存在哪个关键帧上 (按缓动方向: 到下一个时是 <paramref name="from"/>, 从上一个时是 <paramref name="to"/>)。</summary>
+    public static IKeyframe OwnerOf(IKeyframe from, IKeyframe to, ITimeResolver time) =>
+        time.EasingDirection == EasingDirection.FromPrevious ? to : from;
+
+    /// <summary>属性里会用到缓动的段: 相邻关键帧对 (按时间排序, 同一时刻的不算) 和它们的毫秒时间。</summary>
+    public static IEnumerable<(IKeyframe From, IKeyframe To, double FromMs, double ToMs)> Segments(IAnimatedProperty property, ITimeResolver time)
     {
         var (kfs, times) = property.ResolveSorted(time);
         for (int i = 0; i + 1 < kfs.Count; i++)
-            if (times[i + 1] > times[i] && DegradesToLinear(property, kfs[i], kfs[i + 1], time))
-                yield return (kfs[i], kfs[i + 1]);
+            if (times[i + 1] > times[i])
+                yield return (kfs[i], kfs[i + 1], times[i], times[i + 1]);
+    }
+
+    /// <summary>属性里所有退化为线性的段 (见 <see cref="Segments"/>)。</summary>
+    public static IEnumerable<(IKeyframe From, IKeyframe To)> FindDegraded(IAnimatedProperty property, ITimeResolver time)
+    {
+        foreach (var (from, to, _, _) in Segments(property, time))
+            if (DegradesToLinear(property, from, to, time))
+                yield return (from, to);
     }
 }

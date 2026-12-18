@@ -18,8 +18,12 @@
         WindowStartupLocation="CenterScreen">
 
     <DockPanel>
+        <!-- 顶上一行: 左边菜单, 右边 (主窗口右上角) 问题栏 -->
+        <DockPanel DockPanel.Dock="Top" Background="{StaticResource AxPanelHeaderBrush}">
+        <views:ProblemsBar DockPanel.Dock="Right" DataContext="{Binding Problems}"
+                           IsVisible="{Binding Problems, Converter={x:Static ObjectConverters.IsNotNull}}" />
         <!-- 菜单: Tag 是快捷键注册表里的命令 Id, 用于显示快捷键 -->
-        <Menu DockPanel.Dock="Top" x:Name="MainMenu">
+        <Menu x:Name="MainMenu">
             <MenuItem Header="文件(_F)">
                 <MenuItem Header="新建" Command="{Binding NewCommand}" Tag="file.new" />
                 <MenuItem Header="打开..." Command="{Binding OpenCommand}" Tag="file.open" />
@@ -142,6 +146,7 @@
                 <MenuItem Header="判定线编辑区显示波形" ToggleType="CheckBox" IsChecked="{Binding LineEditor.WaveformVisible, Mode=OneWay}" Command="{Binding LineEditor.ToggleWaveformCommand}" Tag="view.editorWaveform" />
             </MenuItem>
         </Menu>
+        </DockPanel>
 
         <!-- 布局同旧版: 上排 缓动 | 预览 | 显示/Note/尺子; 下排 时间轴 (跨左、中两列) | 工程 -->
         <Grid Margin="4">

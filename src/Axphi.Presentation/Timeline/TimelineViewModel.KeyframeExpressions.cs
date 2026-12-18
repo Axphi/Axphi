@@ -1,6 +1,7 @@
 using Axphi.Core.Animation;
 using Axphi.Core.Editing;
 using Axphi.Core.Model;
+using Axphi.Presentation.Problems;
 
 namespace Axphi.Presentation.Timeline;
 
@@ -109,14 +110,10 @@ public sealed partial class TimelineViewModel
 
     /// <summary>
     /// 关键帧值槽的表达式错误 (语法或运行错误), 没有表达式或没有错误时为 null。
-    /// 运行错误只在求值时才知道, 所以先在关键帧的时刻求一次这个值槽。
+    /// 运行错误只在求值时才知道, 所以先在关键帧的时刻求一次这个值槽。与问题栏用同一个检查 (<see cref="ExpressionChecks"/>)。
     /// </summary>
-    public string? KeyframeExpressionErrorOf(IAnimatedProperty property, IKeyframe keyframe, bool inSlot)
-    {
-        if (keyframe.ExpressionOf(inSlot) is null) return null;
-        property.EvaluateSlotBoxed(keyframe, inSlot, Rulers.ToMs(keyframe.Time), Rulers);
-        return Session.Expressions.KeyframeErrorOf(property, keyframe, inSlot);
-    }
+    public string? KeyframeExpressionErrorOf(IAnimatedProperty property, IKeyframe keyframe, bool inSlot) =>
+        ExpressionChecks.KeyframeError(Session.Expressions, property, keyframe, inSlot, Rulers);
 
     /// <summary>关键帧的表达式状态 (任一值槽出错即为出错)。</summary>
     public KeyframeExpressionState KeyframeExpressionStateOf(IAnimatedProperty property, IKeyframe keyframe)

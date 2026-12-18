@@ -56,6 +56,11 @@ public static class ProjectTimeRefs
         if (metadata.WorkAreaEnd is { } e) yield return e;
     }
 
+    /// <summary>元数据里提到的尺子标识: 工作区两端所在的尺子和指定的显示尺 (可能已经不存在)。</summary>
+    public static IEnumerable<RulerId> RulerIdsInMetadata(ProjectMetadata metadata) =>
+        InMetadata(metadata).Select(t => t.Ruler)
+            .Concat((metadata.DisplayRulers ?? []).Where(RulerId.IsValid).Select(v => new RulerId(v)));
+
     /// <summary>把元数据里的时间引用 (<see cref="InMetadata"/>) 按 <paramref name="map"/> 换掉, 返回换回原样的操作 (撤销用)。</summary>
     public static Action RewriteMetadata(ProjectMetadata metadata, Func<TimeRef, TimeRef> map)
     {

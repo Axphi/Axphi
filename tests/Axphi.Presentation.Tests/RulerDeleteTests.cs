@@ -144,9 +144,10 @@ public sealed class RulerDeleteTests
         t.SetDisplayRulerChosen(RulerId.Beat, true);
         Assert.IsTrue(t.RemoveRuler(tri));
         CollectionAssert.AreEqual(new[] { "B0" }, s.Metadata.DisplayRulers);
-        // 同标识的新尺子不继承
+        // 新尺子不用删掉的尺子的标识, 也就不会继承它的选择
         t.MakeTuplet(2, 3, TupletMode.PerPulse, 5);
-        Assert.AreEqual(tri.Id, Derived(s).Id);
+        Assert.AreNotEqual(tri.Id, Derived(s).Id);
+        Assert.IsFalse(t.IsDisplayRulerChosen(Derived(s).Id));
         Assert.IsFalse(t.IsDisplayRulerChosen(tri.Id));
         s.History.Undo();
         s.History.Undo();
@@ -292,13 +293,15 @@ public sealed class RulerDeleteTests
         Assert.AreEqual(colours[2], TimelineViewModel.RulerColorIndex(ids[2]), "删掉前面的尺子, 后面的不变色");
         Assert.AreEqual(colours[2], t.RulerLaneBars().Single(b => b.Ruler.Id == ids[2]).ColorIndex);
 
-        // 创建尺子的把手: 新尺子将用的颜色 (这里会用空出来的 R1 的颜色)
+        // 创建尺子的把手: 新尺子将用的颜色 (删掉的 R1 的标识不再用, 新尺子是 R4)
         t.Playhead.Ms = 9000;
         Assert.IsTrue(t.BeginRulerCreation());
-        Assert.AreEqual(TimelineViewModel.RulerColorIndex(s.Chart.Rulers.NextFreeId()), t.RulerDraftViewData()!.ColorIndex);
-        Assert.AreEqual(colours[0], t.RulerDraftViewData()!.ColorIndex);
+        Assert.AreEqual(new RulerId("R4"), s.Chart.Rulers.NextFreeId());
+        int next = TimelineViewModel.RulerColorIndex(new RulerId("R4"));
+        Assert.AreEqual(next, t.RulerDraftViewData()!.ColorIndex);
         t.CommitRulerCreation();
-        Assert.AreEqual(colours[0], t.RulerLaneBars().Single(b => b.Ruler.Id == Derived(s).Id).ColorIndex);
+        Assert.AreEqual(new RulerId("R4"), Derived(s).Id);
+        Assert.AreEqual(next, t.RulerLaneBars().Single(b => b.Ruler.Id == Derived(s).Id).ColorIndex);
     }
 
     // ================= 把手优先于工作区手柄 =================

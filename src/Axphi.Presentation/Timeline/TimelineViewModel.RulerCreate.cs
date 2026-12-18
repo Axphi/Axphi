@@ -153,8 +153,6 @@ public sealed partial class TimelineViewModel
             RaiseRulerNotice("这里已经有一把同样的尺子");
             return false;
         }
-        // 新尺子用的标识以前可能被指定为显示尺 (那把尺子已删除): 不继承
-        if (IsDisplayRulerChosen(ruler.Id)) SetDisplayRulerChosen(ruler.Id, false);
         _rulerDraft = null;
         Session.Execute(new AddRulersCommand(Chart.Rulers, [ruler], "创建尺子"));
         RaiseRulerDraftChanged();

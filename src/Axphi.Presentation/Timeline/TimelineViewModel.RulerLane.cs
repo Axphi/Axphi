@@ -146,12 +146,9 @@ public sealed partial class TimelineViewModel
     public static int RulerColorIndex(RulerId id)
     {
         if (id.IsRoot) return -1;
-        string v = id.Value;
-        if (v.Length > 1 && v[0] == 'R' && int.TryParse(v.AsSpan(1), System.Globalization.NumberStyles.None,
-                System.Globalization.CultureInfo.InvariantCulture, out int k) && k > 0)
-            return (k - 1) % RulerColorCount;
+        if (RulerGraph.IdNumber(id) is { } k) return (k - 1) % RulerColorCount;
         int h = 0;
-        foreach (char c in v) h = (h * 31 + c) & 0x7FFFFFFF;
+        foreach (char c in id.Value) h = (h * 31 + c) & 0x7FFFFFFF;
         return h % RulerColorCount;
     }
 

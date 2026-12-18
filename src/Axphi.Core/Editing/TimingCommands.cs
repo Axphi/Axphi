@@ -54,7 +54,7 @@ public sealed class AddRulersCommand(RulerGraph graph, IReadOnlyList<Ruler> rule
 /// <summary>
 /// 删除一把谱面里没有东西用到的派生尺子 (调用方先检查, 见 <see cref="Model.Chart.RulerInUse"/>)。撤销时重新加回 (排在最后)。
 /// 给了 <paramref name="metadata"/> 时一并处理工程元数据里的引用 (它们不挡删除, 见 <see cref="Model.ProjectTimeRefs.InMetadata"/>):
-/// 落在这把尺子上的工作区端点改挂到拍子上的同一时刻 (<see cref="RulerGraph.ToRootRef"/>), 它不再是显示尺 (以后同标识的新尺子不继承);
+/// 落在这把尺子上的工作区端点改挂到拍子上的同一时刻 (<see cref="RulerGraph.ToRootRef"/>), 它不再是显示尺 (清掉元数据里对它的引用; 它的标识不会再给新尺子, 见 <see cref="RulerGraph.NextFreeId"/>);
 /// 撤销时都换回来。不给的话这些引用会指向不存在的尺子。
 /// </summary>
 public sealed class RemoveRulerCommand(RulerGraph graph, Ruler ruler, string description = "删除尺子", Model.ProjectMetadata? metadata = null)

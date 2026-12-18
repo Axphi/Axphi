@@ -554,8 +554,6 @@ public sealed partial class TimelineViewModel
     {
         var rulers = BuildTupletRulers(firstBar, endBar, mode, n);
         if (rulers.Count == 0) return false;
-        // 新尺子的标识以前可能被指定为显示尺 (那把尺子已删除): 不继承
-        foreach (var r in rulers) SetDisplayRulerChosen(r.Id, false);
         Session.Execute(new AddRulersCommand(Rulers, rulers, $"变成{TupletName(mode, n)}"));
         return true;
     }
@@ -565,7 +563,6 @@ public sealed partial class TimelineViewModel
     {
         var list = new List<Ruler>();
         if (n < 2 || n > 64 || firstBar < 0 || endBar <= firstBar || endBar - firstBar > 10_000) return list;
-        var used = new HashSet<RulerId>();
         for (long i = firstBar; i < endBar;)
         {
             var bar = Meters.Bar(i);
@@ -595,7 +592,7 @@ public sealed partial class TimelineViewModel
             {
                 list.Add(new Ruler
                 {
-                    Id = FreeRulerId(used),
+                    Id = Rulers.NextFreeId(list.Count),
                     Name = $"{TupletName(mode, n)} {BarRangeName(i, j)}",
                     Domain = RulerDomain.Beat,
                     Start = start,
@@ -621,15 +618,6 @@ public sealed partial class TimelineViewModel
     /// <summary>小节里完整的拍号拍 (分母音符) 有几个: 完整小节是分子; 被截短的小节不足一拍的部分不算。</summary>
     private static int WholePulses(MeterBar bar) =>
         bar.IsTruncated ? (int)Math.Floor(bar.Pulses + 1e-6) : bar.Signature.Numerator;
-
-    private RulerId FreeRulerId(HashSet<RulerId> used)
-    {
-        for (int k = 1; ; k++)
-        {
-            var id = new RulerId("R" + k);
-            if (!Rulers.Contains(id) && used.Add(id)) return id;
-        }
-    }
 
     private static string TupletName(TupletMode mode, int n) => mode == TupletMode.PerBar
         ? $"每小节 {n} 等分"

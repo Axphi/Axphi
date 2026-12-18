@@ -127,9 +127,6 @@ public sealed partial class MainWindowViewModel : ObservableObject
     /// <summary>快捷键场合: 判定线编辑模式 (判定线编辑区打开着, 叠加或并排)。</summary>
     public ShortcutContext EditingLine => _editingLine ??= new("中间区域", "判定线编辑模式", () => LineEditor.Layout != CenterLayout.Preview);
 
-    /// <summary>快捷键场合: 不在判定线编辑模式 (中间只有预览)。与 <see cref="EditingLine"/> 互斥。</summary>
-    public ShortcutContext NotEditingLine => _notEditingLine ??= new("中间区域", "非判定线编辑模式", () => LineEditor.Layout == CenterLayout.Preview);
-
     /// <summary>
     /// 快捷键场合: 判定线编辑模式, 且鼠标在判定线编辑区里。R 在这时放置 Flick。
     /// 与 <see cref="RevealRotationKey"/> 互斥。
@@ -149,7 +146,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
     /// <summary>快捷键场合: 尺子道里没有选中尺子 (平时的删除)。</summary>
     public ShortcutContext NoRulerSelected => _noRulerSelected ??= new("尺子", "尺子道里没有选中尺子", () => Selection.Ruler is null);
 
-    private ShortcutContext? _editingLine, _notEditingLine, _flickKey, _revealRotationKey, _rulerSelected, _noRulerSelected;
+    private ShortcutContext? _editingLine, _flickKey, _revealRotationKey, _rulerSelected, _noRulerSelected;
 
     private void RegisterCommands()
     {
@@ -196,9 +193,9 @@ public sealed partial class MainWindowViewModel : ObservableObject
         Registry.Register("time.jumpForwardTicks", "往后多个刻度 (个数见 设置 → 编辑器)", t.JumpForwardTicksCommand, "Shift+PageDown", "Shift+Right");
         Registry.Register("time.prevKeyframe", "上一个关键帧", t.PreviousKeyframeCommand, "J");
         Registry.Register("time.nextKeyframe", "下一个关键帧", t.NextKeyframeCommand, "K");
-        Registry.Register("time.workStart", "设置工作区开头", t.SetWorkAreaStartCommand, "B");
-        // N: 不在判定线编辑模式时同 AE 设置工作区结尾; 判定线编辑模式里是只显示 note 行 (见下面的 view.revealNotes)
-        Registry.Register("time.workEnd", "设置工作区结尾", t.SetWorkAreaEndCommand, "N").Context = NotEditingLine;
+        // 工作区开头 / 结尾: , 和 . (AE 是 B / N; N 留给更常用的 "只显示 note 行")
+        Registry.Register("time.workStart", "设置工作区开头", t.SetWorkAreaStartCommand, "OemComma");
+        Registry.Register("time.workEnd", "设置工作区结尾", t.SetWorkAreaEndCommand, "OemPeriod");
         Registry.Register("playback.loopWorkArea", "在工作区内循环", Playback.ToggleLoopWorkAreaCommand);
         // 创建尺子: 按一次进入创建状态 (游标处的小节 / 尺子), 再按一次确定 (Esc 取消)
         Registry.Register("ruler.create", "创建尺子 / 确定尺子", t.CreateOrCommitRulerCommand, "Ctrl+R");
@@ -220,10 +217,9 @@ public sealed partial class MainWindowViewModel : ObservableObject
                 new RelayCommand(() => t.RevealProperty(id, additive: true)), "Shift+" + key);
             if (id == "rotation") solo.Context = add.Context = RevealRotationKey;
         }
-        // N: note 行 (同 P 之于位置)。N 不在判定线编辑模式时是设置工作区结尾 (同 AE), 所以只显示 note 行只在判定线编辑模式里;
-        // Shift+N 没有别的用处, 任何时候都能用
+        // N: 只显示 note 行 (同 P 之于位置), Shift+N 把它加入 / 移出当前显示的属性; 任何时候都能用
         Registry.Register("view.revealNotes", "只显示 note 行",
-            new RelayCommand(() => t.RevealProperty(TimelineViewModel.NotesRevealId, additive: false)), "N").Context = EditingLine;
+            new RelayCommand(() => t.RevealProperty(TimelineViewModel.NotesRevealId, additive: false)), "N");
         Registry.Register("view.revealNotesAdd", "显示/隐藏 note 行 (加入当前显示的属性)",
             new RelayCommand(() => t.RevealProperty(TimelineViewModel.NotesRevealId, additive: true)), "Shift+N");
         Registry.Register("view.resetPreview", "重置预览视图", Preview.ResetViewCommand, "Ctrl+D0");

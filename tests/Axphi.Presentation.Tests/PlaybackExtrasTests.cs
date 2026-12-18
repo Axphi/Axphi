@@ -56,6 +56,31 @@ public sealed class PlaybackExtrasTests
     }
 
     [TestMethod]
+    public void MetronomeVolume_SeparateFromHitsounds_ClampedAndPushedToEngine()
+    {
+        var (s, t, e, _) = Create();
+        var p = t.Playback;
+        Assert.AreEqual(1, p.MetronomeVolume, "默认 100%");
+        Assert.AreEqual(1f, e.MetronomeVolume);
+        p.MetronomeVolume = 1.5;
+        Assert.AreEqual(1.5, s.Metadata.MetronomeVolume);
+        Assert.AreEqual(1.5f, e.MetronomeVolume);
+        Assert.AreEqual((float)s.Metadata.HitsoundVolume, e.HitsoundVolume, "打击音音量不受影响");
+        p.MetronomeVolume = 9;
+        Assert.AreEqual(2, p.MetronomeVolume, "最多 200%");
+        p.MetronomeVolume = -1;
+        Assert.AreEqual(0, p.MetronomeVolume);
+
+        // 显示面板里的数值框按百分比
+        var preview = new Axphi.Presentation.Preview.PreviewViewModel(s, t.Playhead, t.Cache, t.Selection, t, t.Notes);
+        var display = new Axphi.Presentation.ViewModels.DisplayOptionsViewModel(preview, p);
+        display.MetronomeVolume.Value = 80;
+        Assert.AreEqual(0.8, p.MetronomeVolume, 1e-9);
+        Assert.AreEqual("80", display.MetronomeVolume.DisplayText);
+        Assert.AreEqual("%", display.MetronomeVolume.DisplayUnit);
+    }
+
+    [TestMethod]
     public void Metronome_Toggle_MergesWithHitsounds_AndRebuildsOnModelChange()
     {
         var (s, t, e, _) = Create();

@@ -67,9 +67,12 @@ public sealed partial class PlaybackController : ObservableObject
             OnPropertyChanged(nameof(HitsoundsEnabled));
             OnPropertyChanged(nameof(MetronomeEnabled));
             OnPropertyChanged(nameof(LoopWorkArea));
+            OnPropertyChanged(nameof(MetronomeVolume));
             _engine.HitsoundVolume = (float)_session.Metadata.HitsoundVolume;
+            _engine.MetronomeVolume = (float)_session.Metadata.MetronomeVolume;
         };
         _engine.HitsoundVolume = (float)_session.Metadata.HitsoundVolume;
+        _engine.MetronomeVolume = (float)_session.Metadata.MetronomeVolume;
         audio.PropertyChanged += (_, e) =>
         {
             // 音频在播放途中加载完成或被移除: 换时钟
@@ -136,6 +139,20 @@ public sealed partial class PlaybackController : ObservableObject
 
     [RelayCommand]
     private void ToggleMetronome() => MetronomeEnabled = !MetronomeEnabled;
+
+    /// <summary>节拍器音量 (工程设置, 0 ~ 2, 1 即 100%), 立即生效。</summary>
+    public double MetronomeVolume
+    {
+        get => _session.Metadata.MetronomeVolume;
+        set
+        {
+            value = double.IsFinite(value) ? Math.Clamp(value, 0, 2) : 1;
+            if (value == MetronomeVolume) return;
+            _session.Metadata.MetronomeVolume = value;
+            _engine.MetronomeVolume = (float)value;
+            OnPropertyChanged();
+        }
+    }
 
     /// <summary>在工作区内循环播放 (工程设置): 播过工作区终点 (或合成结尾) 时跳回工作区起点。</summary>
     public bool LoopWorkArea

@@ -268,7 +268,11 @@
                                               Focusable="False" ToolTip.Tip="变速时保持音高" />
                                 </WrapPanel>
                                 <CheckBox Content="打击音" IsChecked="{Binding Playback.HitsoundsEnabled}" Focusable="False" />
-                                <CheckBox Content="节拍器" IsChecked="{Binding Playback.MetronomeEnabled}" Focusable="False" />
+                                <WrapPanel>
+                                    <CheckBox Content="节拍器" IsChecked="{Binding Playback.MetronomeEnabled}" Focusable="False" />
+                                    <c:ValueBox Width="64" Margin="10,0,0,0" Source="{Binding MetronomeVolume}"
+                                                ToolTip.Tip="节拍器音量 (0% ~ 200%): 左右拖动或单击输入" />
+                                </WrapPanel>
                                 <CheckBox Content="在工作区内循环" IsChecked="{Binding Playback.LoopWorkArea}" Focusable="False" />
 
                                 <TextBlock Classes="section" Text="预览" Margin="0,8,0,0" />

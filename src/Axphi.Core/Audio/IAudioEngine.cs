@@ -59,4 +59,7 @@ public interface IAudioEngine : IDisposable
 
     /// <summary>打击音音量 0~1, 立即生效。</summary>
     float HitsoundVolume { get; set; }
+
+    /// <summary>节拍器音量 0~2 (1 即 100%), 立即生效; 与打击音音量分开。</summary>
+    float MetronomeVolume { get; set; }
 }

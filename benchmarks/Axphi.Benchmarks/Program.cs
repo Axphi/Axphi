@@ -147,5 +147,6 @@ internal sealed class NullAudioEngine : IAudioEngine
     public bool PreservePitch { get; set; } = true;
     public void SetHitsounds(IReadOnlyList<HitsoundEvent> events) { }
     public float HitsoundVolume { get; set; } = 1;
+    public float MetronomeVolume { get; set; } = 1;
     public void Dispose() { }
 }

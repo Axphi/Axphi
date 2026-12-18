@@ -14,7 +14,7 @@ public static class ClickSynth
     /// <summary>
     /// 一段指数衰减的正弦波 (立体声交错采样)。开头 1 毫秒淡入, 结尾淡出到 0, 避免爆音。
     /// </summary>
-    public static float[] Generate(int sampleRate, double frequency, double durationMs = DurationMs, float amplitude = 0.6f)
+    public static float[] Generate(int sampleRate, double frequency, double durationMs = DurationMs, float amplitude = 0.9f)
     {
         int frames = Math.Max(1, (int)Math.Round(sampleRate * durationMs / 1000));
         int attack = Math.Max(1, sampleRate / 1000);

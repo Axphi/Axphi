@@ -17,6 +17,7 @@ public sealed class DisplayOptionsViewModel
         Preview = preview;
         Playback = playback;
         PlaybackSpeed = new ScrubNumber(() => playback.Speed, v => playback.SetSpeedCommand.Execute(v), 0.1, 4, 0.01, "0.00", "x");
+        MetronomeVolume = new ScrubNumber(() => playback.MetronomeVolume * 100, v => playback.MetronomeVolume = v / 100, 0, 200, 1, "0", "%");
         BackgroundDim = new ScrubNumber(() => preview.BackgroundDim, v => preview.BackgroundDim = v, 0, 1, 0.01, "0.00");
         var prefs = preview.Timeline.Preferences;
         NoteCullScale = new ScrubNumber(() => prefs.NoteCullScale, v => prefs.NoteCullScale = v,
@@ -28,6 +29,7 @@ public sealed class DisplayOptionsViewModel
         playback.PropertyChanged += (_, e) =>
         {
             if (e.PropertyName is nameof(PlaybackController.Speed) or null or "") PlaybackSpeed.Refresh();
+            if (e.PropertyName is nameof(PlaybackController.MetronomeVolume) or null or "") MetronomeVolume.Refresh();
         };
         preview.PropertyChanged += (_, e) =>
         {
@@ -41,6 +43,9 @@ public sealed class DisplayOptionsViewModel
 
     /// <summary>播放速度 (0.1x ~ 4x)。</summary>
     public ScrubNumber PlaybackSpeed { get; }
+
+    /// <summary>节拍器音量 (0% ~ 200%)。</summary>
+    public ScrubNumber MetronomeVolume { get; }
 
     /// <summary>背景暗度 (0 ~ 1)。</summary>
     public ScrubNumber BackgroundDim { get; }

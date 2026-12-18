@@ -21,6 +21,7 @@ internal sealed class FakeAudioEngine : IAudioEngine
     public bool PreservePitch { get; set; } = true;
     public bool FailDecode { get; set; }
     public float HitsoundVolume { get; set; } = 1;
+    public float MetronomeVolume { get; set; } = 1;
     public IReadOnlyList<HitsoundEvent> Hitsounds { get; private set; } = [];
 
     public void SetHitsounds(IReadOnlyList<HitsoundEvent> events) => Hitsounds = events;

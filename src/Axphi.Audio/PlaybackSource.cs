@@ -51,6 +51,7 @@ internal sealed class PlaybackSource : ISampleProvider
 
     private volatile float _volume = 1;
     private volatile float _hitsoundVolume = 0.8f;
+    private volatile float _metronomeVolume = 1f;
 
     public PlaybackSource(int sampleRate, float[]?[] hitsoundSamples)
     {
@@ -71,6 +72,12 @@ internal sealed class PlaybackSource : ISampleProvider
     {
         get => _hitsoundVolume;
         set => _hitsoundVolume = Math.Clamp(value, 0, 1);
+    }
+
+    public float MetronomeVolume
+    {
+        get => _metronomeVolume;
+        set => _metronomeVolume = Math.Clamp(value, 0, 2);
     }
 
     public void SetClip(AudioClip? clip)
@@ -262,17 +269,19 @@ internal sealed class PlaybackSource : ISampleProvider
             if (_hitsoundSamples[(int)e.Kind] is not { } samples || _voices.Count >= MaxVoices) continue;
             double atFrame = e.ClipMs * _rate / 1000;
             int delay = (int)Math.Clamp((atFrame - _outClipFrame) / _speed, 0, frames - 1);
-            _voices.Add(new Voice(samples, -delay * Channels));
+            bool metronome = e.Kind is HitsoundKind.Metronome or HitsoundKind.MetronomeAccent;
+            _voices.Add(new Voice(samples, -delay * Channels, metronome));
         }
     }
 
     private void MixVoices(Span<float> output, int frames)
     {
         if (_voices.Count == 0) return;
-        float v = _hitsoundVolume;
+        float hit = _hitsoundVolume, metronome = _metronomeVolume;
         for (int k = _voices.Count - 1; k >= 0; k--)
         {
             var voice = _voices[k];
+            float v = voice.Metronome ? metronome : hit;
             var s = voice.Samples;
             int pos = voice.Position;
             for (int i = 0; i < frames * Channels; i++, pos++)
@@ -311,9 +320,10 @@ internal sealed class PlaybackSource : ISampleProvider
         }
     }
 
-    private sealed class Voice(float[] samples, int position)
+    private sealed class Voice(float[] samples, int position, bool metronome)
     {
         public float[] Samples { get; } = samples;
+        public bool Metronome { get; } = metronome;
         public int Position { get; set; } = position;
     }
 }

@@ -83,6 +83,12 @@ public sealed class NAudioEngine : IAudioEngine
         set => _source.HitsoundVolume = value;
     }
 
+    public float MetronomeVolume
+    {
+        get => _source.MetronomeVolume;
+        set => _source.MetronomeVolume = value;
+    }
+
     public AudioClip Decode(string fileName, byte[] data, CancellationToken ct) => AudioDecoder.Decode(data, SampleRate, ct, fileName);
 
     public void SetHitsounds(IReadOnlyList<HitsoundEvent> events) => _source.SetHitsounds(events);

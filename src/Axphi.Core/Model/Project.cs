@@ -43,6 +43,9 @@ public sealed class ProjectMetadata
     /// <summary>播放时是否有节拍器 (每拍一声, 小节第一拍重音)。</summary>
     public bool MetronomeEnabled { get; set; }
 
+    /// <summary>节拍器音量 (0 ~ 2, 1 即 100%), 与打击音音量分开。</summary>
+    public double MetronomeVolume { get; set; } = 1;
+
     /// <summary>预览显示辅助 UI (判定线锚点, 选中判定线的坐标轴)。</summary>
     public bool ShowAuxiliaryUi { get; set; } = true;
 

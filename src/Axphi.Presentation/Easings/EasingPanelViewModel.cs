@@ -921,8 +921,8 @@ public sealed partial class EasingPanelViewModel : ObservableObject
 
     private const string AutoText = "自动";
 
-    /// <summary>选中的段里有走不到 B 的 (A ≠ B 而公式两端相同) 时的提示。</summary>
-    public const string UnreachableMessage = "公式两端相同, 走不到 B 的值";
+    /// <summary>选中的段里有和当前曲线冲突的 (A ≠ B 而公式两端相同, 退化为线性, 见 <see cref="EasingConflicts"/>) 时的提示。</summary>
+    public const string UnreachableMessage = EasingConflicts.LinearFallbackMessage;
 
     /// <summary>
     /// 幅度 k (标量属性, 或 Vec2 的 x) 的输入框。能编辑 (<see cref="IsKxEnabled"/>) 时是自己填的 k (空 = 1);
@@ -1023,23 +1023,25 @@ public sealed partial class EasingPanelViewModel : ObservableObject
         var segments = new List<(double[] A, double[] B)>();
         foreach (var r in ApplyTargets(Selection.Keyframes.Where(IsEligible)))
         {
-            if (SegmentOf(r) is not { } seg) continue;
+            if (SegmentOf(r) is not { } keys) continue;
+            var seg = Values(r.Property, keys.From, keys.To);
+            if (seg is null) continue;
+            unreachable |= EasingConflicts.DegradesToLinear(r.Property, keys.From, keys.To, Session.Chart.Time, curve);
             // BPM 曲线不用幅度 (前后 BPM 相同就不变), 只看走不到 B 的情况
             bool tempo = r.Property is TempoProperty;
             if (!tempo)
             {
-                segments.Add(seg);
-                vec |= seg.A.Length > 1;
+                segments.Add(seg.Value);
+                vec |= seg.Value.A.Length > 1;
             }
             if (m is null) continue;
-            for (int c = 0; c < seg.A.Length; c++)
+            for (int c = 0; c < seg.Value.A.Length; c++)
             {
-                switch (m.CaseOf(seg.A[c], seg.B[c]))
+                switch (m.CaseOf(seg.Value.A[c], seg.Value.B[c]))
                 {
                     case 2 when tempo: break;
                     case 2 when c == 0: kx = true; break;
                     case 2: ky = true; break;
-                    case 4: unreachable = true; break;
                 }
             }
         }
@@ -1065,20 +1067,29 @@ public sealed partial class EasingPanelViewModel : ObservableObject
         };
     }
 
-    /// <summary>目标关键帧的那一段的两端值 (按分量); 没有这一段 (最后一个 / 第一个, 或两端同一时刻) 时为 null。</summary>
-    private (double[] A, double[] B)? SegmentOf(KeyframeRef r)
+    /// <summary>
+    /// 目标关键帧的缓动作用的那一段 (缓动方向为"到下一个"时是它到下一个, "从上一个"时是上一个到它), 按时间先后;
+    /// 没有这一段 (最后一个 / 第一个, 或两端同一时刻) 时为 null。
+    /// </summary>
+    internal (IKeyframe From, IKeyframe To)? SegmentOf(KeyframeRef r)
     {
-        var time = Session.Chart.Time;
-        var (kfs, times) = r.Property.ResolveSorted(time);
+        var (kfs, times) = r.Property.ResolveSorted(Session.Chart.Time);
         int i = -1;
         for (int j = 0; j < kfs.Count; j++)
             if (ReferenceEquals(kfs[j], r.Keyframe)) { i = j; break; }
         if (i < 0) return null;
         int lo = Session.Chart.EasingDirection == EasingDirection.FromPrevious ? i - 1 : i, hi = lo + 1;
         if (lo < 0 || hi >= kfs.Count || !(times[hi] > times[lo])) return null;
-        double t = times[lo];
-        var a = Components(r.Property.EvaluateSlotBoxed(kfs[lo], false, t, time));
-        var b = Components(r.Property.EvaluateSlotBoxed(kfs[hi], true, t, time));
+        return (kfs[lo], kfs[hi]);
+    }
+
+    /// <summary>一段两端的值 (按分量), 在段起点时刻求 (值槽带表达式时是表达式在那一刻的结果)。不是数值时为 null。</summary>
+    private (double[] A, double[] B)? Values(IAnimatedProperty property, IKeyframe from, IKeyframe to)
+    {
+        var time = Session.Chart.Time;
+        double t = time.ToMs(from.Time);
+        var a = Components(property.EvaluateSlotBoxed(from, false, t, time));
+        var b = Components(property.EvaluateSlotBoxed(to, true, t, time));
         return a is null || b is null ? null : (a, b);
 
         static double[]? Components(object v) => v switch

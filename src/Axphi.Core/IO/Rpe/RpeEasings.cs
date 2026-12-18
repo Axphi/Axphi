@@ -110,7 +110,7 @@ public static class RpeEasings
 
     /// <summary>
     /// 预设曲线在 [left, right] 上的一段, 归一化成 0→1 的缓动 (与 Phira 的 ClampedTween 相同)。
-    /// 该段两端值相同 (无法归一化) 时退化为线性。
+    /// 该段两端值相同 (无法归一化) 时同 RPE 按原样求值 (段末跳到终值), 表达式写成能归一化的等价形式 (见 <see cref="ClampedExpression"/>)。
     /// </summary>
     public static Easing Clamped(EasingPreset preset, double left, double right)
     {
@@ -123,9 +123,13 @@ public static class RpeEasings
         var f = PennerEasings.Get(preset);
         double f0 = Value(f, left), f1 = Value(f, right);
         double span = f1 - f0;
-        if (Math.Abs(span) < 1e-12) span = 1; // 两端等值: 不归一化 (罕见, 例如弹性曲线的特殊区间)
+        bool flat = Math.Abs(span) < 1e-12;
+        if (flat) span = 1; // 两端等值: 不归一化 (罕见, 例如弹性曲线的特殊区间)
         string body = Template(preset).Replace(U, $"lerp({Num(left)}, {Num(right)}, t)");
-        return $"(({body}) - ({Num(f0)})) / ({Num(span)})";
+        string expr = $"(({body}) - ({Num(f0)})) / ({Num(span)})";
+        // 两端等值的曲线公式两端相同, 现在会退化为线性; 换成段内逐位相同、端点为 0 和 1 的等价形式 (同读旧工程时的换算)
+        if (flat && MathEasing.UpgradeLegacy(new MathEasing(expr)) is { } upgraded) expr = upgraded.Expression;
+        return expr;
     }
 
     private static double Value(Func<double, double> f, double x) => x <= 0 ? 0 : x >= 1 ? 1 : f(x);

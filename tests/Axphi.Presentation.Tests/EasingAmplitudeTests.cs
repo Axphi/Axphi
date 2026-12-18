@@ -136,7 +136,7 @@ public sealed class EasingAmplitudeTests
         Assert.IsFalse(e.P.IsKxEnabled);
         Assert.AreEqual("自动", e.P.CustomKx);
         Assert.IsTrue(e.P.HasAmplitudeWarning);
-        Assert.AreEqual("公式两端相同, 走不到 B 的值", e.P.AmplitudeWarning);
+        Assert.AreEqual("此缓动和关键帧冲突, 缓动退化为线性", e.P.AmplitudeWarning);
 
         // 换成普通曲线, 提示消失
         e.P.UseCurve(Easing.Linear);

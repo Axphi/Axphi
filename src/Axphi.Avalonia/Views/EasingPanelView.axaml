@@ -207,7 +207,7 @@
                        IsVisible="{Binding Message, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
             <TextBlock Text="{Binding AmplitudeWarning}" Foreground="#E0B050" TextWrapping="Wrap" FontSize="11" TextAlignment="Center" Margin="0,6,0,0"
                        IsVisible="{Binding HasAmplitudeWarning}"
-                       ToolTip.Tip="当前曲线的公式两端值相同 (f(a) = f(b)), 而选中的段前后关键帧的值不同: 公式本身回到起点, 到不了下一个关键帧的值 (这样的段按退路求值: 自定义定义域时是直线)" />
+                       ToolTip.Tip="当前曲线的公式两端值相同 (f(a) = f(b)), 而选中的段前后关键帧的值不同: 公式本身回到起点, 到不了下一个关键帧的值, 所以这样的段按直线从前一个值走到后一个值。前后值相同的段才能用这条曲线 (按幅度 k 动)" />
             <TextBlock Text="{Binding Notice}" Foreground="{StaticResource AxTextDimBrush}" TextWrapping="Wrap" FontSize="11" TextAlignment="Center" Margin="0,6,0,0"
                        IsVisible="{Binding Notice, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
 

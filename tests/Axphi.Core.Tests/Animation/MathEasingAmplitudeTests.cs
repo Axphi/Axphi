@@ -116,13 +116,22 @@ public sealed class MathEasingAmplitudeTests
     public void Case4_DifferentValues_FlatEnds_Fallback()
     {
         var time = Time();
-        // 自定义定义域: 线性 (与以前相同)
+        // 缓动和关键帧冲突: 线性
         var p = Scalar(0, 100, Sine(50));
         Assert.AreEqual(25, p.Evaluate(250, time), 1e-9);
         Assert.AreEqual(4, Sine().CaseOf(0, 100));
-        // 默认定义域: 按原样 f(t) (与以前相同)
+        // 默认定义域 [0, 1] 没有特殊规则: 同样线性
         var q = Scalar(0, 100, new MathEasing("sin(pi*x)"));
-        Assert.AreEqual(100 * Math.Sin(Math.PI * 0.3), q.Evaluate(300, time), 1e-9);
+        Assert.AreEqual(30, q.Evaluate(300, time), 1e-9);
+        // 冲突检测 (纯函数)
+        var (kfs, _) = ((IAnimatedProperty)q).ResolveSorted(time);
+        Assert.IsTrue(EasingConflicts.DegradesToLinear(q, kfs[0], kfs[1], time));
+        Assert.AreEqual(1, EasingConflicts.FindDegraded(q, time).Count());
+        var same = Scalar(5, 5, Sine());
+        Assert.IsFalse(EasingConflicts.DegradesToLinear(same, same.Keyframes[0], same.Keyframes[1], time), "值相同的段用幅度, 不冲突");
+        Assert.IsFalse(EasingConflicts.DegradesToLinear(new MathEasing("x^2"), 0.0, 100.0));
+        Assert.IsTrue(EasingConflicts.DegradesToLinear(Sine(), new Vec2(1, 2), new Vec2(1, 3)), "Vec2 有一个分量不同");
+        Assert.IsFalse(EasingConflicts.DegradesToLinear(Sine(), new Vec2(1, 2), new Vec2(1, 2)));
     }
 
     [TestMethod]
@@ -300,6 +309,116 @@ public sealed class MathEasingAmplitudeTests
             new Keyframe<Vec2>(TimeRef.Beat(1), Vec2.One),
         ]);
         Assert.IsFalse(SignScale.IsSignOnly(p), "值相同的关键帧之间也会动");
+    }
+
+    // ---- 默认定义域 [0, 1] 不再特殊 ----
+
+    [TestMethod]
+    public void DefaultDomain_SameRulesAsAnyDomain()
+    {
+        Assert.AreEqual(0.125, new MathEasing("t^3").Evaluate(0.5));
+        Assert.AreEqual(0.25, new MathEasing("x^2+2").Evaluate(0.5), 1e-12);
+        // 两端相同: 与自定义定义域一样, Evaluate 是线性 (值不同的段), 值相同的段按幅度动
+        var flat = new MathEasing("sin(pi*x)");
+        Assert.IsTrue(flat.HasFlatEnds);
+        Assert.AreEqual(0.3, flat.Evaluate(0.3), 1e-15);
+        Assert.AreEqual(10 + Math.Sin(Math.PI * 0.3), Scalar(10, 10, flat).Evaluate(300, Time()), 1e-9);
+    }
+
+    [TestMethod]
+    public void UpgradeLegacy_SameValuesInsideTheSegment()
+    {
+        // f(0) = 0
+        var old = new MathEasing("sin(pi*x)");
+        var up = MathEasing.UpgradeLegacy(old)!;
+        Assert.AreEqual("t < 1 ? (sin(pi*x)) : 1", up.Expression);
+        Assert.IsFalse(up.HasFlatEnds);
+        for (int i = 1; i < 100; i++)
+        {
+            double t = i / 100.0;
+            Assert.AreEqual(Math.Sin(Math.PI * t), up.Evaluate(t), 0, $"t={t}");
+        }
+        Assert.AreEqual(0, up.Evaluate(0));
+        Assert.AreEqual(1, up.Evaluate(1));
+
+        // f(0) ≠ 0: 段内相同, 只有 t = 0 那一刻不同
+        var offset = MathEasing.UpgradeLegacy(new MathEasing("0.5 + 0.3*sin(2*pi*x)"))!;
+        Assert.AreEqual("0 < t ? (t < 1 ? (0.5 + 0.3*sin(2*pi*x)) : 1) : 0", offset.Expression);
+        for (int i = 1; i < 100; i++)
+        {
+            double t = i / 100.0;
+            Assert.AreEqual(0.5 + 0.3 * Math.Sin(2 * Math.PI * t), offset.Evaluate(t), 1e-15);
+        }
+
+        // 不需要换的
+        Assert.IsNull(MathEasing.UpgradeLegacy(new MathEasing("x^2")));
+        Assert.IsNull(MathEasing.UpgradeLegacy(Sine()), "有定义域的本来就没有特殊规则");
+        Assert.IsNull(MathEasing.UpgradeLegacy(new MathEasing("x +")));
+    }
+
+    [TestMethod]
+    public void OldFile_DefaultDomainFlatFormula_KeepsOldValues()
+    {
+        var chart = new Chart(120);
+        var line = new JudgeLine();
+        chart.AddLine(line);
+        line.Properties.Rotation.SetAll([
+            new Keyframe<double>(TimeRef.Ms(0), 0, new MathEasing("sin(pi*x)")),
+            new Keyframe<double>(TimeRef.Ms(1000), 100),
+        ]);
+        chart.Tempo.AddKeyframe(new TempoKeyframe(TimeRef.Beat(8), 120) { Easing = new MathEasing("sin(pi*x)") });
+        chart.Tempo.AddKeyframe(new TempoKeyframe(TimeRef.Beat(16), 180));
+        string json = ChartJson(chart);
+
+        // 版本 7: 按旧规则 (原样 f(t)) 的值
+        var old = AxpFile.Load(ZipWithChart(json.Replace($"\"formatVersion\":{AxpFile.CurrentFormatVersion}", "\"formatVersion\":7"))).Chart;
+        var rot = old.Lines[0].Properties.Rotation;
+        Assert.AreEqual(new MathEasing("t < 1 ? (sin(pi*x)) : 1"), rot.Keyframes[0].Easing);
+        for (int ms = 50; ms < 1000; ms += 50)
+            Assert.AreEqual(100 * Math.Sin(Math.PI * ms / 1000.0), rot.Evaluate(ms, old.Time), 1e-9, $"{ms}");
+        Assert.AreEqual(new MathEasing("t < 1 ? (sin(pi*x)) : 1"), old.Tempo.Keyframes[0].Easing, "BPM 曲线也换");
+
+        // 版本 8: 现在的规则 (冲突, 线性)
+        var now = AxpFile.Load(ZipWithChart(json)).Chart;
+        Assert.AreEqual(30, now.Lines[0].Properties.Rotation.Evaluate(300, now.Time), 1e-9);
+    }
+
+    [TestMethod]
+    public void RpeClamped_SameValuesAsRpe()
+    {
+        // 普通的截取曲线: 现在也归一化, 只差舍入
+        foreach (var (preset, l, r) in new[] { (EasingPreset.QuadIn, 0.2, 0.7), (EasingPreset.SineOut, 0.0, 0.5), (EasingPreset.ElasticOut, 0.1, 0.9), (EasingPreset.BackIn, 0.3, 1.0) })
+        {
+            var e = (MathEasing)RpeEasings.Clamped(preset, l, r);
+            Assert.IsFalse(e.HasFlatEnds);
+            for (int i = 0; i <= 64; i++)
+            {
+                double t = i / 64.0;
+                Assert.AreEqual(RpeEasings.EvaluateClamped(preset, l, r, t), e.Evaluate(t), 1e-12, $"{preset} [{l}, {r}] t={t}");
+            }
+        }
+
+        // 两端等值的截取 (BounceOut 在 [1/2.75, 1] 上两端都是 1): RPE 按原样求值, 段内相同
+        double bl = 1 / 2.75;
+        var flat = (MathEasing)RpeEasings.Clamped(EasingPreset.BounceOut, bl, 1);
+        Assert.IsFalse(flat.HasFlatEnds, "换成了能归一化的等价形式");
+        for (int i = 1; i < 64; i++)
+        {
+            double t = i / 64.0;
+            Assert.AreEqual(RpeEasings.EvaluateClamped(EasingPreset.BounceOut, bl, 1, t), flat.Evaluate(t), 1e-12, $"t={t}");
+        }
+        Assert.IsTrue(RpeEasings.TryParseClamped(flat, out var p, out double l2, out double r2));
+        Assert.AreEqual(EasingPreset.BounceOut, p);
+        Assert.AreEqual(bl, l2);
+        Assert.AreEqual(1, r2);
+
+        // 旧工程里存的是旧写法 (没有外层): 读入时换算后与现在导入的写法逐字相同, 导出时仍认得出
+        string wrapped = flat.Expression;
+        Assert.IsTrue(wrapped.StartsWith("t < 1 ? (", StringComparison.Ordinal) || wrapped.StartsWith("0 < t ? (", StringComparison.Ordinal), wrapped);
+        string oldText = wrapped.StartsWith("t < 1 ? (", StringComparison.Ordinal)
+            ? wrapped["t < 1 ? (".Length..^") : 1".Length]
+            : wrapped["0 < t ? (t < 1 ? (".Length..^") : 1) : 0".Length];
+        Assert.AreEqual(wrapped, MathEasing.UpgradeLegacy(new MathEasing(oldText))!.Expression);
     }
 
     // ---- 工具 ----

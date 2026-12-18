@@ -112,8 +112,8 @@ public sealed record PresetEasing(EasingPreset Preset) : Easing
 /// <code>g(t) = (f(a + (b − a)·t) − f(a)) / (f(b) − f(a)),  t ∈ [0,1]</code>
 /// 所以 g(0)=0, g(1)=1, 用户不必自己凑系数。f(a) &gt; f(b) 也可以 (相当于上下翻转, 见 <see cref="IsMirrored"/>);
 /// a &gt; b 也可以 (自变量从 a 倒着走到 b, 见 <see cref="IsReversed"/>), 只有 a = b 不行。中间可以超出 [0,1] (过冲)。
-/// <para>默认定义域 [0, 1] 即"不重映射"。已经满足 f(0)=0、f(1)=1 的表达式 (例如 RPE 导入的截取曲线) 不做任何换算,
-/// 结果与旧版逐位相同; 默认定义域下两端值相等 (无法归一化) 时按原样求值 f(t), 与旧版一致。</para>
+/// <para>默认定义域 [0, 1] 没有任何特殊之处, 与用户填的定义域一样归一化、一样分四种情况。
+/// (格式版本 8 之前, 默认定义域下两端值相等的公式按原样求值 f(t); 读旧文件时换成等价的曲线, 见 <see cref="UpgradeLegacy"/>。)</para>
 /// <para>奇点 (例如 <c>1/x</c> 在 [-1, 1] 上): f 的值为 ±∞ 或绝对值超过 <see cref="ValueLimit"/> 时一律截到 ±<see cref="ValueLimit"/>
 /// (在归一化之前, 端点也一样), 求值时同样截取, 所以存下的曲线与面板上显示的一致。这不算错误, 只在 <see cref="Warning"/> 里提示。
 /// 界限相对于函数自身的尺度: <c>ValueLimit = <see cref="LimitFactor"/> · max(1, |f(a)|, |f(b)|)</c> (只取有限的端点值),
@@ -131,8 +131,8 @@ public sealed record PresetEasing(EasingPreset Preset) : Easing
 /// <item>A ≠ B、f(a) ≠ f(b): k 自动 (= (B − A) / (f(b) − f(a)), 就是归一化的曲线), 与以前相同。</item>
 /// <item>A = B、f(a) = f(b): 用曲线带的 k, 值 = A + k·(f(x) − f(a))。</item>
 /// <item>A = B、f(a) ≠ f(b): k = 0, 不动 (与以前相同)。</item>
-/// <item>A ≠ B、f(a) = f(b): 走不到 B, 不可能精确表示; 按 <see cref="Evaluate"/> 的退路求值
-/// (默认定义域按原样 f(t), 其余线性, 与以前相同)。</item>
+/// <item>A ≠ B、f(a) = f(b): 走不到 B, 缓动和关键帧冲突: 退化为线性 (<see cref="Evaluate"/> 即 t),
+/// 界面上提示 (见 <see cref="EasingConflicts"/>)。</item>
 /// </list>
 /// "相同": 公式两端按 <see cref="MinEndpointGap"/> (相对) 判断, 属性两端按 <see cref="ValueGap"/> (相对) 判断。
 /// 带关键帧表达式的值槽按当前时刻求出的值判断 (与混合时一样, 两端都在当前时刻求值)。</para>
@@ -244,12 +244,8 @@ public sealed record MathEasing : Easing
             (_shapeMin, _shapeRange) = OffsetRange();
         }
 
-        if (!HasDomain)
-        {
-            // 默认定义域: 已归一化的不换算 (逐位兼容旧版); 无法归一化的按原样求值 (同旧版)
-            if (!normalizable || (Math.Abs(fa) < 1e-9 && Math.Abs(fb - 1) < 1e-9)) return;
-        }
-        else if (!normalizable)
+        // 默认定义域 [0, 1] 与其他定义域完全一样: 无法归一化时求值退化为线性 (值相同的段另按幅度 k, 见 Mix)
+        if (!normalizable)
         {
             _fn = static t => t;
             return;
@@ -271,6 +267,26 @@ public sealed record MathEasing : Easing
         if (limitFactor is { } f) return new MathEasing(expression, domainStart, domainEnd, f);
         var m = new MathEasing(expression, domainStart, domainEnd);
         return m.IsClamped ? new MathEasing(expression, domainStart, domainEnd, LegacyLimitFactor) : m;
+    }
+
+    /// <summary>
+    /// 格式版本 8 之前的求值规则下的等价曲线: 那时默认定义域 [0, 1] 下两端值相同 (无法归一化) 的公式按原样求值 f(t)
+    /// (进度从 f(0) 起, 段末跳到 B)。现在默认定义域不再特殊 (这样的曲线会退化为线性, 值相同的段还会按幅度动), 所以换成
+    /// <c>0 &lt; t ? (t &lt; 1 ? (f) : 1) : 0</c> (f(0) 正好是 0 时省掉外层): 端点是 0 和 1, 可以归一化, 段内 (0 &lt; t &lt; 1)
+    /// 逐位等于 f(t)。唯一的差别在 t = 0 那一刻 (关键帧所在的时刻): 原来是 A + (B − A)·f(0), 现在是 A (f(0) = 0 时完全相同)。
+    /// 截取界限按原来的尺度换算倍数, 截取效果不变。不需要换的 (有定义域、能归一化、非法) 返回 null。
+    /// </summary>
+    public static MathEasing? UpgradeLegacy(MathEasing m)
+    {
+        if (m.HasDomain || !m.HasFlatEnds) return null;
+        string expr = m._fa == 0
+            ? $"t < 1 ? ({m.Expression}) : 1"
+            : $"0 < t ? (t < 1 ? ({m.Expression}) : 1) : 0";
+        double factor = m.LimitFactor;
+        // 原来的界限是 倍数 · max(1, |f(0)|); 新曲线两端是 0 和 1, 界限是 倍数 · 1
+        if (m.IsClamped) factor = Math.Clamp(m.LimitFactor * Math.Max(1, Math.Abs(m._fa)), MinLimitFactor, MaxLimitFactor);
+        var upgraded = new MathEasing(expr, 0, 1, factor);
+        return upgraded.IsValid ? upgraded : null;
     }
 
     /// <summary>

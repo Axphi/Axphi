@@ -8,6 +8,7 @@ using Avalonia.Platform;
 using Avalonia.Rendering.SceneGraph;
 using Avalonia.Skia;
 using Axphi.Core.Scene;
+using Axphi.Input;
 using Axphi.Presentation.Input;
 using Axphi.Rendering;
 using SkiaSharp;
@@ -71,13 +72,6 @@ public class LineEditorCanvas : Control, ICustomHitTest
     private Point? _panLast;
 
     /// <summary>修饰键 → <see cref="InputModifiers"/> (macOS 上 ⌘ 算 Ctrl, 见 <see cref="Axphi.Input.PlatformInput"/>)。</summary>
-    private static InputModifiers Mods(KeyModifiers raw) => ModsCore(Axphi.Input.PlatformInput.Normalize(raw));
-
-    private static InputModifiers ModsCore(KeyModifiers m) =>
-        (m.HasFlag(KeyModifiers.Shift) ? InputModifiers.Shift : 0)
-        | (m.HasFlag(KeyModifiers.Control) ? InputModifiers.Ctrl : 0)
-        | (m.HasFlag(KeyModifiers.Alt) ? InputModifiers.Alt : 0);
-
     public LineEditorCanvas()
     {
         ClipToBounds = true;
@@ -417,7 +411,7 @@ public class LineEditorCanvas : Control, ICustomHitTest
         e.Pointer.Capture(this);
         e.Handled = true;
         var p = e.GetPosition(this);
-        _vm.PointerPressed(p.X, p.Y, Mods(e.KeyModifiers));
+        _vm.PointerPressed(p.X, p.Y, PlatformInput.Modifiers(e.KeyModifiers));
     }
 
     protected override void OnPointerMoved(PointerEventArgs e)
@@ -431,7 +425,7 @@ public class LineEditorCanvas : Control, ICustomHitTest
             _panLast = p;
             return;
         }
-        _vm.PointerMoved(p.X, p.Y, Mods(e.KeyModifiers));
+        _vm.PointerMoved(p.X, p.Y, PlatformInput.Modifiers(e.KeyModifiers));
         // Hold 尾巴 (选中的 Hold 才能拖) 上显示上下箭头; 波形中轴上显示移动, 边缘上显示左右箭头
         if (!_vm.IsInteracting)
         {
@@ -476,7 +470,7 @@ public class LineEditorCanvas : Control, ICustomHitTest
         }
         if (e.InitialPressMouseButton != MouseButton.Left) return;
         // 先结束交互再释放捕获 (释放捕获会触发 CaptureLost, 那里把进行中的拖动当作取消)
-        _vm.PointerReleased(Mods(e.KeyModifiers));
+        _vm.PointerReleased(PlatformInput.Modifiers(e.KeyModifiers));
         e.Pointer.Capture(null);
     }
 
@@ -505,7 +499,7 @@ public class LineEditorCanvas : Control, ICustomHitTest
     protected override void OnKeyUp(KeyEventArgs e)
     {
         base.OnKeyUp(e);
-        if (e.Key is Key.LeftShift or Key.RightShift) _vm?.ModifiersChanged(Mods(e.KeyModifiers & ~KeyModifiers.Shift));
+        if (e.Key is Key.LeftShift or Key.RightShift) _vm?.ModifiersChanged(PlatformInput.Modifiers(e.KeyModifiers & ~KeyModifiers.Shift));
     }
 
     protected override void OnKeyDown(KeyEventArgs e)
@@ -514,7 +508,7 @@ public class LineEditorCanvas : Control, ICustomHitTest
         // 单独按下 Shift: 放置预览、拖动立刻按吸附更新
         if (e.Key is Key.LeftShift or Key.RightShift)
         {
-            _vm?.ModifiersChanged(Mods(e.KeyModifiers | KeyModifiers.Shift));
+            _vm?.ModifiersChanged(PlatformInput.Modifiers(e.KeyModifiers | KeyModifiers.Shift));
             return;
         }
         if (_vm is null || e.KeyModifiers != KeyModifiers.None) return;

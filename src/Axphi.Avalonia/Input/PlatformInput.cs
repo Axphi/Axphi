@@ -1,4 +1,5 @@
 using Avalonia.Input;
+using Axphi.Presentation.Input;
 
 namespace Axphi.Input;
 
@@ -14,6 +15,15 @@ public static class PlatformInput
     /// <summary>修饰键归一化: macOS 上 ⌘ → Ctrl。</summary>
     public static KeyModifiers Normalize(KeyModifiers m) =>
         IsMac && m.HasFlag(KeyModifiers.Meta) ? (m & ~KeyModifiers.Meta) | KeyModifiers.Control : m;
+
+    /// <summary>指针手势用的修饰键 (先归一化: macOS 上 ⌘ → Ctrl)。Meta 等其他修饰键不算。</summary>
+    public static InputModifiers Modifiers(KeyModifiers raw)
+    {
+        var m = Normalize(raw);
+        return (m.HasFlag(KeyModifiers.Shift) ? InputModifiers.Shift : 0)
+               | (m.HasFlag(KeyModifiers.Control) ? InputModifiers.Ctrl : 0)
+               | (m.HasFlag(KeyModifiers.Alt) ? InputModifiers.Alt : 0);
+    }
 
     /// <summary>这个键本身是否是"Ctrl"(macOS 上包括 ⌘)。</summary>
     public static bool IsCtrlKey(Key key) =>

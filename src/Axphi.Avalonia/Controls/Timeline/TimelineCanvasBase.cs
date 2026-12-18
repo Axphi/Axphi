@@ -3,6 +3,7 @@ using Avalonia.Controls;
 using Avalonia.Rendering;
 using Avalonia.Input;
 using Avalonia.Threading;
+using Axphi.Input;
 using Axphi.Presentation.Input;
 using Axphi.Presentation.Timeline;
 
@@ -81,13 +82,6 @@ public abstract class TimelineCanvasBase : Control, ICustomHitTest
     protected void StopAutoScroll() => _autoScroll?.Stop();
 
     /// <summary>修饰键 → <see cref="InputModifiers"/> (macOS 上 ⌘ 算 Ctrl, 见 <see cref="Axphi.Input.PlatformInput"/>)。</summary>
-    protected static InputModifiers Mods(KeyModifiers raw) => ModsCore(Axphi.Input.PlatformInput.Normalize(raw));
-
-    private static InputModifiers ModsCore(KeyModifiers m) =>
-        (m.HasFlag(KeyModifiers.Shift) ? InputModifiers.Shift : 0)
-        | (m.HasFlag(KeyModifiers.Control) ? InputModifiers.Ctrl : 0)
-        | (m.HasFlag(KeyModifiers.Alt) ? InputModifiers.Alt : 0);
-
     protected PointerButton ButtonOf(PointerPressedEventArgs e)
     {
         var p = e.GetCurrentPoint(this).Properties;
@@ -100,7 +94,7 @@ public abstract class TimelineCanvasBase : Control, ICustomHitTest
         base.OnPointerWheelChanged(e);
         if (_vm is null) return;
         var p = e.GetPosition(this);
-        _vm.Wheel(WheelX(p), e.Delta.X, e.Delta.Y, Mods(e.KeyModifiers), IsRuler);
+        _vm.Wheel(WheelX(p), e.Delta.X, e.Delta.Y, PlatformInput.Modifiers(e.KeyModifiers), IsRuler);
         e.Handled = true;
     }
 
@@ -148,12 +142,12 @@ public abstract class TimelineCanvasBase : Control, ICustomHitTest
     protected override void OnKeyDown(KeyEventArgs e)
     {
         base.OnKeyDown(e);
-        if (e.Key is Key.LeftShift or Key.RightShift) _vm?.ModifiersChanged(Mods(e.KeyModifiers | KeyModifiers.Shift));
+        if (e.Key is Key.LeftShift or Key.RightShift) _vm?.ModifiersChanged(PlatformInput.Modifiers(e.KeyModifiers | KeyModifiers.Shift));
     }
 
     protected override void OnKeyUp(KeyEventArgs e)
     {
         base.OnKeyUp(e);
-        if (e.Key is Key.LeftShift or Key.RightShift) _vm?.ModifiersChanged(Mods(e.KeyModifiers & ~KeyModifiers.Shift));
+        if (e.Key is Key.LeftShift or Key.RightShift) _vm?.ModifiersChanged(PlatformInput.Modifiers(e.KeyModifiers & ~KeyModifiers.Shift));
     }
 }

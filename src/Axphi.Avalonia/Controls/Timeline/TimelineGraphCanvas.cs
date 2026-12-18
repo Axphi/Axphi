@@ -503,7 +503,7 @@ public sealed class TimelineGraphCanvas : TimelineCanvasBase
         var p = e.GetPosition(this);
         SetStackBadge(null);
         vm.ClearBpmRampHover(); // 按下后 (框选、拖动) 不再显示悬停的小图
-        vm.GraphPointerPressed(p.X, p.Y, Mods(e.KeyModifiers), ButtonOf(e), e.ClickCount);
+        vm.GraphPointerPressed(p.X, p.Y, PlatformInput.Modifiers(e.KeyModifiers), ButtonOf(e), e.ClickCount);
         e.Pointer.Capture(this);
         StartAutoScroll();
         e.Handled = true;
@@ -515,7 +515,7 @@ public sealed class TimelineGraphCanvas : TimelineCanvasBase
         var vm = ViewModel;
         if (vm is null || TryPan(e)) return;
         var p = e.GetPosition(this);
-        vm.GraphPointerMoved(p.X, p.Y, Mods(e.KeyModifiers));
+        vm.GraphPointerMoved(p.X, p.Y, PlatformInput.Modifiers(e.KeyModifiers));
         WarpPointer(vm, p);
         if (vm.IsInteracting)
         {
@@ -592,7 +592,7 @@ public sealed class TimelineGraphCanvas : TimelineCanvasBase
         if (vm is null || TryEndPan(e)) return;
         var p = e.GetPosition(this);
         StopAutoScroll();
-        vm.GraphPointerReleased(p.X, p.Y, Mods(e.KeyModifiers));
+        vm.GraphPointerReleased(p.X, p.Y, PlatformInput.Modifiers(e.KeyModifiers));
         e.Pointer.Capture(null);
         if (e.InitialPressMouseButton == MouseButton.Right) ContextMenuRequested?.Invoke(this, p);
     }

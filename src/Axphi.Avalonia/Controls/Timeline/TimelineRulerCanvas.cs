@@ -1,6 +1,7 @@
 using Avalonia;
 using Avalonia.Input;
 using Avalonia.Media;
+using Axphi.Input;
 using Axphi.Presentation.Input;
 using Axphi.Presentation.Timeline;
 using P = Axphi.Controls.Timeline.TimelinePalette;
@@ -169,7 +170,7 @@ public sealed class TimelineRulerCanvas : TimelineCanvasBase
         if (ButtonOf(e) != Presentation.Input.PointerButton.Left) return;
         e.Pointer.Capture(this);
         var p = e.GetPosition(this);
-        ViewModel.RulerPointerPressed(p.X, Mods(e.KeyModifiers), IsOnWorkBar(p.Y), e.ClickCount);
+        ViewModel.RulerPointerPressed(p.X, PlatformInput.Modifiers(e.KeyModifiers), IsOnWorkBar(p.Y), e.ClickCount);
         StartAutoScroll();
         e.Handled = true;
     }
@@ -179,7 +180,7 @@ public sealed class TimelineRulerCanvas : TimelineCanvasBase
         base.OnPointerMoved(e);
         if (ViewModel is null || TryPan(e)) return;
         var p = e.GetPosition(this);
-        ViewModel.RulerPointerMoved(p.X, Mods(e.KeyModifiers));
+        ViewModel.RulerPointerMoved(p.X, PlatformInput.Modifiers(e.KeyModifiers));
         // 拍尺 (下半) 上悬停: 指针处的小节 (被截短的小节写出它有几拍)
         SetTip(!ViewModel.IsInteracting && IsOnBeatRuler(p.Y) ? ViewModel.BeatRulerTooltip(p.X) : null);
         if (!ViewModel.IsInteracting)

@@ -8,6 +8,7 @@ using Avalonia.Platform;
 using Avalonia.Rendering.SceneGraph;
 using Avalonia.Skia;
 using Axphi.Core.Scene;
+using Axphi.Input;
 using Axphi.Presentation.Input;
 using Axphi.Presentation.Preview;
 using Axphi.Presentation.Timeline;
@@ -37,13 +38,6 @@ public class PreviewCanvas : Control, ICustomHitTest
     private static readonly IPen MarqueePen = new ImmutablePen(new ImmutableSolidColorBrush(Color.Parse("#4DA3FF")), 1);
 
     /// <summary>修饰键 → <see cref="InputModifiers"/> (macOS 上 ⌘ 算 Ctrl, 见 <see cref="Axphi.Input.PlatformInput"/>)。</summary>
-    private static InputModifiers Mods(KeyModifiers raw) => ModsCore(Axphi.Input.PlatformInput.Normalize(raw));
-
-    private static InputModifiers ModsCore(KeyModifiers m) =>
-        (m.HasFlag(KeyModifiers.Shift) ? InputModifiers.Shift : 0)
-        | (m.HasFlag(KeyModifiers.Control) ? InputModifiers.Ctrl : 0)
-        | (m.HasFlag(KeyModifiers.Alt) ? InputModifiers.Alt : 0);
-
     public PreviewCanvas()
     {
         ClipToBounds = true;
@@ -141,7 +135,7 @@ public class PreviewCanvas : Control, ICustomHitTest
         if (props.IsLeftButtonPressed && _vm is not null)
         {
             var p = e.GetPosition(this);
-            _vm.PointerPressed(p.X, p.Y, Mods(e.KeyModifiers), PointerButton.Left);
+            _vm.PointerPressed(p.X, p.Y, PlatformInput.Modifiers(e.KeyModifiers), PointerButton.Left);
         }
     }
 
@@ -157,7 +151,7 @@ public class PreviewCanvas : Control, ICustomHitTest
         }
         else
         {
-            _vm.PointerMoved(p.X, p.Y, Mods(e.KeyModifiers));
+            _vm.PointerMoved(p.X, p.Y, PlatformInput.Modifiers(e.KeyModifiers));
         }
         e.Handled = true;
     }

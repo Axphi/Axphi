@@ -272,7 +272,7 @@ public sealed class TimelineHeaderCanvas : TimelineCanvasBase
         Focus();
         var p = e.GetPosition(this);
         var button = ButtonOf(e);
-        vm.HeaderPointerPressed(p.X, p.Y, Mods(e.KeyModifiers), button, e.ClickCount);
+        vm.HeaderPointerPressed(p.X, p.Y, PlatformInput.Modifiers(e.KeyModifiers), button, e.ClickCount);
         if (button == PointerButton.Left)
         {
             e.Pointer.Capture(this);
@@ -309,7 +309,7 @@ public sealed class TimelineHeaderCanvas : TimelineCanvasBase
         var vm = ViewModel;
         if (vm is null || TryPan(e)) return;
         var p = e.GetPosition(this);
-        vm.HeaderPointerMoved(ScrubX(vm, p), p.Y, Mods(e.KeyModifiers));
+        vm.HeaderPointerMoved(ScrubX(vm, p), p.Y, PlatformInput.Modifiers(e.KeyModifiers));
         if (vm.IsInteracting) return;
         if (vm.HitTestNoteRowEdge(p.Y) is not null)
         {
@@ -367,7 +367,7 @@ public sealed class TimelineHeaderCanvas : TimelineCanvasBase
             ContextMenuRequested?.Invoke(this, (vm.RowAtY(p.Y), p));
             return;
         }
-        vm.HeaderPointerReleased(vm.IsHeaderScrubbing ? _scrubX : p.X, p.Y, Mods(e.KeyModifiers));
+        vm.HeaderPointerReleased(vm.IsHeaderScrubbing ? _scrubX : p.X, p.Y, PlatformInput.Modifiers(e.KeyModifiers));
         e.Pointer.Capture(null);
     }
 }

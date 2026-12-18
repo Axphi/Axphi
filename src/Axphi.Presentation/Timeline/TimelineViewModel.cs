@@ -74,6 +74,7 @@ public sealed partial class TimelineViewModel : ObservableObject
         notes.Changed += (_, e) =>
         {
             _rowsDirty = true;
+            if (notes.Count > 0) SelectRuler(null);
             DropKeyframesForNewNotes(e is NoteSelectionChangedEventArgs { IsAdditive: true });
             Invalidate();
         };
@@ -82,6 +83,7 @@ public sealed partial class TimelineViewModel : ObservableObject
             _rowsDirty = true;
             PruneSelection();
             ValidateRulerDraft();
+            if (_selectedRuler is { } sel && !Chart.Rulers.Contains(sel)) SelectRuler(null);
             OnPropertyChanged(nameof(PlayheadBeat)); // 拍号、BPM 改了
             Invalidate();
         };
@@ -312,6 +314,7 @@ public sealed partial class TimelineViewModel : ObservableObject
         _noteSpans.Clear();
         _snapCache = null;
         _rowsDirty = true;
+        _selectedRuler = null;
         var meta = Session.Metadata;
         // 音频行的展开 / 折叠按工程里记的 (新建、导入的工程是展开的, 见 DocumentSession.OpenImported; 打开保存过的工程保持保存时的样子)
         PxPerMs = Math.Clamp(meta.TimelineZoom > 0 ? meta.TimelineZoom : 0.1, MinPxPerMs, MaxPxPerMs);
@@ -657,6 +660,8 @@ public sealed partial class TimelineViewModel : ObservableObject
 
     private void RaiseSelectionChanged()
     {
+        // 选了别的东西: 尺子道里选中的尺子取消 (Delete / X 删的是新选中的东西)
+        SelectRuler(null);
         SelectionChanged?.Invoke(this, EventArgs.Empty);
         DeleteSelectionCommand.NotifyCanExecuteChanged();
         SplitKeyframesCommand.NotifyCanExecuteChanged();

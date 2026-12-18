@@ -1109,8 +1109,8 @@ public sealed partial class TimelineViewModel
         _lastX = x;
         _lastMods = mods;
         _rulerDrag = true;
-        // 创建尺子状态: 按在把手上时拖动把手
-        if (!onWorkAreaBar && HitTestRulerHandle(x) is >= 0 and var handle)
+        // 创建尺子状态: 按在把手上时拖动把手 (工作区条上也是: 把手优先于工作区的手柄)
+        if (HitTestRulerHandle(x) is >= 0 and var handle)
         {
             BeginRulerHandleDrag(handle);
             return;

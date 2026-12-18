@@ -4,71 +4,88 @@ using CommunityToolkit.Mvvm.Input;
 
 namespace Axphi.Presentation.Timeline;
 
-/// <summary>尺子道上一根横条命中的部位。</summary>
+/// <summary>尺子道上一把尺子命中的部位。</summary>
 public enum RulerBarZone
 {
+    /// <summary>尺子本身 (横线和脚): 单击选中。</summary>
     Body,
     StartEdge,
     EndEdge,
+
+    /// <summary>左边的等分数 (母尺是左端的 "1/N"): 单击设为显示尺 / 取消。</summary>
+    Label,
 }
 
-/// <summary>尺子道上命中的横条 (母尺那一排命中时 <see cref="Ruler"/> 是母尺 B0)。</summary>
+/// <summary>尺子道上命中的尺子 (母尺那一排命中时 <see cref="Ruler"/> 是母尺 B0)。</summary>
 public readonly record struct RulerBarHit(Ruler Ruler, RulerBarZone Zone);
 
 /// <summary>
-/// 尺子道上的一根横条 (绘制用): 第 <see cref="Row"/> 排, 横向 [<see cref="X0"/>, <see cref="X1"/>] (视图 x),
-/// <see cref="Label"/> 是条上写的字 (放得下才写)。<see cref="IsPreview"/>: 正在拖动端点, 画的是松开后的样子。
-/// <see cref="ColorIndex"/>: 这把尺子的颜色 (时间尺、网格上它的刻度和底色用同一个颜色)。
-/// <see cref="IsChosen"/>: 用户把它指定为显示尺。<see cref="Shown"/>: 它是显示尺的那几段 (视图 x; 其余部分被别的尺子盖住, 画得暗一些)。
-/// <see cref="Ticks"/>: 条上的小刻度 (视图 x, 太密时为空)。
+/// 尺子道上的一把尺子 (绘制用), 画成梯子 / 刻度的样子: 第 <see cref="Row"/> 排的一条横线 [<see cref="X0"/>, <see cref="X1"/>] (视图 x),
+/// 两端各一只向上的脚, 中间向上的小刻度 <see cref="Ticks"/> (太密时为空)。
+/// <see cref="Label"/>: 唯一的字, 等分数 N, 写在左脚左边 (<see cref="LabelInside"/>: 左边紧挨着同一排的另一把尺子, 改写在左脚右边)。
+/// <see cref="IsPreview"/>: 正在拖动端点, 画的是松开后的样子。<see cref="ColorIndex"/>: 这把尺子的颜色 (时间尺、网格上它的刻度和底色用同一个颜色)。
+/// <see cref="IsChosen"/>: 用户把它指定为显示尺 (等分数画亮, 否则暗)。<see cref="Shown"/>: 它是显示尺的那几段 (视图 x; 画亮, 其余画暗)。
+/// <see cref="IsSelected"/>: 选中了它 (白色高亮); <see cref="IsAffected"/>: 选中的尺子改了它会跟着变 (它直接或间接挂在选中的尺子上, 淡一些的高亮)。
 /// </summary>
 public sealed record RulerLaneBar(Ruler Ruler, int Row, double X0, double X1, string Label, bool CanResize, bool IsPreview,
-    int ColorIndex = 0, bool IsChosen = false, IReadOnlyList<(double X0, double X1)>? Shown = null, IReadOnlyList<double>? Ticks = null);
+    int ColorIndex = 0, bool IsChosen = false, IReadOnlyList<(double X0, double X1)>? Shown = null, IReadOnlyList<double>? Ticks = null,
+    bool IsSelected = false, bool IsAffected = false, bool LabelInside = false);
 
 /// <summary>
-/// 尺子道最上面的母尺那一排 (绘制用): <see cref="Label"/> 例如 "1/4 分尺 (母尺)"; <see cref="IsChosen"/>: 用户把母尺指定为显示尺;
-/// <see cref="Shown"/>: 母尺是显示尺的那几段 (视图 x); <see cref="Ticks"/>: 小节线 (视图 x)。
+/// 尺子道最上面的母尺那一排 (绘制用): 一条横线和它自己的小刻度。<see cref="Label"/> 是左端的短名字, 例如 "1/4" (每拍几分);
+/// <see cref="IsChosen"/>: 用户把母尺指定为显示尺; <see cref="Shown"/>: 母尺是显示尺的那几段 (视图 x);
+/// <see cref="Ticks"/>: 小节线, <see cref="MinorTicks"/>: 拍线 (视图 x, 太密时不给)。<see cref="IsSelected"/>: 选中了母尺。
 /// </summary>
-public sealed record RulerLaneMother(string Label, bool IsChosen, IReadOnlyList<(double X0, double X1)> Shown, IReadOnlyList<double> Ticks);
+public sealed record RulerLaneMother(string Label, bool IsChosen, IReadOnlyList<(double X0, double X1)> Shown, IReadOnlyList<double> Ticks,
+    IReadOnlyList<double>? MinorTicks = null, bool IsSelected = false);
 
 /// <summary>
 /// "悬空"的尺子脚: 第 <see cref="Row"/> 排的尺子 <see cref="Ruler"/> 的起点 (<see cref="IsStart"/>) 或终点在 x = <see cref="X"/> 处,
 /// 落在尺子 <see cref="Target"/> 的第 <see cref="TargetLocal"/> 格上, 而那把尺子不在它正上方的一排
-/// (<see cref="TargetRow"/>: 它所在的排, 母尺是 <see cref="TimelineViewModel.RulerLaneMotherRow"/>)。画一条细线 (带箭头) 从脚往上指到那把尺子。
+/// (<see cref="TargetRow"/>: 它所在的排, 母尺是 <see cref="TimelineViewModel.RulerLaneMotherRow"/>)。从脚往上画一条细线 (带箭头) 指到那把尺子。
 /// </summary>
 public sealed record RulerLaneFoot(RulerId Ruler, bool IsStart, double X, int Row, int TargetRow, RulerId Target, double TargetLocal, int ColorIndex);
 
 /// <summary>
 /// 尺子道: 时间尺下面一条可以收起的窄道, 是一张尺子的列表: 最上面一排是母尺 (节拍网格, 按吸附细分), 派生尺子 (连音尺、自己创建的尺子)
-/// 画成彩色横条挂在它下面, 每把放在它的父尺子 (端点所在的尺子) 下面最高的、放得下的一排 (见 <see cref="RulerLanePacking"/>);
-/// 端点不在正上方那把尺子上时画一条细线指到它实际落在的尺子和刻度。
-/// 单击横条 (或母尺那一排) 把它设为显示尺 / 取消 (见 <see cref="DisplayRulerMap"/>, 可以有多把); 悬停显示范围和等分方式;
-/// 右键改等分数、删除、设为显示尺; 拖两端改范围 (吸附到小节线)。
+/// 画成彩色的梯子挂在它下面, 每把放在它的父尺子 (端点所在的尺子) 下面最高的、放得下的一排 (见 <see cref="RulerLanePacking"/>);
+/// 端点落在正上方一排的尺子上时脚正好碰到它, 落在更上面的尺子上时画一条细线指过去。
+/// <para>
+/// 单击左边的等分数 (母尺是 "1/N") 把它设为显示尺 / 取消 (见 <see cref="DisplayRulerMap"/>, 可以有多把); 显示尺画亮, 其余画暗。
+/// 单击尺子选中它 (白色高亮, 直接或间接挂在它上面的尺子淡一些地高亮: 改它会影响它们), 单击空白处或 Esc 取消选中,
+/// Delete / X 删除选中的尺子 (母尺只能选中, 不能删)。悬停显示范围和等分方式; 右键改等分数、删除、设为显示尺; 拖两端改范围 (吸附到小节线)。
+/// </para>
 /// 修改都是一步撤销, 用到这把尺子的 note、关键帧保持原位 (见 <see cref="EditRulerCommand"/>)。
 /// 展开 / 收起和指定的显示尺存在工程的编辑器元数据里 (<see cref="Core.Model.ProjectMetadata.RulerLaneExpanded"/>、
 /// <see cref="Core.Model.ProjectMetadata.DisplayRulers"/>), 不进撤销栈。
 /// </summary>
 public sealed partial class TimelineViewModel
 {
-    /// <summary>尺子道里横条的高度 (像素)。</summary>
-    public const double RulerLaneBarHeight = 12;
+    /// <summary>尺子道里相邻两排的间距 (像素): 尺子的脚正好这么高, 挂在正上方一排的尺子上时碰到它。</summary>
+    public const double RulerLaneRowPitch = 13;
 
-    /// <summary>尺子道里相邻两排的间距 (像素)。</summary>
-    public const double RulerLaneRowPitch = 14;
+    /// <summary>一排能点中的高度 (像素): 从 <see cref="RulerLaneRowTop"/> 到这一排的横线。</summary>
+    public const double RulerLaneBarHeight = RulerLaneRowPitch - 1;
 
     /// <summary>尺子道上下留白 (像素)。</summary>
     public const double RulerLanePadding = 3;
 
-    /// <summary>收起时尺子道的高度 (像素): 所有横条压扁画在一排里。</summary>
+    /// <summary>收起时尺子道的高度 (像素): 所有尺子压扁画在一排里。</summary>
     public const double RulerLaneCollapsedHeight = 12;
 
-    /// <summary>横条两端多少像素内可以拖动改范围。</summary>
+    /// <summary>尺子两端多少像素内可以拖动改范围。</summary>
     public const double RulerLaneEdgePx = 5;
+
+    /// <summary>等分数 / 母尺名字的字号 (像素) 和估计的每个字符宽度 (点中范围用)。</summary>
+    public const double RulerLaneLabelFontSize = 9, RulerLaneLabelCharPx = 5.5;
+
+    /// <summary>等分数和左脚之间的空隙 (像素)。</summary>
+    public const double RulerLaneLabelGap = 2;
 
     /// <summary>母尺所在的排 (派生尺子从第 0 排起排在它下面)。</summary>
     public const int RulerLaneMotherRow = -1;
 
-    /// <summary>派生尺子颜色的个数 (视图里有同样多的颜色, 按尺子的创建顺序轮流用)。</summary>
+    /// <summary>派生尺子颜色的个数 (视图里有同样多的颜色, 见 <see cref="RulerColorIndex"/>)。</summary>
     public const int RulerColorCount = 8;
 
     /// <summary>右键菜单里列出的常用等分数。</summary>
@@ -122,26 +139,28 @@ public sealed partial class TimelineViewModel
     /// <summary>现在的显示尺 (看用户指定的)。</summary>
     public DisplayRulerMap DisplayRulers => Snapper.DisplayMap(Rulers);
 
-    /// <summary>尺子的颜色序号 (按派生尺子的创建顺序轮流, 0 ~ <see cref="RulerColorCount"/>-1; 母尺是 -1)。</summary>
-    public int RulerColorIndex(RulerId id)
+    /// <summary>
+    /// 尺子的颜色序号 (0 ~ <see cref="RulerColorCount"/>-1; 母尺是 -1): 按标识 R1, R2, ... 的编号轮流, 删掉别的尺子时不会变色;
+    /// 别的标识按字符算一个固定的序号。
+    /// </summary>
+    public static int RulerColorIndex(RulerId id)
     {
         if (id.IsRoot) return -1;
-        int i = 0;
-        foreach (var r in Rulers.Rulers)
-        {
-            if (r.IsRoot) continue;
-            if (r.Id == id) return i % RulerColorCount;
-            i++;
-        }
-        return 0;
+        string v = id.Value;
+        if (v.Length > 1 && v[0] == 'R' && int.TryParse(v.AsSpan(1), System.Globalization.NumberStyles.None,
+                System.Globalization.CultureInfo.InvariantCulture, out int k) && k > 0)
+            return (k - 1) % RulerColorCount;
+        int h = 0;
+        foreach (char c in v) h = (h * 31 + c) & 0x7FFFFFFF;
+        return h % RulerColorCount;
     }
 
     /// <summary>某把尺子是显示尺的那几段 (视图 x), 只取可见的。</summary>
-    private List<(double X0, double X1)> ShownSpans(RulerId id)
+    private List<(double X0, double X1)> ShownSpans(DisplayRulerMap display, RulerId id)
     {
         var list = new List<(double, double)>();
         double msL = XToMs(-2), msR = XToMs(ViewportWidth + 2);
-        foreach (var s in DisplayRulers.Spans)
+        foreach (var s in display.Spans)
         {
             if (s.Ruler != id || s.EndMs < msL || s.StartMs > msR) continue;
             list.Add((MsToX(Math.Max(s.StartMs, msL)), MsToX(Math.Min(s.EndMs, msR))));
@@ -149,8 +168,57 @@ public sealed partial class TimelineViewModel
         return list;
     }
 
-    /// <summary>母尺那一排的名字, 例如 "1/4 分尺 (母尺)" (按吸附细分)。</summary>
+    /// <summary>母尺的名字, 例如 "1/4 分尺 (母尺)" (按吸附细分; 悬停提示、菜单里用)。</summary>
     public string MotherRulerLabel => $"1/{Math.Max(1, Snapper.BeatDivision)} 分尺 (母尺)";
+
+    /// <summary>尺子道里母尺左端的短名字, 例如 "1/4"。</summary>
+    public string MotherRulerShortLabel => $"1/{Math.Max(1, Snapper.BeatDivision)}";
+
+    // ================= 选中 =================
+
+    private RulerId? _selectedRuler;
+
+    /// <summary>尺子道里选中的尺子 (可以是母尺; 没有时为 null)。</summary>
+    public RulerId? SelectedRuler => _selectedRuler is { } id && Rulers.Contains(id) ? id : null;
+
+    /// <summary>选中的尺子变了 (快捷键 "删除选中的尺子" 据此刷新)。</summary>
+    public event EventHandler? SelectedRulerChanged;
+
+    /// <summary>选中一把尺子 (null 取消选中)。只是视图状态。</summary>
+    public void SelectRuler(RulerId? id)
+    {
+        if (id == RulerId.Time) id = null;
+        if (_selectedRuler == id) return;
+        _selectedRuler = id;
+        DeleteSelectedRulerCommand.NotifyCanExecuteChanged();
+        SelectedRulerChanged?.Invoke(this, EventArgs.Empty);
+        Invalidate();
+    }
+
+    /// <summary>选中的尺子改了会跟着变的尺子: 直接或间接挂在它上面的 (选中母尺时是所有挂在母尺上的)。</summary>
+    public IReadOnlySet<RulerId> RulersAffectedBySelection() =>
+        SelectedRuler is { } sel ? Rulers.GetDependents(sel).ToHashSet() : new HashSet<RulerId>();
+
+    /// <summary>删除选中的尺子 (快捷键 Delete / X): 母尺不能删; 仍被使用的提示原因。</summary>
+    [RelayCommand(CanExecute = nameof(CanDeleteSelectedRuler))]
+    private void DeleteSelectedRuler()
+    {
+        if (SelectedRuler is not { } id || Rulers.Find(id) is not { } r) return;
+        if (r.IsRoot)
+        {
+            RaiseRulerNotice("母尺不能删除");
+            return;
+        }
+        if (RulerRemovalBlocker(r) is { } blocker)
+        {
+            RaiseRulerNotice($"不能删除这把尺子: {blocker}");
+            return;
+        }
+        RemoveRuler(r);
+        SelectRuler(null);
+    }
+
+    private bool CanDeleteSelectedRuler() => SelectedRuler is not null;
 
     // ================= 摆放 =================
 
@@ -186,12 +254,15 @@ public sealed partial class TimelineViewModel
             if (!RulerLaneExpanded) return RulerLaneCollapsedHeight;
             int rows = LaneLayout().RowCount;
             if (GeneratedRulerRow(rows) >= 0) rows++;
-            return 2 * RulerLanePadding + (rows + 1) * RulerLaneRowPitch - (RulerLaneRowPitch - RulerLaneBarHeight);
+            return RulerLaneLineY(rows - 1) + RulerLanePadding + 1;
         }
     }
 
-    /// <summary>第 <paramref name="row"/> 排横条的顶边 (相对尺子道顶边); 母尺是第 <see cref="RulerLaneMotherRow"/> 排 (最上面)。</summary>
-    public static double RulerLaneRowTop(int row) => RulerLanePadding + (row + 1) * RulerLaneRowPitch;
+    /// <summary>第 <paramref name="row"/> 排的横线的 y (相对尺子道顶边); 母尺是第 <see cref="RulerLaneMotherRow"/> 排 (最上面)。</summary>
+    public static double RulerLaneLineY(int row) => RulerLanePadding + (row + 2) * RulerLaneRowPitch;
+
+    /// <summary>第 <paramref name="row"/> 排能点中的范围的顶边 (相对尺子道顶边), 到这一排的横线为止 (高 <see cref="RulerLaneBarHeight"/>)。</summary>
+    public static double RulerLaneRowTop(int row) => RulerLaneLineY(row) - RulerLaneBarHeight;
 
     /// <summary>派生尺子所在的排 (不在尺子道里时为 null)。</summary>
     private int? LaneRowOf(RulerId id)
@@ -202,12 +273,15 @@ public sealed partial class TimelineViewModel
         return null;
     }
 
-    /// <summary>可见的横条 (拖动端点时被拖的那根画成松开后的样子)。</summary>
+    /// <summary>可见的尺子 (拖动端点时被拖的那把画成松开后的样子)。</summary>
     public IReadOnlyList<RulerLaneBar> RulerLaneBars()
     {
         var (rulers, rows, _) = LaneLayout();
         var result = new List<RulerLaneBar>();
         double msL = XToMs(-2), msR = XToMs(ViewportWidth + 2);
+        var display = DisplayRulers;
+        var selected = SelectedRuler;
+        var affected = RulersAffectedBySelection();
         for (int i = 0; i < rulers.Length; i++)
         {
             if (Rulers.Find(rulers[i].Id) is not { } r) continue;
@@ -222,12 +296,36 @@ public sealed partial class TimelineViewModel
             if (e < s) (s, e) = (e, s);
             if (e < msL || s > msR) continue;
             result.Add(new RulerLaneBar(r, rows[i], MsToX(s), MsToX(e), RulerBarLabel(r), CanResizeRuler(r), preview,
-                RulerColorIndex(r.Id), IsDisplayRulerChosen(r.Id), preview ? [] : ShownSpans(r.Id), preview ? [] : LaneTicks(r, s, e)));
+                RulerColorIndex(r.Id), IsDisplayRulerChosen(r.Id), preview ? [] : ShownSpans(display, r.Id), preview ? [] : LaneTicks(r, s, e),
+                r.Id == selected, affected.Contains(r.Id)));
+        }
+        // 等分数写在左脚左边; 同一排左边紧挨着另一把尺子 (首尾相接) 时写不下, 改写在左脚右边
+        for (int i = 0; i < result.Count; i++)
+        {
+            var b = result[i];
+            double left = b.X0 - RulerLaneLabelGap - LabelWidth(b.Label);
+            if (result.Any(o => o.Row == b.Row && !ReferenceEquals(o, b) && o.X0 < b.X0 && o.X1 > left))
+                result[i] = b with { LabelInside = true };
         }
         return result;
     }
 
-    /// <summary>横条上的小刻度 (视图 x, 只取可见的): 刻度间距小于 4 像素时不画。</summary>
+    /// <summary>等分数 / 母尺名字估计的宽度 (像素)。</summary>
+    private static double LabelWidth(string text) => text.Length * RulerLaneLabelCharPx + 1;
+
+    /// <summary>尺子左边等分数的范围 (视图 x; 能点中的范围, 和画的位置一致)。</summary>
+    public static (double X0, double X1) RulerLabelSpan(RulerLaneBar bar)
+    {
+        double w = LabelWidth(bar.Label);
+        // 尺子的左端在视图左边外面时, 数字贴着视图左边 (不跟着出去)
+        double x0 = bar.LabelInside ? Math.Max(bar.X0, 0) + RulerLaneLabelGap + 1 : Math.Max(bar.X0 - RulerLaneLabelGap - w, 1);
+        return (x0, x0 + w);
+    }
+
+    /// <summary>母尺左端名字的范围 (视图 x)。</summary>
+    public (double X0, double X1) MotherLabelSpan() => (2, 2 + LabelWidth(MotherRulerShortLabel));
+
+    /// <summary>尺子上的小刻度 (视图 x, 只取可见的): 刻度间距小于 4 像素时不画。</summary>
     private List<double> LaneTicks(Ruler r, double s, double e)
     {
         var list = new List<double>();
@@ -241,12 +339,16 @@ public sealed partial class TimelineViewModel
     }
 
     /// <summary>母尺那一排 (绘制用)。</summary>
-    public RulerLaneMother RulerLaneMotherView() =>
-        new(MotherRulerLabel, IsDisplayRulerChosen(RulerId.Beat), ShownSpans(RulerId.Beat),
-            BeatGrid().Where(g => g.Level >= 3).Select(g => g.X).ToList());
+    public RulerLaneMother RulerLaneMotherView()
+    {
+        var grid = BeatGrid();
+        return new(MotherRulerShortLabel, IsDisplayRulerChosen(RulerId.Beat), ShownSpans(DisplayRulers, RulerId.Beat),
+            grid.Where(g => g.Level >= 3).Select(g => g.X).ToList(), grid.Where(g => g.Level == 2).Select(g => g.X).ToList(),
+            SelectedRuler == RulerId.Beat);
+    }
 
     /// <summary>
-    /// "悬空"的尺子脚 (见 <see cref="RulerLaneFoot"/>): 端点所在的尺子不在正上方一排时, 从脚往上指到那把尺子。拖动端点时被拖的那根不画。
+    /// "悬空"的尺子脚 (见 <see cref="RulerLaneFoot"/>): 端点所在的尺子不在正上方一排时, 从脚往上指到那把尺子。拖动端点时被拖的那把不画。
     /// </summary>
     public IReadOnlyList<RulerLaneFoot> RulerLaneFeet()
     {
@@ -269,18 +371,31 @@ public sealed partial class TimelineViewModel
     }
 
     /// <summary>
-    /// 尺子道上 (<paramref name="ly"/> 相对尺子道顶边) 命中的横条: 两端 ±<see cref="RulerLaneEdgePx"/> 像素是端点 (能改范围的尺子才有), 其余是条身。
-    /// 最上面母尺那一排命中母尺 (条身)。收起时不命中。
+    /// 尺子道上 (<paramref name="ly"/> 相对尺子道顶边) 命中的尺子: 左边的等分数是 <see cref="RulerBarZone.Label"/>;
+    /// 两端 ±<see cref="RulerLaneEdgePx"/> 像素是端点 (能改范围的尺子才有); 其余是尺子本身。
+    /// 最上面母尺那一排命中母尺 (左端的名字是 <see cref="RulerBarZone.Label"/>)。收起时不命中。
     /// </summary>
     public RulerBarHit? HitTestRulerLane(double x, double ly)
     {
         if (!RulerLaneExpanded) return null;
         RulerBarHit? best = null;
         double bestDist = double.PositiveInfinity;
-        foreach (var bar in RulerLaneBars())
+        var bars = RulerLaneBars();
+        bool InRow(int row)
         {
-            double top = RulerLaneRowTop(bar.Row);
-            if (ly < top - 1 || ly > top + RulerLaneBarHeight + 1) continue;
+            double top = RulerLaneRowTop(row);
+            return ly >= top - 1 && ly <= top + RulerLaneBarHeight + 1;
+        }
+        // 等分数优先 (它在尺子外面, 不和别的部位重叠; 写在里面时也优先)
+        foreach (var bar in bars)
+        {
+            if (!InRow(bar.Row)) continue;
+            var (l0, l1) = RulerLabelSpan(bar);
+            if (x >= l0 - 1 && x <= l1 + 1) return new RulerBarHit(bar.Ruler, RulerBarZone.Label);
+        }
+        foreach (var bar in bars)
+        {
+            if (!InRow(bar.Row)) continue;
             if (bar.CanResize)
             {
                 double ds = Math.Abs(x - bar.X0), de = Math.Abs(x - bar.X1);
@@ -293,16 +408,15 @@ public sealed partial class TimelineViewModel
             }
             if (x >= bar.X0 && x <= bar.X1 && best is null) best = new RulerBarHit(bar.Ruler, RulerBarZone.Body);
         }
-        if (best is null)
+        if (best is null && InRow(RulerLaneMotherRow) && Rulers.Find(RulerId.Beat) is { } mother)
         {
-            double top = RulerLaneRowTop(RulerLaneMotherRow);
-            if (ly >= top - 1 && ly <= top + RulerLaneBarHeight + 1 && Rulers.Find(RulerId.Beat) is { } mother)
-                best = new RulerBarHit(mother, RulerBarZone.Body);
+            var (m0, m1) = MotherLabelSpan();
+            best = new RulerBarHit(mother, x >= m0 - 1 && x <= m1 + 1 ? RulerBarZone.Label : RulerBarZone.Body);
         }
         return best;
     }
 
-    /// <summary>尺子道的悬停提示: 横条上是它的范围和等分方式 (和操作说明); 收起时列出指针处所有的尺子。</summary>
+    /// <summary>尺子道的悬停提示: 尺子上是它的范围和等分方式 (和操作说明); 收起时列出指针处所有的尺子。</summary>
     public string? RulerLaneTooltip(double x, double ly)
     {
         if (_laneDrag is { } d) return DescribeRuler(d.Preview);
@@ -314,19 +428,26 @@ public sealed partial class TimelineViewModel
             return here.Count == 0 ? "尺子道 (收起): 点左边的 ▸ 展开" : string.Join("\n", here) + "\n点左边的 ▸ 展开后可以编辑";
         }
         if (HitTestRulerLane(x, ly) is not { } hit) return HitTestGeneratedRuler(x, ly) is { } g ? DescribeGeneratedRuler(g.Ramp) : null;
+        bool chosen = IsDisplayRulerChosen(hit.Ruler.Id);
         if (hit.Ruler.IsRoot)
-            return $"{MotherRulerLabel}: 节拍网格, 刻度是吸附细分 (工具条上的 1/N), 没有派生尺子的地方用它\n"
-                   + (IsDisplayRulerChosen(RulerId.Beat)
-                       ? "已设为显示尺: 只在设为显示尺的派生尺子的范围里让给它们。单击: 取消"
-                       : "单击: 设为显示尺 (派生尺子的范围里也显示、吸附母尺的刻度)");
-        string tip = DescribeRuler(hit.Ruler);
-        tip += IsDisplayRulerChosen(hit.Ruler.Id)
-            ? "\n已设为显示尺 (它的范围里显示、吸附它的刻度)。单击: 取消"
-            : "\n单击: 设为显示尺 (它的范围里显示、吸附它的刻度, 盖过别的尺子)";
-        tip += CanResizeRuler(hit.Ruler)
+        {
+            string tip = $"{MotherRulerLabel}: 节拍网格, 刻度是吸附细分 (工具条上的 1/N), 没有派生尺子的地方用它";
+            return hit.Zone == RulerBarZone.Label
+                ? tip + (chosen
+                    ? "\n已设为显示尺: 只在设为显示尺的派生尺子的范围里让给它们。单击: 取消"
+                    : "\n单击: 设为显示尺 (派生尺子的范围里也显示、吸附母尺的刻度)")
+                : tip + "\n单击: 选中 (高亮挂在它上面的尺子); 单击左端的 " + MotherRulerShortLabel + ": 设为显示尺";
+        }
+        string text = DescribeRuler(hit.Ruler);
+        if (hit.Zone == RulerBarZone.Label)
+            return text + (chosen
+                ? "\n已设为显示尺 (它的范围里显示、吸附它的刻度)。单击: 取消"
+                : "\n单击: 设为显示尺 (它的范围里显示、吸附它的刻度, 盖过别的尺子)");
+        text += "\n单击: 选中 (高亮挂在它上面、改它会受影响的尺子), Delete / X 删除; 单击左边的数字: " + (chosen ? "取消显示尺" : "设为显示尺");
+        text += CanResizeRuler(hit.Ruler)
             ? "\n拖两端改范围 (吸附到小节线); 右键: 改等分数、删除"
             : "\n右键: 改等分数、删除 (这把尺子的端点不直接在拍子上, 不能拖动改范围)";
-        return tip;
+        return text;
     }
 
     private bool Covers(Ruler r, double ms)
@@ -338,8 +459,8 @@ public sealed partial class TimelineViewModel
     /// <summary>尺子的描述, 例如 "第 41–44 小节, 三连音 (每拍 3 等分), 共 48 格"。</summary>
     public string DescribeRuler(Ruler r) => $"{RulerRangeName(r)}, {RulerDivisionName(r)}, 共 {r.Segments} 格";
 
-    /// <summary>横条上写的字: 等分方式 (短)。</summary>
-    private string RulerBarLabel(Ruler r) => RulerDivisionName(r);
+    /// <summary>尺子道里尺子左边写的字: 等分数 (一共几格)。</summary>
+    private static string RulerBarLabel(Ruler r) => r.Segments.ToString(System.Globalization.CultureInfo.InvariantCulture);
 
     /// <summary>尺子的范围: 起止都在小节线上时是 "第 41–44 小节", 否则 "第 3 小节第 2 拍 – 第 5 小节第 1.5 拍"。</summary>
     public string RulerRangeName(Ruler r) => BeatRangeName(Rulers.ToBeat(r.Start), Rulers.ToBeat(r.End));
@@ -409,7 +530,7 @@ public sealed partial class TimelineViewModel
         if (current.DivisionsPerBeat == divisions) return false;
         var changed = current with { DivisionsPerBeat = divisions };
         changed = changed with { Name = RulerNameFor(changed, current) };
-        Session.Execute(new EditRulerCommand(Chart, changed, $"连音尺改为{RulerDivisionName(changed)}"));
+        Session.Execute(new EditRulerCommand(Chart, changed, $"连音尺改为{RulerDivisionName(changed)}", Session.Metadata));
         return true;
     }
 
@@ -453,18 +574,27 @@ public sealed partial class TimelineViewModel
     public bool IsDraggingRulerLane => _laneDrag is not null;
 
     /// <summary>
-    /// 尺子道上按下: 在能改范围的横条端点上时开始拖动, 返回是否开始了; 在条身 (或母尺那一排) 上时把它设为显示尺 / 取消 (见 <see cref="ToggleDisplayRuler"/>)。
+    /// 尺子道上按下: 在左边的等分数 (母尺左端的名字) 上时把它设为显示尺 / 取消 (见 <see cref="ToggleDisplayRuler"/>);
+    /// 在尺子 (或母尺那一排) 上时选中它, 在空白处取消选中; 在能改范围的尺子端点上时开始拖动 (同时选中), 返回是否开始了拖动。
     /// </summary>
     public bool RulerLanePointerPressed(double x, double ly)
     {
         _laneDrag = null;
         var at = HitTestRulerLane(x, ly);
-        if (at is { Zone: RulerBarZone.Body } body)
+        switch (at)
         {
-            ToggleDisplayRuler(body.Ruler.Id);
-            return false;
+            case null:
+                SelectRuler(null);
+                return false;
+            case { Zone: RulerBarZone.Label } label:
+                ToggleDisplayRuler(label.Ruler.Id);
+                return false;
+            case { Zone: RulerBarZone.Body } body:
+                SelectRuler(body.Ruler.Id);
+                return false;
         }
         if (at is not { } hit || !CanResizeRuler(hit.Ruler)) return false;
+        SelectRuler(hit.Ruler.Id);
         _laneDrag = new LaneDrag(hit.Ruler, hit.Zone, hit.Ruler);
         Invalidate();
         return true;
@@ -488,7 +618,7 @@ public sealed partial class TimelineViewModel
         _laneDrag = null;
         _laneCache = null;
         if (!d.Preview.Equals(d.Original) && Rulers.Contains(d.Original.Id))
-            Session.Execute(new EditRulerCommand(Chart, d.Preview, "修改连音尺范围"));
+            Session.Execute(new EditRulerCommand(Chart, d.Preview, "修改连音尺范围", Session.Metadata));
         Invalidate();
     }
 

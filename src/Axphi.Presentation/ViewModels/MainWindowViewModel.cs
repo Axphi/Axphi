@@ -133,7 +133,13 @@ public sealed partial class MainWindowViewModel : ObservableObject
     public ShortcutContext RevealRotationKey => _revealRotationKey ??= new("R 键", "非判定线编辑模式, 或鼠标不在编辑区里",
         () => !FlickKey.IsActive);
 
-    private ShortcutContext? _editingLine, _notEditingLine, _flickKey, _revealRotationKey;
+    /// <summary>快捷键场合: 尺子道里选中了一把尺子 (Delete / X 删除它)。与 <see cref="NoRulerSelected"/> 互斥。</summary>
+    public ShortcutContext RulerSelected => _rulerSelected ??= new("尺子", "尺子道里选中了尺子", () => Timeline.SelectedRuler is not null);
+
+    /// <summary>快捷键场合: 尺子道里没有选中尺子 (平时的删除)。</summary>
+    public ShortcutContext NoRulerSelected => _noRulerSelected ??= new("尺子", "尺子道里没有选中尺子", () => Timeline.SelectedRuler is null);
+
+    private ShortcutContext? _editingLine, _notEditingLine, _flickKey, _revealRotationKey, _rulerSelected, _noRulerSelected;
 
     private void RegisterCommands()
     {
@@ -156,7 +162,9 @@ public sealed partial class MainWindowViewModel : ObservableObject
         Registry.Register("edit.duplicate", "重复图层", Clipboard.DuplicateCommand, "Ctrl+D").WorksInTextInput = false;
 
         var t = Timeline;
-        Registry.Register("edit.delete", "删除", DeleteCommand, "Delete", "X");
+        // 尺子道里选中了尺子时 Delete / X 删的是这把尺子 (场合互斥, 不算冲突)
+        Registry.Register("edit.delete", "删除", DeleteCommand, "Delete", "X").Context = NoRulerSelected;
+        Registry.Register("ruler.deleteSelected", "删除选中的尺子", t.DeleteSelectedRulerCommand, "Delete", "X").Context = RulerSelected;
         Registry.Register("edit.selectAll", "全选图层", t.SelectAllLayersCommand, "Ctrl+A");
         Registry.Register("layer.new", "新建判定线", t.NewLineCommand, "Ctrl+Y");
         Registry.Register("layer.newGroup", "新建线组", t.NewGroupCommand, "Ctrl+Shift+Y");

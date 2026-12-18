@@ -94,20 +94,21 @@ public sealed class TimelineGraphCanvas : TimelineCanvasBase
         if (endX >= 0 && endX < b.Width)
             dc.DrawLine(P.DurationEnd, new Point(Math.Round(endX) + 0.5, 0), new Point(Math.Round(endX) + 0.5, b.Height));
 
-        // 正在创建的尺子: 两个把手的线、中间淡底色和松开后的刻度
+        // 正在创建的尺子 (用新尺子将用的颜色): 两个把手的线、中间淡底色和松开后的刻度
         if (vm.RulerDraftViewData() is { } draft)
         {
+            var ink = P.RulerColor(draft.ColorIndex);
             double l = Math.Max(-2, draft.X0), r = Math.Min(b.Width + 2, draft.X1);
-            if (r > l) dc.DrawRectangle(P.DraftTint, null, new Rect(l, 0, r - l, b.Height));
+            if (r > l) dc.DrawRectangle(ink.DraftTint, null, new Rect(l, 0, r - l, b.Height));
             foreach (double tx in draft.Ticks)
             {
                 double x = Math.Round(tx) + 0.5;
-                dc.DrawLine(P.DraftTick, new Point(x, 0), new Point(x, b.Height));
+                dc.DrawLine(ink.Grid, new Point(x, 0), new Point(x, b.Height));
             }
             foreach (double hx in new[] { draft.X0, draft.X1 })
             {
                 double x = Math.Round(hx) + 0.5;
-                if (x >= 0 && x <= b.Width) dc.DrawLine(P.DraftHandle, new Point(x, 0), new Point(x, b.Height));
+                if (x >= 0 && x <= b.Width) dc.DrawLine(ink.Handle, new Point(x, 0), new Point(x, b.Height));
             }
         }
 

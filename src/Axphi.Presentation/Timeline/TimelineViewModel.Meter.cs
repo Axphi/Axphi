@@ -655,17 +655,12 @@ public sealed partial class TimelineViewModel
                                  && Math.Max(Rulers.ToBeat(r.Start), Rulers.ToBeat(r.End)) >= beat - 1e-9);
 
     /// <summary>尺子不能删除的原因 (仍被使用), 能删除返回 null。</summary>
-    public string? RulerRemovalBlocker(Ruler ruler)
-    {
-        if (Chart.ReferencedRulers().Contains(ruler.Id)) return "仍被关键帧、note 或拍号点使用";
-        if (Rulers.GetDependents(ruler.Id).Count > 0) return "被其他尺子引用";
-        return null;
-    }
+    public string? RulerRemovalBlocker(Ruler ruler) => Chart.RulerInUse(ruler.Id);
 
     public bool RemoveRuler(Ruler ruler)
     {
         if (ruler.IsRoot || !Rulers.Contains(ruler.Id) || RulerRemovalBlocker(ruler) is not null) return false;
-        Session.Execute(new RemoveRulerCommand(Rulers, ruler, "删除连音尺"));
+        Session.Execute(new RemoveRulerCommand(Chart.Rulers, ruler, "删除连音尺", Session.Metadata));
         return true;
     }
 

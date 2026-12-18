@@ -402,7 +402,10 @@ public sealed partial class TimelineViewModel
 
     // ================= 生成的等分尺 (尺子道) =================
 
-    /// <summary>尺子道里生成的等分尺 (每段 BPM 曲线一根): 画在最下面一排 (在所有派生尺子之下), 淡色, 不能编辑、不能吸附。</summary>
+    /// <summary>
+    /// 尺子道里生成的等分尺 (每段 BPM 曲线一根): 画在最下面一排 (在所有派生尺子之下), 淡色, 不能编辑、不能吸附。
+    /// <see cref="Label"/> 是等分数 (同派生尺子, 写在左脚左边)。
+    /// </summary>
     public sealed record GeneratedRulerBar(TempoRamp Ramp, int Row, double X0, double X1, string Label, IReadOnlyList<double> Ticks);
 
     /// <summary>有 BPM 曲线时尺子道多出的一排 (生成的等分尺) 的排号; 没有时为 -1。</summary>
@@ -418,7 +421,7 @@ public sealed partial class TimelineViewModel
         {
             double x0 = MsToX(RampBoundaryMs(ramp, 0)), x1 = MsToX(RampBoundaryMs(ramp, ramp.Steps));
             if (!double.IsFinite(x0) || !double.IsFinite(x1) || x1 < -2 || x0 > ViewportWidth + 2) continue;
-            result.Add(new GeneratedRulerBar(ramp, row, x0, x1, $"BPM 曲线 · {ramp.Steps} 等分", RampTicks(ramp)));
+            result.Add(new GeneratedRulerBar(ramp, row, x0, x1, ramp.Steps.ToString(CultureInfo.InvariantCulture), RampTicks(ramp)));
         }
         return result;
     }

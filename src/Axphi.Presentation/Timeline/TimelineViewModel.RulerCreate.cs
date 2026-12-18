@@ -10,9 +10,9 @@ public sealed record RulerDraft(TimeRef Start, TimeRef End, int Divisions);
 /// <summary>
 /// 正在创建的尺子在视图里的样子 (绘制用): 两个把手的 x (<see cref="X0"/> 左, <see cref="X1"/> 右), 左把手上的数字 <see cref="Divisions"/>
 /// (<see cref="Typing"/>: 正在用数字键输入), 松开后的刻度 (<see cref="Ticks"/>, 不含两端; 太密时为空),
-/// 正在拖动的把手 (0 左, 1 右, -1 没有)。
+/// 正在拖动的把手 (0 左, 1 右, -1 没有), 新尺子将用的颜色 (<see cref="ColorIndex"/>, 见 <see cref="TimelineViewModel.RulerColorIndex"/>: 把手、刻度都用它)。
 /// </summary>
-public sealed record RulerDraftView(double X0, double X1, int Divisions, bool Typing, IReadOnlyList<double> Ticks, int DraggingHandle);
+public sealed record RulerDraftView(double X0, double X1, int Divisions, bool Typing, IReadOnlyList<double> Ticks, int DraggingHandle, int ColorIndex = 0);
 
 /// <summary>创建尺子状态里的按键。</summary>
 public enum RulerDraftKey
@@ -249,7 +249,7 @@ public sealed partial class TimelineViewModel
                 if (x >= -1 && x <= ViewportWidth + 1) ticks.Add(x);
             }
         }
-        return new RulerDraftView(x0, x1, d.Divisions, _draftTyping, ticks, _draftHandle);
+        return new RulerDraftView(x0, x1, d.Divisions, _draftTyping, ticks, _draftHandle, RulerColorIndex(Chart.Rulers.NextFreeId()));
     }
 
     /// <summary>时间尺上 <paramref name="x"/> 处的把手 (0 左, 1 右; 都在附近时取近的), 没有时返回 -1。</summary>

@@ -511,6 +511,29 @@ public sealed class KeybindingsTests
     }
 
     [TestMethod]
+    public void MainWindow_DeleteSelectedRuler_XAndDelete_OnlyWhileARulerIsSelected()
+    {
+        var main = CreateMainWindow(new NullDialogs());
+        var t = main.Timeline;
+        var c = main.Registry.Find("ruler.deleteSelected")!;
+        Assert.AreEqual("删除选中的尺子", c.DisplayName);
+        CollectionAssert.AreEqual(new[] { "Delete", "X" }, c.DefaultGestures.ToArray());
+        Assert.AreEqual("尺子", KeybindingsViewModel.CategoryOf(c.Id), "在快捷键设置里的分类");
+        t.MakeTuplet(1, 2, Axphi.Presentation.Timeline.TupletMode.PerPulse, 3);
+        var r = main.Session.Chart.Rulers.Rulers.Last(x => !x.IsRoot);
+
+        // 没选中尺子: X 是平时的删除
+        Assert.AreEqual("edit.delete", CommandRegistry.Pick(WithGesture(main.Registry, "X"), inTextInput: false)?.Id);
+        t.SelectRuler(r.Id);
+        var picked = CommandRegistry.Pick(WithGesture(main.Registry, "X"), inTextInput: false)!;
+        Assert.AreEqual("ruler.deleteSelected", picked.Id);
+        picked.Command.Execute(null);
+        Assert.IsFalse(main.Session.Chart.Rulers.Contains(r.Id));
+        Assert.IsNull(t.SelectedRuler);
+        Assert.AreEqual("edit.delete", CommandRegistry.Pick(WithGesture(main.Registry, "Delete"), inTextInput: false)?.Id);
+    }
+
+    [TestMethod]
     public async Task MainWindow_ExportOfficial_WritesJson()
     {
         var path = Path.Combine(Path.GetTempPath(), $"axphi-official-{Guid.NewGuid():N}.json");

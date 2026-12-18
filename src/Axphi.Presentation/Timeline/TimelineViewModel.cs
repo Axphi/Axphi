@@ -561,11 +561,6 @@ public sealed partial class TimelineViewModel : ObservableObject
     public (IReadOnlyList<IKeyframe> Keyframes, IReadOnlyList<double> Times) KeyframesOf(PropertyRow row) =>
         row.Property.ResolveSorted(Rulers);
 
-    /// <summary>判定线的存在区间 (毫秒), 无限的一端取 ±∞。</summary>
-    public (double Start, double End) SpanOf(JudgeLine line) =>
-        (line.Start is { } s ? Rulers.ToMs(s) : double.NegativeInfinity,
-         line.End is { } e ? Rulers.ToMs(e) : double.PositiveInfinity);
-
     /// <summary>判定线上所有 note 的打击时间 (已排序, 按时间系统版本缓存)。</summary>
     public double[] NoteTimesOf(JudgeLine line)
     {

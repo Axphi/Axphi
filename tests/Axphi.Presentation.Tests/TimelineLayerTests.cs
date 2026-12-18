@@ -244,6 +244,64 @@ public sealed class TimelineLayerTests
         Assert.IsFalse(t.ContextActions(RowOf(t, line)).Single(a => a.Header.StartsWith("入点")).IsEnabled);
     }
 
+    [TestMethod]
+    public void LineBar_UnsetEdgesFollowProjectLength_EvaluationStillUnbounded()
+    {
+        var (s, t, line) = Create();
+        s.Chart.Duration = TimeRef.Ms(8000);
+        s.MarkDirty();
+        var row = RowOf(t, line);
+        double y = CenterY(t, row);
+
+        // 没设置的入点 / 出点: 0 / 工程结尾, 工程长度变了跟着变
+        Assert.IsNull(line.Start);
+        Assert.IsNull(line.End);
+        Assert.AreEqual((0.0, 8000.0), t.EdgesOf(line));
+        s.Chart.Duration = TimeRef.Ms(9000);
+        s.MarkDirty();
+        Assert.AreEqual((0.0, 9000.0), t.EdgesOf(line));
+
+        // 图层条只在 [0, 工程结尾] 里: 结尾右边不是图层条 (单击是空白处)
+        Assert.AreEqual(LayerBarZone.Body, t.HitTestLayerBar(row, t.MsToX(4000)));
+        Assert.AreEqual(LayerBarZone.EndEdge, t.HitTestLayerBar(row, t.MsToX(9000)));
+        Assert.AreEqual(LayerBarZone.None, t.HitTestLayerBar(row, t.MsToX(9000) + 30));
+
+        // 修剪入点: 出点跟随工程时也不能越过工程结尾
+        t.GraphPointerPressed(0, y, InputModifiers.None, PointerButton.Left, 1);
+        t.GraphPointerMoved(50, y, InputModifiers.None);
+        t.GraphPointerMoved(990, y, InputModifiers.None);
+        t.GraphPointerReleased(990, y, InputModifiers.None);
+        Assert.IsLessThan(9000.0, s.Chart.Rulers.ToMs(line.Start!.Value));
+        Assert.IsNull(line.End);
+        s.History.Undo();
+        Assert.IsNull(line.Start);
+
+        // 整体拖动两端都跟随工程的线: 内容平移, 两端仍然跟随工程
+        line.Properties.Rotation.Add(new Keyframe<double>(TimeRef.Beat(4), 90));
+        s.MarkDirty();
+        t.GraphPointerPressed(300, y, InputModifiers.None, PointerButton.Left, 1);
+        for (double x = 305; x <= 350; x += 5) t.GraphPointerMoved(x, y, InputModifiers.None);
+        t.GraphPointerReleased(350, y, InputModifiers.None);
+        Assert.AreEqual(TimeRef.Beat(5), line.Properties.Rotation.Keyframes.Single().Time);
+        Assert.IsNull(line.Start);
+        Assert.IsNull(line.End);
+        Assert.AreEqual((0.0, 9000.0), t.EdgesOf(line));
+
+        // 求值不变: 没设置的一端不限 (工程结尾之后、0 之前也在)
+        Assert.IsTrue(line.IsActiveAt(20000, s.Chart.Rulers));
+        Assert.IsTrue(line.IsActiveAt(-1000, s.Chart.Rulers));
+
+        // 右键菜单: 设了的一端可以恢复为跟随工程
+        line.End = TimeRef.Ms(5000);
+        s.MarkDirty();
+        Assert.AreEqual((0.0, 5000.0), t.EdgesOf(line));
+        var follow = t.ContextActions(RowOf(t, line)).Single(a => a.Header == "出点跟随工程长度");
+        Assert.IsTrue(follow.IsEnabled);
+        follow.Execute!();
+        Assert.IsNull(line.End);
+        Assert.IsFalse(t.ContextActions(RowOf(t, line)).Single(a => a.Header == "入点跟随工程开头").IsEnabled);
+    }
+
     // ================= note 属性行 =================
 
     [TestMethod]

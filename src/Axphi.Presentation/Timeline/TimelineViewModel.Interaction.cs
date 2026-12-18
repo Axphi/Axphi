@@ -961,8 +961,8 @@ public sealed partial class TimelineViewModel
             list.Add(TimelineAction.Separator);
             list.Add(new("编辑判定线 (放置 note)", () => RequestEditLine(line)));
             list.Add(TimelineAction.Separator);
-            list.Add(new("入点设为开头 (无限)", () => ResetLineEdge(line, start: true), line.Start is not null));
-            list.Add(new("出点设为结尾 (无限)", () => ResetLineEdge(line, start: false), line.End is not null));
+            list.Add(new("入点跟随工程开头", () => ResetLineEdge(line, start: true), line.Start is not null));
+            list.Add(new("出点跟随工程长度", () => ResetLineEdge(line, start: false), line.End is not null));
         }
         if (row is AudioRow or AudioVolumeRow)
         {

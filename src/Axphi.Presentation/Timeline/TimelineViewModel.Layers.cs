@@ -30,20 +30,20 @@ public sealed partial class TimelineViewModel
     // ================= 图层条 =================
 
     /// <summary>
-    /// 图层条在时间线上的可拖动两端 (毫秒)。无限的一端: 入点按 0、出点按合成结尾处理 (拖动后变为有限)。
+    /// 图层条在时间线上的两端 (毫秒; 显示、点选、修剪、移动都按它)。没设置的一端跟随工程: 入点是 0, 出点是工程结尾
+    /// (工程长度变了跟着变; 拖动后变为固定的时间)。只是时间线上的显示: 求值和导出里没设置的一端仍然不限 (见 <see cref="JudgeLine.IsActiveAt"/>)。
     /// </summary>
     public (double Start, double End) EdgesOf(JudgeLine line) =>
         (line.Start is { } s ? Rulers.ToMs(s) : 0, line.End is { } e ? Rulers.ToMs(e) : DurationMs);
 
     public LayerBarZone HitTestLayerBar(LineRow row, double x)
     {
-        var (s, e) = SpanOf(row.Line);
         var (es, ee) = EdgesOf(row.Line);
         double ds = Math.Abs(MsToX(es) - x), de = Math.Abs(MsToX(ee) - x);
         bool nearStart = ds <= BarEdgeWidth, nearEnd = de <= BarEdgeWidth;
         if (nearStart && (!nearEnd || ds <= de)) return LayerBarZone.StartEdge;
         if (nearEnd) return LayerBarZone.EndEdge;
-        return x >= MsToX(s) && x <= MsToX(e) ? LayerBarZone.Body : LayerBarZone.None;
+        return x >= MsToX(es) && x <= MsToX(ee) ? LayerBarZone.Body : LayerBarZone.None;
     }
 
     /// <summary>按在图层条上: 准备移动或修剪。返回 false 表示没按在图层条上 (或双击主体, 交给原来的展开/折叠)。</summary>
@@ -85,7 +85,7 @@ public sealed partial class TimelineViewModel
             : new SetValueCommand<TimeRef?>("修改出点", line, "end", v => line.End = v, old, value));
     }
 
-    /// <summary>把入点或出点恢复为无限 (从头开始 / 持续到结尾)。</summary>
+    /// <summary>入点或出点恢复为跟随工程 (入点 0 / 出点工程结尾, 见 <see cref="EdgesOf"/>)。</summary>
     public void ResetLineEdge(JudgeLine line, bool start) => SetLineEdge(line, start, null);
 
     // ================= 修剪 / 移动到游标 (同 AE 的快捷键) =================
@@ -114,11 +114,11 @@ public sealed partial class TimelineViewModel
         tx.Commit();
     }
 
-    /// <summary>[: 移动选中的判定线, 使入点落在游标处 (同 AE); 关键帧、note 一起平移。入点无限的线按 0 算, 移动后入点变为游标处。</summary>
+    /// <summary>[: 移动选中的判定线, 使入点落在游标处 (同 AE); 关键帧、note 一起平移。入点跟随工程的线按 0 算, 移动后入点变为游标处。</summary>
     [RelayCommand]
     private void MoveInToPlayhead() => MoveSelectedToPlayhead(start: true);
 
-    /// <summary>]: 移动选中的判定线, 使出点落在游标处 (同 AE); 出点无限的线按合成结尾算, 移动后出点变为游标处。</summary>
+    /// <summary>]: 移动选中的判定线, 使出点落在游标处 (同 AE); 出点跟随工程的线按工程结尾算, 移动后出点变为游标处。</summary>
     [RelayCommand]
     private void MoveOutToPlayhead() => MoveSelectedToPlayhead(start: false);
 
@@ -135,7 +135,7 @@ public sealed partial class TimelineViewModel
             if (Math.Abs(Rulers.ToMs(from) - Rulers.ToMs(to)) < 1e-9) continue;
             TimeRef Shift(TimeRef t) => TimePlacement.Shift(t, from, to, Rulers);
 
-            // 被移动的那一端无限时变为游标处; 另一端无限时仍然无限
+            // 被移动的那一端跟随工程时变为游标处; 另一端跟随工程时仍然跟随
             TimeRef? newStart = line.Start is { } s ? Shift(s) : start ? to : null;
             TimeRef? newEnd = line.End is { } e ? Shift(e) : start ? null : to;
             var changes = new List<KeyframeChange>();

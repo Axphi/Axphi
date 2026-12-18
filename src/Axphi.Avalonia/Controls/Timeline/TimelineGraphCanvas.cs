@@ -155,13 +155,14 @@ public sealed class TimelineGraphCanvas : TimelineCanvasBase
 
     private static void DrawLineBar(DrawingContext dc, TimelineViewModel vm, LineRow row, double y, double width, double msL, double msR)
     {
-        var (s, e) = vm.SpanOf(row.Line);
+        // 没设置的一端跟随工程 (0 / 工程结尾), 不画修剪把手
+        var (s, e) = vm.EdgesOf(row.Line);
         double x0 = Math.Max(-2, vm.MsToX(s)), x1 = Math.Min(width + 2, vm.MsToX(e));
         if (x1 <= x0) return;
         var bar = new Rect(x0, y + 3, x1 - x0, row.Height - 6);
         dc.DrawRectangle(P.LabelBar(row.LabelIndex, vm.IsSelected(row)), null, bar, 2, 2);
 
-        // 有限的一端画出修剪把手
+        // 设置了的一端画出修剪把手
         if (row.Line.Start is not null && vm.MsToX(s) >= -2)
             dc.DrawRectangle(P.BarEdge, null, new Rect(x0, y + 3, 3, row.Height - 6));
         if (row.Line.End is not null && vm.MsToX(e) <= width + 2)

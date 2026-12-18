@@ -7,7 +7,8 @@ namespace Axphi.Presentation.Timeline.Gestures;
 
 /// <summary>
 /// 拖动图层条的主体: 整体移动判定线 (拖的是选中的线之一时所有选中的线一起), 关键帧、note 跟着平移, 一步撤销。
-/// 吸附时按锚点判定线的入点或出点 (取离吸附目标较近的一端, 见 <see cref="GroupTimeDrag.PlaceEdges"/>); 两端都无限时按按下处的时刻。
+/// 吸附时按锚点判定线的入点或出点 (取离吸附目标较近的一端, 见 <see cref="GroupTimeDrag.PlaceEdges"/>); 两端都跟随工程时按按下处的时刻。
+/// 跟随工程的一端 (没设置, 见 <see cref="TimelineViewModel.EdgesOf"/>) 不动, 仍然跟随工程: 线在求值里照旧从头到尾都在, 只是内容平移。
 /// </summary>
 internal sealed class LayerMoveGesture : TimelineGesture
 {
@@ -55,7 +56,7 @@ internal sealed class LayerMoveGesture : TimelineGesture
         var rulers = T.Rulers;
         double delta = T.XToMs(x) - PressTimeMs;
         var anchor = _lines.First(l => ReferenceEquals(l.Line, _anchor));
-        // 两端都无限时按按下处的时刻
+        // 两端都跟随工程时按按下处的时刻
         TimeRef[] edges = anchor is { Start: { } s0, End: { } e0 } ? [s0, e0] : [anchor.Start ?? anchor.End ?? T.Snapper.Place(PressTimeMs, rulers)];
         var (anchorFrom, anchorTo) = GroupTimeDrag.PlaceEdges(T.Snapper, rulers, edges, delta, snap, T.DragSnapOptions(SnapTargets));
 
@@ -123,12 +124,13 @@ internal sealed class LayerTrimGesture : TimelineGesture
         double ms = _originMs + T.XToMs(x) - PressTimeMs;
         var to = T.PlaceTime(ms, snap, SnapTargets);
 
-        // 至少留 1 像素
+        // 至少留 1 像素 (另一端跟随工程时按 0 / 工程结尾)
         double minLen = 1 / T.PxPerMs;
-        if (_start && _line.End is { } end && rulers.ToMs(to) > rulers.ToMs(end) - minLen)
-            to = T.Snapper.Place(rulers.ToMs(end) - minLen, rulers, -1);
-        if (!_start && _line.Start is { } start && rulers.ToMs(to) < rulers.ToMs(start) + minLen)
-            to = T.Snapper.Place(rulers.ToMs(start) + minLen, rulers, +1);
+        var (es, ee) = T.EdgesOf(_line);
+        if (_start && rulers.ToMs(to) > ee - minLen)
+            to = T.Snapper.Place(ee - minLen, rulers, -1);
+        if (!_start && rulers.ToMs(to) < es + minLen)
+            to = T.Snapper.Place(es + minLen, rulers, +1);
 
         T.SetLineEdge(_line, _start, to);
     }

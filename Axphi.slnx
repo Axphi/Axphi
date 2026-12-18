@@ -7,6 +7,9 @@
   <Folder Name="/解决方案项/">
     <File Path="README.md" />
   </Folder>
+  <Folder Name="/benchmarks/">
+    <Project Path="benchmarks/Axphi.Benchmarks/Axphi.Benchmarks.csproj" />
+  </Folder>
   <Folder Name="/src/">
     <Project Path="src/Axphi.Core/Axphi.Core.csproj" />
     <Project Path="src/Axphi.Audio/Axphi.Audio.csproj" />

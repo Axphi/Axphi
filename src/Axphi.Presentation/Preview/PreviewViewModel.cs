@@ -35,6 +35,11 @@ public sealed partial class PreviewViewModel : ObservableObject
             _lineNames = null;
         };
         playhead.PropertyChanged += (_, _) => Invalidate();
+        // 停下时从播放用的缓存帧换成游标准确时刻的场景
+        timeline.Playback.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(Audio.PlaybackController.IsPlaying)) Invalidate();
+        };
         session.ChartChanged += (_, _) => Invalidate();
         session.DocumentReplaced += (_, _) =>
         {
@@ -73,8 +78,10 @@ public sealed partial class PreviewViewModel : ObservableObject
 
     public void Invalidate() => Invalidated?.Invoke(this, EventArgs.Empty);
 
-    /// <summary>游标所在帧的场景。</summary>
-    public SceneFrame Frame => Cache.Get(Playhead.Ms);
+    /// <summary>
+    /// 预览显示的场景: 停着时是游标准确时刻的场景, 播放时是游标之后最近的缓存帧 (见 <see cref="FrameCache"/>)。
+    /// </summary>
+    public SceneFrame Frame => Timeline.Playback.IsPlaying ? Cache.GetPlayback(Playhead.Ms) : Cache.GetExact(Playhead.Ms);
 
     public byte[]? Illustration => Session.Project.Illustration?.Data;
 

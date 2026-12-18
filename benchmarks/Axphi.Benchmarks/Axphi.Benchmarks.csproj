@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <LangVersion>latest</LangVersion>
+    <RootNamespace>Axphi.Benchmarks</RootNamespace>
+    <!-- 性能基准: 在 Release 下运行, 见 Program.cs (谱面在代码里生成, 不读文件) -->
+    <ServerGarbageCollection>false</ServerGarbageCollection>
+    <TieredPGO>true</TieredPGO>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Axphi.Core\Axphi.Core.csproj" />
+    <ProjectReference Include="..\..\src\Axphi.Expressions\Axphi.Expressions.csproj" />
+    <ProjectReference Include="..\..\src\Axphi.Presentation\Axphi.Presentation.csproj" />
+  </ItemGroup>
+
+</Project>

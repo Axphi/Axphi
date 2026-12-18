@@ -48,11 +48,27 @@ public sealed class JudgeLine
 
     public IReadOnlyList<Note> Notes => _notes;
 
-    public void AddNote(Note note) => _notes.Add(note);
+    /// <summary>note 列表的变化计数 (加入、插入、删除 note 时递增; 改 note 自身的内容不变), 供缓存判断。</summary>
+    public long NotesRevision { get; private set; }
 
-    public void InsertNote(int index, Note note) => _notes.Insert(index, note);
+    public void AddNote(Note note)
+    {
+        _notes.Add(note);
+        NotesRevision++;
+    }
 
-    public bool RemoveNote(Note note) => _notes.Remove(note);
+    public void InsertNote(int index, Note note)
+    {
+        _notes.Insert(index, note);
+        NotesRevision++;
+    }
+
+    public bool RemoveNote(Note note)
+    {
+        if (!_notes.Remove(note)) return false;
+        NotesRevision++;
+        return true;
+    }
 
     public int IndexOfNote(Note note) => _notes.IndexOf(note);
 

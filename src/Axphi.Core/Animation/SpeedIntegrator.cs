@@ -104,16 +104,22 @@ public sealed class SpeedIntegrator(AnimatedProperty<double> speed)
         if (_numericPos is null || !ReferenceEquals(_numericKey, binding) || _numericGeneration != binding.Generation
             || _numericKfGeneration != kfGeneration || _numericVersion != time.Version || _numericRevision != Speed.Revision)
         {
-            _numericGeneration = binding.Generation;
-            _numericKfGeneration = kfGeneration;
-            _numericPos = new Sampled(d => Speed.Evaluate(d, time), SampleMs, double.PositiveInfinity);
-            _numericNeg = new Sampled(d => Speed.Evaluate(-d, time), SampleMs, double.PositiveInfinity);
-            _numericKey = binding;
-            _numericVersion = time.Version;
-            _numericRevision = Speed.Revision;
+            ResetNumeric(time, binding, kfGeneration);
         }
         if (!double.IsFinite(ms)) return 0;
-        return ms < 0 ? -_numericNeg!.Integrate(-ms) : _numericPos.Integrate(ms);
+        return ms < 0 ? -_numericNeg!.Integrate(-ms) : _numericPos!.Integrate(ms);
+    }
+
+    // 与 NumericIntegral 分开: lambda 捕获参数, 闭包在方法开头就分配, 放在一起时每次查询都要分配一次
+    private void ResetNumeric(ITimeResolver time, IExpressionBinding binding, long kfGeneration)
+    {
+        _numericGeneration = binding.Generation;
+        _numericKfGeneration = kfGeneration;
+        _numericPos = new Sampled(d => Speed.Evaluate(d, time), SampleMs, double.PositiveInfinity);
+        _numericNeg = new Sampled(d => Speed.Evaluate(-d, time), SampleMs, double.PositiveInfinity);
+        _numericKey = binding;
+        _numericVersion = time.Version;
+        _numericRevision = Speed.Revision;
     }
 
     private void EnsureBuilt(ITimeResolver time)
@@ -122,6 +128,12 @@ public sealed class SpeedIntegrator(AnimatedProperty<double> speed)
         long generation = binding?.Generation ?? -1;
         if (_resolvedVersion == time.Version && _resolvedRevision == Speed.Revision
             && ReferenceEquals(_resolvedBinding, binding) && _resolvedGeneration == generation) return;
+        Build(time, binding, generation);
+    }
+
+    // 与 EnsureBuilt 分开: 这里的 lambda 捕获局部变量, 闭包在方法开头就分配, 放在一起时每次查询都要分配一次
+    private void Build(ITimeResolver time, IKeyframeExpressionBinding? binding, long generation)
+    {
         var (kfs, times) = Speed.Resolve(time);
         int n = kfs.Count;
         _times = times.ToArray();

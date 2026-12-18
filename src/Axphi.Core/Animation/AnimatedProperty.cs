@@ -38,9 +38,30 @@ public sealed class AnimatedProperty<T> : IAnimatedProperty, IExpressionTarget, 
     /// <summary>属性的角色 (约束和单位, 见 <see cref="PropertyRole"/>)。</summary>
     public PropertyRole Role { get; init; }
 
-    public bool ExpressionEnabled { get; set; }
+    public bool ExpressionEnabled
+    {
+        get => _expressionEnabled;
+        set
+        {
+            if (_expressionEnabled == value) return;
+            _expressionEnabled = value;
+            ExpressionEpoch.Advance();
+        }
+    }
 
-    public string ExpressionText { get; set; } = string.Empty;
+    public string ExpressionText
+    {
+        get => _expressionText;
+        set
+        {
+            if (_expressionText == value) return;
+            _expressionText = value;
+            ExpressionEpoch.Advance();
+        }
+    }
+
+    private bool _expressionEnabled;
+    private string _expressionText = string.Empty;
 
     /// <summary>引擎挂上的已编译表达式 (运行时对象)。<see cref="ExpressionEnabled"/> 为 true 且已挂接时, 求值结果由表达式决定。</summary>
     public IExpressionBinding? ExpressionBinding { get; set; }
@@ -79,9 +100,9 @@ public sealed class AnimatedProperty<T> : IAnimatedProperty, IExpressionTarget, 
     /// <summary>内容变化计数, 供上层 (缓存、积分器) 判断是否需要重算。</summary>
     public long Revision { get; private set; }
 
-    public void Add(Keyframe<T> keyframe) { _keyframes.Add(keyframe); Touch(); }
+    public void Add(Keyframe<T> keyframe) { _keyframes.Add(keyframe); Touch(keyframe); }
 
-    public void Insert(int index, Keyframe<T> keyframe) { _keyframes.Insert(index, keyframe); Touch(); }
+    public void Insert(int index, Keyframe<T> keyframe) { _keyframes.Insert(index, keyframe); Touch(keyframe); }
 
     // 注意: 关键帧按引用区分。内容相同的两个关键帧是不同的关键帧。
 
@@ -93,9 +114,19 @@ public sealed class AnimatedProperty<T> : IAnimatedProperty, IExpressionTarget, 
         return true;
     }
 
-    public void RemoveAt(int index) { _keyframes.RemoveAt(index); Touch(); }
+    public void RemoveAt(int index)
+    {
+        var old = _keyframes[index];
+        _keyframes.RemoveAt(index);
+        Touch(old);
+    }
 
-    public void Replace(int index, Keyframe<T> keyframe) { _keyframes[index] = keyframe; Touch(); }
+    public void Replace(int index, Keyframe<T> keyframe)
+    {
+        var old = _keyframes[index];
+        _keyframes[index] = keyframe;
+        Touch(old, keyframe);
+    }
 
     public bool Replace(Keyframe<T> oldKeyframe, Keyframe<T> newKeyframe)
     {
@@ -109,12 +140,19 @@ public sealed class AnimatedProperty<T> : IAnimatedProperty, IExpressionTarget, 
 
     public void SetAll(IEnumerable<Keyframe<T>> keyframes)
     {
+        bool had = _keyframes.Exists(k => k.HasExpression);
         _keyframes.Clear();
         _keyframes.AddRange(keyframes);
+        if (had || _keyframes.Exists(k => k.HasExpression)) ExpressionEpoch.Advance();
         Touch();
     }
 
-    public void Clear() { _keyframes.Clear(); Touch(); }
+    public void Clear()
+    {
+        if (_keyframes.Exists(k => k.HasExpression)) ExpressionEpoch.Advance();
+        _keyframes.Clear();
+        Touch();
+    }
 
     /// <summary>按时间排序后的关键帧及其毫秒时间 (两个数组一一对应)。同一时刻的关键帧保持添加顺序。</summary>
     public (IReadOnlyList<Keyframe<T>> Keyframes, IReadOnlyList<double> Times) Resolve(ITimeResolver time)
@@ -202,9 +240,22 @@ public sealed class AnimatedProperty<T> : IAnimatedProperty, IExpressionTarget, 
         Revision++;
     }
 
+    /// <summary>加入 / 删掉 / 替换了关键帧: 涉及带表达式的关键帧时递增 <see cref="ExpressionEpoch"/>。</summary>
+    private void Touch(Keyframe<T> a, Keyframe<T>? b = null)
+    {
+        if (a.HasExpression || b?.HasExpression == true) ExpressionEpoch.Advance();
+        Touch();
+    }
+
     private void EnsureSorted(ITimeResolver time)
     {
         if (!_dirty && _resolvedVersion == time.Version) return;
+        Sort(time);
+    }
+
+    // 与 EnsureSorted 分开: 排序用的 lambda 捕获局部变量, 闭包在方法开头就分配, 放在一起时每次求值都要分配一次
+    private void Sort(ITimeResolver time)
+    {
         int n = _keyframes.Count;
         var sorted = _keyframes.ToArray();
         var times = new double[n];

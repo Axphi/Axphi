@@ -20,7 +20,7 @@ public abstract record Easing
     public virtual double Shape(double t) => Evaluate(t);
 
     /// <summary>∫₀ᵘ Evaluate(s) ds, 用于速度积分。默认数值积分, 子类可给解析解。</summary>
-    public virtual double Integral(double u) => Quadrature.Integrate(Evaluate, 0, u);
+    public virtual double Integral(double u) => Quadrature.Integrate(this, static (e, x) => e.Evaluate(x), 0, u);
 }
 
 /// <summary>常值: 保持当前值, 到下一个关键帧时跳变。</summary>
@@ -403,7 +403,7 @@ public sealed record MathEasing : Easing
     }
 
     /// <summary>∫₀ᵘ <see cref="Offset"/>(s) ds (速度积分用)。</summary>
-    public double OffsetIntegral(double u) => HasFlatEnds ? Quadrature.Integrate(Offset, 0, u) : 0;
+    public double OffsetIntegral(double u) => HasFlatEnds ? Quadrature.Integrate(this, static (e, x) => e.Offset(x), 0, u) : 0;
 
     /// <summary>显示用: 两端值相同时 (f − min) / 值域, 落在 [0, 1] 内, 起点和终点在同一高度; f 是常数时为 0。其余同 <see cref="Evaluate"/>。</summary>
     public override double Shape(double t)
@@ -681,14 +681,18 @@ internal static class Quadrature
     private static readonly double[] Nodes = [0, -0.5384693101056831, 0.5384693101056831, -0.9061798459386640, 0.9061798459386640];
     private static readonly double[] Weights = [0.5688888888888889, 0.4786286704993665, 0.4786286704993665, 0.2369268850561891, 0.2369268850561891];
 
-    public static double Integrate(Func<double, double> f, double a, double b, int panels = 4)
+    public static double Integrate(Func<double, double> f, double a, double b, int panels = 4) =>
+        Integrate(f, static (g, x) => g(x), a, b, panels);
+
+    /// <summary>同上, 被积函数带一个参数 (配合 static lambda, 每次调用不分配委托; 速度积分每帧要调用很多次)。</summary>
+    public static double Integrate<TState>(TState state, Func<TState, double, double> f, double a, double b, int panels = 4)
     {
         if (a == b) return 0;
         double h = (b - a) / panels, sum = 0;
         for (int p = 0; p < panels; p++)
         {
             double mid = a + h * (p + 0.5), half = h / 2;
-            for (int i = 0; i < Nodes.Length; i++) sum += Weights[i] * f(mid + half * Nodes[i]) * half;
+            for (int i = 0; i < Nodes.Length; i++) sum += Weights[i] * f(state, mid + half * Nodes[i]) * half;
         }
         return sum;
     }

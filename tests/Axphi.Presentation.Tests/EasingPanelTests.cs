@@ -78,9 +78,10 @@ public sealed class EasingPanelTests
         Assert.IsTrue(e.P.ApplyCommand.CanExecute(null));
         Assert.IsTrue(e.P.HasPendingChange);
 
+        // 同一属性选中多个时只看它们之间的段: a、c 之间要改的只有 a (c 是最后一个, 不改), 所以不是"多个"
         Select(e, a, c);
-        Assert.IsTrue(e.P.IsMixed);
-        StringAssert.Contains(e.P.SelectionText, "多个");
+        Assert.IsFalse(e.P.IsMixed);
+        Assert.AreEqual(cubic, e.P.SelectedEasing);
         Assert.AreEqual(brush, e.P.Curve);
 
         Select(e, c);
@@ -104,7 +105,7 @@ public sealed class EasingPanelTests
         Select(e, e.Rotation.KeyframeList[1], c);
         Assert.AreEqual(brush, e.P.Curve, "选别的关键帧后刷子还是同一条曲线, 可以继续应用");
         e.P.ApplyCommand.Execute(null);
-        CollectionAssert.AreEqual(new Easing[] { brush, brush, brush }, Easings(e).ToArray());
+        CollectionAssert.AreEqual(new Easing[] { brush, brush, Easing.Hold }, Easings(e).ToArray(), "选中 b、c 只改 b→c 这一段");
         _ = b;
     }
 
@@ -173,11 +174,13 @@ public sealed class EasingPanelTests
         Assert.AreEqual(Easing.Linear, e.Rotation.KeyframeList[0].Easing, "未开实时应用时只改面板");
         e.P.ApplyCommand.Execute(null);
 
-        CollectionAssert.AreEqual(new Easing[] { curve, curve, Easing.Linear }, Easings(e).ToArray());
+        CollectionAssert.AreEqual(new Easing[] { curve, new PresetEasing(EasingPreset.SineIn), Easing.Linear }, Easings(e).ToArray(),
+            "选中 a、b 只改 a→b 这一段, b 是最后一个, 不改 (不连带 b→c)");
         Assert.AreEqual(undoBefore + 1, e.S.History.UndoCount);
         Assert.AreEqual("应用缓动", e.S.History.UndoDescription);
         Assert.HasCount(2, e.T.SelectedKeyframes, "选择换成新的关键帧实例");
-        Assert.IsTrue(e.T.SelectedKeyframes.All(r => e.Rotation.IndexOfKeyframe(r.Keyframe) >= 0 && r.Keyframe.Easing.Equals(curve)));
+        Assert.IsTrue(e.T.SelectedKeyframes.All(r => e.Rotation.IndexOfKeyframe(r.Keyframe) >= 0));
+        Assert.AreEqual(curve, e.T.SelectedKeyframes.Single(r => r.Keyframe.Time == a.Time).Keyframe.Easing);
         Assert.IsFalse(e.P.IsMixed);
         Assert.IsFalse(e.P.HasPendingChange);
 
@@ -185,6 +188,40 @@ public sealed class EasingPanelTests
         CollectionAssert.AreEqual(new Easing[] { Easing.Linear, new PresetEasing(EasingPreset.SineIn), Easing.Linear }, Easings(e).ToArray());
         Assert.AreSame(a, e.Rotation.KeyframeList.Single(k => k.Time == a.Time));
         _ = c;
+    }
+
+    [TestMethod]
+    public void Apply_SeveralOnOneProperty_OnlySegmentsBetweenThem_PerDirection()
+    {
+        var sine = new PresetEasing(EasingPreset.SineIn);
+        var curve = new BezierEasing(0.2, 0.8, 0.3, 1);
+
+        // 到下一个: 最后一个不改
+        var e = Create();
+        var (a, b, c) = AddThree(e, Easing.Linear, sine, Easing.Hold);
+        Select(e, a, b, c);
+        Assert.IsTrue(e.P.IsMixed, "要改的是 a、b (线性、正弦), 不同");
+        e.P.UseCurve(curve);
+        e.P.ApplyCommand.Execute(null);
+        CollectionAssert.AreEqual(new Easing[] { curve, curve, Easing.Hold }, Easings(e).ToArray());
+
+        // 从上一个: 第一个不改
+        e = Create();
+        e.S.Chart.EasingDirection = EasingDirection.FromPrevious;
+        (a, b, c) = AddThree(e, Easing.Linear, sine, Easing.Hold);
+        Select(e, a, b);
+        e.P.UseCurve(curve);
+        e.P.ApplyCommand.Execute(null);
+        CollectionAssert.AreEqual(new Easing[] { Easing.Linear, curve, Easing.Hold }, Easings(e).ToArray());
+
+        // 只选中一个: 改它
+        e = Create();
+        (a, _, _) = AddThree(e, Easing.Linear, sine, Easing.Hold);
+        Select(e, a);
+        e.P.UseCurve(curve);
+        e.P.ApplyCommand.Execute(null);
+        CollectionAssert.AreEqual(new Easing[] { curve, sine, Easing.Hold }, Easings(e).ToArray());
+        _ = b; _ = c;
     }
 
     [TestMethod]

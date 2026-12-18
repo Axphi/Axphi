@@ -426,13 +426,34 @@ public sealed partial class EasingPanelViewModel : ObservableObject
     private bool IsEligible(KeyframeRef r) =>
         SupportsEasing(r.Property) && PropertyRules.AllowsEasing(r.Property, Session.Chart.IsIllegalMode);
 
+    /// <summary>
+    /// 应用时真正要改的关键帧: 同一属性选中两个及以上时, 只改选中的关键帧之间的那几段,
+    /// 所以缓动方向为"到下一个"时最后一个不改, "从上一个"时第一个不改
+    /// (选中 A-B-C 里的 A、B, 用户想改的是 A→B 这一段, 不应连带 B→C); 只选中一个时改它。
+    /// </summary>
+    internal List<KeyframeRef> ApplyTargets(IEnumerable<KeyframeRef> eligible)
+    {
+        bool fromPrevious = Session.Chart.EasingDirection == EasingDirection.FromPrevious;
+        var result = new List<KeyframeRef>();
+        foreach (var group in eligible.GroupBy(r => r.Property))
+        {
+            var list = group.ToList();
+            if (list.Count < 2) { result.AddRange(list); continue; }
+            var edge = fromPrevious
+                ? list.MinBy(r => Session.Chart.Rulers.ToMs(r.Keyframe.Time))
+                : list.MaxBy(r => Session.Chart.Rulers.ToMs(r.Keyframe.Time));
+            result.AddRange(list.Where(r => r != edge));
+        }
+        return result;
+    }
+
     private void RefreshSelectionInfo()
     {
         var all = Timeline.SelectedKeyframes;
         var eligible = all.Where(IsEligible).ToList();
         int flips = all.Count(r => SupportsEasing(r.Property) && !IsEligible(r));
         int ignored = all.Count - eligible.Count - flips;
-        var distinct = eligible.Select(r => r.Keyframe.Easing).Distinct().ToList();
+        var distinct = ApplyTargets(eligible).Select(r => r.Keyframe.Easing).Distinct().ToList();
 
         EligibleCount = eligible.Count;
         IsMixed = distinct.Count > 1;
@@ -440,7 +461,7 @@ public sealed partial class EasingPanelViewModel : ObservableObject
         string text = eligible.Count == 0
             ? flips > 0 ? "合法模式下缩放只能是 ±100% (翻转), 关键帧固定为定格"
                 : ignored > 0 ? "选中的关键帧不支持缓动 (离散属性)" : "未选中关键帧"
-            : $"{eligible.Count} 个关键帧: {(IsMixed ? "多个" : EasingPresets.DisplayName(distinct[0]))}";
+            : $"{eligible.Count} 个关键帧: {(IsMixed ? "多个" : distinct.Count == 0 ? "" : EasingPresets.DisplayName(distinct[0]))}";
         if (eligible.Count > 0 && ignored > 0) text += $" (另有 {ignored} 个不支持缓动)";
         if (eligible.Count > 0 && flips > 0) text += $" (另有 {flips} 个缩放关键帧: 合法模式下只能定格)";
         SelectionText = text;
@@ -457,16 +478,17 @@ public sealed partial class EasingPanelViewModel : ObservableObject
     }
 
     /// <summary>
-    /// 把 <paramref name="curve"/> 写入所有选中且支持缓动的关键帧, 作为一条命令。
+    /// 把 <paramref name="curve"/> 写入选中且支持缓动的关键帧 (同一属性选中多个时只改它们之间的段, 见 <see cref="ApplyTargets"/>), 作为一条命令。
     /// 关键帧是不可变记录, 修改即替换: 先把选择换成新关键帧再执行 (执行后时间线会清理失效的选择)。
     /// </summary>
     private bool ApplyCore(Easing curve, string description)
     {
         var changes = new List<KeyframeChange>();
         var selection = new List<KeyframeRef>();
+        var targets = ApplyTargets(Timeline.SelectedKeyframes.Where(IsEligible)).ToHashSet();
         foreach (var r in Timeline.SelectedKeyframes)
         {
-            if (!IsEligible(r) || r.Keyframe.Easing.Equals(curve))
+            if (!targets.Contains(r) || r.Keyframe.Easing.Equals(curve))
             {
                 selection.Add(r);
                 continue;

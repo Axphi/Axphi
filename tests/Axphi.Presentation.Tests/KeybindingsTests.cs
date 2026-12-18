@@ -69,6 +69,34 @@ public sealed class KeybindingsTests
         Assert.IsFalse(GestureText.AreEqual("Ctrl+Z", "Ctrl+Shift+Z"));
     }
 
+    [TestMethod]
+    [DataRow("OemComma", ",")]
+    [DataRow("OemPeriod", ".")]
+    [DataRow("Ctrl+Alt+OemSemicolon", "Ctrl+Alt+;")]
+    [DataRow("alt+oemopenbrackets", "Alt+[")]
+    [DataRow("Alt+OemCloseBrackets", "Alt+]")]
+    [DataRow("Ctrl+D0", "Ctrl+0")]
+    [DataRow("Shift+Left", "Shift+←")]
+    [DataRow("Right", "→")]
+    [DataRow("Ctrl+Shift+Z", "Ctrl+Shift+Z")]
+    [DataRow("PageUp", "PageUp")]
+    [DataRow("Ctrl++", "Ctrl++")]
+    [DataRow("", "")]
+    [DataRow("Hyper+A", "Hyper+A")]
+    public void GestureText_ToDisplay_ShowsSymbols(string input, string expected) =>
+        Assert.AreEqual(expected, GestureText.ToDisplay(input));
+
+    [TestMethod]
+    public void Keybindings_ShowSymbols_ButStoreKeyNames()
+    {
+        var vm = new KeybindingsViewModel(CreateRegistry());
+        var item = vm.Find("view.clearCache")!;
+        item.AddGestureCommand.Execute(null);
+        vm.CommitRecording("Ctrl+OemComma");
+        Assert.AreEqual("Ctrl+,", item.Slots[0].DisplayText);
+        CollectionAssert.AreEqual(new[] { "Ctrl+OemComma" }, Gestures(vm, "view.clearCache"), "存的仍是按键名");
+    }
+
     // ---------------- CommandRegistry ----------------
 
     [TestMethod]

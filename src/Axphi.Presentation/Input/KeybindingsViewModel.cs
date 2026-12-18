@@ -202,7 +202,7 @@ public sealed partial class KeybindingsViewModel : ObservableObject
             var overlapping = CommandRegistry.Overlapping(list, i => i.Context);
             if (overlapping.Count < 2) continue;
             string gesture = overlapping[0].Slots.First(s => GestureText.Key(s.Text) == key).Text;
-            lines.Add($"{gesture}: {string.Join("、", overlapping.Select(i => i.DisplayName))}");
+            lines.Add($"{GestureText.ToDisplay(gesture)}: {string.Join("、", overlapping.Select(i => i.DisplayName))}");
         }
         foreach (var item in Items) item.RefreshConflict();
         ConflictLines = lines;
@@ -359,10 +359,10 @@ public sealed partial class GestureSlotViewModel : ObservableObject
 
     public bool HasConflict => ConflictsWith.Count > 0;
 
-    public string DisplayText => IsRecording ? "按下快捷键…" : Text;
+    public string DisplayText => IsRecording ? "按下快捷键…" : GestureText.ToDisplay(Text);
 
     public string ConflictText => HasConflict
-        ? $"“{Text}” 也分配给了: {string.Join("、", ConflictsWith.Select(i => i.DisplayName))}"
+        ? $"“{GestureText.ToDisplay(Text)}” 也分配给了: {string.Join("、", ConflictsWith.Select(i => i.DisplayName))}"
         : "";
 
     [RelayCommand]

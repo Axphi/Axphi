@@ -416,7 +416,7 @@ public sealed partial class SettingsViewModel : ObservableObject
 
     /// <summary>冲突写成一行一个: "键: 命令、命令"。</summary>
     public static IReadOnlyList<string> DescribeConflicts(IEnumerable<GestureConflict> conflicts) =>
-        conflicts.Select(c => $"{c.Gesture}: {string.Join("、", c.Commands.Select(x => x.DisplayName))}").ToArray();
+        conflicts.Select(c => $"{GestureText.ToDisplay(c.Gesture)}: {string.Join("、", c.Commands.Select(x => x.DisplayName))}").ToArray();
 
     private void RefreshKeybindingConflicts()
     {

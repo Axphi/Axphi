@@ -233,6 +233,45 @@ public sealed class TimelineFeedbackTests
     }
 
     [TestMethod]
+    public void RulerClickOrScrub_PausesPlayback_AtTheClickedTime()
+    {
+        var (_, t, e) = Create();
+        // 单击时间尺 (不拖动): 暂停, 游标停在点的地方, 不再继续播放
+        t.Playback.Play();
+        t.RulerPointerPressed(t.MsToX(3000), InputModifiers.None);
+        Assert.IsFalse(t.Playback.IsPlaying, "单击时间尺跳转时暂停");
+        Assert.IsFalse(e.IsPlaying);
+        t.RulerPointerReleased();
+        Assert.AreEqual(3000, t.Playhead.Ms, 1);
+
+        // 拖动游标: 同样暂停, 游标跟着指针
+        t.Playback.Play();
+        t.RulerPointerPressed(t.MsToX(1000), InputModifiers.None);
+        t.RulerPointerMoved(t.MsToX(2000), InputModifiers.None);
+        Assert.IsFalse(t.Playback.IsPlaying);
+        t.RulerPointerReleased();
+        Assert.AreEqual(2000, t.Playhead.Ms, 1);
+    }
+
+    [TestMethod]
+    public void TickStepping_PausesPlayback_HomeKeepsPlaying()
+    {
+        var (_, t, _) = Create();
+        t.Playhead.Ms = 1000;
+        t.Playback.Play();
+        t.NextTickCommand.Execute(null);
+        Assert.IsFalse(t.Playback.IsPlaying, "逐刻度移动时暂停");
+        Assert.IsGreaterThan(1000, t.Playhead.Ms);
+
+        // 跳到开头 (Home) 等跳转: 从新位置接着播放
+        t.Playback.Play();
+        t.GoToStartCommand.Execute(null);
+        Assert.IsTrue(t.Playback.IsPlaying);
+        Assert.AreEqual(0, t.Playhead.Ms, 1e-9);
+        t.Playback.Pause();
+    }
+
+    [TestMethod]
     public void ScrubbingHeaderValue_PausesPlayback()
     {
         var (s, t, _) = Create();

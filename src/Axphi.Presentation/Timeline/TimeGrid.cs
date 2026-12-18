@@ -152,10 +152,12 @@ public sealed partial class TimeGrid : ObservableObject
     /// 游标移动 <paramref name="steps"/> 个网格刻度: 不在刻度上时第一步先落到前/后一个刻度上。不超出合成 (0 ~ 合成结尾)。
     /// 刻度是显示尺的刻度 (母尺是吸附的节拍细分, 连音尺等的范围里是它们的刻度, 见 <see cref="TimePlacement.Step"/>)。
     /// 时间线的 ← / →、判定线编辑区的滚轮和 ↑ / ↓ 都按它移动; 移动后 <see cref="PlayheadStepped"/> (时间线据此让游标可见)。
+    /// 播放中先暂停 (同 AE: 逐帧移动时不再播放), 从暂停处移动。
     /// </summary>
     public void StepTick(int steps)
     {
         if (steps == 0) return;
+        if (_playback.IsPlaying) _playback.Pause();
         double ms = TimePlacement.Step(_playhead.Ms, steps, DisplayRulers, Snapper.BeatDivision);
         if (double.IsFinite(ms)) _playhead.Ms = ClampTime(ms);
         PlayheadStepped?.Invoke(this, EventArgs.Empty);

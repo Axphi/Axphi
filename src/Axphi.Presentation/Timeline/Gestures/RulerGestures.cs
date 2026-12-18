@@ -4,7 +4,7 @@ namespace Axphi.Presentation.Timeline.Gestures;
 
 /// <summary>
 /// 在时间尺上拖动游标: 平时落到最小单位上 (自由游标时按毫秒, 见 <see cref="TimeGrid.QuantizeTime"/>);
-/// 按住 Shift 时吸附 (见 <see cref="SnapPlayhead"/>)。
+/// 按住 Shift 时吸附 (见 <see cref="SnapPlayhead"/>)。播放中按下 (单击跳转或开始拖动) 先暂停 (同 AE)。
 /// </summary>
 internal sealed class PlayheadScrubGesture : TimelineGesture
 {
@@ -12,6 +12,11 @@ internal sealed class PlayheadScrubGesture : TimelineGesture
         : base(timeline, TimelineSurface.Ruler, pressX)
     {
         SnapTargets = timeline.CollectSnapTargets();
+    }
+
+    protected internal override void OnStarted()
+    {
+        if (T.Playback.IsPlaying) T.Playback.Pause();
     }
 
     public override bool FollowsPointer => true;

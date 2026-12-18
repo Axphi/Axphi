@@ -429,12 +429,12 @@ public sealed partial class LineEditorViewModel : ObservableObject
     }
 
     /// <summary>
-    /// 时间移动 <paramref name="ticks"/> 个刻度 (正数 = 往后; 刻度同时间线 ← / →, 不在刻度上时第一步先落到刻度上)。播放中先暂停。
+    /// 时间移动 <paramref name="ticks"/> 个刻度 (正数 = 往后; 刻度同时间线 ← / →, 不在刻度上时第一步先落到刻度上)。
+    /// 播放中先暂停 (见 <see cref="TimeGrid.StepTick"/>)。
     /// </summary>
     private void StepTicks(int ticks)
     {
         if (ticks == 0) return;
-        if (Timeline.Playback.IsPlaying) Timeline.Playback.Pause();
         Grid.StepTick(ticks);
         RefreshGhost();
     }

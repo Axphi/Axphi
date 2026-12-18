@@ -147,12 +147,13 @@ public sealed class ExpressionRuntime
             {
                 var list = new List<ExpressionError>(_compileErrors);
                 if (_chart is not null)
-                    foreach (var (owner, id, prop) in Properties(_chart))
+                    foreach (var (line, note, id, prop) in Properties(_chart))
                     {
-                        if (prop is IExpressionTarget { ExpressionBinding: Binding { Error: { } e } }) list.Add(new(prop, owner, id, e));
+                        // 所属对象的名字只在有错误时才拼
+                        if (prop is IExpressionTarget { ExpressionBinding: Binding { Error: { } e } }) list.Add(new(prop, OwnerName(line, note), id, e));
                         if (prop is IKeyframeExpressionTarget { KeyframeExpressionBinding: KeyframeBinding kb })
                             foreach (var (k, inSlot, message) in kb.AllErrors())
-                                list.Add(new(prop, owner, id, message) { Keyframe = k, InSlot = inSlot });
+                                list.Add(new(prop, OwnerName(line, note), id, message) { Keyframe = k, InSlot = inSlot });
                     }
                 return list;
             }
@@ -196,40 +197,123 @@ public sealed class ExpressionRuntime
         }
     }
 
-    /// <summary>给谱面里所有启用了表达式的属性挂上 (或摘掉) 已编译的表达式。谱面任何修改后调用。</summary>
+    /// <summary>
+    /// 给谱面里所有启用了表达式的属性挂上 (或摘掉) 已编译的表达式。谱面任何修改后调用。
+    /// <para>拖动时每一步都会调用, 所以尽量便宜: 一条线自上次检查以来没换位置、note 列表没变 (<see cref="JudgeLine.NotesRevision"/>)、
+    /// 也没有任何属性的表达式变过 (<see cref="ExpressionEpoch"/>) 时, 带表达式的属性还是上次那些 (其余的上次已经摘掉),
+    /// 只重新挂接它们; 否则逐个属性检查, 没有表达式的只是摘掉旧的挂接, 不分配内存 (所属对象的名字只在出错时才拼)。
+    /// 两种做法的结果相同。</para>
+    /// </summary>
     public void Bind(Chart chart)
     {
         lock (_gate)
         {
+            long epoch = ExpressionEpoch.Current;
+            bool reuse = ReferenceEquals(_scanChart, chart) && _scanEpoch == epoch;
             _chart = chart;
             Generation++;
             _compileErrors.Clear();
             int count = 0;
             KeyframeExpressionCount = 0;
             var lines = chart.Lines;
-            var lineIndex = new Dictionary<string, int>(lines.Count);
-            for (int i = 0; i < lines.Count; i++) lineIndex[lines[i].Id] = i;
+            Dictionary<string, int>? lineIndex = null;
+            var lineProps = PropertyCatalog.Line;
+            var noteProps = PropertyCatalog.Note;
+            var scan = reuse ? _scan : [];
+            if (scan.Length != lines.Count) Array.Resize(ref scan, lines.Count);
+            List<int>? found = null;
 
             for (int i = 0; i < lines.Count; i++)
             {
                 var line = lines[i];
-                int parent = line.ParentId is { } pid && lineIndex.TryGetValue(pid, out var pi) ? pi : -1;
-                foreach (var d in PropertyCatalog.Line)
+                int parent = -2; // 用到时才找 (只有挂接表达式时需要)
+                if (reuse && ReferenceEquals(scan[i].Line, line) && scan[i].NotesRevision == line.NotesRevision)
                 {
-                    var owner = new Owner(0, i, -1, i, parent);
-                    count += BindOne(d.Get(line), d.Id, line.Name, owner);
-                    BindKeyframes(d.Get(line), owner);
+                    foreach (int code in scan[i].Bound) BindAt(line, i, code / PropertySlots - 1, code % PropertySlots, ref parent);
+                    continue;
                 }
-                for (int j = 0; j < line.Notes.Count; j++)
-                    foreach (var d in PropertyCatalog.Note)
+                found?.Clear();
+                for (int d = 0; d < lineProps.Count; d++)
+                {
+                    var prop = lineProps[d].Get(line);
+                    if (!NeedsBinding(prop))
                     {
-                        var owner = new Owner(1, i, j, i, parent);
-                        count += BindOne(d.Get(line.Notes[j]), d.Id, $"{line.Name} 的 note #{j + 1}", owner);
-                        BindKeyframes(d.Get(line.Notes[j]), owner);
+                        Detach(prop);
+                        continue;
                     }
+                    (found ??= []).Add(d);
+                    BindAt(line, i, -1, d, ref parent);
+                }
+                var notes = line.Notes;
+                for (int j = 0; j < notes.Count; j++)
+                {
+                    var note = notes[j];
+                    for (int d = 0; d < noteProps.Count; d++)
+                    {
+                        var prop = noteProps[d].Get(note);
+                        if (!NeedsBinding(prop))
+                        {
+                            Detach(prop);
+                            continue;
+                        }
+                        (found ??= []).Add((j + 1) * PropertySlots + d);
+                        BindAt(line, i, j, d, ref parent);
+                    }
+                }
+                scan[i] = new LineScan(line, line.NotesRevision, found is { Count: > 0 } ? [.. found] : []);
             }
             BoundCount = count;
+            _scan = scan;
+            _scanChart = chart;
+            _scanEpoch = epoch;
+
+            // 挂接判定线 (note 为 -1) 或它的第 note 个 note 的第 d 个属性
+            void BindAt(JudgeLine line, int i, int note, int d, ref int parent)
+            {
+                var owner = new Owner(note < 0 ? 0 : 1, i, note, i, ParentOf(line, ref parent));
+                var (id, prop) = note < 0
+                    ? (lineProps[d].Id, lineProps[d].Get(line))
+                    : (noteProps[d].Id, noteProps[d].Get(line.Notes[note]));
+                count += BindOne(prop, id, line, note, owner);
+                BindKeyframes(prop, owner);
+            }
+
+            int ParentOf(JudgeLine line, ref int parent)
+            {
+                if (parent != -2) return parent;
+                if (lineIndex is null)
+                {
+                    lineIndex = new Dictionary<string, int>(lines.Count);
+                    for (int k = 0; k < lines.Count; k++) lineIndex[lines[k].Id] = k;
+                }
+                return parent = line.ParentId is { } pid && lineIndex.TryGetValue(pid, out var pi) ? pi : -1;
+            }
         }
+    }
+
+    /// <summary>每个对象的属性个数上限 (把 "第几个 note 的第几个属性" 编成一个整数)。</summary>
+    private const int PropertySlots = 16;
+
+    /// <summary>
+    /// 上次 <see cref="Bind"/> 检查一条线的结果: 哪条线、当时的 note 列表版本、需要挂接的属性
+    /// (编码为 (note 序号 + 1) × <see cref="PropertySlots"/> + 属性序号, 判定线自己的属性 note 序号为 -1)。
+    /// </summary>
+    private readonly record struct LineScan(JudgeLine? Line, long NotesRevision, int[] Bound);
+
+    private LineScan[] _scan = [];
+    private Chart? _scanChart;
+    private long _scanEpoch = -1;
+
+    /// <summary>属性有启用的表达式, 或者关键帧里有表达式 (需要挂接)。</summary>
+    private static bool NeedsBinding(IAnimatedProperty prop) =>
+        prop is IExpressionTarget { ExpressionEnabled: true } t && !string.IsNullOrWhiteSpace(t.ExpressionText)
+        || prop is IKeyframeExpressionTarget { SupportsKeyframeExpressions: true, HasKeyframeExpressions: true };
+
+    /// <summary>摘掉属性上的挂接 (没有表达式的属性)。</summary>
+    private static void Detach(IAnimatedProperty prop)
+    {
+        if (prop is IExpressionTarget { ExpressionBinding: not null } t) t.ExpressionBinding = null;
+        if (prop is IKeyframeExpressionTarget { KeyframeExpressionBinding: not null } k) k.KeyframeExpressionBinding = null;
     }
 
     /// <summary>摘掉谱面上所有表达式 (换文档时)。</summary>
@@ -237,16 +321,17 @@ public sealed class ExpressionRuntime
     {
         lock (_gate)
         {
-            foreach (var (_, _, prop) in Properties(chart))
+            foreach (var (_, _, _, prop) in Properties(chart))
             {
                 if (prop is IExpressionTarget t) t.ExpressionBinding = null;
                 if (prop is IKeyframeExpressionTarget k) k.KeyframeExpressionBinding = null;
             }
             if (ReferenceEquals(_chart, chart)) _chart = null;
+            if (ReferenceEquals(_scanChart, chart)) _scanChart = null;
         }
     }
 
-    private int BindOne(IAnimatedProperty prop, string id, string ownerName, Owner owner)
+    private int BindOne(IAnimatedProperty prop, string id, JudgeLine line, int note, Owner owner)
     {
         if (prop is not IExpressionTarget target) return 0;
         if (!target.ExpressionEnabled || string.IsNullOrWhiteSpace(target.ExpressionText))
@@ -258,12 +343,15 @@ public sealed class ExpressionRuntime
         if (fn is null)
         {
             target.ExpressionBinding = null;
-            _compileErrors.Add(new(prop, ownerName, id, error!));
+            _compileErrors.Add(new(prop, OwnerName(line, note), id, error!));
             return 0;
         }
         target.ExpressionBinding = new Binding(this, fn, owner, prop.ValueType, ExpressionKey.Property(prop, target.ExpressionText));
         return 1;
     }
+
+    /// <summary>错误里显示的所属对象: 判定线名, 或者 "线名 的 note #序号" (<paramref name="note"/> 从 0 起, &lt; 0 表示判定线本身)。</summary>
+    private static string OwnerName(JudgeLine line, int note) => note < 0 ? line.Name : $"{line.Name} 的 note #{note + 1}";
 
     /// <summary>属性的关键帧里有表达式时挂上关键帧表达式求值器 (先编译好, 编译错误记在上面), 否则摘掉。</summary>
     private void BindKeyframes(IAnimatedProperty prop, Owner owner)
@@ -286,13 +374,14 @@ public sealed class ExpressionRuntime
         target.KeyframeExpressionBinding = binding;
     }
 
-    private static IEnumerable<(string Owner, string Id, IAnimatedProperty Property)> Properties(Chart chart)
+    /// <summary>谱面里所有属性: 所属判定线、note 序号 (判定线本身为 -1)、属性标识、属性。</summary>
+    private static IEnumerable<(JudgeLine Line, int Note, string Id, IAnimatedProperty Property)> Properties(Chart chart)
     {
         foreach (var line in chart.Lines)
         {
-            foreach (var d in PropertyCatalog.Line) yield return (line.Name, d.Id, d.Get(line));
+            foreach (var d in PropertyCatalog.Line) yield return (line, -1, d.Id, d.Get(line));
             for (int j = 0; j < line.Notes.Count; j++)
-                foreach (var d in PropertyCatalog.Note) yield return ($"{line.Name} 的 note #{j + 1}", d.Id, d.Get(line.Notes[j]));
+                foreach (var d in PropertyCatalog.Note) yield return (line, j, d.Id, d.Get(line.Notes[j]));
         }
     }
 
@@ -570,7 +659,7 @@ public sealed class ExpressionRuntime
     {
         if (_chart is not { } chart || lineIndex < 0 || lineIndex >= chart.Lines.Count) return "";
         var line = chart.Lines[(int)lineIndex];
-        return kind == 0 ? line.Name : $"{line.Name} 的 note #{(int)noteIndex + 1}";
+        return OwnerName(line, kind == 0 ? -1 : (int)noteIndex);
     }
 
     // ================= 值转换 =================

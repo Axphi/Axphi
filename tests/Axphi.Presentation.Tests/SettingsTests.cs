@@ -137,7 +137,7 @@ public sealed class SettingsTests
         var t = p.Timeline;
         t.SetViewport(1000, 400);
         t.ScrollTo(ms: 0, y: 0);
-        var e = new LineEditorViewModel(s, t.Playhead, t.Grid, t, t.Notes, p);
+        var e = new LineEditorViewModel(s, t.Playhead, t.Grid, t.Selection, t, t.Notes, p);
         return (s, t, e);
     }
 
@@ -187,7 +187,7 @@ public sealed class SettingsTests
         t.HeaderPointerReleased(x, y, InputModifiers.None);
         Assert.AreSame(line2, e.ActiveLine);
         Assert.AreEqual(CenterLayout.Overlay, e.Layout);
-        Assert.IsTrue(t.IsLineSelected(line2));
+        Assert.IsTrue(t.Selection.IsLineSelected(line2));
         Assert.AreSame(top, s.History.Top); // 不修改谱面
     }
 

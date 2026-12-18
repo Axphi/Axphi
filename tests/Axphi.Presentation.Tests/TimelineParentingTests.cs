@@ -124,8 +124,8 @@ public sealed class TimelineParentingTests
         other.Properties.Rotation.Add(new Keyframe<double>(TimeRef.Ms(0), 10, Easing.Linear));
         other.Properties.Rotation.Add(new Keyframe<double>(TimeRef.Ms(1000), 20, Easing.Linear));
         s.MarkDirty();
-        t.SelectLine(child, toggle: false);
-        t.SelectLine(other, toggle: true);
+        t.Selection.SelectLine(child, toggle: false);
+        t.Selection.SelectLine(other, toggle: true);
         var b1 = WorldOrigin(s, child);
         var b2 = WorldOrigin(s, other);
         int undo = s.History.UndoCount;
@@ -156,11 +156,11 @@ public sealed class TimelineParentingTests
         child.Properties.Position.Add(new Keyframe<Vec2>(TimeRef.Ms(0), new Vec2(1, 0), Easing.Linear));
         s.MarkDirty();
         var prop = (IAnimatedProperty)child.Properties.Position;
-        t.SelectKeyframes([new KeyframeRef(prop, child.Properties.Position.Keyframes[0])]);
+        t.Selection.SelectKeyframes([new KeyframeRef(prop, child.Properties.Position.Keyframes[0])]);
 
         t.SetParent(child, parent);
-        Assert.HasCount(1, t.SelectedKeyframes);
-        Assert.AreSame(child.Properties.Position.Keyframes[0], t.SelectedKeyframes.Single().Keyframe);
+        Assert.HasCount(1, t.Selection.Keyframes);
+        Assert.AreSame(child.Properties.Position.Keyframes[0], t.Selection.Keyframes.Single().Keyframe);
     }
 
     [TestMethod]
@@ -216,7 +216,7 @@ public sealed class TimelineParentingTests
         var oldScale = child.Properties.Scale.InitialValue;
         int undo = s.History.UndoCount;
 
-        t.SelectLine(parent, toggle: false);
+        t.Selection.SelectLine(parent, toggle: false);
         t.DeleteSelectionCommand.Execute(null);
         Assert.IsNull(s.Chart.FindLine(parent.Id));
         Assert.AreEqual(grand.Id, child.ParentId, "子线改以被删的线的父级为父级");
@@ -244,7 +244,7 @@ public sealed class TimelineParentingTests
         var (s, t, parent, child) = Create();
         t.SetParent(child, parent);
         var before = WorldOrigin(s, child);
-        t.SelectLine(parent, toggle: false);
+        t.Selection.SelectLine(parent, toggle: false);
         t.DeleteSelectionCommand.Execute(null);
         Assert.IsNull(child.ParentId);
         AssertNear(before, WorldOrigin(s, child));
@@ -257,8 +257,8 @@ public sealed class TimelineParentingTests
     {
         var (s, t, parent, child) = Create();
         t.SetParent(child, parent);
-        t.SelectLine(parent, toggle: false);
-        t.SelectLine(child, toggle: true);
+        t.Selection.SelectLine(parent, toggle: false);
+        t.Selection.SelectLine(child, toggle: true);
         t.DeleteSelectionCommand.Execute(null);
         Assert.HasCount(0, s.Chart.Lines);
         s.History.Undo();
@@ -274,7 +274,7 @@ public sealed class TimelineParentingTests
         t.SetParent(child, parent);
         var values = child.Properties.Position.InitialValue;
         t.Preferences.ParentingBehavior = ParentingBehavior.KeepValues;
-        t.SelectLine(parent, toggle: false);
+        t.Selection.SelectLine(parent, toggle: false);
         t.DeleteSelectionCommand.Execute(null);
         Assert.IsNull(child.ParentId, "同以前: 变成无父级");
         Assert.AreEqual(values, child.Properties.Position.InitialValue, "数值不变 (线会跳)");
@@ -292,7 +292,7 @@ public sealed class TimelineParentingTests
         s.MarkDirty();
         string? warning = null;
         t.ParentWarningRaised += (_, w) => warning = w;
-        t.SelectLine(parent, toggle: false);
+        t.Selection.SelectLine(parent, toggle: false);
         t.DeleteSelectionCommand.Execute(null);
         Assert.IsNotNull(warning);
         StringAssert.Contains(warning, "删除父级");

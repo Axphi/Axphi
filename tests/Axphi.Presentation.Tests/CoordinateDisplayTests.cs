@@ -465,9 +465,9 @@ public sealed class CoordinateDisplayTests
         var s = new DocumentSession();
         var t = Fakes.CreateTimeline(s);
         var sel = new NoteSelection(s);
-        var p = new PreviewViewModel(s, t.Playhead, t.Cache, t, sel);
+        var p = new PreviewViewModel(s, t.Playhead, t.Cache, t.Selection, t, sel);
         p.SetViewport(1700, 1000);
-        var e = new LineEditorViewModel(s, t.Playhead, t.Grid, t, sel, p);
+        var e = new LineEditorViewModel(s, t.Playhead, t.Grid, t.Selection, t, sel, p);
         e.SetViewport(1700, 1000);
         e.Layout = CenterLayout.Split;
         Assert.AreSame(t.Preferences, e.Preferences, "判定线编辑区与时间线共用设置");

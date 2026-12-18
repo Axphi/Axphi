@@ -76,9 +76,8 @@ public sealed partial class TimelineViewModel
         var replaced = keyframe.WithExpression(inSlot, expression);
         if (ReferenceEquals(replaced, keyframe)) return false;
         string desc = expression is null ? "移除关键帧表达式" : old is null ? "添加关键帧表达式" : "修改关键帧表达式";
-        ReplaceSelected(property, keyframe, replaced); // 先改选择: 执行后会清理失效的选择
         Session.Execute(new KeyframesCommand(desc, [new KeyframeChange(property, keyframe, replaced)]));
-        RaiseSelectionChanged();
+        Selection.NotifyChanged();
         return true;
     }
 

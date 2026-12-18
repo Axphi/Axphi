@@ -23,6 +23,34 @@ public interface IUndoableCommand
     bool AffectsModel => true;
 }
 
+/// <summary>命令是怎么生效的: 执行、撤销 (包括事务回滚)、重做。</summary>
+public enum HistoryDirection
+{
+    /// <summary>执行 (包括事务进行中的每一步)。</summary>
+    Do,
+
+    /// <summary>撤销; 事务回滚也是 (撤销事务里已经执行的全部命令)。</summary>
+    Undo,
+
+    /// <summary>重做。</summary>
+    Redo,
+}
+
+/// <summary><see cref="UndoStack.Applied"/> 的参数: 刚生效的命令和方向。</summary>
+public sealed class HistoryAppliedEventArgs(IUndoableCommand command, HistoryDirection direction) : EventArgs
+{
+    /// <summary>
+    /// 刚执行 / 撤销 / 重做的命令。事务进行中是刚执行的那一步 (即使它已经合并进了前一步);
+    /// 撤销、重做事务时是整个事务 (<see cref="CompositeCommand"/> 或唯一的那条); 回滚时是事务里执行过的全部 (<see cref="CompositeCommand"/>)。
+    /// </summary>
+    public IUndoableCommand Command { get; } = command;
+
+    public HistoryDirection Direction { get; } = direction;
+
+    /// <summary>是否改动谱面内容 (见 <see cref="IUndoableCommand.AffectsModel"/>)。</summary>
+    public bool AffectsModel => Command.AffectsModel;
+}
+
 /// <summary>
 /// 撤销/重做栈 (命令模式)。
 /// <para>拖拽等连续操作用 <see cref="BeginTransaction"/> 包起来: 过程中每一步都立即生效 (画面连贯),
@@ -49,8 +77,8 @@ public sealed class UndoStack(int capacity = 500)
     /// <summary>撤销栈或重做栈发生变化。</summary>
     public event EventHandler? Changed;
 
-    /// <summary>模型被修改了 (执行、撤销、重做、事务回滚, 包括事务进行中的每一步)。界面据此刷新。</summary>
-    public event EventHandler? Applied;
+    /// <summary>模型被修改了 (执行、撤销、重做、事务回滚, 包括事务进行中的每一步)。界面据此刷新; 参数说明是哪个命令、哪个方向。</summary>
+    public event EventHandler<HistoryAppliedEventArgs>? Applied;
 
     /// <summary>最近一次 <see cref="Applied"/> 对应的修改是否涉及谱面内容 (见 <see cref="IUndoableCommand.AffectsModel"/>)。</summary>
     public bool LastAppliedAffectsModel { get; private set; } = true;
@@ -66,7 +94,7 @@ public sealed class UndoStack(int capacity = 500)
             tx.Append(command);
         else
             Push(command);
-        RaiseApplied(command.AffectsModel);
+        RaiseApplied(command, HistoryDirection.Do);
     }
 
     public bool Undo()
@@ -77,7 +105,7 @@ public sealed class UndoStack(int capacity = 500)
         cmd.Undo();
         _redo.Push(cmd);
         Changed?.Invoke(this, EventArgs.Empty);
-        RaiseApplied(cmd.AffectsModel);
+        RaiseApplied(cmd, HistoryDirection.Undo);
         return true;
     }
 
@@ -88,14 +116,14 @@ public sealed class UndoStack(int capacity = 500)
         cmd.Execute();
         _undo.AddLast(cmd);
         Changed?.Invoke(this, EventArgs.Empty);
-        RaiseApplied(cmd.AffectsModel);
+        RaiseApplied(cmd, HistoryDirection.Redo);
         return true;
     }
 
-    private void RaiseApplied(bool affectsModel)
+    private void RaiseApplied(IUndoableCommand command, HistoryDirection direction)
     {
-        LastAppliedAffectsModel = affectsModel;
-        Applied?.Invoke(this, EventArgs.Empty);
+        LastAppliedAffectsModel = command.AffectsModel;
+        Applied?.Invoke(this, new HistoryAppliedEventArgs(command, direction));
     }
 
     public void Clear()
@@ -126,9 +154,10 @@ public sealed class UndoStack(int capacity = 500)
 
         if (!commit)
         {
-            bool any = !tx.IsEmpty, affects = tx.AffectsModel;
+            // 回滚 = 撤销事务里已经执行的全部 (通知里带上它们, 订阅方按撤销处理)
+            var undone = tx.IsEmpty ? null : new CompositeCommand(tx.Description, tx.Commands.ToArray());
             tx.UndoAll();
-            if (any) RaiseApplied(affects);
+            if (undone is not null) RaiseApplied(undone, HistoryDirection.Undo);
             return;
         }
         if (tx.IsEmpty) return;
@@ -163,7 +192,8 @@ public sealed class Transaction : IDisposable
 
     internal bool IsEmpty => _commands.Count == 0;
 
-    internal bool AffectsModel => _commands.Any(c => c.AffectsModel);
+    /// <summary>事务里已经执行的命令 (合并后的), 按执行顺序。</summary>
+    internal IReadOnlyList<IUndoableCommand> Commands => _commands;
 
     internal void Append(IUndoableCommand command)
     {

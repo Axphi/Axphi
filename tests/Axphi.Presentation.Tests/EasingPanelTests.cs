@@ -34,7 +34,7 @@ public sealed class EasingPanelTests
     {
         var s = new DocumentSession();
         var t = Fakes.CreateTimeline(s);
-        return new Env(s, t, new EasingPanelViewModel(s, t, new EasingFavoritesStore(FavPath)));
+        return new Env(s, t, new EasingPanelViewModel(s, t.Selection, new EasingFavoritesStore(FavPath)));
     }
 
     private static (Keyframe<double> A, Keyframe<double> B, Keyframe<double> C) AddThree(Env e, Easing a, Easing b, Easing c)
@@ -49,7 +49,7 @@ public sealed class EasingPanelTests
     }
 
     private static void Select(Env e, params IKeyframe[] kfs) =>
-        e.T.SelectKeyframes(kfs.Select(k => new KeyframeRef(e.Rotation, k)));
+        e.T.Selection.SelectKeyframes(kfs.Select(k => new KeyframeRef(e.Rotation, k)));
 
     private static IEnumerable<Easing> Easings(Env e) => e.Rotation.KeyframeList.Select(k => k.Easing);
 
@@ -88,7 +88,7 @@ public sealed class EasingPanelTests
         Assert.AreEqual(brush, e.P.Curve);
         Assert.AreEqual(Easing.Linear, e.P.SelectedEasing);
 
-        e.T.SelectKeyframes([]);
+        e.T.Selection.SelectKeyframes([]);
         Assert.AreEqual(brush, e.P.Curve, "取消选择也不改当前曲线");
         Assert.IsFalse(e.P.ApplyCommand.CanExecute(null));
     }
@@ -116,7 +116,7 @@ public sealed class EasingPanelTests
         var (a, _, _) = AddThree(e, Easing.Linear, Easing.Linear, Easing.Linear);
         Select(e, a);
         e.P.UsePresetCommand.Execute(EasingPresets.All.First(p => p.Easing.Equals(EasingPresets.CssEase)));
-        e.T.SelectLine(e.Line, toggle: false); // 关键帧选择没变
+        e.T.Selection.SelectLine(e.Line, toggle: false); // 关键帧选择没变
         Assert.AreEqual(EasingPresets.CssEase, e.P.Curve);
         Assert.AreEqual(Easing.Linear, a.Easing, "没点应用不写入");
     }
@@ -132,7 +132,7 @@ public sealed class EasingPanelTests
         tempo.AddKeyframe(end);
         Assert.AreEqual(Easing.Hold, k.Easing, "BPM 关键帧默认定格");
         Assert.IsEmpty(tempo.Ramps);
-        e.T.SelectKeyframes([new KeyframeRef(e.S.Chart.TempoProperty, k)]);
+        e.T.Selection.SelectKeyframes([new KeyframeRef(e.S.Chart.TempoProperty, k)]);
         Assert.IsTrue(e.P.HasKeyframes);
         StringAssert.StartsWith(e.P.SelectionText, "1 个关键帧: 定格");
 
@@ -146,7 +146,7 @@ public sealed class EasingPanelTests
         Assert.AreEqual(TempoCurve.DefaultSteps, applied.Steps);
         Assert.IsNull(applied.Blend, "默认积分相等");
         Assert.AreSame(applied, tempo.Ramps.Single().From, "有了 BPM 曲线");
-        Assert.AreSame(applied, e.T.SelectedKeyframes.Single().Keyframe, "选择换成新的关键帧");
+        Assert.AreSame(applied, e.T.Selection.Keyframes.Single().Keyframe, "选择换成新的关键帧");
 
         // 公式缓动也可以
         e.P.UseCurve(MathEasing.FromStored("x^2", 0, 1, null));
@@ -178,9 +178,9 @@ public sealed class EasingPanelTests
             "选中 a、b 只改 a→b 这一段, b 是最后一个, 不改 (不连带 b→c)");
         Assert.AreEqual(undoBefore + 1, e.S.History.UndoCount);
         Assert.AreEqual("应用缓动", e.S.History.UndoDescription);
-        Assert.HasCount(2, e.T.SelectedKeyframes, "选择换成新的关键帧实例");
-        Assert.IsTrue(e.T.SelectedKeyframes.All(r => e.Rotation.IndexOfKeyframe(r.Keyframe) >= 0));
-        Assert.AreEqual(curve, e.T.SelectedKeyframes.Single(r => r.Keyframe.Time == a.Time).Keyframe.Easing);
+        Assert.HasCount(2, e.T.Selection.Keyframes, "选择换成新的关键帧实例");
+        Assert.IsTrue(e.T.Selection.Keyframes.All(r => e.Rotation.IndexOfKeyframe(r.Keyframe) >= 0));
+        Assert.AreEqual(curve, e.T.Selection.Keyframes.Single(r => r.Keyframe.Time == a.Time).Keyframe.Easing);
         Assert.IsFalse(e.P.IsMixed);
         Assert.IsFalse(e.P.HasPendingChange);
 
@@ -845,7 +845,7 @@ public sealed class EasingPanelTests
         var (a, _, _) = AddThree(e, Easing.Linear, Easing.Linear, Easing.Linear);
         Select(e, a);
         Assert.IsTrue(e.P.ReadCommand.CanExecute(null));
-        e.T.SelectKeyframes([]);
+        e.T.Selection.SelectKeyframes([]);
         Assert.IsFalse(e.P.ReadCommand.CanExecute(null));
     }
 
@@ -902,7 +902,7 @@ public sealed class EasingPanelTests
         var (a, b, _) = AddThree(e, first, second, Easing.Linear);
 
         // 到下一个 (默认): 前一个关键帧的缓动, 与选择的先后无关
-        e.T.SelectKeyframes([new KeyframeRef(e.Rotation, b), new KeyframeRef(e.Rotation, a)]);
+        e.T.Selection.SelectKeyframes([new KeyframeRef(e.Rotation, b), new KeyframeRef(e.Rotation, a)]);
         e.P.ReadCommand.Execute(null);
         Assert.AreEqual(first, e.P.Curve);
         Assert.IsFalse(e.P.HasCandidates);
@@ -922,7 +922,7 @@ public sealed class EasingPanelTests
         var kb = new Keyframe<double>(TimeRef.Ms(0), 1, Easing.Linear);
         e.Rotation.AddKeyframe(ka);
         ((IAnimatedProperty)e.Line.Properties.Opacity).AddKeyframe(kb);
-        e.T.SelectKeyframes([new KeyframeRef(e.Rotation, ka), new KeyframeRef(e.Line.Properties.Opacity, kb)]);
+        e.T.Selection.SelectKeyframes([new KeyframeRef(e.Rotation, ka), new KeyframeRef(e.Line.Properties.Opacity, kb)]);
         e.P.ReadCommand.Execute(null);
         Assert.IsTrue(e.P.HasCandidates, "同一时刻分不出先后, 让用户挑");
         Assert.HasCount(2, e.P.Candidates);

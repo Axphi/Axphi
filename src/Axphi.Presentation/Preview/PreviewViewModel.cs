@@ -18,14 +18,16 @@ public sealed partial class PreviewViewModel : ObservableObject
     public const double MinZoom = 0.1;
     public const double MaxZoom = 8;
 
-    public PreviewViewModel(DocumentSession session, Playhead playhead, FrameCache cache, TimelineViewModel timeline, NoteSelection notes)
+    public PreviewViewModel(DocumentSession session, Playhead playhead, FrameCache cache, SelectionService selection, TimelineViewModel timeline,
+        NoteSelection notes)
     {
         Session = session;
         Playhead = playhead;
         Cache = cache;
+        Selection = selection;
         Timeline = timeline;
         Notes = notes;
-        timeline.SelectionChanged += (_, _) => OnSelectionChanged();
+        selection.Changed += (_, _) => OnSelectionChanged();
         notes.Changed += (_, _) => OnSelectionChanged();
         session.ModelChanged += (_, _) =>
         {
@@ -58,7 +60,10 @@ public sealed partial class PreviewViewModel : ObservableObject
     public Playhead Playhead { get; }
     public FrameCache Cache { get; }
 
-    /// <summary>图层选择与属性修改都经由时间线 (与时间线上的操作完全一致)。</summary>
+    /// <summary>图层选择 (与时间线共用; 点击、拖动的就是选中的判定线)。</summary>
+    public SelectionService Selection { get; }
+
+    /// <summary>属性修改经由时间线 (与时间线上的操作完全一致); 本机设置。</summary>
     public TimelineViewModel Timeline { get; }
 
     public NoteSelection Notes { get; }

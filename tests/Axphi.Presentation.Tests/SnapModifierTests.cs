@@ -111,7 +111,7 @@ public sealed class SnapModifierTests
         var s = new DocumentSession();
         var t = Fakes.CreateTimeline(s);
         t.Snapper.Enabled = false; // 默认 (同旧版)
-        var e = new LineEditorViewModel(s, t.Playhead, t.Grid, t, new NoteSelection(s));
+        var e = new LineEditorViewModel(s, t.Playhead, t.Grid, t.Selection, t, new NoteSelection(s));
         e.SetViewport(1700, 1000);
         return (s, e, s.Chart.Lines[0]);
     }

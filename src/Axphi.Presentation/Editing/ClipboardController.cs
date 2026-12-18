@@ -15,8 +15,8 @@ namespace Axphi.Presentation.Editing;
 /// 复制、剪切、粘贴、重复图层 (Ctrl+D)。数据经系统剪贴板以 JSON 文本传递 (<see cref="ClipboardPayload"/>),
 /// 所以可以在多开的窗口 (不同进程、不同工程) 之间复制。
 /// <para>复制什么: 选中的关键帧和 note (两者同等, 可以一起选中、一起复制), 都没选时复制选中的图层 (与删除的优先级一致)。
-/// 不按修饰键选中 note 会取消选中关键帧, 反之亦然 (见 TimelineViewModel), 所以不会留下旧的另一种选择;
-/// 选中的关键帧在某个选中的 note 自己的属性上时, 那个 note 只算关键帧的主人, 不作为 note 复制 (见 <see cref="TimelineViewModel.SelectedItemNotes"/>)。</para>
+/// 不按修饰键选中 note 会取消选中关键帧, 反之亦然 (见 <see cref="SelectionService"/>), 所以不会留下旧的另一种选择;
+/// 选中的关键帧在某个选中的 note 自己的属性上时, 那个 note 只算关键帧的主人, 不作为 note 复制 (见 <see cref="SelectionService.ItemNotes"/>)。</para>
 /// <para>粘贴到哪:</para>
 /// <list type="bullet">
 /// <item>图层: 换新 Id, 插在选中项之后, 粘贴后选中它们。</item>
@@ -34,16 +34,17 @@ public sealed partial class ClipboardController
 
     private readonly IClipboardService _clipboard;
 
-    public ClipboardController(DocumentSession session, TimeGrid grid, TimelineViewModel timeline, NoteSelection notes, LineEditorViewModel lineEditor,
-        IClipboardService clipboard)
+    public ClipboardController(DocumentSession session, TimeGrid grid, SelectionService selection, TimelineViewModel timeline, NoteSelection notes,
+        LineEditorViewModel lineEditor, IClipboardService clipboard)
     {
         Session = session;
         Grid = grid;
+        Selection = selection;
         Timeline = timeline;
         Notes = notes;
         LineEditor = lineEditor;
         _clipboard = clipboard;
-        timeline.SelectionChanged += (_, _) => NotifyCanExecute();
+        selection.Changed += (_, _) => NotifyCanExecute();
         notes.Changed += (_, _) => NotifyCanExecute();
     }
 
@@ -51,6 +52,11 @@ public sealed partial class ClipboardController
 
     /// <summary>时间网格: 粘贴到游标处时取游标处的时刻。</summary>
     public TimeGrid Grid { get; }
+
+    /// <summary>选中的关键帧、图层、属性 (复制什么、粘贴到哪, 粘贴后选中什么)。</summary>
+    public SelectionService Selection { get; }
+
+    /// <summary>时间线: 新图层的插入位置、删除图层、展开粘贴到的属性。</summary>
     public TimelineViewModel Timeline { get; }
     public NoteSelection Notes { get; }
     public LineEditorViewModel LineEditor { get; }
@@ -64,9 +70,9 @@ public sealed partial class ClipboardController
         DuplicateCommand.NotifyCanExecuteChanged();
     }
 
-    private bool HasSelection() => Notes.Count > 0 || Timeline.SelectedKeyframes.Count > 0 || Timeline.SelectedNodes.Count > 0;
+    private bool HasSelection() => Notes.Count > 0 || Selection.Keyframes.Count > 0 || Selection.Nodes.Count > 0;
 
-    private bool HasLayerSelection() => Timeline.SelectedNodes.Count > 0;
+    private bool HasLayerSelection() => Selection.Nodes.Count > 0;
 
     // ================= 命令 =================
 
@@ -99,7 +105,7 @@ public sealed partial class ClipboardController
     [RelayCommand(CanExecute = nameof(HasLayerSelection))]
     private void Duplicate()
     {
-        var nodes = Timeline.TopLevelSelected();
+        var nodes = Selection.TopLevelNodes();
         if (nodes.Count == 0) return;
         PasteLayers(ClipboardPayload.FromLayers(Chart, nodes), "重复图层", keepExternalParents: true, renumber: true);
     }
@@ -163,10 +169,10 @@ public sealed partial class ClipboardController
     /// <summary>按选择生成剪贴板数据: 关键帧和 note (一起), 都没选时图层。什么都没选时返回 null。</summary>
     public ClipboardPayload? CreatePayload()
     {
-        var notes = Timeline.SelectedItemNotes();
-        if (Timeline.SelectedKeyframes.Count > 0 || notes.Count > 0)
-            return ClipboardPayload.FromItems(Chart, KeyframeSources(Timeline.SelectedKeyframes), notes.Select(x => x.Note));
-        var nodes = Timeline.TopLevelSelected();
+        var notes = Selection.ItemNotes();
+        if (Selection.Keyframes.Count > 0 || notes.Count > 0)
+            return ClipboardPayload.FromItems(Chart, KeyframeSources(Selection.Keyframes), notes.Select(x => x.Note));
+        var nodes = Selection.TopLevelNodes();
         return nodes.Count > 0 ? ClipboardPayload.FromLayers(Chart, nodes) : null;
     }
 
@@ -198,8 +204,8 @@ public sealed partial class ClipboardController
         {
             case ClipboardKind.Notes or ClipboardKind.Keyframes or ClipboardKind.Mixed:
             {
-                var keyframes = Timeline.SelectedKeyframes.ToList();
-                var notes = Timeline.SelectedItemNotes();
+                var keyframes = Selection.Keyframes.ToList();
+                var notes = Selection.ItemNotes();
                 string description = kind switch
                 {
                     ClipboardKind.Notes => "剪切 note",
@@ -207,7 +213,7 @@ public sealed partial class ClipboardController
                     _ => "剪切关键帧和 note",
                 };
                 // 先改选择
-                if (keyframes.Count > 0) Timeline.ClearKeyframeSelection();
+                if (keyframes.Count > 0) Selection.ClearKeyframes();
                 if (notes.Count > 0)
                 {
                     var removed = notes.Select(x => x.Note).ToHashSet<Note>(ReferenceEqualityComparer.Instance);
@@ -259,8 +265,8 @@ public sealed partial class ClipboardController
         }
         if (keyframes.Count == 0 && notes.Count == 0) return false;
         Notes.Set(notes); // 换成新的选择: 时间线会取消选中旧的关键帧, 下面再选中新的
-        Timeline.SelectKeyframes(keyframes);
-        if (layers.Count > 0) Timeline.SelectLayersOf(layers);
+        Selection.SelectKeyframes(keyframes);
+        if (layers.Count > 0) Selection.SelectLayersOf(layers);
         return true;
     }
 
@@ -283,7 +289,7 @@ public sealed partial class ClipboardController
             tx.Commit();
         }
 
-        Timeline.SelectNodes(added);
+        Selection.SelectNodes(added);
         return added.Count > 0;
     }
 
@@ -310,9 +316,9 @@ public sealed partial class ClipboardController
     private bool PasteKeyframes(ClipboardPayload payload)
     {
         if (PlaceKeyframes(payload, "粘贴关键帧") is not var (keyframes, layers)) return false;
-        Timeline.SelectKeyframes(keyframes);
+        Selection.SelectKeyframes(keyframes);
         // 粘贴后的关键帧所在的图层也选中 (同 AE 选中关键帧即选中图层)
-        if (layers.Count > 0) Timeline.SelectLayersOf(layers);
+        if (layers.Count > 0) Selection.SelectLayersOf(layers);
         return true;
     }
 
@@ -385,7 +391,7 @@ public sealed partial class ClipboardController
         }
         if (changes.Count == 0) return null;
 
-        Timeline.ClearKeyframeSelection(); // 被替换的关键帧可能正被选中
+        Selection.ClearKeyframes(); // 被替换的关键帧可能正被选中
         Session.Execute(new KeyframesCommand(description, changes)); // 一步撤销
         foreach (var (line, propId) in expand) Timeline.ExpandLine(line, propId);
         return (changes.Select(c => new KeyframeRef(c.Property, c.New!)).ToList(), expand.Select(x => x.Line).Distinct().ToList());
@@ -397,9 +403,9 @@ public sealed partial class ClipboardController
     /// </summary>
     private List<(IAnimatedProperty Property, JudgeLine? Line, string PropertyId)>? SelectedPropertyTargets(IReadOnlyList<ClipKeyframeTrack> tracks)
     {
-        if (tracks.Count != 1 || tracks[0].Owner == KeyframeOwnerKind.Chart || Timeline.SelectedProperties.Count == 0) return null;
+        if (tracks.Count != 1 || tracks[0].Owner == KeyframeOwnerKind.Chart || Selection.Properties.Count == 0) return null;
         var result = new List<(IAnimatedProperty, JudgeLine?, string)>();
-        foreach (var prop in Timeline.SelectedProperties)
+        foreach (var prop in Selection.Properties)
         {
             if (ReferenceEquals(prop, Chart.TempoProperty) || prop.ValueType != tracks[0].ValueType) continue;
             if (LocateProperty(prop) is { } loc) result.Add((prop, loc.Line, loc.PropertyId));
@@ -435,7 +441,7 @@ public sealed partial class ClipboardController
     {
         var map = new Dictionary<string, List<JudgeLine>>();
         if (sources.Count == 0) return map;
-        var targets = Timeline.SelectedLinesInStackOrder();
+        var targets = Selection.LinesInStackOrder();
         if (targets.Count == 0)
         {
             foreach (var id in sources)
@@ -522,7 +528,7 @@ public sealed partial class ClipboardController
         var line = LineEditor.ActiveLine;
         if (line is null || Chart.FindLine(line.Id) is null)
         {
-            var selected = Timeline.SelectedLines.Take(2).ToList();
+            var selected = Selection.Lines.Take(2).ToList();
             line = selected.Count == 1 ? selected[0] : null;
         }
         if (line is null) return null;

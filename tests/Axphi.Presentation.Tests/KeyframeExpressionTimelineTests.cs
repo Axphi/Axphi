@@ -174,7 +174,7 @@ public sealed class KeyframeExpressionTimelineTests
         rot.Replace(0, rot.Keyframes[0] with { ValueExpression = "value - 1" });
         s.MarkDirty();
         var row = Prop(t, "rotation");
-        t.SelectKeyframes(rot.Keyframes.Take(2).Select(k => new KeyframeRef(rot, k)));
+        t.Selection.SelectKeyframes(rot.Keyframes.Take(2).Select(k => new KeyframeRef(rot, k)));
         int undoBefore = s.History.UndoCount;
         var actions = t.GraphContextActions(t.MsToX(1000), CenterY(t, row));
         var remove = Find(actions, "移除关键帧表达式");
@@ -287,13 +287,13 @@ public sealed class KeyframeExpressionTimelineTests
         SetMiddle(s, rot, Middle(rot) with { InValue = 30, InValueExpression = "value * 2", ValueExpression = "value + 1" });
         var clipboard = new FakeClipboard();
         var notes = new NoteSelection(s);
-        var editor = new LineEditorViewModel(s, t.Playhead, t.Grid, t, notes);
-        var c = new ClipboardController(s, t.Grid, t, notes, editor, clipboard);
-        t.SelectKeyframes([new KeyframeRef(rot, Middle(rot))]);
+        var editor = new LineEditorViewModel(s, t.Playhead, t.Grid, t.Selection, t, notes);
+        var c = new ClipboardController(s, t.Grid, t.Selection, t, notes, editor, clipboard);
+        t.Selection.SelectKeyframes([new KeyframeRef(rot, Middle(rot))]);
         await c.CopyCommand.ExecuteAsync(null);
         Assert.AreEqual(ClipboardKind.Keyframes, ClipboardPayload.TryParse(clipboard.Text)!.Kind);
 
-        t.ClearKeyframeSelection();
+        t.Selection.ClearKeyframes();
         t.Playhead.Ms = 3000;
         await c.PasteCommand.ExecuteAsync(null);
         var (kfs, times) = rot.Resolve(s.Chart.Rulers);

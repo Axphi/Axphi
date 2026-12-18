@@ -48,7 +48,7 @@ public sealed class PreviewTests
         Assert.AreEqual(PreviewHitKind.None, p.HitTest(Cx + 300, Cy + 40).Kind);
 
         Drag(p, Cx + 300, Cy, Cx + 300 + Ppu, Cy - Ppu / 2);
-        Assert.IsTrue(p.Timeline.IsLineSelected(line));
+        Assert.IsTrue(p.Timeline.Selection.IsLineSelected(line));
         Assert.AreEqual(new Vec2(1, 0.5), line.Properties.Position.InitialValue);
 
         s.History.Undo();

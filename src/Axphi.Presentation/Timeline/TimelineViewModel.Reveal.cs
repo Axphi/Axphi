@@ -1,5 +1,6 @@
 using Axphi.Core.Animation;
 using Axphi.Core.Model;
+using Axphi.Presentation.Editing;
 using CommunityToolkit.Mvvm.Input;
 
 namespace Axphi.Presentation.Timeline;
@@ -161,8 +162,8 @@ public sealed partial class TimelineViewModel
     private List<JudgeLine> RevealTargets()
     {
         var tracks = Chart.Layout.Descendants().OfType<LineTrack>();
-        if (_selectedNodes.Count > 0)
-            tracks = tracks.Where(t => _selectedNodes.Contains(t) || Ancestors(t).Any(_selectedNodes.Contains));
+        if (Selection.Nodes.Count > 0)
+            tracks = tracks.Where(t => Selection.IsSelected(t) || SelectionService.Ancestors(t).Any(Selection.IsSelected));
         return tracks.Select(t => Chart.FindLine(t.LineId)).OfType<JudgeLine>().ToList();
     }
 

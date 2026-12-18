@@ -254,7 +254,7 @@ public sealed class RulerCreateTests
 
         // 单击母尺那一排: 只是选中母尺, 不改显示尺
         Assert.IsFalse(t.RulerLanePointerPressed(300, RowY(TimelineViewModel.RulerLaneMotherRow)));
-        Assert.AreEqual(RulerId.Beat, t.SelectedRuler);
+        Assert.AreEqual(RulerId.Beat, t.Selection.Ruler);
         Assert.IsFalse(t.Grid.IsDisplayRulerChosen(RulerId.Beat));
         // 单击母尺左端的 "1/4": 母尺设为显示尺 (盖过三连音尺)
         var (m0, m1) = t.MotherLabelSpan();

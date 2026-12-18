@@ -28,9 +28,10 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
     public MainWindowViewModel(
         DocumentSession session, IDialogService dialogs, IInstanceLauncher launcher, CommandRegistry registry,
-        ProjectInfoViewModel projectInfo, TimelineViewModel timeline, PreviewViewModel preview, LineEditorViewModel lineEditor,
-        NoteInspectorViewModel inspector, ClipboardController clipboard, EasingPanelViewModel easing)
+        ProjectInfoViewModel projectInfo, SelectionService selection, TimelineViewModel timeline, PreviewViewModel preview,
+        LineEditorViewModel lineEditor, NoteInspectorViewModel inspector, ClipboardController clipboard, EasingPanelViewModel easing)
     {
+        Selection = selection;
         Inspector = inspector;
         Clipboard = clipboard;
         Easing = easing;
@@ -76,6 +77,9 @@ public sealed partial class MainWindowViewModel : ObservableObject
     public DocumentSession Session { get; }
 
     public ProjectInfoViewModel ProjectInfo { get; }
+
+    /// <summary>选择 (快捷键场合看尺子道里有没有选中尺子)。</summary>
+    public SelectionService Selection { get; }
 
     public TimelineViewModel Timeline { get; }
 
@@ -134,10 +138,10 @@ public sealed partial class MainWindowViewModel : ObservableObject
         () => !FlickKey.IsActive);
 
     /// <summary>快捷键场合: 尺子道里选中了一把尺子 (Delete / X 删除它)。与 <see cref="NoRulerSelected"/> 互斥。</summary>
-    public ShortcutContext RulerSelected => _rulerSelected ??= new("尺子", "尺子道里选中了尺子", () => Timeline.SelectedRuler is not null);
+    public ShortcutContext RulerSelected => _rulerSelected ??= new("尺子", "尺子道里选中了尺子", () => Selection.Ruler is not null);
 
     /// <summary>快捷键场合: 尺子道里没有选中尺子 (平时的删除)。</summary>
-    public ShortcutContext NoRulerSelected => _noRulerSelected ??= new("尺子", "尺子道里没有选中尺子", () => Timeline.SelectedRuler is null);
+    public ShortcutContext NoRulerSelected => _noRulerSelected ??= new("尺子", "尺子道里没有选中尺子", () => Selection.Ruler is null);
 
     private ShortcutContext? _editingLine, _notEditingLine, _flickKey, _revealRotationKey, _rulerSelected, _noRulerSelected;
 
@@ -613,7 +617,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
     /// <summary>
     /// 删除: 选中的关键帧和 note 一起删 (一步撤销), 都没选时删时间线上选中的拍号点或图层 (与复制一致, 见 <see cref="ClipboardController"/>)。
-    /// 选中的关键帧在某个选中的 note 自己的属性上时, 那个 note 不删 (见 <see cref="TimelineViewModel.SelectedItemNotes"/>)。
+    /// 选中的关键帧在某个选中的 note 自己的属性上时, 那个 note 不删 (见 <see cref="SelectionService.ItemNotes"/>)。
     /// </summary>
     [RelayCommand]
     private void Delete()

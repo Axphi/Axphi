@@ -44,7 +44,7 @@ public sealed class GroupDragSnapTests
         t.GraphPointerReleased(100, y, InputModifiers.None);
         t.GraphPointerPressed(275, y, InputModifiers.Shift, PointerButton.Left, 1); // Shift+单击加选
         t.GraphPointerReleased(275, y, InputModifiers.Shift);
-        Assert.HasCount(2, t.SelectedKeyframes);
+        Assert.HasCount(2, t.Selection.Keyframes);
 
         t.GraphPointerPressed(100, y, mods, PointerButton.Left, 1);
         t.GraphPointerMoved(117.5, y, mods);

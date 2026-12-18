@@ -317,9 +317,9 @@ public sealed class TimelineRulerLaneCanvas : TimelineCanvasBase
             vm.CancelRulerLaneDrag();
             e.Handled = true;
         }
-        else if (vm.SelectedRuler is not null)
+        else if (vm.Selection.Ruler is not null)
         {
-            vm.SelectRuler(null);
+            vm.Selection.SelectRuler(null);
             e.Handled = true;
         }
     }

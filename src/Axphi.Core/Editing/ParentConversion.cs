@@ -30,7 +30,7 @@ public sealed record LineTransformState(
         p.Rotation.SetAll(RotationKeys);
     }
 
-    /// <summary>两份快照里一一对应的关键帧 (同一属性、同一下标): 换算前 → 换算后。供界面把选中的关键帧换成新的。</summary>
+    /// <summary>两份快照里一一对应的关键帧 (同一属性、同一下标): 换算前 → 换算后 (<see cref="SetParentCommand"/> 据此列出关键帧的变化, 选择跟着换)。</summary>
     public static IEnumerable<(IAnimatedProperty Property, IKeyframe From, IKeyframe To)> KeyframePairs(
         JudgeLine line, LineTransformState from, LineTransformState to)
     {
@@ -257,13 +257,19 @@ public static class ParentConversion
 /// ("保留数值": 线会跳); 否则同时换成换算好的位置、缩放、旋转 (见 <see cref="ParentConversion"/>)。
 /// </summary>
 public sealed class SetParentCommand(JudgeLine line, string? newParentId, LineTransformState? oldState = null,
-    LineTransformState? newState = null, string description = "设置父级") : IUndoableCommand
+    LineTransformState? newState = null, string description = "设置父级") : IUndoableCommand, IKeyframeChangeSource
 {
     private readonly string? _oldParentId = line.ParentId;
 
     public string Description { get; } = description;
 
     public JudgeLine Line { get; } = line;
+
+    /// <summary>换算了数值时, 位置、缩放、旋转的关键帧一一对应地换成换算后的 (见 <see cref="LineTransformState.KeyframePairs"/>); 只改父级时为空。</summary>
+    public IEnumerable<KeyframeChange> KeyframeChanges =>
+        oldState is not null && newState is not null
+            ? LineTransformState.KeyframePairs(Line, oldState, newState).Select(p => new KeyframeChange(p.Property, p.From, p.To))
+            : [];
 
     public void Execute()
     {

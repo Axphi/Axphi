@@ -110,7 +110,7 @@ public sealed partial class PreviewViewModel
                     if (add) Notes.Add([note]);
                     else Notes.Set([note]);
                 }
-                Timeline.ClearLayerSelection();
+                Selection.ClearLayers();
                 BeginDrag(Notes.WithLines().Select(x => NoteItem(x.Line, x.Note)));
                 return;
             }
@@ -119,12 +119,12 @@ public sealed partial class PreviewViewModel
                 var line = lines[hit.LineIndex];
                 if (toggle)
                 {
-                    Timeline.SelectLine(line, toggle: true);
+                    Selection.SelectLine(line, toggle: true);
                     return;
                 }
-                if (!Timeline.IsLineSelected(line)) Timeline.SelectLine(line, toggle: add);
+                if (!Selection.IsLineSelected(line)) Selection.SelectLine(line, toggle: add);
                 Notes.Clear();
-                BeginDrag(Timeline.SelectedLines.Select(LineItem));
+                BeginDrag(Selection.Lines.Select(LineItem));
                 return;
             }
             default:
@@ -133,7 +133,7 @@ public sealed partial class PreviewViewModel
                 if (!toggle && !add)
                 {
                     Notes.Clear();
-                    Timeline.ClearLayerSelection();
+                    Selection.ClearLayers();
                 }
                 _drag = DragKind.Marquee;
                 Marquee = (x, y, x, y);
@@ -253,7 +253,7 @@ public sealed partial class PreviewViewModel
     {
         if (_selectionKeys is { } k && k.Version == _selectionVersion) return (k.Lines, k.Notes);
         var lines = new HashSet<int>();
-        foreach (var line in Timeline.SelectedLines)
+        foreach (var line in Selection.Lines)
             if (IndexOfLine(line) is var i and >= 0) lines.Add(i);
         var notes = new HashSet<(int, int)>();
         foreach (var n in Notes.Items)

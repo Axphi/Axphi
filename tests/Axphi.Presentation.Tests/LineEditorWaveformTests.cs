@@ -35,7 +35,7 @@ public sealed class LineEditorWaveformTests
     {
         var s = new DocumentSession();
         var t = Fakes.CreateTimeline(s);
-        var e = new LineEditorViewModel(s, t.Playhead, t.Grid, t, new NoteSelection(s), preferences: prefs);
+        var e = new LineEditorViewModel(s, t.Playhead, t.Grid, t.Selection, t, new NoteSelection(s), preferences: prefs);
         e.SetViewport(1700, 1000);
         if (audio)
         {

@@ -24,7 +24,7 @@ public sealed class TimelineNoteRevealTests
         t.SetViewport(1000, 400);
         t.PxPerMs = 0.1;
         t.ScrollTo(ms: 0, y: 0);
-        var e = new LineEditorViewModel(s, t.Playhead, t.Grid, t, t.Notes, p);
+        var e = new LineEditorViewModel(s, t.Playhead, t.Grid, t.Selection, t, t.Notes, p);
         return (s, t, e);
     }
 
@@ -123,7 +123,7 @@ public sealed class TimelineNoteRevealTests
         var (s, t, _) = Create();
         var line = s.Chart.Lines[0];
         AddNote(s, line, 4);
-        t.SelectLine(line, toggle: false);
+        t.Selection.SelectLine(line, toggle: false);
 
         t.RevealProperty(TimelineViewModel.NotesRevealId, additive: false);
         Assert.IsTrue(t.IsLineExpanded(line));

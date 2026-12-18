@@ -99,9 +99,9 @@ public sealed class TimelineFeedbackTests
         Click(t, 400, y);
         Click(t, 100, ky); // 单击关键帧: 只选它
         Assert.IsEmpty(t.SelectedMeterBeats);
-        Assert.HasCount(1, t.SelectedKeyframes);
+        Assert.HasCount(1, t.Selection.Keyframes);
         Click(t, 400, y, InputModifiers.Shift); // Shift 加选拍号点
-        Assert.HasCount(1, t.SelectedKeyframes);
+        Assert.HasCount(1, t.Selection.Keyframes);
         Assert.HasCount(1, t.SelectedMeterBeats);
     }
 
@@ -119,7 +119,7 @@ public sealed class TimelineFeedbackTests
         t.GraphPointerMoved(-2, ky + 5, InputModifiers.None);
         t.GraphPointerReleased(-2, ky + 5, InputModifiers.None);
         CollectionAssert.AreEquivalent(new[] { 0.0, 8 }, t.SelectedMeterBeats.ToArray());
-        Assert.HasCount(1, t.SelectedKeyframes);
+        Assert.HasCount(1, t.Selection.Keyframes);
 
         int undo = s.History.UndoCount;
         t.DeleteSelectionCommand.Execute(null);
@@ -265,7 +265,7 @@ public sealed class TimelineFeedbackTests
         string dir = Directory.CreateTempSubdirectory("axphi-pause-").FullName;
         try
         {
-            var easing = new EasingPanelViewModel(s, p.Timeline, new EasingFavoritesStore(Path.Combine(dir, "fav.json")));
+            var easing = new EasingPanelViewModel(s, p.Selection, new EasingFavoritesStore(Path.Combine(dir, "fav.json")));
             playback.Play();
             easing.BeginEdit();
             Assert.IsFalse(playback.IsPlaying, "拖动缓动曲线时暂停");

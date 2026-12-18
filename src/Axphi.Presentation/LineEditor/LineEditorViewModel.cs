@@ -53,8 +53,8 @@ public sealed partial class LineEditorViewModel : ObservableObject
 
     private List<EditorNote>? _notes;
 
-    public LineEditorViewModel(DocumentSession session, Playhead playhead, TimeGrid grid, TimelineViewModel timeline, NoteSelection selection,
-        PreviewViewModel? preview = null, UserPreferences? preferences = null)
+    public LineEditorViewModel(DocumentSession session, Playhead playhead, TimeGrid grid, SelectionService layers, TimelineViewModel timeline,
+        NoteSelection selection, PreviewViewModel? preview = null, UserPreferences? preferences = null)
     {
         Session = session;
         Preferences = preferences ?? timeline.Preferences;
@@ -76,10 +76,10 @@ public sealed partial class LineEditorViewModel : ObservableObject
             if (ActiveLine is { } l && session.Chart.FindLine(l.Id) is null) ActiveLine = null;
             Invalidate();
         };
-        timeline.SelectionChanged += (_, _) =>
+        layers.Changed += (_, _) =>
         {
-            // 时间线上正好选了一条判定线时, 编辑它
-            var lines = timeline.SelectedLines.Take(2).ToList();
+            // 时间线 (或预览) 上正好选了一条判定线时, 编辑它
+            var lines = layers.Lines.Take(2).ToList();
             if (lines.Count == 1) ActiveLine = lines[0];
         };
         timeline.EditLineRequested += (_, line) => OpenFor(line);

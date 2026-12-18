@@ -25,9 +25,9 @@ public sealed class LineEditorExtrasTests
         var s = new DocumentSession();
         var t = Fakes.CreateTimeline(s);
         var sel = t.Notes; // 同应用里: 时间线、预览、判定线编辑区共用一份 note 选择
-        var p = new PreviewViewModel(s, t.Playhead, t.Cache, t, sel);
+        var p = new PreviewViewModel(s, t.Playhead, t.Cache, t.Selection, t, sel);
         p.SetViewport(1700, 1000);
-        var e = new LineEditorViewModel(s, t.Playhead, t.Grid, t, sel, p);
+        var e = new LineEditorViewModel(s, t.Playhead, t.Grid, t.Selection, t, sel, p);
         e.SetViewport(1700, 1000);
         e.Layout = CenterLayout.Split;
         return (s, e, p, s.Chart.Lines[0]);

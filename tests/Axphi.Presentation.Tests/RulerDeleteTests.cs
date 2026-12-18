@@ -172,7 +172,7 @@ public sealed class RulerDeleteTests
         Assert.IsFalse(t.RemoveRuler(tri));
         Assert.IsFalse(s.Chart.TryRemoveRuler(tri.Id, out var reason));
         StringAssert.Contains(reason, "被其他尺子引用");
-        t.SelectRuler(tri.Id);
+        t.Selection.SelectRuler(tri.Id);
         t.DeleteSelectedRulerCommand.Execute(null);
         Assert.IsTrue(s.Chart.Rulers.Contains(tri.Id));
         StringAssert.Contains(t.LastRulerNotice, "被其他尺子引用");
@@ -232,7 +232,7 @@ public sealed class RulerDeleteTests
         var child = Derived(s);
 
         Assert.IsFalse(t.RulerLanePointerPressed(300, RowY(0)));
-        Assert.AreEqual(tri.Id, t.SelectedRuler);
+        Assert.AreEqual(tri.Id, t.Selection.Ruler);
         Assert.IsFalse(t.Grid.IsDisplayRulerChosen(tri.Id), "单击尺子只是选中, 不改显示尺");
         var bars = t.RulerLaneBars();
         Assert.IsTrue(bars.Single(b => b.Ruler.Id == tri.Id).IsSelected);
@@ -240,7 +240,7 @@ public sealed class RulerDeleteTests
 
         // 母尺: 所有挂在它上面的都受影响
         t.RulerLanePointerPressed(300, RowY(TimelineViewModel.RulerLaneMotherRow));
-        Assert.AreEqual(RulerId.Beat, t.SelectedRuler);
+        Assert.AreEqual(RulerId.Beat, t.Selection.Ruler);
         Assert.IsTrue(t.RulerLaneMotherView().IsSelected);
         Assert.IsTrue(t.RulerLaneBars().All(b => b.IsAffected));
         t.DeleteSelectedRulerCommand.Execute(null);
@@ -248,16 +248,16 @@ public sealed class RulerDeleteTests
 
         // 空白处: 取消选中
         t.RulerLanePointerPressed(900, RowY(0));
-        Assert.IsNull(t.SelectedRuler);
+        Assert.IsNull(t.Selection.Ruler);
         Assert.IsFalse(t.DeleteSelectedRulerCommand.CanExecute(null));
 
         // 选中别的东西 (关键帧) 时取消
-        t.SelectRuler(child.Id);
+        t.Selection.SelectRuler(child.Id);
         var line = s.Chart.Lines[0];
         var kf = new Keyframe<double>(TimeRef.Beat(1), 0);
         s.Execute(new KeyframesCommand("k", [new KeyframeChange(line.Properties.Rotation, null, kf)]));
-        t.SelectKeyframes([new KeyframeRef(line.Properties.Rotation, kf)]);
-        Assert.IsNull(t.SelectedRuler);
+        t.Selection.SelectKeyframes([new KeyframeRef(line.Properties.Rotation, kf)]);
+        Assert.IsNull(t.Selection.Ruler);
     }
 
     [TestMethod]
@@ -271,7 +271,7 @@ public sealed class RulerDeleteTests
         Assert.IsTrue(t.DeleteSelectedRulerCommand.CanExecute(null));
         t.DeleteSelectedRulerCommand.Execute(null);
         Assert.IsFalse(s.Chart.Rulers.Contains(tri.Id));
-        Assert.IsNull(t.SelectedRuler);
+        Assert.IsNull(t.Selection.Ruler);
         Assert.IsEmpty(t.RulerLaneBars());
         s.History.Undo();
         Assert.HasCount(1, t.RulerLaneBars());

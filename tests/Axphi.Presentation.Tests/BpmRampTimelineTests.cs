@@ -121,9 +121,9 @@ public sealed class BpmRampTimelineTests
     public void SelectedKeyframe_StaysSelectedAfterEdit()
     {
         var e = Create(Easing.Linear);
-        e.T.SelectKeyframes([new KeyframeRef(e.S.Chart.TempoProperty, e.A)]);
+        e.T.Selection.SelectKeyframes([new KeyframeRef(e.S.Chart.TempoProperty, e.A)]);
         var k = e.T.SetBpmRampSteps(e.A, 8)!;
-        Assert.AreSame(k, e.T.SelectedKeyframes.Single().Keyframe);
+        Assert.AreSame(k, e.T.Selection.Keyframes.Single().Keyframe);
     }
 
     // ================= 悬停的小图 =================

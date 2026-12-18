@@ -25,7 +25,7 @@ public sealed class LineEditorTests
     {
         var s = new DocumentSession();
         var t = Fakes.CreateTimeline(s);
-        var e = new LineEditorViewModel(s, t.Playhead, t.Grid, t, new NoteSelection(s));
+        var e = new LineEditorViewModel(s, t.Playhead, t.Grid, t.Selection, t, new NoteSelection(s));
         e.SetViewport(1700, 1000);
         return (s, e, s.Chart.Lines[0]);
     }
@@ -258,7 +258,7 @@ public sealed class LineEditorTests
         var (s, e, _) = Create();
         var second = new JudgeLine { Name = "判定线 2" };
         s.Execute(new Core.Editing.AddLineCommand(s.Chart, second));
-        e.Timeline.SelectLine(second, toggle: false);
+        e.Timeline.Selection.SelectLine(second, toggle: false);
         Assert.AreSame(second, e.ActiveLine);
     }
 }

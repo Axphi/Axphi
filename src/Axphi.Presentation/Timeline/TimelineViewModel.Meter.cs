@@ -54,23 +54,11 @@ public sealed partial class TimelineViewModel
 
     // ================= 拍号点 =================
 
-    /// <summary>
-    /// 选中的拍号点 (按时刻记: 整理后同一时刻只有一个拍号点)。与关键帧一起选择、一起删除。
-    /// (字段名沿用按拍记的时候。)
-    /// </summary>
-    private readonly HashSet<TimeRef> _selectedMeterBeats = [];
-
     private HashSet<TimeRef> _marqueeMeterBase = [];
 
-    /// <summary>选中的拍号点所在的拍, 按拍排序。</summary>
+    /// <summary>选中的拍号点 (见 <see cref="SelectionService.MeterPoints"/>) 所在的拍, 按拍排序。</summary>
     public IReadOnlyCollection<double> SelectedMeterBeats =>
-        Meters.Points.Select((p, i) => (p, i)).Where(x => _selectedMeterBeats.Contains(x.p.Time)).Select(x => Meters.BeatOf(x.i)).ToList();
-
-    /// <summary>选中的拍号点的时刻。</summary>
-    public IReadOnlyCollection<TimeRef> SelectedMeterTimes => _selectedMeterBeats;
-
-    public bool IsMeterPointSelected(int index) =>
-        index >= 0 && index < Meters.Points.Count && _selectedMeterBeats.Contains(Meters.Points[index].Time);
+        Meters.Points.Select((p, i) => (p, i)).Where(x => Selection.MeterPoints.Contains(x.p.Time)).Select(x => Meters.BeatOf(x.i)).ToList();
 
     /// <summary>能删除的选中拍号点的下标 (第 0 拍的是全曲的基础拍号, 不能删除, 同轨道头的 ◆)。</summary>
     private List<int> DeletableSelectedMeters()
@@ -78,12 +66,9 @@ public sealed partial class TimelineViewModel
         var list = new List<int>();
         var points = Meters.Points;
         for (int i = 1; i < points.Count; i++)
-            if (_selectedMeterBeats.Contains(points[i].Time)) list.Add(i);
+            if (Selection.MeterPoints.Contains(points[i].Time)) list.Add(i);
         return list;
     }
-
-    /// <summary>删掉已不存在的拍号点的选择, 返回是否有变化。</summary>
-    private bool PruneMeterSelection() => _selectedMeterBeats.RemoveWhere(t => Meters.IndexOf(t) < 0) > 0;
 
     /// <summary>拍号点在时间线上的时刻 (毫秒)。</summary>
     private double MeterMs(int index) => Rulers.ToMs(Meters.Points[index].Time);
@@ -97,18 +82,18 @@ public sealed partial class TimelineViewModel
         var time = Meters.Points[index].Time;
         if (toggle)
         {
-            if (!_selectedMeterBeats.Remove(time)) _selectedMeterBeats.Add(time);
-            RaiseSelectionChanged();
+            if (!Selection.MeterSet.Remove(time)) Selection.MeterSet.Add(time);
+            Selection.NotifyChanged();
             return;
         }
-        bool wasSelected = _selectedMeterBeats.Contains(time);
+        bool wasSelected = Selection.MeterPoints.Contains(time);
         if (!add && !wasSelected)
         {
-            _selectedKeyframes.Clear();
-            _selectedMeterBeats.Clear();
+            Selection.KeyframeSet.Clear();
+            Selection.MeterSet.Clear();
         }
-        _selectedMeterBeats.Add(time);
-        RaiseSelectionChanged();
+        Selection.MeterSet.Add(time);
+        Selection.NotifyChanged();
         if (!add)
         {
             Playhead.Ms = Grid.ClampTime(MeterMs(index));
@@ -125,11 +110,11 @@ public sealed partial class TimelineViewModel
     /// <summary>只选中时刻为 <paramref name="time"/> 的拍号点。</summary>
     private void SelectOnlyMeter(TimeRef time)
     {
-        if (_selectedKeyframes.Count == 0 && _selectedMeterBeats.Count == 1 && _selectedMeterBeats.Contains(time)) return;
-        _selectedKeyframes.Clear();
-        _selectedMeterBeats.Clear();
-        _selectedMeterBeats.Add(time);
-        RaiseSelectionChanged();
+        if (Selection.Keyframes.Count == 0 && Selection.MeterPoints.Count == 1 && Selection.MeterPoints.Contains(time)) return;
+        Selection.KeyframeSet.Clear();
+        Selection.MeterSet.Clear();
+        Selection.MeterSet.Add(time);
+        Selection.NotifyChanged();
     }
 
     // ---------------- 拖动拍号点 ----------------
@@ -170,8 +155,8 @@ public sealed partial class TimelineViewModel
         _meterDragCollapse = collapseOnClick;
         _meterDragMovesPlayhead = movePlayhead;
         _meterDragBase = points.ToList();
-        _meterDragItems = points.Where((p, i) => i > 0 && _selectedMeterBeats.Contains(p.Time)).ToList();
-        _meterDragKeptSelection = _selectedMeterBeats.Where(t => !_meterDragItems.Any(p => p.Time == t)).ToList();
+        _meterDragItems = points.Where((p, i) => i > 0 && Selection.MeterPoints.Contains(p.Time)).ToList();
+        _meterDragKeptSelection = Selection.MeterPoints.Where(t => !_meterDragItems.Any(p => p.Time == t)).ToList();
         _meterDragAnchor = index > 0 ? points[index] : null;
         _meterPressTime = points[index].Time;
         _meterDragAnchorTo = null;
@@ -245,10 +230,10 @@ public sealed partial class TimelineViewModel
         var cmd = new SetMetersCommand(Meters, points, MeterDragDescription);
         if (cmd.ChangesAnything) Session.Execute(cmd);
         _meterDragAnchorTo = anchorTo;
-        _selectedMeterBeats.Clear();
-        _selectedMeterBeats.UnionWith(_meterDragKeptSelection);
-        _selectedMeterBeats.UnionWith(moved.Select(p => p.Time));
-        RaiseSelectionChanged();
+        Selection.MeterSet.Clear();
+        Selection.MeterSet.UnionWith(_meterDragKeptSelection);
+        Selection.MeterSet.UnionWith(moved.Select(p => p.Time));
+        Selection.NotifyChanged();
     }
 
     /// <summary>松开: 拖动过就提交 (游标跟到锚点的新位置); 没拖动且按下时已和别的一起选中就只选它。</summary>
@@ -282,9 +267,9 @@ public sealed partial class TimelineViewModel
     {
         if (_drag is DragKind.MeterDrag)
         {
-            _selectedMeterBeats.Clear();
-            _selectedMeterBeats.UnionWith(_meterDragKeptSelection);
-            _selectedMeterBeats.UnionWith(_meterDragItems.Select(p => p.Time));
+            Selection.MeterSet.Clear();
+            Selection.MeterSet.UnionWith(_meterDragKeptSelection);
+            Selection.MeterSet.UnionWith(_meterDragItems.Select(p => p.Time));
         }
         ResetMeterDrag();
     }
@@ -292,14 +277,14 @@ public sealed partial class TimelineViewModel
     /// <summary>框选时把范围内的拍号点也选上 (拍号行在框选的纵向范围内时)。</summary>
     private void UpdateMarqueeMeters(double msA, double msB, double top, double bottom)
     {
-        _selectedMeterBeats.Clear();
-        _selectedMeterBeats.UnionWith(_marqueeMeterBase);
+        Selection.MeterSet.Clear();
+        Selection.MeterSet.UnionWith(_marqueeMeterBase);
         if (Rows.OfType<MeterRow>().FirstOrDefault() is not { } row || row.Bottom < top || row.Top > bottom) return;
         var points = Meters.Points;
         for (int i = 0; i < points.Count; i++)
         {
             double ms = MeterMs(i);
-            if (ms >= msA && ms <= msB) _selectedMeterBeats.Add(points[i].Time);
+            if (ms >= msA && ms <= msB) Selection.MeterSet.Add(points[i].Time);
         }
     }
 
@@ -312,7 +297,7 @@ public sealed partial class TimelineViewModel
     {
         if (RowAtY(y) is not MeterRow || MeterMarkerAt(x) is not (>= 0 and var index)) return null;
         var time = Meters.Points[index].Time;
-        if (!_selectedMeterBeats.Contains(time)) SelectOnlyMeter(time);
+        if (!Selection.MeterPoints.Contains(time)) SelectOnlyMeter(time);
         int deletable = DeletableSelectedMeters().Count;
         string header = deletable > 1 ? $"删除 {deletable} 个拍号点"
             : deletable == 0 && index == 0 ? "删除拍号点 (第 0 拍的基础拍号不能删除)"
@@ -335,8 +320,8 @@ public sealed partial class TimelineViewModel
         var meters = DeletableSelectedMeters();
         if (meters.Count == 0) return false;
         Session.Execute(new SetMetersCommand(Meters, Meters.Without(meters), "删除拍号点"));
-        _selectedMeterBeats.Clear();
-        RaiseSelectionChanged();
+        Selection.MeterSet.Clear();
+        Selection.NotifyChanged();
         return true;
     }
 
@@ -453,13 +438,13 @@ public sealed partial class TimelineViewModel
         var cmd = new SetMetersCommand(Meters, points, description);
         if (!cmd.ChangesAnything) return false;
         // 先记下 (执行后会清掉指向已不存在的拍号点的选择)
-        var follow = moved?.Where(m => _selectedMeterBeats.Contains(m.Key.Time)).ToList() ?? [];
+        var follow = moved?.Where(m => Selection.MeterPoints.Contains(m.Key.Time)).ToList() ?? [];
         Session.Execute(cmd);
         if (follow.Count > 0)
         {
-            foreach (var (from, _) in follow) _selectedMeterBeats.Remove(from.Time);
-            foreach (var (_, to) in follow) _selectedMeterBeats.Add(to.Time);
-            RaiseSelectionChanged();
+            foreach (var (from, _) in follow) Selection.MeterSet.Remove(from.Time);
+            foreach (var (_, to) in follow) Selection.MeterSet.Add(to.Time);
+            Selection.NotifyChanged();
         }
         return true;
     }
@@ -476,7 +461,7 @@ public sealed partial class TimelineViewModel
             if (!double.IsFinite(x) || x > ViewportWidth + 4) continue;
             // 左边看不见的点: 它的拍号一直到下一个点, 仍画文字 (贴在左边缘)
             if (x < -4 && i + 1 < points.Count && MsToX(MeterMs(i + 1)) < 40) continue;
-            result.Add(new MeterMarker(i, x, points[i].Signature.ToString(), i == at, _selectedMeterBeats.Contains(points[i].Time)));
+            result.Add(new MeterMarker(i, x, points[i].Signature.ToString(), i == at, Selection.MeterPoints.Contains(points[i].Time)));
         }
         return result;
     }

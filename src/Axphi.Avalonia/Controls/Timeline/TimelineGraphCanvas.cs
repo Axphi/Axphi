@@ -324,7 +324,7 @@ public sealed class TimelineGraphCanvas : TimelineCanvasBase
         for (; i < times.Count && times[i] <= msR; i++)
         {
             var k = kfs[i];
-            bool selected = vm.IsSelected(new KeyframeRef(row.Property, k));
+            bool selected = vm.Selection.IsSelected(new KeyframeRef(row.Property, k));
             var shape = k.Easing switch
             {
                 HoldEasing => P.HoldSquare,

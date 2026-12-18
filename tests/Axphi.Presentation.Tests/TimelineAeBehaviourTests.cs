@@ -144,7 +144,7 @@ public sealed class TimelineAeBehaviourTests
             {
                 double kx = t.MsToX(times[i]);
                 bool inside = kx + reach >= l && kx - reach <= r && cy + reach >= top && cy - reach <= bottom;
-                Assert.AreEqual(inside, t.IsSelected(new KeyframeRef(row.Property, kfs[i])),
+                Assert.AreEqual(inside, t.Selection.IsSelected(new KeyframeRef(row.Property, kfs[i])),
                     $"{row.Name} @ {times[i]}ms: 画出来的框{(inside ? "包含" : "不包含")}它");
             }
         }
@@ -162,7 +162,7 @@ public sealed class TimelineAeBehaviourTests
 
         t.GraphPointerPressed(250, y - 8, InputModifiers.None, PointerButton.Left, 1); // 2500ms, 空白处
         t.GraphPointerMoved(350, y + 8, InputModifiers.None); // 到 3500ms
-        Assert.HasCount(1, t.SelectedKeyframes);
+        Assert.HasCount(1, t.Selection.Keyframes);
         AssertMarqueeMatchesSelection(t);
 
         // 指针不动, Shift+滚轮横向滚动 300px (3000ms): 起点留在 2500ms, 框伸长到 6500ms
@@ -171,7 +171,7 @@ public sealed class TimelineAeBehaviourTests
         var (x0, _, x1, _) = t.Marquee!.Value;
         Assert.AreEqual(-50, x0, 1e-6, "起点跟着内容移动");
         Assert.AreEqual(350, x1, 1e-6);
-        Assert.HasCount(2, t.SelectedKeyframes, "3000 和 5000ms, 随滚动立即更新");
+        Assert.HasCount(2, t.Selection.Keyframes, "3000 和 5000ms, 随滚动立即更新");
         AssertMarqueeMatchesSelection(t);
 
         // Alt+滚轮缩放也一样
@@ -203,14 +203,14 @@ public sealed class TimelineAeBehaviourTests
         t.GraphPointerPressed(100, y0, InputModifiers.None, PointerButton.Left, 1); // 1000ms
         t.GraphPointerMoved(300, y0 + 30, InputModifiers.None);
         AssertMarqueeMatchesSelection(t);
-        int before = t.SelectedKeyframes.Count;
+        int before = t.Selection.Keyframes.Count;
         Assert.IsGreaterThanOrEqualTo(1, before);
 
         // 滚轮向下滚: 起点留在第一条线的旋转行上 (随内容上移), 框向下伸长, 选中更多
         t.Wheel(300, 0, -6, InputModifiers.None, overRuler: false); // 合法模式也有缩放行: 滚够一条线的高度
         Assert.IsGreaterThan(0, t.ScrollY);
         Assert.AreEqual(firstRot.Top + firstRot.Height / 2 - 9 - t.ScrollY, t.Marquee!.Value.Y0, 1e-6);
-        Assert.IsGreaterThan(before, t.SelectedKeyframes.Count);
+        Assert.IsGreaterThan(before, t.Selection.Keyframes.Count);
         AssertMarqueeMatchesSelection(t);
 
         // 指针拖到视图下面: 纵向自动滚动, 框继续伸长
@@ -221,10 +221,10 @@ public sealed class TimelineAeBehaviourTests
         AssertMarqueeMatchesSelection(t);
         while (t.AutoScrollTick()) { }
         AssertMarqueeMatchesSelection(t);
-        Assert.HasCount(lines.Count * 2, t.SelectedKeyframes, "一直滚到底: 全部框住");
-        CollectionAssert.AreEquivalent(lines, t.SelectedLines.ToList(), "框到的关键帧所在的图层都选中 (同 AE)");
+        Assert.HasCount(lines.Count * 2, t.Selection.Keyframes, "一直滚到底: 全部框住");
+        CollectionAssert.AreEquivalent(lines, t.Selection.Lines.ToList(), "框到的关键帧所在的图层都选中 (同 AE)");
         t.GraphPointerReleased(300, 420, InputModifiers.None);
-        Assert.HasCount(lines.Count * 2, t.SelectedKeyframes);
+        Assert.HasCount(lines.Count * 2, t.Selection.Keyframes);
     }
 
     [TestMethod]
@@ -240,10 +240,10 @@ public sealed class TimelineAeBehaviourTests
         // 框只碰到行的上沿 (离菱形还远): 不选
         t.GraphPointerPressed(100, top - 20, InputModifiers.None, PointerButton.Left, 1);
         t.GraphPointerMoved(300, top + 2, InputModifiers.None);
-        Assert.IsEmpty(t.SelectedKeyframes);
+        Assert.IsEmpty(t.Selection.Keyframes);
         AssertMarqueeMatchesSelection(t);
         t.GraphPointerMoved(300, CenterY(t, row) - 3, InputModifiers.None);
-        Assert.HasCount(1, t.SelectedKeyframes);
+        Assert.HasCount(1, t.Selection.Keyframes);
         AssertMarqueeMatchesSelection(t);
         t.GraphPointerReleased(300, CenterY(t, row) - 3, InputModifiers.None);
     }
@@ -264,16 +264,16 @@ public sealed class TimelineAeBehaviourTests
         double ya = CenterY(t, Row(t, a, "rotation")), yb = CenterY(t, Row(t, b, "opacity"));
         t.GraphPointerPressed(100, ya, InputModifiers.None, PointerButton.Left, 1);
         t.GraphPointerReleased(100, ya, InputModifiers.None);
-        CollectionAssert.AreEqual(new[] { a }, t.SelectedLines.ToList());
+        CollectionAssert.AreEqual(new[] { a }, t.Selection.Lines.ToList());
 
         t.GraphPointerPressed(200, yb, InputModifiers.Shift, PointerButton.Left, 1);
         t.GraphPointerReleased(200, yb, InputModifiers.Shift);
-        CollectionAssert.AreEquivalent(new[] { a, b }, t.SelectedLines.ToList());
-        Assert.HasCount(2, t.SelectedKeyframes);
+        CollectionAssert.AreEquivalent(new[] { a, b }, t.Selection.Lines.ToList());
+        Assert.HasCount(2, t.Selection.Keyframes);
 
         t.GraphPointerPressed(200, yb, InputModifiers.None, PointerButton.Left, 1);
         t.GraphPointerReleased(200, yb, InputModifiers.None);
-        CollectionAssert.AreEqual(new[] { b }, t.SelectedLines.ToList(), "单击 (不拖动) 只选它和它的图层");
+        CollectionAssert.AreEqual(new[] { b }, t.Selection.Lines.ToList(), "单击 (不拖动) 只选它和它的图层");
     }
 
     [TestMethod]
@@ -286,7 +286,7 @@ public sealed class TimelineAeBehaviourTests
         a.Properties.Rotation.Add(new Keyframe<double>(TimeRef.Ms(2000), 2));
         s.MarkDirty();
         ExpandAll(t);
-        t.SelectLine(b, toggle: false);
+        t.Selection.SelectLine(b, toggle: false);
 
         var row = Row(t, a, "rotation");
         double nameX = t.Layout.NameX(row.Depth) + 4;
@@ -294,12 +294,12 @@ public sealed class TimelineAeBehaviourTests
         t.HeaderPointerPressed(nameX, CenterY(t, row), InputModifiers.None, PointerButton.Left, 1);
         t.HeaderPointerReleased(nameX, CenterY(t, row), InputModifiers.None);
         Assert.IsTrue(t.IsSelected(Row(t, a, "rotation")));
-        Assert.HasCount(2, t.SelectedKeyframes);
-        CollectionAssert.AreEqual(new[] { a }, t.SelectedLines.ToList());
+        Assert.HasCount(2, t.Selection.Keyframes);
+        CollectionAssert.AreEqual(new[] { a }, t.Selection.Lines.ToList());
 
         // 单击图层: 属性取消选中
         t.SelectRow(t.Rows.OfType<LineRow>().First(r => ReferenceEquals(r.Line, b)), false, false);
-        Assert.IsEmpty(t.SelectedProperties);
+        Assert.IsEmpty(t.Selection.Properties);
     }
 
     // ================= 4. U / UU =================
@@ -315,7 +315,7 @@ public sealed class TimelineAeBehaviourTests
         b.Properties.Opacity.ExpressionText = "value * 0.5"; // 只有表达式 (停用的也算)
         b.Properties.Opacity.ExpressionEnabled = false;
         s.MarkDirty();
-        t.ClearLayerSelection();
+        t.Selection.ClearLayers();
         var clock = 0L;
         t.RevealClock = () => clock;
 
@@ -342,7 +342,7 @@ public sealed class TimelineAeBehaviourTests
         a.Properties.Position.Add(new Keyframe<Vec2>(TimeRef.Ms(1000), new Vec2(1, 2)));
         b.Properties.Rotation.Add(new Keyframe<double>(TimeRef.Ms(1000), 1));
         s.MarkDirty();
-        t.SelectLine(a, toggle: false);
+        t.Selection.SelectLine(a, toggle: false);
         t.RevealClock = () => 0;
 
         t.RevealAnimatedPropertiesCommand.Execute(null);
@@ -369,7 +369,7 @@ public sealed class TimelineAeBehaviourTests
         a.Properties.Rotation.Add(new Keyframe<double>(TimeRef.Ms(1000), 1));
         a.Properties.Opacity.InitialValue = 0.5; // 改过的值, 没有关键帧
         s.MarkDirty();
-        t.ClearLayerSelection();
+        t.Selection.ClearLayers();
         long clock = 10_000;
         t.RevealClock = () => clock;
 

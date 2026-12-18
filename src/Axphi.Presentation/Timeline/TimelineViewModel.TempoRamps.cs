@@ -225,19 +225,18 @@ public sealed partial class TimelineViewModel
 
     // ================= 修改 =================
 
-    /// <summary>把起点关键帧 <paramref name="start"/> 换成 <paramref name="changed"/> (一步撤销), 跟踪悬停、编辑中的引用和选择。返回新关键帧。</summary>
+    /// <summary>把起点关键帧 <paramref name="start"/> 换成 <paramref name="changed"/> (一步撤销), 跟踪悬停、编辑中的引用 (选择自动跟着换, 见 SelectionService)。返回新关键帧。</summary>
     private TempoKeyframe? ReplaceTempoKeyframe(TempoKeyframe start, TempoKeyframe changed, string description, string? mergeKey = null)
     {
         if (Chart.Tempo.IndexOf(start) < 0) return null;
         if (changed.SameCurve(start) && changed.Bpm == start.Bpm && changed.Time == start.Time) return start;
-        // 先把引用换成新关键帧再执行 (执行后时间线会清理失效的选择)
+        // 先把引用换成新关键帧再执行
         if (ReferenceEquals(_rampHover, start)) _rampHover = changed;
         if (ReferenceEquals(_rampEditor, start)) _rampEditor = changed;
         if (ReferenceEquals(_blendDragKey, start)) _blendDragKey = changed;
-        bool selected = _selectedKeyframes.Contains(new KeyframeRef(Chart.TempoProperty, start));
-        ReplaceSelected(Chart.TempoProperty, start, changed);
+        bool selected = Selection.IsSelected(new KeyframeRef(Chart.TempoProperty, start));
         Session.Execute(new KeyframesCommand(description, [new KeyframeChange(Chart.TempoProperty, start, changed)], mergeKey));
-        if (selected) RaiseSelectionChanged();
+        if (selected) Selection.NotifyChanged();
         Invalidate();
         return changed;
     }

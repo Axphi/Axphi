@@ -43,8 +43,8 @@ public sealed class ClipboardTests
         t.SetViewport(1000, 400);
         t.ScrollTo(ms: 0, y: 0);
         var notes = t.Notes; // 同一份选择 (应用里时间线、预览、判定线编辑区、剪贴板共用)
-        var editor = new LineEditorViewModel(s, t.Playhead, t.Grid, t, notes);
-        return new Env(s, t, notes, editor, new ClipboardController(s, t.Grid, t, notes, editor, clipboard));
+        var editor = new LineEditorViewModel(s, t.Playhead, t.Grid, t.Selection, t, notes);
+        return new Env(s, t, notes, editor, new ClipboardController(s, t.Grid, t.Selection, t, notes, editor, clipboard));
     }
 
     private static JudgeLine AddLine(Env e, string name, LineGroup? group = null)
@@ -68,8 +68,8 @@ public sealed class ClipboardTests
         parent.ParentId = outside.Id;
         child.ParentId = parent.Id;
         parent.AddNote(new Note(NoteKind.Tap, TimeRef.Beat(1)));
-        a.T.SelectLine(parent, toggle: false);
-        a.T.SelectLine(child, toggle: true);
+        a.T.Selection.SelectLine(parent, toggle: false);
+        a.T.Selection.SelectLine(child, toggle: true);
 
         await a.C.CopyCommand.ExecuteAsync(null);
         Assert.IsTrue(ClipboardPayload.LooksLikePayload(clipboard.Text));
@@ -77,7 +77,7 @@ public sealed class ClipboardTests
         var b = Create(clipboard);
         var first = b.Chart.Lines[0];
         var last = AddLine(b, "最后");
-        b.T.SelectLine(first, toggle: false);
+        b.T.Selection.SelectLine(first, toggle: false);
         await b.C.PasteCommand.ExecuteAsync(null);
 
         Assert.HasCount(4, b.Chart.Lines);
@@ -90,7 +90,7 @@ public sealed class ClipboardTests
         Assert.AreEqual(p.Id, c.ParentId);
         Assert.HasCount(1, p.Notes);
         Assert.AreNotEqual(parent.Notes[0].Id, p.Notes[0].Id);
-        CollectionAssert.AreEquivalent(new[] { p, c }, b.T.SelectedLines.ToList(), "粘贴后选中新图层");
+        CollectionAssert.AreEquivalent(new[] { p, c }, b.T.Selection.Lines.ToList(), "粘贴后选中新图层");
 
         Assert.AreEqual("粘贴图层", b.S.History.UndoDescription);
         b.S.History.Undo();
@@ -107,7 +107,7 @@ public sealed class ClipboardTests
         a.Chart.Layout.Add(group);
         AddLine(a, "甲", group);
         AddLine(a, "乙", group);
-        a.T.SelectNodes([group]);
+        a.T.Selection.SelectNodes([group]);
         await a.C.CopyCommand.ExecuteAsync(null);
 
         var b = Create(clipboard);
@@ -116,7 +116,7 @@ public sealed class ClipboardTests
         Assert.AreEqual("组", g.Name);
         CollectionAssert.AreEqual(new[] { "甲", "乙" },
             g.Children.OfType<LineTrack>().Select(t => b.Chart.FindLine(t.LineId)!.Name).ToList());
-        Assert.AreSame(g, b.T.SelectedNodes.Single());
+        Assert.AreSame(g, b.T.Selection.Nodes.Single());
 
         b.S.History.Undo();
         Assert.HasCount(1, b.Chart.Lines);
@@ -133,14 +133,14 @@ public sealed class ClipboardTests
         var tail = AddLine(e, "尾");
         line.ParentId = root.Id;
         line.Properties.Rotation.Add(new Keyframe<double>(TimeRef.Beat(1), 45));
-        e.T.SelectLine(line, toggle: false);
+        e.T.Selection.SelectLine(line, toggle: false);
 
         Assert.IsTrue(e.C.DuplicateCommand.CanExecute(null));
         e.C.DuplicateCommand.Execute(null);
 
         Assert.AreEqual("别的东西", clipboard.Text);
         Assert.HasCount(4, e.Chart.Lines);
-        var copy = e.T.SelectedLines.Single();
+        var copy = e.T.Selection.Lines.Single();
         Assert.AreNotSame(line, copy);
         Assert.AreEqual("子1", copy.Name, "重复出来的重新编号");
         Assert.AreEqual(root.Id, copy.ParentId, "原地重复时保留父级");
@@ -159,7 +159,7 @@ public sealed class ClipboardTests
     {
         var e = Create(new FakeClipboard());
         Assert.IsFalse(e.C.DuplicateCommand.CanExecute(null));
-        e.T.SelectLine(e.Chart.Lines[0], toggle: false);
+        e.T.Selection.SelectLine(e.Chart.Lines[0], toggle: false);
         Assert.IsTrue(e.C.DuplicateCommand.CanExecute(null));
     }
 
@@ -169,7 +169,7 @@ public sealed class ClipboardTests
         var clipboard = new FakeClipboard();
         var e = Create(clipboard);
         var line = AddLine(e, "剪我");
-        e.T.SelectLine(line, toggle: false);
+        e.T.Selection.SelectLine(line, toggle: false);
 
         await e.C.CutCommand.ExecuteAsync(null);
         Assert.AreEqual(ClipboardKind.Layers, ClipboardPayload.TryParse(clipboard.Text)!.Kind);
@@ -185,7 +185,7 @@ public sealed class ClipboardTests
     {
         var e = Create(new FakeClipboard { Fail = true });
         var line = e.Chart.Lines[0];
-        e.T.SelectLine(line, toggle: false);
+        e.T.Selection.SelectLine(line, toggle: false);
         await e.C.CutCommand.ExecuteAsync(null);
         Assert.AreSame(line, e.Chart.FindLine(line.Id));
         Assert.IsFalse(e.S.History.CanUndo);
@@ -211,7 +211,7 @@ public sealed class ClipboardTests
         var k1 = new Keyframe<double>(TimeRef.Ms(1500), 20);
         src.Properties.Rotation.Add(k0);
         src.Properties.Rotation.Add(k1);
-        a.T.SelectKeyframes([new KeyframeRef(src.Properties.Rotation, k0), new KeyframeRef(src.Properties.Rotation, k1)]);
+        a.T.Selection.SelectKeyframes([new KeyframeRef(src.Properties.Rotation, k0), new KeyframeRef(src.Properties.Rotation, k1)]);
         await a.C.CopyCommand.ExecuteAsync(null);
         Assert.AreEqual(ClipboardKind.Keyframes, ClipboardPayload.TryParse(clipboard.Text)!.Kind);
 
@@ -221,7 +221,7 @@ public sealed class ClipboardTests
         var other = new Keyframe<double>(TimeRef.Beat(10), 5);
         dst.Properties.Rotation.Add(existing);
         dst.Properties.Rotation.Add(other);
-        b.T.SelectLine(dst, toggle: false);
+        b.T.Selection.SelectLine(dst, toggle: false);
         b.T.Playhead.Ms = 3000; // 拍 3
 
         await b.C.PasteCommand.ExecuteAsync(null);
@@ -236,7 +236,7 @@ public sealed class ClipboardTests
         Assert.AreEqual(TimeRef.Ms(3500), kfs[1].Time);
         Assert.AreSame(other, kfs[2]);
         Assert.IsTrue(b.T.IsLineExpanded(dst));
-        Assert.HasCount(2, b.T.SelectedKeyframes);
+        Assert.HasCount(2, b.T.Selection.Keyframes);
 
         Assert.AreEqual("粘贴关键帧", b.S.History.UndoDescription);
         b.S.History.Undo();
@@ -251,11 +251,11 @@ public sealed class ClipboardTests
         var line = e.Chart.Lines[0];
         var k = new Keyframe<Vec2>(TimeRef.Beat(0), new Vec2(1, 1));
         line.Properties.Position.Add(k);
-        e.T.SelectKeyframes([new KeyframeRef(line.Properties.Position, k)]);
+        e.T.Selection.SelectKeyframes([new KeyframeRef(line.Properties.Position, k)]);
         await e.C.CopyCommand.ExecuteAsync(null);
 
-        e.T.ClearLayerSelection();
-        e.T.ClearKeyframeSelection();
+        e.T.Selection.ClearLayers();
+        e.T.Selection.ClearKeyframes();
         e.T.Playhead.Ms = 1000;
         await e.C.PasteCommand.ExecuteAsync(null);
 
@@ -275,12 +275,12 @@ public sealed class ClipboardTests
         var c = AddLine(e, "C");
         var k = new Keyframe<double>(TimeRef.Beat(0), 0.5);
         a.Properties.Opacity.Add(k);
-        e.T.SelectKeyframes([new KeyframeRef(a.Properties.Opacity, k)]);
+        e.T.Selection.SelectKeyframes([new KeyframeRef(a.Properties.Opacity, k)]);
         await e.C.CopyCommand.ExecuteAsync(null);
 
-        e.T.ClearKeyframeSelection();
-        e.T.SelectLine(b, toggle: false);
-        e.T.SelectLine(c, toggle: true);
+        e.T.Selection.ClearKeyframes();
+        e.T.Selection.SelectLine(b, toggle: false);
+        e.T.Selection.SelectLine(c, toggle: true);
         await e.C.PasteCommand.ExecuteAsync(null);
 
         Assert.AreEqual(0.5, b.Properties.Opacity.Keyframes.Single().Value);
@@ -299,7 +299,7 @@ public sealed class ClipboardTests
         var a = Create(clipboard);
         var k = new TempoKeyframe(TimeRef.Beat(4), 200);
         a.Chart.Tempo.AddKeyframe(k);
-        a.T.SelectKeyframes([new KeyframeRef(a.Chart.TempoProperty, k)]);
+        a.T.Selection.SelectKeyframes([new KeyframeRef(a.Chart.TempoProperty, k)]);
         await a.C.CopyCommand.ExecuteAsync(null);
 
         var b = Create(clipboard, bpm: 60);
@@ -324,7 +324,7 @@ public sealed class ClipboardTests
         var k1 = new TempoKeyframe(TimeRef.Beat(4), 120) { Easing = curve, Steps = 24, Blend = 0.4 };
         var k2 = new TempoKeyframe(TimeRef.Beat(8), 180);
         a.Chart.Tempo.SetKeyframes([k1, k2]);
-        a.T.SelectKeyframes([new KeyframeRef(a.Chart.TempoProperty, k1), new KeyframeRef(a.Chart.TempoProperty, k2)]);
+        a.T.Selection.SelectKeyframes([new KeyframeRef(a.Chart.TempoProperty, k1), new KeyframeRef(a.Chart.TempoProperty, k2)]);
         await a.C.CopyCommand.ExecuteAsync(null);
 
         var b = Create(clipboard);
@@ -349,7 +349,7 @@ public sealed class ClipboardTests
         var line = e.Chart.Lines[0];
         var k = new Keyframe<double>(TimeRef.Beat(1), 30);
         line.Properties.Rotation.Add(k);
-        e.T.SelectKeyframes([new KeyframeRef(line.Properties.Rotation, k)]);
+        e.T.Selection.SelectKeyframes([new KeyframeRef(line.Properties.Rotation, k)]);
 
         await e.C.CutCommand.ExecuteAsync(null);
         Assert.IsFalse(line.Properties.Rotation.IsAnimated);
@@ -371,14 +371,14 @@ public sealed class ClipboardTests
         line.AddNote(n1);
         line.AddNote(n2);
         a.S.MarkDirty();
-        a.T.SelectLine(line, toggle: false); // 也选了图层, 但 note 优先
+        a.T.Selection.SelectLine(line, toggle: false); // 也选了图层, 但 note 优先
         a.Notes.Set([n1, n2]);
         await a.C.CopyCommand.ExecuteAsync(null);
         Assert.AreEqual(ClipboardKind.Notes, ClipboardPayload.TryParse(clipboard.Text)!.Kind);
 
         var b = Create(clipboard);
         var target = AddLine(b, "目标");
-        b.T.SelectLine(target, toggle: false);
+        b.T.Selection.SelectLine(target, toggle: false);
         Assert.AreSame(target, b.Editor.ActiveLine);
         b.T.Playhead.Ms = 500; // 拍 1
         await b.C.PasteCommand.ExecuteAsync(null);
@@ -451,7 +451,7 @@ public sealed class ClipboardTests
             e.T.GraphPointerPressed(x, y, m, PointerButton.Left, 1);
             e.T.GraphPointerReleased(x, y, m);
         }
-        Assert.HasCount(3, e.T.SelectedKeyframes);
+        Assert.HasCount(3, e.T.Selection.Keyframes);
     }
 
     [TestMethod]
@@ -460,7 +460,7 @@ public sealed class ClipboardTests
         var clipboard = new FakeClipboard();
         var (e, a, b) = TwoAnimatedLayers(clipboard);
         ClickSelectAll(e, a, b);
-        CollectionAssert.AreEquivalent(new[] { a, b }, e.T.SelectedLines.ToList(), "选中关键帧也选中了图层");
+        CollectionAssert.AreEquivalent(new[] { a, b }, e.T.Selection.Lines.ToList(), "选中关键帧也选中了图层");
         await e.C.CopyCommand.ExecuteAsync(null);
         StringAssert.Contains(clipboard.Text, "\"layers\"");
 
@@ -477,8 +477,8 @@ public sealed class ClipboardTests
         Assert.AreEqual(0.25, rb[1].Value);
         Assert.IsFalse(a.Properties.Opacity.IsAnimated);
         Assert.IsFalse(b.Properties.Rotation.IsAnimated);
-        Assert.HasCount(3, e.T.SelectedKeyframes, "粘贴的关键帧选中");
-        CollectionAssert.AreEquivalent(new[] { a, b }, e.T.SelectedLines.ToList());
+        Assert.HasCount(3, e.T.Selection.Keyframes, "粘贴的关键帧选中");
+        CollectionAssert.AreEquivalent(new[] { a, b }, e.T.Selection.Lines.ToList());
 
         e.S.History.Undo();
         Assert.HasCount(2, a.Properties.Rotation.Keyframes);
@@ -496,8 +496,8 @@ public sealed class ClipboardTests
         await e.C.CopyCommand.ExecuteAsync(null);
 
         // 选中的顺序和叠放顺序相反: 仍按叠放顺序 (从上到下) 对应 A → C, B → D
-        e.T.SelectLine(d, toggle: false);
-        e.T.SelectLine(c, toggle: true);
+        e.T.Selection.SelectLine(d, toggle: false);
+        e.T.Selection.SelectLine(c, toggle: true);
         e.T.Playhead.Ms = 0;
         await e.C.PasteCommand.ExecuteAsync(null);
 
@@ -517,7 +517,7 @@ public sealed class ClipboardTests
         ClickSelectAll(e, a, b);
         await e.C.CopyCommand.ExecuteAsync(null);
 
-        e.T.SelectLine(c, toggle: false);
+        e.T.Selection.SelectLine(c, toggle: false);
         await e.C.PasteCommand.ExecuteAsync(null);
         Assert.HasCount(2, c.Properties.Rotation.Keyframes, "第一个来源 (A) → C");
         Assert.IsFalse(c.Properties.Opacity.IsAnimated, "B 的关键帧没有对应的图层, 不粘 (不会混进 C)");
@@ -535,7 +535,7 @@ public sealed class ClipboardTests
         e.T.ExpandLine(a);
         e.T.ExpandLine(b);
         e.T.SelectProperty(PropRow(e, a, "rotation"), toggle: false);
-        Assert.HasCount(1, e.T.SelectedKeyframes, "单击属性名选中它的关键帧");
+        Assert.HasCount(1, e.T.Selection.Keyframes, "单击属性名选中它的关键帧");
         await e.C.CopyCommand.ExecuteAsync(null);
 
         e.T.SelectProperty(PropRow(e, b, "opacity"), toggle: false);
@@ -594,24 +594,24 @@ public sealed class ClipboardTests
         var a = AddLine(e, "aaaa");
         var nul = AddLine(e, "空对象线 2");
 
-        e.T.SelectLine(root, toggle: false);
+        e.T.Selection.SelectLine(root, toggle: false);
         e.C.DuplicateCommand.Execute(null);
-        Assert.AreEqual("31", e.T.SelectedLines.Single().Name, "\"24\" → 已有 25~30 → 31");
+        Assert.AreEqual("31", e.T.Selection.Lines.Single().Name, "\"24\" → 已有 25~30 → 31");
 
-        e.T.SelectLine(a, toggle: false);
+        e.T.Selection.SelectLine(a, toggle: false);
         e.C.DuplicateCommand.Execute(null);
-        var a1 = e.T.SelectedLines.Single();
+        var a1 = e.T.Selection.Lines.Single();
         Assert.AreEqual("aaaa1", a1.Name);
-        e.T.SelectLine(a, toggle: false);
+        e.T.Selection.SelectLine(a, toggle: false);
         e.C.DuplicateCommand.Execute(null);
-        Assert.AreEqual("aaaa2", e.T.SelectedLines.Single().Name, "再重复 aaaa");
+        Assert.AreEqual("aaaa2", e.T.Selection.Lines.Single().Name, "再重复 aaaa");
 
         // 一次重复多条: 各自编号, 互不相同
-        e.T.SelectLine(a, toggle: false);
-        e.T.SelectLine(a1, toggle: true);
-        e.T.SelectLine(nul, toggle: true);
+        e.T.Selection.SelectLine(a, toggle: false);
+        e.T.Selection.SelectLine(a1, toggle: true);
+        e.T.Selection.SelectLine(nul, toggle: true);
         e.C.DuplicateCommand.Execute(null);
-        CollectionAssert.AreEquivalent(new[] { "aaaa3", "aaaa4", "空对象线 3" }, e.T.SelectedLines.Select(l => l.Name).ToArray());
+        CollectionAssert.AreEquivalent(new[] { "aaaa3", "aaaa4", "空对象线 3" }, e.T.Selection.Lines.Select(l => l.Name).ToArray());
         Assert.AreEqual("aaaa", a.Name, "原来的线不改名");
         Assert.AreEqual("重复图层", e.S.History.UndoDescription);
         e.S.History.Undo();
@@ -625,9 +625,9 @@ public sealed class ClipboardTests
         var group = new LineGroup { Name = "线组 1" };
         e.Chart.Layout.Add(group);
         var x = AddLine(e, "x", group);
-        e.T.SelectNodes([group]);
+        e.T.Selection.SelectNodes([group]);
         e.C.DuplicateCommand.Execute(null);
-        var copy = (LineGroup)e.T.SelectedNodes.Single();
+        var copy = (LineGroup)e.T.Selection.Nodes.Single();
         Assert.AreNotSame(group, copy);
         Assert.AreEqual("线组 2", copy.Name);
         var inner = e.Chart.FindLine(((LineTrack)copy.Children.Single()).LineId)!;
@@ -662,13 +662,13 @@ public sealed class ClipboardTests
         e.T.GraphPointerReleased(e.T.MsToX(1000), y, InputModifiers.None);
         e.T.GraphPointerPressed(e.T.MsToX(2000), y, InputModifiers.Shift, PointerButton.Left, 1);
         e.T.GraphPointerReleased(e.T.MsToX(2000), y, InputModifiers.Shift);
-        Assert.HasCount(2, e.T.SelectedKeyframes);
-        CollectionAssert.AreEqual(new[] { a }, e.T.SelectedLines.ToArray(), "选中关键帧也选中了它的图层");
+        Assert.HasCount(2, e.T.Selection.Keyframes);
+        CollectionAssert.AreEqual(new[] { a }, e.T.Selection.Lines.ToArray(), "选中关键帧也选中了它的图层");
 
         await e.C.CopyCommand.ExecuteAsync(null);
         Assert.AreEqual(ClipboardKind.Keyframes, ClipboardPayload.TryParse(clipboard.Text)!.Kind);
 
-        e.T.SelectLine(b, toggle: false);
+        e.T.Selection.SelectLine(b, toggle: false);
         e.T.Playhead.Ms = 3000;
         await e.C.PasteCommand.ExecuteAsync(null);
         Assert.IsEmpty(b.Notes, "没有粘贴出 note");
@@ -697,14 +697,14 @@ public sealed class ClipboardTests
         e.T.GraphPointerPressed(e.T.MsToX(500), y0, InputModifiers.None, PointerButton.Left, 1);
         e.T.GraphPointerMoved(e.T.MsToX(2500), y1, InputModifiers.None);
         e.T.GraphPointerReleased(e.T.MsToX(2500), y1, InputModifiers.None);
-        Assert.HasCount(2, e.T.SelectedKeyframes);
+        Assert.HasCount(2, e.T.Selection.Keyframes);
         Assert.AreEqual(1, e.Notes.Count, "note 也框到了");
 
         await e.C.CopyCommand.ExecuteAsync(null);
         var payload = ClipboardPayload.TryParse(clipboard.Text)!;
         Assert.AreEqual(ClipboardKind.Mixed, payload.Kind, "关键帧和 note 一起复制");
         Assert.AreEqual(3, payload.Count);
-        e.T.SelectLine(b, toggle: false);
+        e.T.Selection.SelectLine(b, toggle: false);
         Assert.AreSame(b, e.Editor.ActiveLine);
         e.T.Playhead.Ms = 4000;
         await e.C.PasteCommand.ExecuteAsync(null);
@@ -713,7 +713,7 @@ public sealed class ClipboardTests
         Assert.AreEqual(4500, e.Chart.Rulers.ToMs(b.Notes.Single().HitTime), 1e-6, "note 和关键帧的相对时间不变");
         Assert.HasCount(1, a.Notes);
         Assert.AreEqual("粘贴关键帧和 note", e.S.History.UndoDescription);
-        Assert.HasCount(2, e.T.SelectedKeyframes, "粘贴后选中新的关键帧和 note");
+        Assert.HasCount(2, e.T.Selection.Keyframes, "粘贴后选中新的关键帧和 note");
         CollectionAssert.AreEqual(b.Notes.ToArray(), e.Notes.Items.ToArray());
 
         e.S.History.Undo(); // 一步撤销
@@ -731,10 +731,10 @@ public sealed class ClipboardTests
         a.AddNote(note);
         a.Properties.Rotation.Add(new Keyframe<double>(TimeRef.Ms(1000), 10));
         e.S.MarkDirty();
-        e.T.SelectKeyframes([new KeyframeRef(a.Properties.Rotation, a.Properties.Rotation.Keyframes[0])]);
+        e.T.Selection.SelectKeyframes([new KeyframeRef(a.Properties.Rotation, a.Properties.Rotation.Keyframes[0])]);
 
         e.Notes.Set([note]); // 然后在预览 / 判定线编辑区里选中 note
-        Assert.IsEmpty(e.T.SelectedKeyframes, "之前选的关键帧取消选中");
+        Assert.IsEmpty(e.T.Selection.Keyframes, "之前选的关键帧取消选中");
         await e.C.CopyCommand.ExecuteAsync(null);
         Assert.AreEqual(ClipboardKind.Notes, ClipboardPayload.TryParse(clipboard.Text)!.Kind);
 
@@ -742,11 +742,11 @@ public sealed class ClipboardTests
         note.Properties.Rotation.Add(new Keyframe<double>(TimeRef.Ms(500), 1));
         e.S.MarkDirty();
         var own = new KeyframeRef(note.Properties.Rotation, note.Properties.Rotation.Keyframes[0]);
-        e.T.SelectKeyframes([own]);
+        e.T.Selection.SelectKeyframes([own]);
         e.Notes.Set([note]);
         e.Notes.Clear();
         e.Notes.Set([note]);
-        CollectionAssert.AreEqual(new[] { own }, e.T.SelectedKeyframes.ToArray());
+        CollectionAssert.AreEqual(new[] { own }, e.T.Selection.Keyframes.ToArray());
         await e.C.CopyCommand.ExecuteAsync(null);
         Assert.AreEqual(ClipboardKind.Keyframes, ClipboardPayload.TryParse(clipboard.Text)!.Kind, "选中了 note 的关键帧: 复制关键帧");
     }
@@ -773,14 +773,14 @@ public sealed class ClipboardTests
         e.T.GraphPointerPressed(e.T.MsToX(2500), y, InputModifiers.Shift, PointerButton.Left, 1);
         e.T.GraphPointerReleased(e.T.MsToX(2500), y, InputModifiers.Shift);
         e.Notes.Add([note]);
-        Assert.HasCount(2, e.T.SelectedKeyframes, "加选 note 不取消选中关键帧");
+        Assert.HasCount(2, e.T.Selection.Keyframes, "加选 note 不取消选中关键帧");
         Assert.AreEqual(1, e.Notes.Count);
 
         await e.C.CopyCommand.ExecuteAsync(null);
         Assert.AreEqual(ClipboardKind.Mixed, ClipboardPayload.TryParse(clipboard.Text)!.Kind);
 
         // 粘到另一条线: 最早的 (note, 第 2 拍) 落在游标上, 关键帧在同名属性上, note 在目标线上
-        e.T.SelectLine(b, toggle: false);
+        e.T.Selection.SelectLine(b, toggle: false);
         e.T.Playhead.Ms = 2000; // 第 4 拍
         int undo = e.S.History.UndoCount;
         await e.C.PasteCommand.ExecuteAsync(null);
@@ -794,7 +794,7 @@ public sealed class ClipboardTests
         Assert.HasCount(3, a.Properties.Rotation.Keyframes);
 
         // 粘回同一条线 (第 12 拍)
-        e.T.SelectLine(a, toggle: false);
+        e.T.Selection.SelectLine(a, toggle: false);
         e.T.Playhead.Ms = 6000;
         await e.C.PasteCommand.ExecuteAsync(null);
         Assert.HasCount(2, a.Notes);
@@ -815,7 +815,7 @@ public sealed class ClipboardTests
         var k = new Keyframe<double>(TimeRef.Ms(1000), 10);
         a.Properties.Rotation.Add(k);
         e.S.MarkDirty();
-        e.T.SelectKeyframes([new KeyframeRef(a.Properties.Rotation, k)]);
+        e.T.Selection.SelectKeyframes([new KeyframeRef(a.Properties.Rotation, k)]);
         e.Notes.Add([note]);
         int undo = e.S.History.UndoCount;
 
@@ -846,22 +846,22 @@ public sealed class ClipboardTests
         e.Notes.Set([note]);
         e.T.GraphPointerPressed(e.T.MsToX(1000), y, InputModifiers.Shift, PointerButton.Left, 1);
         e.T.GraphPointerReleased(e.T.MsToX(1000), y, InputModifiers.Shift);
-        Assert.HasCount(1, e.T.SelectedKeyframes);
+        Assert.HasCount(1, e.T.Selection.Keyframes);
         Assert.AreEqual(1, e.Notes.Count, "Shift+单击关键帧: note 保留");
 
         y = RowY(e, a, "rotation");
         e.T.GraphPointerPressed(e.T.MsToX(2000), y, InputModifiers.None, PointerButton.Left, 1);
         e.T.GraphPointerReleased(e.T.MsToX(2000), y, InputModifiers.None);
-        Assert.HasCount(1, e.T.SelectedKeyframes);
+        Assert.HasCount(1, e.T.Selection.Keyframes);
         Assert.AreEqual(0, e.Notes.Count, "不按修饰键单击关键帧: 只选它, note 取消选中");
 
         e.Notes.Add([note]);
-        Assert.HasCount(1, e.T.SelectedKeyframes, "加选 note: 关键帧保留");
+        Assert.HasCount(1, e.T.Selection.Keyframes, "加选 note: 关键帧保留");
         var other = new Note(NoteKind.Tap, TimeRef.Beat(2));
         a.AddNote(other);
         e.S.MarkDirty();
         e.Notes.Set([other]);
-        Assert.IsEmpty(e.T.SelectedKeyframes, "换成新的 note 选择: 关键帧取消选中");
+        Assert.IsEmpty(e.T.Selection.Keyframes, "换成新的 note 选择: 关键帧取消选中");
     }
 
     [TestMethod]
@@ -873,13 +873,13 @@ public sealed class ClipboardTests
         a.AddNote(new Note(NoteKind.Tap, TimeRef.Beat(1)));
         a.Properties.Rotation.Add(new Keyframe<double>(TimeRef.Ms(1000), 10));
         e.S.MarkDirty();
-        e.T.SelectLine(a, toggle: false);
+        e.T.Selection.SelectLine(a, toggle: false);
         await e.C.CopyCommand.ExecuteAsync(null);
         var payload = ClipboardPayload.TryParse(clipboard.Text)!;
         Assert.AreEqual(ClipboardKind.Layers, payload.Kind);
         await e.C.PasteCommand.ExecuteAsync(null);
         Assert.HasCount(2, e.Chart.Lines);
-        var copy = e.T.SelectedLines.Single();
+        var copy = e.T.Selection.Lines.Single();
         Assert.HasCount(1, copy.Notes);
         Assert.HasCount(1, copy.Properties.Rotation.Keyframes);
     }

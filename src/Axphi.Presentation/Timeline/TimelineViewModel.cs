@@ -20,7 +20,8 @@ namespace Axphi.Presentation.Timeline;
 public readonly record struct GridLine(double X, int Level, string? Label, bool Covered = false);
 
 /// <summary>
-/// 时间线 (与 UI 框架无关): 行的展开与布局、坐标换算、滚动缩放、选择、命令, 以及指针交互 (见 Interaction 部分)。
+/// 时间线 (与 UI 框架无关): 行的展开与布局、坐标换算、滚动缩放、命令, 以及指针交互 (见 Interaction 部分)。
+/// 选中了什么在 <see cref="SelectionService"/> (和预览、判定线编辑区等共用), 时间线的手势修改它。
 /// 视图只负责绘制 <see cref="Rows"/> 等数据, 并把指针事件转交过来; <see cref="Invalidated"/> 时重绘。
 /// </summary>
 public sealed partial class TimelineViewModel : ObservableObject
@@ -36,14 +37,9 @@ public sealed partial class TimelineViewModel : ObservableObject
     public const double MaxPxPerMs = 2;
 
     private readonly HashSet<string> _expandedLines = [];
-    private readonly HashSet<KeyframeRef> _selectedKeyframes = [];
-    private readonly HashSet<TrackNode> _selectedNodes = new(ReferenceEqualityComparer.Instance);
-    /// <summary>选中的属性 (在轨道头上单击属性名, 同 AE): 粘贴关键帧时优先粘到这里。</summary>
-    private readonly HashSet<IAnimatedProperty> _selectedProperties = new(ReferenceEqualityComparer.Instance);
     private readonly Dictionary<JudgeLine, (long Version, double[] Times)> _noteTimes = new(ReferenceEqualityComparer.Instance);
     private List<TimelineRow> _rows = [];
     private bool _rowsDirty = true;
-    private TrackNode? _rangeAnchor;
     private bool _noteRowsExpanded = true;
 
     /// <summary>
@@ -52,8 +48,8 @@ public sealed partial class TimelineViewModel : ObservableObject
     /// </summary>
     private Note? _propertiesNote;
 
-    public TimelineViewModel(DocumentSession session, Playhead playhead, TimeGrid grid, AudioTrack audio, PlaybackController playback,
-        FrameCache cache, NoteSelection notes, UserPreferences? preferences = null)
+    public TimelineViewModel(DocumentSession session, Playhead playhead, TimeGrid grid, SelectionService selection, AudioTrack audio,
+        PlaybackController playback, FrameCache cache, UserPreferences? preferences = null)
     {
         Preferences = preferences ?? new UserPreferences();
         // 坐标写法改了: 轨道头上的数值立刻按新写法显示
@@ -77,24 +73,29 @@ public sealed partial class TimelineViewModel : ObservableObject
         Playhead = playhead;
         Audio = audio;
         Playback = playback;
-        Notes = notes;
+        Selection = selection;
+        selection.Changed += (_, _) => OnSelectionChanged();
+        selection.RulerChanged += (_, _) =>
+        {
+            DeleteSelectedRulerCommand.NotifyCanExecuteChanged();
+            Invalidate();
+        };
+        var notes = Notes = selection.Notes;
         // 只选中一个 note 时, 它的属性显示在所属判定线下 (取消选中后保留, 见 _propertiesNote)
-        notes.Changed += (_, e) =>
+        notes.Changed += (_, _) =>
         {
             _rowsDirty = true;
             // 单独选中一个 note: 显示它的属性; 选中多个: 不显示某一个的 (同以前); 取消选中 (没有选中的): 保留
             if (SingleSelectedNote() is { } single) _propertiesNote = single.Note;
             else if (notes.Count > 1) _propertiesNote = null;
-            if (notes.Count > 0) SelectRuler(null);
-            DropKeyframesForNewNotes(e is NoteSelectionChangedEventArgs { IsAdditive: true });
             Invalidate();
         };
         session.ChartChanged += (_, _) =>
         {
             _rowsDirty = true;
-            PruneSelection();
             ValidateRulerDraft();
-            if (_selectedRuler is { } sel && !Chart.Rulers.Contains(sel)) SelectRuler(null);
+            // 撤销 / 重做后选中的关键帧换成了对应的关键帧 (见 SelectionService): 能不能转双向等跟着变
+            NotifySelectionCommands();
             OnPropertyChanged(nameof(PlayheadBeat)); // 拍号、BPM 改了
             Invalidate();
         };
@@ -119,7 +120,10 @@ public sealed partial class TimelineViewModel : ObservableObject
     public AudioTrack Audio { get; }
     public PlaybackController Playback { get; }
 
-    /// <summary>选中的 note (预览、判定线编辑区共用)。</summary>
+    /// <summary>选择 (关键帧、图层、属性、拍号点、尺子; 预览、判定线编辑区等共用, 见 <see cref="SelectionService"/>)。</summary>
+    public SelectionService Selection { get; }
+
+    /// <summary>选中的 note (预览、判定线编辑区共用; 同 <see cref="SelectionService.Notes"/>)。</summary>
     public NoteSelection Notes { get; }
 
     /// <summary>帧缓存: 时间尺底部的绿条显示已缓存的区间。</summary>
@@ -154,6 +158,20 @@ public sealed partial class TimelineViewModel : ObservableObject
     public event EventHandler<(PropertyRow Row, int Component)>? ValueEditRequested;
 
     public void Invalidate() => Invalidated?.Invoke(this, EventArgs.Empty);
+
+    /// <summary>选择变了: 依赖选择的命令刷新能否执行, 重画。</summary>
+    private void OnSelectionChanged()
+    {
+        NotifySelectionCommands();
+        Invalidate();
+    }
+
+    private void NotifySelectionCommands()
+    {
+        DeleteSelectionCommand.NotifyCanExecuteChanged();
+        SplitKeyframesCommand.NotifyCanExecuteChanged();
+        UnsplitKeyframesCommand.NotifyCanExecuteChanged();
+    }
 
     // ================= 视口与坐标 =================
 
@@ -321,15 +339,10 @@ public sealed partial class TimelineViewModel : ObservableObject
         _expandedLines.Clear();
         _revealFilters.Clear();
         _propertiesNote = null;
-        _selectedKeyframes.Clear();
-        _selectedMeterBeats.Clear();
-        _selectedNodes.Clear();
-        _selectedProperties.Clear();
         _noteTimes.Clear();
         _noteSpans.Clear();
         _snapCache = null;
         _rowsDirty = true;
-        _selectedRuler = null;
         var meta = Session.Metadata;
         // 音频行的展开 / 折叠按工程里记的 (新建、导入的工程是展开的, 见 DocumentSession.OpenImported; 打开保存过的工程保持保存时的样子)
         PxPerMs = Math.Clamp(meta.TimelineZoom > 0 ? meta.TimelineZoom : 0.1, MinPxPerMs, MaxPxPerMs);
@@ -615,91 +628,14 @@ public sealed partial class TimelineViewModel : ObservableObject
 
     // ================= 选择 =================
 
-    public IReadOnlyCollection<KeyframeRef> SelectedKeyframes => _selectedKeyframes;
-    public IReadOnlyCollection<TrackNode> SelectedNodes => _selectedNodes;
-
-    /// <summary>选中的属性 (轨道头上单击属性名)。</summary>
-    public IReadOnlyCollection<IAnimatedProperty> SelectedProperties => _selectedProperties;
-
-    public bool IsSelected(KeyframeRef k) => _selectedKeyframes.Contains(k);
-
+    /// <summary>行的选中状态 (轨道头、图层条的高亮): 图层 / 线组、属性。</summary>
     public bool IsSelected(TimelineRow row) => row switch
     {
-        LineRow l => _selectedNodes.Contains(l.Track),
-        GroupRow g => _selectedNodes.Contains(g.Group),
-        PropertyRow p => _selectedProperties.Contains(p.Property),
+        LineRow l => Selection.IsSelected(l.Track),
+        GroupRow g => Selection.IsSelected(g.Group),
+        PropertyRow p => Selection.IsSelected(p.Property),
         _ => false,
     };
-
-    /// <summary>选择变化 (属性面板等据此刷新)。</summary>
-    public event EventHandler? SelectionChanged;
-
-    /// <summary>选中的判定线 (时间线、预览共用的图层选择), 按判定线列表顺序; 包括折叠在线组里的。</summary>
-    public IEnumerable<JudgeLine> SelectedLines =>
-        Chart.Lines.Where(l => Chart.Layout.FindTrack(l.Id) is { } t && _selectedNodes.Contains(t));
-
-    /// <summary>选中的判定线, 按时间线上的叠放顺序 (从上到下)。粘贴多个图层的关键帧时按这个顺序对应。</summary>
-    public IReadOnlyList<JudgeLine> SelectedLinesInStackOrder() =>
-        Chart.Layout.Descendants().OfType<LineTrack>().Where(_selectedNodes.Contains)
-            .Select(t => Chart.FindLine(t.LineId)).OfType<JudgeLine>().ToList();
-
-    /// <summary>只选中这些判定线 (粘贴关键帧之后: 关键帧所在的图层)。不改关键帧和属性的选择。</summary>
-    public void SelectLayersOf(IEnumerable<JudgeLine> lines)
-    {
-        _selectedNodes.Clear();
-        SelectOwnerLayers(lines, []);
-        RaiseSelectionChanged();
-    }
-
-    public bool IsLineSelected(JudgeLine line) =>
-        Chart.Layout.FindTrack(line.Id) is { } t && _selectedNodes.Contains(t);
-
-    /// <summary>选中判定线 (预览里点击)。<paramref name="toggle"/> 为 true 时切换它的选中状态, 否则只选它。</summary>
-    public void SelectLine(JudgeLine line, bool toggle)
-    {
-        if (Chart.Layout.FindTrack(line.Id) is not { } track) return;
-        if (toggle)
-        {
-            if (!_selectedNodes.Remove(track)) _selectedNodes.Add(track);
-        }
-        else
-        {
-            if (_selectedNodes.Count == 1 && _selectedNodes.Contains(track) && _selectedProperties.Count == 0) return;
-            _selectedNodes.Clear();
-            _selectedNodes.Add(track);
-            _selectedProperties.Clear();
-        }
-        _rangeAnchor = track;
-        RaiseSelectionChanged();
-    }
-
-    public void ClearLayerSelection()
-    {
-        if (_selectedNodes.Count == 0 && _selectedProperties.Count == 0) return;
-        _selectedNodes.Clear();
-        _selectedProperties.Clear();
-        RaiseSelectionChanged();
-    }
-
-    /// <summary>取消选中所有关键帧 (连同拍号点, 它们和关键帧一起选择)。</summary>
-    public void ClearKeyframeSelection()
-    {
-        if (_selectedKeyframes.Count == 0 && _selectedMeterBeats.Count == 0) return;
-        _selectedKeyframes.Clear();
-        _selectedMeterBeats.Clear();
-        RaiseSelectionChanged();
-    }
-
-    private void RaiseSelectionChanged()
-    {
-        // 选了别的东西: 尺子道里选中的尺子取消 (Delete / X 删的是新选中的东西)
-        SelectRuler(null);
-        SelectionChanged?.Invoke(this, EventArgs.Empty);
-        DeleteSelectionCommand.NotifyCanExecuteChanged();
-        SplitKeyframesCommand.NotifyCanExecuteChanged();
-        UnsplitKeyframesCommand.NotifyCanExecuteChanged();
-        Invalidate();
-    }
 
     private static TrackNode? NodeOf(TimelineRow row) => row switch
     {
@@ -712,154 +648,50 @@ public sealed partial class TimelineViewModel : ObservableObject
     {
         var node = NodeOf(row);
         if (node is null) return;
-        if (range && _rangeAnchor is not null)
+        var nodes = Selection.NodeSet;
+        if (range && Selection.RangeAnchor is { } anchor)
         {
             var structural = Rows.Select(NodeOf).Where(n => n is not null).ToList();
-            int a = structural.IndexOf(_rangeAnchor), b = structural.IndexOf(node);
+            int a = structural.IndexOf(anchor), b = structural.IndexOf(node);
             if (a >= 0 && b >= 0)
             {
                 if (!toggle)
                 {
-                    _selectedNodes.Clear();
-                    _selectedProperties.Clear();
+                    nodes.Clear();
+                    Selection.PropertySet.Clear();
                 }
-                for (int i = Math.Min(a, b); i <= Math.Max(a, b); i++) _selectedNodes.Add(structural[i]!);
+                for (int i = Math.Min(a, b); i <= Math.Max(a, b); i++) nodes.Add(structural[i]!);
             }
         }
         else if (toggle)
         {
-            if (!_selectedNodes.Remove(node)) _selectedNodes.Add(node);
-            _rangeAnchor = node;
+            if (!nodes.Remove(node)) nodes.Add(node);
+            Selection.RangeAnchor = node;
         }
         else
         {
-            _selectedNodes.Clear();
-            _selectedNodes.Add(node);
-            _selectedProperties.Clear();
-            _rangeAnchor = node;
+            nodes.Clear();
+            nodes.Add(node);
+            Selection.PropertySet.Clear();
+            Selection.RangeAnchor = node;
         }
-        RaiseSelectionChanged();
+        Selection.NotifyChanged();
     }
 
     /// <summary>
-    /// 单击属性名 (同 AE): 选中这个属性和它的全部关键帧, 连同所在的图层。<paramref name="toggle"/> (Ctrl/Shift) 时加选或取消。
-    /// 粘贴关键帧时选中的属性优先作为目标 (见 ClipboardController)。
+    /// 单击属性名 (同 AE): 选中这个属性和它的全部关键帧, 连同所在的图层。<paramref name="toggle"/> (Ctrl/Shift) 时加选或取消
+    /// (见 <see cref="SelectionService.SelectProperty"/>)。
     /// </summary>
-    public void SelectProperty(PropertyRow row, bool toggle)
-    {
-        var prop = row.Property;
-        bool on = !toggle || !_selectedProperties.Contains(prop);
-        if (!toggle)
-        {
-            _selectedProperties.Clear();
-            _selectedKeyframes.Clear();
-            _selectedMeterBeats.Clear();
-        }
-        if (on)
-        {
-            _selectedProperties.Add(prop);
-            foreach (var k in prop.KeyframeList) _selectedKeyframes.Add(new KeyframeRef(prop, k));
-            if (row.Owner is { } line) SelectOwnerLayers([line], toggle ? _selectedNodes.ToList() : []);
-            if (!toggle) DropNotesForNewKeyframes();
-        }
-        else
-        {
-            _selectedProperties.Remove(prop);
-            _selectedKeyframes.RemoveWhere(k => ReferenceEquals(k.Property, prop));
-        }
-        RaiseSelectionChanged();
-    }
+    public void SelectProperty(PropertyRow row, bool toggle) => Selection.SelectProperty(row.Property, row.Owner, toggle);
 
     /// <summary>
-    /// 选中关键帧时也选中它们所在的图层 (同 AE): 图层选择 = <paramref name="baseNodes"/> ∪ 这些判定线。
-    /// 不触发 <see cref="SelectionChanged"/> (调用方随后统一触发)。
-    /// </summary>
-    private void SelectOwnerLayers(IEnumerable<JudgeLine> lines, IReadOnlyCollection<TrackNode> baseNodes)
-    {
-        var tracks = lines.Select(l => Chart.Layout.FindTrack(l.Id)).OfType<TrackNode>().ToList();
-        if (tracks.Count == 0) return;
-        _selectedNodes.Clear();
-        _selectedNodes.UnionWith(baseNodes);
-        _selectedNodes.UnionWith(tracks);
-        _rangeAnchor = tracks[^1];
-    }
-
-    /// <summary>属性还在谱面里 (判定线、note 被删除后它们的属性就不在了)。</summary>
-    private bool IsLiveProperty(IAnimatedProperty prop)
-    {
-        if (ReferenceEquals(prop, Chart.TempoProperty)) return true;
-        foreach (var line in Chart.Lines)
-        {
-            foreach (var d in PropertyCatalog.Line)
-                if (ReferenceEquals(d.Get(line), prop)) return true;
-            foreach (var n in line.Notes)
-                foreach (var d in PropertyCatalog.Note)
-                    if (ReferenceEquals(d.Get(n), prop)) return true;
-        }
-        return false;
-    }
-
-    private HashSet<Note> _knownSelectedNotes = new(ReferenceEqualityComparer.Instance);
-
-    /// <summary>
-    /// note 和关键帧是同等的选择对象 (复制、剪切、删除一起处理两者), 和别的软件里选择多个对象一样:
-    /// 不按修饰键选中新的 note (单击、框选、放置; 预览、判定线编辑区、时间线的 note 行) 时取消选中关键帧
-    /// (选中的 note 自己的属性上的除外); 按着 Ctrl / Shift 加选 (<paramref name="additive"/>) 时关键帧保留。
-    /// 时间线上的框选同时框到关键帧和 note 时两者都保留; 只是去掉了 note (撤销、取消选中) 时也不动。
-    /// 反过来见 <see cref="DropNotesForNewKeyframes"/>。
-    /// </summary>
-    private void DropKeyframesForNewNotes(bool additive)
-    {
-        var now = Notes.Items.ToHashSet<Note>(ReferenceEqualityComparer.Instance);
-        bool added = now.Any(n => !_knownSelectedNotes.Contains(n));
-        _knownSelectedNotes = now;
-        if (!added || additive || _drag == DragKind.Marquee || _selectedKeyframes.Count == 0) return;
-        var own = now.SelectMany(n => PropertyCatalog.Note.Select(d => d.Get(n)))
-            .ToHashSet<IAnimatedProperty>(ReferenceEqualityComparer.Instance);
-        if (_selectedKeyframes.RemoveWhere(k => !own.Contains(k.Property)) > 0) RaiseSelectionChanged();
-    }
-
-    /// <summary>
-    /// 不按修饰键选中关键帧 (单击关键帧、单击属性名) 时取消选中 note, 同 <see cref="DropKeyframesForNewNotes"/> 反过来。
-    /// 选中的关键帧所在属性的 note (只选中一个 note 时它的属性显示在时间线上) 保留, 否则它的属性行会消失。
-    /// </summary>
-    private void DropNotesForNewKeyframes()
-    {
-        if (Notes.Count == 0) return;
-        var owners = KeyframeOwnerNotes();
-        var keep = Notes.Items.Where(owners.Contains).ToList();
-        if (keep.Count != Notes.Count) Notes.Set(keep, additive: true);
-    }
-
-    /// <summary>选中的关键帧所在属性属于的那些 note (选中的 note 里的)。</summary>
-    private HashSet<Note> KeyframeOwnerNotes()
-    {
-        var owners = new HashSet<Note>(ReferenceEqualityComparer.Instance);
-        if (_selectedKeyframes.Count == 0 || Notes.Count == 0) return owners;
-        var props = _selectedKeyframes.Select(k => k.Property).ToHashSet(ReferenceEqualityComparer.Instance);
-        foreach (var n in Notes.Items)
-            if (PropertyCatalog.Note.Any(d => props.Contains(d.Get(n)))) owners.Add(n);
-        return owners;
-    }
-
-    /// <summary>
-    /// 复制、剪切、删除时作为对象处理的 note (连同所在判定线): 选中的 note, 但不包括选中的关键帧所在属性的 note
-    /// (那时 note 只是关键帧的主人, 要处理的是它属性上的关键帧, 不是整个 note)。
-    /// </summary>
-    public List<(JudgeLine Line, Note Note)> SelectedItemNotes()
-    {
-        var owners = KeyframeOwnerNotes();
-        return Notes.WithLines().Where(x => !owners.Contains(x.Note)).ToList();
-    }
-
-    /// <summary>
-    /// 删除选中的关键帧 (连同拍号点) 和 note (<see cref="SelectedItemNotes"/>), 两者都有时一步撤销。
+    /// 删除选中的关键帧 (连同拍号点) 和 note (<see cref="SelectionService.ItemNotes"/>), 两者都有时一步撤销。
     /// 都没选中时返回 false (这时 Delete 删的是选中的图层)。主窗口的 Delete 和判定线编辑区里的 Delete 都走这里。
     /// </summary>
     public bool DeleteSelectedItems()
     {
-        var notes = SelectedItemNotes();
-        bool keyframes = _selectedKeyframes.Count > 0 || _selectedMeterBeats.Count > 0;
+        var notes = Selection.ItemNotes();
+        bool keyframes = Selection.Keyframes.Count > 0 || Selection.MeterPoints.Count > 0;
         if (notes.Count == 0)
         {
             if (!keyframes) return false;
@@ -878,46 +710,13 @@ public sealed partial class TimelineViewModel : ObservableObject
         return true;
     }
 
-    /// <summary>删掉指向已不存在对象的选择 (撤销、删除之后)。</summary>
-    private void PruneSelection()
-    {
-        bool changed = _selectedKeyframes.RemoveWhere(k => k.Property.IndexOfKeyframe(k.Keyframe) < 0) > 0;
-        changed |= PruneMeterSelection();
-        var alive = Chart.Layout.Descendants().ToHashSet(ReferenceEqualityComparer.Instance);
-        changed |= _selectedNodes.RemoveWhere(n => !alive.Contains(n)) > 0;
-        if (_selectedProperties.Count > 0) changed |= _selectedProperties.RemoveWhere(p => !IsLiveProperty(p)) > 0;
-        if (changed) RaiseSelectionChanged();
-    }
-
-    /// <summary>只选中这些图层/线组 (粘贴、复制图层之后)。</summary>
-    public void SelectNodes(IEnumerable<TrackNode> nodes)
-    {
-        _selectedNodes.Clear();
-        _rangeAnchor = null;
-        foreach (var n in nodes)
-        {
-            _selectedNodes.Add(n);
-            _rangeAnchor = n;
-        }
-        RaiseSelectionChanged();
-    }
-
-    /// <summary>只选中这些关键帧 (粘贴关键帧之后)。</summary>
-    public void SelectKeyframes(IEnumerable<KeyframeRef> keyframes)
-    {
-        _selectedKeyframes.Clear();
-        _selectedMeterBeats.Clear();
-        _selectedKeyframes.UnionWith(keyframes);
-        RaiseSelectionChanged();
-    }
-
     [RelayCommand]
     private void SelectAllLayers()
     {
-        _selectedNodes.Clear();
+        Selection.NodeSet.Clear();
         foreach (var r in Rows)
-            if (NodeOf(r) is { } n) _selectedNodes.Add(n);
-        RaiseSelectionChanged();
+            if (NodeOf(r) is { } n) Selection.NodeSet.Add(n);
+        Selection.NotifyChanged();
     }
 
     // ================= 编辑命令 =================
@@ -925,7 +724,7 @@ public sealed partial class TimelineViewModel : ObservableObject
     /// <summary>新节点的插入位置: 选中项之后, 否则根末尾。</summary>
     internal (LineGroup Parent, int Index) InsertionPoint()
     {
-        var last = Rows.Select(NodeOf).LastOrDefault(n => n is not null && _selectedNodes.Contains(n));
+        var last = Rows.Select(NodeOf).LastOrDefault(n => n is not null && Selection.IsSelected(n));
         if (last?.Parent is { } p) return (p, p.IndexOf(last) + 1);
         return (Chart.Layout, Chart.Layout.Children.Count);
     }
@@ -946,9 +745,9 @@ public sealed partial class TimelineViewModel : ObservableObject
         var (parent, index) = InsertionPoint();
         var line = new JudgeLine { Name = NextLineNumber().ToString(System.Globalization.CultureInfo.InvariantCulture) };
         Session.Execute(new AddLineCommand(Chart, line, parent, index));
-        _selectedNodes.Clear();
-        if (Chart.Layout.FindTrack(line.Id) is { } t) _selectedNodes.Add(t);
-        RaiseSelectionChanged();
+        Selection.NodeSet.Clear();
+        if (Chart.Layout.FindTrack(line.Id) is { } t) Selection.NodeSet.Add(t);
+        Selection.NotifyChanged();
     }
 
     [RelayCommand]
@@ -957,16 +756,16 @@ public sealed partial class TimelineViewModel : ObservableObject
         var (parent, index) = InsertionPoint();
         var group = new LineGroup { Name = $"线组 {Chart.Layout.Descendants().OfType<LineGroup>().Count() + 1}" };
         Session.Execute(new AddGroupCommand(parent, group, index));
-        _selectedNodes.Clear();
-        _selectedNodes.Add(group);
-        RaiseSelectionChanged();
+        Selection.NodeSet.Clear();
+        Selection.NodeSet.Add(group);
+        Selection.NotifyChanged();
     }
 
     /// <summary>把选中的图层/线组放进一个新线组 (位置在第一个选中项处)。</summary>
     [RelayCommand]
     private void GroupSelection()
     {
-        var nodes = TopLevelSelected();
+        var nodes = Selection.TopLevelNodes();
         if (nodes.Count == 0) return;
         var first = nodes[0];
         var parent = first.Parent ?? Chart.Layout;
@@ -975,16 +774,16 @@ public sealed partial class TimelineViewModel : ObservableObject
         Session.Execute(new AddGroupCommand(parent, group, parent.IndexOf(first)));
         for (int i = 0; i < nodes.Count; i++) Session.Execute(new MoveTrackNodeCommand(nodes[i], group, i));
         tx.Commit();
-        _selectedNodes.Clear();
-        _selectedNodes.Add(group);
-        RaiseSelectionChanged();
+        Selection.NodeSet.Clear();
+        Selection.NodeSet.Add(group);
+        Selection.NotifyChanged();
     }
 
     /// <summary>解散选中的线组: 内容移到线组原来的位置。</summary>
     [RelayCommand]
     private void Ungroup()
     {
-        var groups = TopLevelSelected().OfType<LineGroup>().ToList();
+        var groups = Selection.TopLevelNodes().OfType<LineGroup>().ToList();
         if (groups.Count == 0) return;
         using var tx = Session.BeginTransaction("解散线组");
         foreach (var g in groups)
@@ -1006,23 +805,24 @@ public sealed partial class TimelineViewModel : ObservableObject
     private void DeleteSelection()
     {
         var meters = DeletableSelectedMeters();
-        if (_selectedKeyframes.Count > 0 || _selectedMeterBeats.Count > 0)
+        var keyframes = Selection.KeyframeSet;
+        if (keyframes.Count > 0 || Selection.MeterPoints.Count > 0)
         {
-            if (_selectedKeyframes.Count == 0 && meters.Count == 0) return;
-            using var del = Session.BeginTransaction(_selectedKeyframes.Count > 0 ? "删除关键帧" : "删除拍号点");
-            if (_selectedKeyframes.Count > 0)
+            if (keyframes.Count == 0 && meters.Count == 0) return;
+            using var del = Session.BeginTransaction(keyframes.Count > 0 ? "删除关键帧" : "删除拍号点");
+            if (keyframes.Count > 0)
                 Session.Execute(new KeyframesCommand("删除关键帧",
-                    _selectedKeyframes.Select(k => new KeyframeChange(k.Property, k.Keyframe, null))));
+                    keyframes.Select(k => new KeyframeChange(k.Property, k.Keyframe, null)).ToList()));
             if (meters.Count > 0)
                 Session.Execute(new SetMetersCommand(Meters, Meters.Without(meters), "删除拍号点"));
             del.Commit();
-            _selectedKeyframes.Clear();
-            _selectedMeterBeats.Clear();
-            RaiseSelectionChanged();
+            keyframes.Clear();
+            Selection.MeterSet.Clear();
+            Selection.NotifyChanged();
             return;
         }
 
-        var nodes = TopLevelSelected();
+        var nodes = Selection.TopLevelNodes();
         if (nodes.Count == 0) return;
         var deleting = nodes.SelectMany(n => n is LineGroup g ? g.Descendants().Prepend(g) : [n]).OfType<LineTrack>()
             .Select(t => t.LineId).ToHashSet();
@@ -1030,8 +830,8 @@ public sealed partial class TimelineViewModel : ObservableObject
         using var tx = Session.BeginTransaction("删除图层");
         foreach (var n in nodes) DeleteNode(n, deleting, warnings);
         tx.Commit();
-        _selectedNodes.Clear();
-        RaiseSelectionChanged();
+        Selection.NodeSet.Clear();
+        Selection.NotifyChanged();
         if (warnings.Count > 0)
         {
             LastParentWarning = "删除父级时无法完全保持子线的位置:\n" + string.Join("\n", warnings);
@@ -1041,8 +841,8 @@ public sealed partial class TimelineViewModel : ObservableObject
 
     /// <summary>能否删除: 有选中的关键帧; 或选中了拍号点且其中有能删的 (不是第 0 拍的); 都没选中时看有没有选中的图层。</summary>
     private bool CanDeleteSelection() =>
-        _selectedKeyframes.Count > 0
-        || (_selectedMeterBeats.Count > 0 ? DeletableSelectedMeters().Count > 0 : _selectedNodes.Count > 0);
+        Selection.Keyframes.Count > 0
+        || (Selection.MeterPoints.Count > 0 ? DeletableSelectedMeters().Count > 0 : Selection.Nodes.Count > 0);
 
     /// <summary>
     /// 删除一个图层 / 线组。删除的线有子线 (不在 <paramref name="deleting"/> 里的) 时, 子线改以被删的线的父级 (没有则无父级) 为父级:
@@ -1071,26 +871,10 @@ public sealed partial class TimelineViewModel : ObservableObject
         foreach (var child in Chart.Lines.Where(l => l.ParentId == line.Id && !deleting.Contains(l.Id)).ToList())
         {
             var plan = ParentConversion.Plan(Chart, child, grandparent, Playhead.Ms);
-            var reselect = plan.New is { } n
-                ? LineTransformState.KeyframePairs(child, plan.Old, n).Where(x => IsSelected(new KeyframeRef(x.Property, x.From))).ToList()
-                : [];
-            Session.Execute(new SetParentCommand(child, grandparent, plan.Old, plan.New, "删除图层"));
-            foreach (var (prop, _, to) in reselect) _selectedKeyframes.Add(new KeyframeRef(prop, to));
+            Session.Execute(new SetParentCommand(child, grandparent, plan.Old, plan.New, "删除图层")); // 选中的关键帧跟着换 (见 SelectionService)
             string name = string.IsNullOrEmpty(child.Name) ? "判定线" : child.Name;
             warnings.AddRange(plan.Warnings.Select(w => $"{name}: {w}"));
         }
-    }
-
-    /// <summary>选中的节点里, 祖先没被选中的那些 (按显示顺序)。</summary>
-    internal List<TrackNode> TopLevelSelected()
-    {
-        var ordered = Chart.Layout.Descendants().Where(_selectedNodes.Contains).ToList();
-        return ordered.Where(n => !Ancestors(n).Any(_selectedNodes.Contains)).ToList();
-    }
-
-    private static IEnumerable<TrackNode> Ancestors(TrackNode n)
-    {
-        for (var p = n.Parent; p is not null; p = p.Parent) yield return p;
     }
 
     [RelayCommand]
@@ -1146,7 +930,6 @@ public sealed partial class TimelineViewModel : ObservableObject
         {
             if (Equals(existing.BoxedValue, value)) return;
             var replaced = existing.WithValue(value); // 双向关键帧改的是离开值 (游标处显示的就是它), 进入值保留
-            ReplaceSelected(prop, existing, replaced); // 先改选择: 执行后会清理失效的选择
             Session.Execute(new KeyframesCommand(desc, [new KeyframeChange(prop, existing, replaced)], mergeKey));
         }
         else
@@ -1183,15 +966,9 @@ public sealed partial class TimelineViewModel : ObservableObject
         }
         var nk = PropertyRules.CreateKeyframe(prop, Chart.IsIllegalMode, Grid.PlayheadTimeRef(), CurrentValue(row), Easing.Linear);
         Session.Execute(new KeyframesCommand("添加关键帧", [new KeyframeChange(prop, null, nk)]));
-        _selectedKeyframes.Clear();
-        _selectedKeyframes.Add(new KeyframeRef(prop, nk));
-        RaiseSelectionChanged();
-    }
-
-    private void ReplaceSelected(IAnimatedProperty prop, IKeyframe oldK, IKeyframe newK)
-    {
-        if (_selectedKeyframes.Remove(new KeyframeRef(prop, oldK)))
-            _selectedKeyframes.Add(new KeyframeRef(prop, newK));
+        Selection.KeyframeSet.Clear();
+        Selection.KeyframeSet.Add(new KeyframeRef(prop, nk));
+        Selection.NotifyChanged();
     }
 
     // ---------------- 游标导航 ----------------

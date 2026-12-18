@@ -49,7 +49,7 @@ public sealed class TimelinePanelTests
     {
         var (s, t) = Create();
         var line = s.Chart.Lines[0];
-        t.SelectLine(line, toggle: false);
+        t.Selection.SelectLine(line, toggle: false);
         double y = CenterY(t, MeterRowOf(t));
 
         var actions = t.MeterPointContextActions(0, y)!; // 第 0 拍的拍号点
@@ -63,10 +63,10 @@ public sealed class TimelinePanelTests
         t.DeleteSelectionCommand.Execute(null);
         Assert.HasCount(1, s.Chart.Lines);
         Assert.HasCount(1, s.Chart.Meters.Points);
-        Assert.IsTrue(t.IsLineSelected(line));
+        Assert.IsTrue(t.Selection.IsLineSelected(line));
 
         // 不选拍号点时, Delete 照常删图层
-        t.ClearKeyframeSelection();
+        t.Selection.ClearKeyframes();
         Assert.IsTrue(t.DeleteSelectionCommand.CanExecute(null));
     }
 
@@ -75,7 +75,7 @@ public sealed class TimelinePanelTests
     {
         var (s, t) = Create();
         Assert.IsTrue(t.SetMeterAtBar(2, new TimeSignature(3, 4))); // 第 8 拍 = 4000ms
-        t.SelectLine(s.Chart.Lines[0], toggle: false);
+        t.Selection.SelectLine(s.Chart.Lines[0], toggle: false);
         var actions = t.MeterPointContextActions(400, CenterY(t, MeterRowOf(t)))!;
         actions.First(a => a.Header == "删除拍号点").Execute!();
         Assert.HasCount(1, s.Chart.Meters.Points);
@@ -347,7 +347,7 @@ public sealed class TimelinePanelTests
         a.Properties.Rotation.Add(new Keyframe<double>(TimeRef.Ms(2900), 1));
         b.Properties.Opacity.Add(new Keyframe<double>(TimeRef.Ms(4410), 0.5));
         s.MarkDirty();
-        t.ClearLayerSelection();
+        t.Selection.ClearLayers();
         t.RevealProperty("position", additive: false);
         Assert.IsFalse(t.Rows.OfType<LineRow>().Any(r => ReferenceEquals(r.Line, b)), "b 在折叠的线组里");
         Assert.IsFalse(t.Rows.OfType<PropertyRow>().Any(r => r.Id is "rotation" or "opacity"));
@@ -408,7 +408,7 @@ public sealed class TimelinePanelTests
         var (s, t) = Create();
         var a = s.Chart.Lines[0];
         var b = AddLine(s, "B");
-        t.ClearLayerSelection();
+        t.Selection.ClearLayers();
 
         t.RevealProperty("position", additive: false);
         CollectionAssert.AreEqual(new[] { "position" }, Shown(t, a));
@@ -432,7 +432,7 @@ public sealed class TimelinePanelTests
         var (s, t) = Create();
         var a = s.Chart.Lines[0];
         var b = AddLine(s, "B");
-        t.SelectLine(a, toggle: false);
+        t.Selection.SelectLine(a, toggle: false);
 
         t.RevealProperty("scale", additive: true); // 折叠着的线: 加入 = 只显示它
         CollectionAssert.AreEqual(new[] { "scale" }, Shown(t, a));
@@ -480,8 +480,8 @@ public sealed class TimelinePanelTests
         Assert.IsTrue(k.IsSplit);
         Assert.AreEqual(10.0, k.InValue, "进入值取它现在的值");
         Assert.AreEqual(1000, s.Chart.Rulers.ToMs(k.Time), 1e-9, "没有被拖走");
-        Assert.HasCount(1, t.SelectedKeyframes);
-        Assert.AreSame(k, t.SelectedKeyframes.Single().Keyframe);
+        Assert.HasCount(1, t.Selection.Keyframes);
+        Assert.AreSame(k, t.Selection.Keyframes.Single().Keyframe);
         Assert.IsFalse(rot.Keyframes[1].IsSplit);
 
         t.GraphPointerPressed(100, y, InputModifiers.Alt, PointerButton.Left, 1);
@@ -525,7 +525,7 @@ public sealed class TimelinePanelTests
         Click(100, yRot, InputModifiers.None);
         Click(300, yRot, InputModifiers.Shift);
         Click(200, yPos, InputModifiers.Shift);
-        Assert.HasCount(3, t.SelectedKeyframes);
+        Assert.HasCount(3, t.Selection.Keyframes);
 
         // 点的 (1000ms) 是普通的 → 选中的都转成双向 (已经是双向的不动, 没选中的不动), 一步撤销, 选择不变
         Click(100, yRot, InputModifiers.Alt);
@@ -534,7 +534,7 @@ public sealed class TimelinePanelTests
         Assert.AreEqual(5.0, rot.Keyframes[1].InValue, "已经是双向的: 进入值不变");
         Assert.IsTrue(pos.Keyframes[0].IsSplit, "别的属性上选中的也一起转");
         Assert.IsFalse(rot.Keyframes[2].IsSplit, "没选中的不动");
-        Assert.HasCount(3, t.SelectedKeyframes, "选择不变");
+        Assert.HasCount(3, t.Selection.Keyframes, "选择不变");
         Assert.AreEqual("转为双向关键帧", s.History.UndoDescription);
 
         // 点的 (3000ms) 是双向的 → 选中的都转回普通
@@ -542,7 +542,7 @@ public sealed class TimelinePanelTests
         Assert.IsFalse(rot.Keyframes[0].IsSplit);
         Assert.IsFalse(rot.Keyframes[1].IsSplit);
         Assert.IsFalse(pos.Keyframes[0].IsSplit);
-        Assert.HasCount(3, t.SelectedKeyframes);
+        Assert.HasCount(3, t.Selection.Keyframes);
         Assert.AreEqual("转为普通关键帧", s.History.UndoDescription);
 
         s.History.Undo(); // 一步撤销回到全是双向
@@ -558,6 +558,6 @@ public sealed class TimelinePanelTests
         Click(500, yRot, InputModifiers.Alt);
         Assert.IsTrue(rot.Keyframes[2].IsSplit);
         Assert.IsFalse(rot.Keyframes[0].IsSplit);
-        Assert.AreSame(rot.Keyframes[2], t.SelectedKeyframes.Single().Keyframe);
+        Assert.AreSame(rot.Keyframes[2], t.Selection.Keyframes.Single().Keyframe);
     }
 }

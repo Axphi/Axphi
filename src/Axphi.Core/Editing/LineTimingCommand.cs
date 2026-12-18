@@ -9,7 +9,7 @@ namespace Axphi.Core.Editing;
 /// <para>关键帧部分是带合并键的 <see cref="KeyframesCommand"/>, note 部分是 <see cref="SetNoteTimesCommand"/>;
 /// 在事务里连续执行 (拖动) 时整体合并成"最初 → 最新"。</para>
 /// </summary>
-public sealed class LineTimingCommand : IUndoableCommand
+public sealed class LineTimingCommand : IUndoableCommand, IKeyframeChangeSource
 {
     private readonly Dictionary<JudgeLine, (TimeRef? Start, TimeRef? End)> _oldSpans = new(ReferenceEqualityComparer.Instance);
     private readonly Dictionary<JudgeLine, (TimeRef? Start, TimeRef? End)> _newSpans = new(ReferenceEqualityComparer.Instance);
@@ -33,6 +33,9 @@ public sealed class LineTimingCommand : IUndoableCommand
     }
 
     public string Description { get; }
+
+    /// <summary>关键帧部分的变化 (没有关键帧部分时为空)。</summary>
+    public IEnumerable<KeyframeChange> KeyframeChanges => _keyframes?.Changes ?? [];
 
     public void Execute()
     {

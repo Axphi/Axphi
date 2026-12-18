@@ -142,36 +142,17 @@ public sealed partial class TimelineViewModel
     /// <summary>尺子道里母尺左端的短名字, 例如 "1/4"。</summary>
     public string MotherRulerShortLabel => $"1/{Math.Max(1, Snapper.BeatDivision)}";
 
-    // ================= 选中 =================
-
-    private RulerId? _selectedRuler;
-
-    /// <summary>尺子道里选中的尺子 (可以是母尺; 没有时为 null)。</summary>
-    public RulerId? SelectedRuler => _selectedRuler is { } id && Rulers.Contains(id) ? id : null;
-
-    /// <summary>选中的尺子变了 (快捷键 "删除选中的尺子" 据此刷新)。</summary>
-    public event EventHandler? SelectedRulerChanged;
-
-    /// <summary>选中一把尺子 (null 取消选中)。只是视图状态。</summary>
-    public void SelectRuler(RulerId? id)
-    {
-        if (id == RulerId.Time) id = null;
-        if (_selectedRuler == id) return;
-        _selectedRuler = id;
-        DeleteSelectedRulerCommand.NotifyCanExecuteChanged();
-        SelectedRulerChanged?.Invoke(this, EventArgs.Empty);
-        Invalidate();
-    }
+    // ================= 选中 (见 SelectionService.Ruler) =================
 
     /// <summary>选中的尺子改了会跟着变的尺子: 直接或间接挂在它上面的 (选中母尺时是所有挂在母尺上的)。</summary>
     public IReadOnlySet<RulerId> RulersAffectedBySelection() =>
-        SelectedRuler is { } sel ? Rulers.GetDependents(sel).ToHashSet() : new HashSet<RulerId>();
+        Selection.Ruler is { } sel ? Rulers.GetDependents(sel).ToHashSet() : new HashSet<RulerId>();
 
     /// <summary>删除选中的尺子 (快捷键 Delete / X): 母尺不能删; 仍被使用的提示原因。</summary>
     [RelayCommand(CanExecute = nameof(CanDeleteSelectedRuler))]
     private void DeleteSelectedRuler()
     {
-        if (SelectedRuler is not { } id || Rulers.Find(id) is not { } r) return;
+        if (Selection.Ruler is not { } id || Rulers.Find(id) is not { } r) return;
         if (r.IsRoot)
         {
             RaiseRulerNotice("母尺不能删除");
@@ -183,10 +164,10 @@ public sealed partial class TimelineViewModel
             return;
         }
         RemoveRuler(r);
-        SelectRuler(null);
+        Selection.SelectRuler(null);
     }
 
-    private bool CanDeleteSelectedRuler() => SelectedRuler is not null;
+    private bool CanDeleteSelectedRuler() => Selection.Ruler is not null;
 
     // ================= 摆放 =================
 
@@ -248,7 +229,7 @@ public sealed partial class TimelineViewModel
         var result = new List<RulerLaneBar>();
         double msL = XToMs(-2), msR = XToMs(ViewportWidth + 2);
         var display = Grid.DisplayRulers;
-        var selected = SelectedRuler;
+        var selected = Selection.Ruler;
         var affected = RulersAffectedBySelection();
         for (int i = 0; i < rulers.Length; i++)
         {
@@ -312,7 +293,7 @@ public sealed partial class TimelineViewModel
         var grid = BeatGrid();
         return new(MotherRulerShortLabel, Grid.IsDisplayRulerChosen(RulerId.Beat), ShownSpans(Grid.DisplayRulers, RulerId.Beat),
             grid.Where(g => g.Level >= 3).Select(g => g.X).ToList(), grid.Where(g => g.Level == 2).Select(g => g.X).ToList(),
-            SelectedRuler == RulerId.Beat);
+            Selection.Ruler == RulerId.Beat);
     }
 
     /// <summary>
@@ -552,17 +533,17 @@ public sealed partial class TimelineViewModel
         switch (at)
         {
             case null:
-                SelectRuler(null);
+                Selection.SelectRuler(null);
                 return false;
             case { Zone: RulerBarZone.Label } label:
                 Grid.ToggleDisplayRuler(label.Ruler.Id);
                 return false;
             case { Zone: RulerBarZone.Body } body:
-                SelectRuler(body.Ruler.Id);
+                Selection.SelectRuler(body.Ruler.Id);
                 return false;
         }
         if (at is not { } hit || !CanResizeRuler(hit.Ruler)) return false;
-        SelectRuler(hit.Ruler.Id);
+        Selection.SelectRuler(hit.Ruler.Id);
         _laneDrag = new LaneDrag(hit.Ruler, hit.Zone, hit.Ruler);
         Invalidate();
         return true;

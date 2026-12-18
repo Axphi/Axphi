@@ -952,10 +952,33 @@ public sealed partial class TimelineViewModel : ObservableObject
 
     /// <summary>
     /// 设置属性在游标处的值: 没有关键帧时改初始值; 有关键帧时改 (或新建) 游标处的关键帧 (同 AE)。
-    /// <paramref name="mergeKey"/> 非空时可在事务中链式合并 (拖动数值)。
+    /// <paramref name="mergeKey"/> 非空时可在事务中链式合并 (拖动数值)。note 的种类按 <see cref="SetNoteKindAtPlayhead"/> 的规则改。
     /// </summary>
-    public void SetValue(PropertyRow row, object value, string? mergeKey = null) =>
-        SetValueAtPlayhead(row.Property, row.Name, value, mergeKey);
+    public void SetValue(PropertyRow row, object value, string? mergeKey = null)
+    {
+        if (row.NoteOwner is { } note && ReferenceEquals(row.Property, note.Properties.Kind) && value is NoteKind kind)
+            SetNoteKindAtPlayhead([note], kind, row.Name);
+        else SetValueAtPlayhead(row.Property, row.Name, value, mergeKey);
+    }
+
+    /// <summary>
+    /// 在游标处把这些 note 的种类改成 <paramref name="kind"/> (同 <see cref="SetValueAtPlayhead"/>, 一步撤销)。
+    /// 改成 Hold 而还没有结束时间的 note 补一个 (打击时间后 1 拍)。时间线、属性面板都走这里。
+    /// </summary>
+    public void SetNoteKindAtPlayhead(IReadOnlyList<Note> notes, NoteKind kind, string name = "种类")
+    {
+        if (notes.Count == 0) return;
+        using var tx = Session.BeginTransaction("修改" + name);
+        foreach (var n in notes) SetValueAtPlayhead(n.Properties.Kind, name, kind);
+        if (kind == NoteKind.Hold)
+        {
+            var ends = notes.Where(n => n.HoldEnd is null)
+                .Select(n => (n, n.HitTime, (TimeRef?)TimeRef.Beat(TimePlacement.Normalize(Rulers.ToBeat(n.HitTime) + 1))))
+                .ToList();
+            if (ends.Count > 0) Session.Execute(new SetNoteTimesCommand(ends, "修改" + name));
+        }
+        tx.Commit();
+    }
 
     /// <summary>
     /// 在游标处把属性设为 <paramref name="value"/>: 没有关键帧时改初始值; 有关键帧时改游标处的关键帧, 没有就新建一个。

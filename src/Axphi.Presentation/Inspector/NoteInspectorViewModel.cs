@@ -153,22 +153,8 @@ public sealed class NoteInspectorViewModel : ObservableObject
         tx.Commit();
     }
 
-    /// <summary>设置种类。改成 Hold 而还没有结束时间的 note 补一个 (打击时间后 1 拍)。</summary>
-    internal void SetKind(NoteKind kind)
-    {
-        if (_notes.Count == 0) return;
-        var notes = _notes.ToList();
-        using var tx = Session.BeginTransaction("修改" + Kind.Name);
-        foreach (var n in notes) Timeline.SetValueAtPlayhead(n.Properties.Kind, Kind.Name, kind);
-        if (kind == NoteKind.Hold)
-        {
-            var ends = notes.Where(n => n.HoldEnd is null)
-                .Select(n => (n, n.HitTime, (TimeRef?)TimeRef.Beat(TimePlacement.Normalize(Rulers.ToBeat(n.HitTime) + 1))))
-                .ToList();
-            if (ends.Count > 0) Session.Execute(new SetNoteTimesCommand(ends, "修改" + Kind.Name));
-        }
-        tx.Commit();
-    }
+    /// <summary>设置种类 (规则见 <see cref="TimelineViewModel.SetNoteKindAtPlayhead"/>: 改成 Hold 而还没有结束时间的 note 补一个)。</summary>
+    internal void SetKind(NoteKind kind) => Timeline.SetNoteKindAtPlayhead(_notes.ToList(), kind, Kind.Name);
 
     /// <summary>
     /// 游标处的关键帧开关: 所有选中的 note 都有关键帧时全部删除, 否则给没有的补上 (取当前值)。一步撤销。

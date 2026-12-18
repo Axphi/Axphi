@@ -55,14 +55,12 @@ public readonly record struct HeaderHit(TimelineRow? Row, HeaderZone Zone);
 /// 画在框 [<see cref="X"/>, <see cref="X"/> + <see cref="Width"/>) 里 (靠左, 或靠右 = 进入值), 超出 <see cref="MaxRight"/> 的部分裁掉。
 /// 视图按它绘制, 命中测试只认文字本身 (见 <see cref="TimelineViewModel.ValueHitRange"/>)。
 /// <see cref="IsExpression"/>: 这个值来自关键帧表达式 (游标在带表达式的关键帧上), 用表达式的颜色画。
-/// <see cref="Toggle"/>: 开关 (布尔属性, 如假 note) 的当前值: 文字左边画一个勾选框 (宽 <see cref="ToggleBoxWidth"/>), 单击切换; 不是开关时为 null。
+/// <see cref="IsChoice"/>: 离散取值的属性 (开关、枚举, 见 <see cref="ValueChoices"/>, 如假 note 的 开 / 关、note 种类):
+/// 画法同别的数值, 单击换成下一个值, 不能拖动、不弹出输入框。
 /// </summary>
 public readonly record struct HeaderValueSlot(HeaderZone Zone, string Number, string Unit, double X, double Width, double MaxRight,
-    bool AlignRight, double FontSize, bool IsExpression = false, bool? Toggle = null)
+    bool AlignRight, double FontSize, bool IsExpression = false, bool IsChoice = false)
 {
-    /// <summary>开关的勾选框占的宽度 (框在 <see cref="X"/> 左边这么宽的地方)。</summary>
-    public const double ToggleBoxWidth = 16;
-
     /// <summary>文字的左边缘 (<paramref name="textWidth"/> 为数字 + 单位的总宽)。</summary>
     public double TextX(double textWidth) => AlignRight ? Math.Max(X, X + Width - 3 - textWidth) : X;
 }
@@ -179,10 +177,7 @@ public sealed partial class TimelineViewModel
         double hw = Math.Max(visible + 2 * ValueHitPadding, MinValueHitWidth);
         double from = slot.AlignRight ? left + visible + ValueHitPadding - hw : left - ValueHitPadding;
         double to = from + hw;
-        // 开关: 左边的勾选框也算
-        double minFrom = slot.X - ValueHitPadding - (slot.Toggle is null ? 0 : HeaderValueSlot.ToggleBoxWidth);
-        if (slot.Toggle is not null) from = minFrom;
-        return (Math.Max(from, minFrom), Math.Min(to, slot.X + slot.Width));
+        return (Math.Max(from, slot.X - ValueHitPadding), Math.Min(to, slot.X + slot.Width));
     }
 
     /// <summary>
@@ -243,12 +238,10 @@ public sealed partial class TimelineViewModel
                 }
                 else if (comps == 1)
                     slots.Add(new(HeaderZone.Value0, ValueFormat.Number((double)current, display), sym, l.ValueX, l.ValueWidth, end, false, 12, onExpression));
-                else if (current is bool on)
-                    // 开关 (假 note 等): 勾选框 + 开 / 关, 单击切换
-                    slots.Add(new(HeaderZone.Value0, ValueFormat.Format(on), "", l.ValueX + HeaderValueSlot.ToggleBoxWidth,
-                        l.ValueWidth - HeaderValueSlot.ToggleBoxWidth, end, false, 12, onExpression, Toggle: on));
                 else
-                    slots.Add(new(HeaderZone.Value0, ValueFormat.Format(current), "", l.ValueX, l.ValueWidth, end, false, 12));
+                    // 离散取值 (开 / 关、note 种类): 单击切换的蓝字
+                    slots.Add(new(HeaderZone.Value0, ValueFormat.Format(current), "", l.ValueX, l.ValueWidth, end, false, 12, onExpression,
+                        ValueChoices.IsChoice(p.Property.ValueType)));
                 return slots;
             }
             default:
@@ -468,7 +461,8 @@ public sealed partial class TimelineViewModel
                 return;
             case HeaderZone.Value0 or HeaderZone.Value1:
                 var valueRow = (PropertyRow)hit.Row;
-                if (valueRow.Property.ValueType == typeof(bool)) ToggleBoolAtPlayhead(valueRow);
+                // 离散取值: 单击换成下一个 (Shift+单击: 上一个), 不拖动、不弹出输入框 (双击就是切换两次)
+                if (ValueChoices.IsChoice(valueRow.Property.ValueType)) CycleValueAtPlayhead(valueRow, mods.HasFlag(InputModifiers.Shift) ? -1 : 1);
                 else if (ValueFormat.ScrubComponents(valueRow.Property.ValueType) > 0)
                     StartGesture(new ValueScrubGesture(this, valueRow, hit.Zone == HeaderZone.Value0 ? 0 : 1, inValue: false, x, y));
                 else RequestValueEdit(valueRow, -1);
@@ -509,13 +503,14 @@ public sealed partial class TimelineViewModel
     }
 
     /// <summary>
-    /// 开关属性 (假 note 等) 单击切换: 把游标处显示的值取反, 同别的属性改值 (<see cref="SetValue"/>: 没有关键帧时改初始值,
-    /// 有关键帧时改 / 新建游标处的关键帧), 每次一步撤销。
+    /// 离散取值的属性 (开关、枚举, 见 <see cref="ValueChoices"/>) 单击切换: 游标处显示的值换成往后数 <paramref name="step"/> 个
+    /// (假 note: 开 ↔ 关; 种类: Tap → Drag → Hold → Flick → Tap; 负数往前), 同别的属性改值 (<see cref="SetValue"/>:
+    /// 没有关键帧时改初始值, 有关键帧时改 / 新建游标处的关键帧; 种类的规则见 <see cref="SetNoteKindAtPlayhead"/>), 每次一步撤销。
     /// </summary>
-    public void ToggleBoolAtPlayhead(PropertyRow row)
+    public void CycleValueAtPlayhead(PropertyRow row, int step = 1)
     {
-        if (CurrentValue(row) is not bool on) return;
-        SetValue(row, !on);
+        if (!ValueChoices.IsChoice(row.Property.ValueType)) return;
+        SetValue(row, ValueChoices.Step(CurrentValue(row), step));
     }
 
     /// <summary>

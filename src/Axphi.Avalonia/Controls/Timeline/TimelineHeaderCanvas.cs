@@ -229,7 +229,6 @@ public sealed class TimelineHeaderCanvas : TimelineCanvasBase
     {
         foreach (var slot in vm.ValueSlots(row))
         {
-            if (slot.Toggle is { } on) DrawToggleBox(dc, on, slot.X - HeaderValueSlot.ToggleBoxWidth + 1, cy);
             // 来自关键帧表达式的值用表达式颜色
             var number = P.TextOf(slot.Number, slot.IsExpression ? P.ExpressionValue : brush, slot.FontSize);
             var unit = slot.Unit.Length > 0 ? P.TextOf(slot.Unit, P.TextDim, slot.FontSize) : null;
@@ -238,14 +237,6 @@ public sealed class TimelineHeaderCanvas : TimelineCanvasBase
             P.DrawTextClipped(dc, number, x, cy, slot.MaxRight);
             if (unit is not null) P.DrawTextClipped(dc, unit, x + number.Width + TimelineViewModel.UnitGap, cy, slot.MaxRight);
         }
-    }
-
-    /// <summary>开关的勾选框 (12×12, 左边缘 <paramref name="x"/>): 开时蓝底白勾, 关时只有边框。</summary>
-    private static void DrawToggleBox(DrawingContext dc, bool on, double x, double cy)
-    {
-        var box = new Rect(Math.Round(x) + 0.5, Math.Round(cy - 6) + 0.5, 12, 12);
-        dc.DrawRectangle(on ? P.Accent : null, on ? null : P.ToggleBoxBorder, box, 2, 2);
-        if (on) P.DrawAt(dc, P.ToggleCheck, null, P.ToggleCheckPen, box.X, box.Y);
     }
 
     private static void DrawGlyph(DrawingContext dc, string glyph, IBrush brush, double cx, double cy)
@@ -321,6 +312,8 @@ public sealed class TimelineHeaderCanvas : TimelineCanvasBase
         Cursor = zone switch
         {
             HeaderZone.Value0 when row is MeterRow => HandCursor,
+            // 离散取值 (开 / 关、note 种类): 单击切换, 不能拖动
+            HeaderZone.Value0 when row is PropertyRow cr && ValueChoices.IsChoice(cr.Property.ValueType) => HandCursor,
             HeaderZone.Value0 or HeaderZone.Value1 or HeaderZone.InValue0 or HeaderZone.InValue1
                 or HeaderZone.AudioOffset or HeaderZone.AudioVolume => ResizeCursor,
             HeaderZone.ParentWhip or HeaderZone.ParentMenu or HeaderZone.SpeedMode or HeaderZone.HoldTail or HeaderZone.NoteAnchorMode
@@ -344,6 +337,8 @@ public sealed class TimelineHeaderCanvas : TimelineCanvasBase
             HeaderZone.KeyframeToggle when row is PropertyRow { Property.SupportsSplitKeyframes: true } =>
                 "在当前时间添加 / 删除关键帧 (Alt+单击: 添加 / 删除表达式)。右键: 转为双向关键帧 (这一时刻从进入值跳到离开值)",
             HeaderZone.KeyframeToggle => "在当前时间添加 / 删除关键帧 (Alt+单击: 添加 / 删除表达式)",
+            HeaderZone.Value0 when row is PropertyRow cr && ValueChoices.IsChoice(cr.Property.ValueType) =>
+                ValueChoices.Tooltip(cr.Name, cr.Property.ValueType),
             HeaderZone.Value0 or HeaderZone.Value1 or HeaderZone.InValue0 or HeaderZone.InValue1
                 when row is PropertyRow sr && vm.IsSignScale(sr) =>
                 "缩放 (合法模式): 只能是 100% 或 -100% (翻转)。单击翻转; 拖动: 向左 -100%, 向右 100%。任意缩放需要打开非法模式",

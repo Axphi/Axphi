@@ -354,55 +354,153 @@ public sealed class TimelineLayerTests
         Assert.IsFalse(t.Rows.OfType<NoteRow>().Any());
     }
 
+    /// <summary>在轨道头上单击 (按下 + 松开) 一行的第一个数值的文字。</summary>
+    private static void ClickValue(TimelineViewModel t, PropertyRow row, InputModifiers mods = InputModifiers.None, int clickCount = 1)
+    {
+        var slot = t.ValueSlots(row).Single();
+        double x = slot.X + 2, y = CenterY(t, row);
+        Assert.AreEqual(HeaderZone.Value0, t.HitTestHeader(x, y).Zone);
+        t.HeaderPointerPressed(x, y, mods, PointerButton.Left, clickCount);
+        t.HeaderPointerReleased(x, y, mods);
+    }
+
+    private static PropertyRow NoteProp(TimelineViewModel t, string id) =>
+        t.Rows.OfType<PropertyRow>().Single(r => r.NoteOwner is not null && r.Id == id);
+
     [TestMethod]
-    public void FakeNoteRow_ClickTogglesCheckbox_OneUndoPerClick_KeyframesWhenAnimated()
+    public void FakeNoteRow_ClickTogglesWord_OneUndoPerClick_KeyframesWhenAnimated()
     {
         var (s, t, line) = Create();
         var a = new Note(NoteKind.Tap, TimeRef.Beat(1));
         s.Execute(new AddNotesCommand([(line, a)]));
         t.Notes.Set([a]);
-        var fake = t.Rows.OfType<PropertyRow>().Single(r => r.NoteOwner is not null && r.Id == "fake");
-        double y = CenterY(t, fake);
+        var fake = NoteProp(t, "fake");
 
-        // 数值是一个开关 (勾选框 + 开 / 关), 不是输入框
+        // 只有 开 / 关 两个字, 位置、字号同别的数值 (没有勾选框), 单击切换
         var slot = t.ValueSlots(fake).Single();
-        Assert.IsFalse(slot.Toggle);
+        var rotation = t.ValueSlots(NoteProp(t, "rotation")).Single();
+        Assert.IsTrue(slot.IsChoice);
+        Assert.IsFalse(rotation.IsChoice);
         Assert.AreEqual("关", slot.Number);
+        Assert.AreEqual(rotation.X, slot.X);
+        Assert.AreEqual(rotation.FontSize, slot.FontSize);
         var host = Fakes.HostOf(t);
         int undo = s.History.UndoCount;
-        // 点在勾选框上
-        double boxX = slot.X - HeaderValueSlot.ToggleBoxWidth / 2;
-        Assert.AreEqual(HeaderZone.Value0, t.HitTestHeader(boxX, y).Zone);
-        t.HeaderPointerPressed(boxX, y, InputModifiers.None, PointerButton.Left, 1);
-        t.HeaderPointerReleased(boxX, y, InputModifiers.None);
+        ClickValue(t, fake);
         Assert.IsTrue(a.Properties.IsFake.InitialValue, "单击切换");
         Assert.AreEqual(undo + 1, s.History.UndoCount, "一次一步撤销");
-        Assert.IsTrue(t.ValueSlots(fake).Single().Toggle);
-        // 点在文字上: 再切回来
-        double textX = slot.X + 2;
-        t.HeaderPointerPressed(textX, y, InputModifiers.None, PointerButton.Left, 1);
-        t.HeaderPointerReleased(textX, y, InputModifiers.None);
-        Assert.IsFalse(a.Properties.IsFake.InitialValue);
+        Assert.AreEqual("开", t.ValueSlots(fake).Single().Number);
+        ClickValue(t, fake, InputModifiers.Shift);
+        Assert.IsFalse(a.Properties.IsFake.InitialValue, "Shift+单击也是切换 (只有两个值)");
         Assert.AreEqual(undo + 2, s.History.UndoCount);
         s.History.Undo();
         Assert.IsTrue(a.Properties.IsFake.InitialValue);
         s.History.Undo();
+        Assert.IsFalse(a.Properties.IsFake.InitialValue);
 
         // 有关键帧时: 在游标处写 / 改关键帧 (同别的属性)
         t.Playhead.Ms = 0;
         t.ToggleKeyframeAtPlayhead(fake);
         Assert.HasCount(1, a.Properties.IsFake.Keyframes);
         t.Playhead.Ms = 2000;
-        t.HeaderPointerPressed(textX, y, InputModifiers.None, PointerButton.Left, 1);
-        t.HeaderPointerReleased(textX, y, InputModifiers.None);
+        ClickValue(t, fake);
         Assert.HasCount(2, a.Properties.IsFake.Keyframes, "游标处新建关键帧");
         Assert.IsTrue(a.Properties.IsFake.Keyframes[1].Value);
         Assert.IsFalse(a.Properties.IsFake.Keyframes[0].Value);
-        t.HeaderPointerPressed(textX, y, InputModifiers.None, PointerButton.Left, 1);
-        t.HeaderPointerReleased(textX, y, InputModifiers.None);
+        ClickValue(t, fake);
         Assert.HasCount(2, a.Properties.IsFake.Keyframes, "游标处已有关键帧: 改它");
         Assert.IsFalse(a.Properties.IsFake.Keyframes[1].Value);
         CollectionAssert.DoesNotContain(host.Calls, nameof(FakeTimelineHost.EditValue), "没有弹出输入框");
+    }
+
+    [TestMethod]
+    public void KindRow_ClickCyclesTapDragHoldFlick_ShiftBackwards_HoldGetsEnd_OneUndo()
+    {
+        var (s, t, line) = Create();
+        var a = new Note(NoteKind.Tap, TimeRef.Beat(1));
+        s.Execute(new AddNotesCommand([(line, a)]));
+        t.Notes.Set([a]);
+        PropertyRow Kind() => NoteProp(t, "kind");
+        Assert.IsTrue(t.ValueSlots(Kind()).Single().IsChoice);
+        Assert.AreEqual("Tap", t.ValueSlots(Kind()).Single().Number);
+        var host = Fakes.HostOf(t);
+
+        int undo = s.History.UndoCount;
+        ClickValue(t, Kind());
+        Assert.AreEqual(NoteKind.Drag, a.Properties.Kind.InitialValue);
+        Assert.AreEqual(undo + 1, s.History.UndoCount);
+        Assert.IsNull(a.HoldEnd);
+
+        // 改成 Hold: 同属性面板, 没有结束时间的补一个 (打击后 1 拍), 和种类一起是一步撤销
+        ClickValue(t, Kind());
+        Assert.AreEqual(NoteKind.Hold, a.Properties.Kind.InitialValue);
+        Assert.AreEqual(TimeRef.Beat(2), a.HoldEnd);
+        Assert.AreEqual(undo + 2, s.History.UndoCount, "种类和结束时间一步撤销");
+        Assert.AreEqual("Hold", t.ValueSlots(Kind()).Single().Number);
+        s.History.Undo();
+        Assert.AreEqual(NoteKind.Drag, a.Properties.Kind.InitialValue);
+        Assert.IsNull(a.HoldEnd);
+        s.History.Redo();
+        Assert.AreEqual(TimeRef.Beat(2), a.HoldEnd);
+
+        ClickValue(t, Kind());
+        Assert.AreEqual(NoteKind.Flick, a.Properties.Kind.InitialValue);
+        ClickValue(t, Kind());
+        Assert.AreEqual(NoteKind.Tap, a.Properties.Kind.InitialValue, "Flick 之后回到 Tap");
+
+        // Shift+单击往回
+        ClickValue(t, Kind(), InputModifiers.Shift);
+        Assert.AreEqual(NoteKind.Flick, a.Properties.Kind.InitialValue);
+        ClickValue(t, Kind(), InputModifiers.Shift);
+        Assert.AreEqual(NoteKind.Hold, a.Properties.Kind.InitialValue);
+
+        // 有关键帧时: 改 / 新建游标处的关键帧
+        t.Playhead.Ms = 0;
+        t.ToggleKeyframeAtPlayhead(Kind());
+        t.Playhead.Ms = 1500;
+        ClickValue(t, Kind());
+        var kfs = a.Properties.Kind.Keyframes;
+        Assert.HasCount(2, kfs);
+        Assert.AreEqual(NoteKind.Hold, kfs[0].Value);
+        Assert.AreEqual(NoteKind.Flick, kfs[1].Value);
+        Assert.AreEqual(Easing.Hold, kfs[1].Easing, "离散属性的关键帧是定格");
+        ClickValue(t, Kind());
+        Assert.HasCount(2, a.Properties.Kind.Keyframes);
+        Assert.AreEqual(NoteKind.Tap, a.Properties.Kind.Keyframes[1].Value);
+        CollectionAssert.DoesNotContain(host.Calls, nameof(FakeTimelineHost.EditValue), "没有弹出输入框");
+    }
+
+    [TestMethod]
+    public void ChoiceValue_NoScrub_DoubleClickIsTwoClicks_NoInputBox()
+    {
+        var (s, t, line) = Create();
+        var a = new Note(NoteKind.Tap, TimeRef.Beat(1));
+        s.Execute(new AddNotesCommand([(line, a)]));
+        t.Notes.Set([a]);
+        var host = Fakes.HostOf(t);
+        var kind = NoteProp(t, "kind");
+        var slot = t.ValueSlots(kind).Single();
+        double x = slot.X + 2, y = CenterY(t, kind);
+
+        // 按下切换一次; 之后拖动不会改值, 也不算拖动数值
+        int undo = s.History.UndoCount;
+        t.HeaderPointerPressed(x, y, InputModifiers.None, PointerButton.Left, 1);
+        Assert.AreEqual(NoteKind.Drag, a.Properties.Kind.InitialValue);
+        t.HeaderPointerMoved(x + 80, y, InputModifiers.None);
+        Assert.IsFalse(t.IsHeaderScrubbing);
+        Assert.IsFalse(t.IsInteracting);
+        t.HeaderPointerMoved(x + 200, y, InputModifiers.Shift);
+        t.HeaderPointerReleased(x + 200, y, InputModifiers.None);
+        Assert.AreEqual(NoteKind.Drag, a.Properties.Kind.InitialValue);
+        Assert.AreEqual(undo + 1, s.History.UndoCount);
+
+        // 双击 = 两次单击 (各一步撤销), 不弹出输入框
+        var fake = NoteProp(t, "fake");
+        ClickValue(t, fake, clickCount: 1);
+        ClickValue(t, fake, clickCount: 2);
+        Assert.IsFalse(a.Properties.IsFake.InitialValue);
+        Assert.AreEqual(undo + 3, s.History.UndoCount);
+        Assert.IsEmpty(host.Calls.Where(c => c is nameof(FakeTimelineHost.EditValue) or nameof(FakeTimelineHost.EditInValue)).ToList());
     }
 
     [TestMethod]

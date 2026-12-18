@@ -620,7 +620,7 @@ public sealed partial class TimelineViewModel
         {
             g.Group.IsExpanded = true;
             _rowsDirty = true;
-            Session.NotifyViewStateChanged();
+            Invalidate();
         }
     }
 

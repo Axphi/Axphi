@@ -57,8 +57,14 @@ public sealed partial class DocumentSession : ObservableObject
     /// <summary>换了一个工程 (新建、打开)。依赖旧工程的界面状态需要整体重建。</summary>
     public event EventHandler? DocumentReplaced;
 
-    /// <summary>谱面内容被修改 (包括撤销、重做、拖拽中的每一步)。</summary>
+    /// <summary>谱面内容被修改 (包括撤销、重做、拖拽中的每一步)。纯界面状态的变化见 <see cref="ViewStateChanged"/>。</summary>
     public event EventHandler? ChartChanged;
+
+    /// <summary>
+    /// 不经撤销栈、也不算修改的界面状态 (例如音频行的锁定和音量) 变了 (<see cref="NotifyViewStateChanged"/>)。谱面没变:
+    /// 选择、依赖谱面的缓存等不用管, 显示这些状态的界面重绘即可。不会同时触发 <see cref="ChartChanged"/>。
+    /// </summary>
+    public event EventHandler? ViewStateChanged;
 
     /// <summary>
     /// 谱面数据真的变了 (执行/撤销/重做、<see cref="MarkDirty"/>、换工程), 不含纯界面状态的变化。
@@ -98,8 +104,8 @@ public sealed partial class DocumentSession : ObservableObject
     /// <summary>不经事务的交互式编辑开始时调用 (例如缓动曲线的拖动), 见 <see cref="InteractiveEditStarted"/>。</summary>
     public void NotifyInteractiveEditStarted() => InteractiveEditStarted?.Invoke(this, EventArgs.Empty);
 
-    /// <summary>不经撤销栈的修改 (例如展开/折叠线组) 之后调用, 让界面刷新但不算作修改。</summary>
-    public void NotifyViewStateChanged() => ChartChanged?.Invoke(this, EventArgs.Empty);
+    /// <summary>不经撤销栈、不算修改的界面状态变了之后调用 (触发 <see cref="ViewStateChanged"/>), 让显示它的界面刷新。</summary>
+    public void NotifyViewStateChanged() => ViewStateChanged?.Invoke(this, EventArgs.Empty);
 
     /// <summary>不经撤销栈、但需要保存的修改 (例如工程设置里的一些开关) 之后调用。</summary>
     public void MarkDirty()

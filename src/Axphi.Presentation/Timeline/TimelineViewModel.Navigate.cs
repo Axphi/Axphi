@@ -37,7 +37,7 @@ public sealed partial class TimelineViewModel
             }
         }
         _rowsDirty = true;
-        Session.NotifyViewStateChanged();
+        Invalidate();
         if (PropertyRowOf(property) is not { } row) return null;
         double bottom = ExpressionRowOf(property) is { } er ? er.Bottom : row.Bottom;
         ScrollIntoView(row.Top, bottom);

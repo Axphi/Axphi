@@ -86,7 +86,6 @@ public sealed partial class TimelineViewModel
             }
         }
         _rowsDirty = true;
-        Session.NotifyViewStateChanged();
         Invalidate();
     }
 
@@ -141,7 +140,6 @@ public sealed partial class TimelineViewModel
             foreach (var l in targets) SetRevealed(l, collapse ? [] : [propertyId]);
         }
         _rowsDirty = true;
-        Session.NotifyViewStateChanged();
         Invalidate();
     }
 

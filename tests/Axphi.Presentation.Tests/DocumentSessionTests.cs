@@ -1,6 +1,7 @@
 using Axphi.Core.History;
 using Axphi.Core.Model;
 using Axphi.Presentation.Documents;
+using Axphi.Presentation.Timeline;
 
 namespace Axphi.Presentation.Tests;
 
@@ -81,6 +82,35 @@ public sealed class DocumentSessionTests
         s.Execute(Rename(s, "b"));
         tx.Commit();
         Assert.AreEqual(2, n);
+    }
+
+    [TestMethod]
+    public void ViewStateChanges_DoNotRaiseChartChanged()
+    {
+        var s = new DocumentSession();
+        var t = Fakes.CreateTimeline(s);
+        int chart = 0, model = 0, view = 0, redraws = 0;
+        s.ChartChanged += (_, _) => chart++;
+        s.ModelChanged += (_, _) => model++;
+        s.ViewStateChanged += (_, _) => view++;
+        t.Invalidated += (_, _) => redraws++;
+
+        // 时间线自己的展开 / 折叠: 直接重画, 不经过会话
+        t.ToggleExpand(t.Rows.OfType<LineRow>().First());
+        t.ExpandAudio();
+        Assert.AreEqual(0, view);
+        Assert.IsGreaterThan(0, redraws);
+
+        // 音频行的锁定、音量 (别处改的界面状态): 时间线重画
+        redraws = 0;
+        t.Audio.ToggleLock();
+        t.Audio.SetVolume(0.5);
+        Assert.AreEqual(2, view);
+        Assert.IsGreaterThanOrEqualTo(2, redraws);
+
+        Assert.AreEqual(0, chart, "界面状态不算谱面修改");
+        Assert.AreEqual(0, model);
+        Assert.IsFalse(s.IsDirty);
     }
 
     [TestMethod]

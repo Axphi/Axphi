@@ -94,7 +94,7 @@ public sealed partial class PreviewViewModel : ObservableObject
             value = Math.Clamp(value, 0, 1);
             if (value == Session.Metadata.BackgroundDim) return;
             Session.Metadata.BackgroundDim = value;
-            Session.NotifyViewStateChanged();
+            Invalidate();
             OnPropertyChanged();
         }
     }
@@ -147,7 +147,7 @@ public sealed partial class PreviewViewModel : ObservableObject
     {
         if (current == value) return;
         set(value);
-        Session.NotifyViewStateChanged();
+        Invalidate();
         OnPropertyChanged(name);
     }
 

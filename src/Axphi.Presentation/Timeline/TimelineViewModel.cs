@@ -113,6 +113,12 @@ public sealed partial class TimelineViewModel : ObservableObject
             OnPropertyChanged(nameof(PlayheadBeat)); // 拍号、BPM 改了
             Invalidate();
         };
+        // 别处改了时间线显示的界面状态 (例如音频行的锁定、音量)
+        session.ViewStateChanged += (_, _) =>
+        {
+            _rowsDirty = true;
+            Invalidate();
+        };
         // note 时间改了 (拖动、撤销) 时版本号不变, 按谱面修改清掉缓存
         session.ModelChanged += (_, _) => { _noteTimes.Clear(); _noteSpans.Clear(); _snapCache = null; };
         session.DocumentReplaced += (_, _) =>
@@ -499,7 +505,7 @@ public sealed partial class TimelineViewModel : ObservableObject
                 return;
         }
         _rowsDirty = true;
-        Session.NotifyViewStateChanged();
+        Invalidate();
     }
 
     /// <summary>
@@ -534,7 +540,7 @@ public sealed partial class TimelineViewModel : ObservableObject
         if (IsAudioExpanded) return;
         Session.Metadata.AudioTrackExpanded = true;
         _rowsDirty = true;
-        Session.NotifyViewStateChanged();
+        Invalidate();
     }
 
     /// <summary>

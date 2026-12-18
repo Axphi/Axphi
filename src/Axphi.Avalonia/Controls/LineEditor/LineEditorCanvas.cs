@@ -175,15 +175,18 @@ public class LineEditorCanvas : Control, ICustomHitTest
         double margin = nw; // 双押光晕、Hold 头尾都在这个范围内
         double msTop = vm.YToMs(-margin), msBottom = vm.YToMs(h + margin);
         var items = new List<NoteItem>();
-        var overlays = new List<(EditorNote Note, double Cx, double HeadY)>();
+        var overlays = new List<(EditorNote Note, double Cx, double HeadY, SKPoint[]? Path)>();
         foreach (var n in vm.Notes)
         {
             if (n.EndMs < msBottom) continue;
             if (n.HitMs > msTop) break;
             double cx = vm.XToScreen(n.X), headY = vm.MsToY(n.HitMs);
             float len = n.IsHold ? (float)((headY - vm.MsToY(n.EndMs)) / scale) : 0;
-            items.Add(new NoteItem((float)cx, (float)headY, n.Kind, n.IsHold, n.IsMultiHit, len, n.IsFake ? 0.4f : 1f));
-            if (vm.Selection.Contains(n.Note)) overlays.Add((n, cx, headY));
+            // 横向移动的 Hold: 身体沿每一刻的横向位置画 (note 局部坐标的中线)
+            var path = n.IsHold ? vm.HoldPathOf(n)?.Select(p => new SKPoint((float)((vm.XToScreen(p.X) - cx) / scale),
+                (float)((headY - vm.MsToY(p.Ms)) / scale))).ToArray() : null;
+            items.Add(new NoteItem((float)cx, (float)headY, n.Kind, n.IsHold, n.IsMultiHit, len, n.IsFake ? 0.4f : 1f, path));
+            if (vm.Selection.Contains(n.Note)) overlays.Add((n, cx, headY, path));
         }
 
         (double X, double Y)? ghost = null;
@@ -204,15 +207,15 @@ public class LineEditorCanvas : Control, ICustomHitTest
         }
         if (items.Count > 0) dc.Custom(new NotesDrawOperation(new Rect(0, 0, w, h), items, scale));
 
-        foreach (var (n, cx, headY) in overlays)
+        foreach (var (n, cx, headY, path) in overlays)
         {
             var o = NotePainter.Outline(n.Kind, n.IsHold, n.IsMultiHit, n.IsHold ? (float)((headY - vm.MsToY(n.EndMs)) / scale) : 0);
-            var r = new Rect(cx + o.Left * scale, headY + o.Top * scale, o.Width * scale, o.Height * scale).Inflate(3);
-            dc.DrawRectangle(null, SelectPen, r);
+            if (path is { Length: >= 2 }) dc.DrawGeometry(null, SelectPen, PathOutline(path, cx, headY, scale, o.Top * scale, nw / 2 + 3));
+            else dc.DrawRectangle(null, SelectPen, new Rect(cx + o.Left * scale, headY + o.Top * scale, o.Width * scale, o.Height * scale).Inflate(3));
             if (n.IsHold)
             {
-                double tailY = vm.MsToY(n.EndMs);
-                dc.FillRectangle(TailHandle, new Rect(cx - nw / 4, tailY - 3, nw / 2, 6));
+                double tailY = vm.MsToY(n.EndMs), tx = vm.XToScreen(vm.XAt(n, n.EndMs));
+                dc.FillRectangle(TailHandle, new Rect(tx - nw / 4, tailY - 3, nw / 2, 6));
             }
         }
 
@@ -314,8 +317,33 @@ public class LineEditorCanvas : Control, ICustomHitTest
         return geo;
     }
 
-    /// <summary>编辑区里要画的一个 note (屏幕坐标的打击点, Hold 长度为世界单位)。</summary>
-    private readonly record struct NoteItem(float X, float Y, NoteKind Kind, bool Hold, bool Multi, float HoldLength, float Opacity);
+    /// <summary>
+    /// 横向移动的 Hold 的选中框: 沿身体中线 (<paramref name="path"/>, note 局部坐标) 左右各 <paramref name="half"/> 像素的轮廓,
+    /// 下边在打击点下 3 像素, 上边在 <paramref name="topY"/> (相对打击点, 像素, 向上为负) 上面 3 像素。
+    /// </summary>
+    private static StreamGeometry PathOutline(SKPoint[] path, double cx, double headY, float scale, double topY, double half)
+    {
+        double top = headY + topY - 3, bottom = headY + 3;
+        Point At(int i, double side, double? y = null) => new(cx + path[i].X * scale + side, y ?? Math.Clamp(headY - path[i].Y * scale, top, bottom));
+        var geo = new StreamGeometry();
+        using var ctx = geo.Open();
+        int last = path.Length - 1;
+        ctx.BeginFigure(At(0, -half, bottom), false);
+        for (int i = 1; i < last; i++) ctx.LineTo(At(i, -half));
+        ctx.LineTo(At(last, -half, top));
+        ctx.LineTo(At(last, half, top));
+        for (int i = last - 1; i >= 1; i--) ctx.LineTo(At(i, half));
+        ctx.LineTo(At(0, half, bottom));
+        ctx.EndFigure(true);
+        return geo;
+    }
+
+    /// <summary>
+    /// 编辑区里要画的一个 note (屏幕坐标的打击点, Hold 长度为世界单位)。
+    /// <see cref="Path"/>: 横向移动的 Hold 的身体中线 (note 局部坐标, 见 <see cref="NotePainter.DrawHoldAlong"/>), 否则为 null。
+    /// </summary>
+    private readonly record struct NoteItem(float X, float Y, NoteKind Kind, bool Hold, bool Multi, float HoldLength, float Opacity,
+        SKPoint[]? Path = null);
 
     /// <summary>所有编辑区共用一个画笔 (只在渲染线程上使用)。</summary>
     private static readonly NotePainter Painter = new();
@@ -338,7 +366,8 @@ public class LineEditorCanvas : Control, ICustomHitTest
                 canvas.Save();
                 canvas.Translate(n.X, n.Y);
                 canvas.Scale(scale, -scale); // note 局部 +Y 向上 (时间往上走)
-                Painter.Draw(canvas, n.Kind, n.Hold, n.Multi, n.HoldLength, holding: false, n.Opacity);
+                if (n.Path is { Length: >= 2 } path) Painter.DrawHoldAlong(canvas, n.Multi, path, n.Opacity);
+                else Painter.Draw(canvas, n.Kind, n.Hold, n.Multi, n.HoldLength, holding: false, n.Opacity);
                 canvas.Restore();
             }
         }

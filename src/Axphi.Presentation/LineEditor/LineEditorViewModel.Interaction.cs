@@ -130,9 +130,21 @@ public sealed partial class LineEditorViewModel
         for (int i = notes.Count - 1; i >= 0; i--)
         {
             var n = notes[i];
+            double headY = MsToY(n.HitMs);
+            if (n.IsHold && n.XMoves)
+            {
+                // 横向移动的 Hold: 按画出来的形状 (每个高度上身体在那一刻的 X; 头在打击时的 X)
+                double tailY = MsToY(n.EndMs);
+                if (y < tailY - HitTolerancePx || y > headY + HitTolerancePx) continue;
+                if (Selection.Contains(n.Note) && Math.Abs(y - tailY) <= HitTolerancePx && Math.Abs(x - XToScreen(XAt(n, n.EndMs))) <= hw)
+                    return new(EditorHitPart.HoldTail, n);
+                double bodyX = XToScreen(XAt(n, YToMs(y)));
+                if (Math.Abs(x - bodyX) <= hw || (Math.Abs(y - headY) <= HitTolerancePx && Math.Abs(x - XToScreen(n.X)) <= hw))
+                    return new(EditorHitPart.Note, n);
+                continue;
+            }
             double cx = XToScreen(n.X);
             if (Math.Abs(x - cx) > hw) continue;
-            double headY = MsToY(n.HitMs);
             if (n.IsHold)
             {
                 double tailY = MsToY(n.EndMs);

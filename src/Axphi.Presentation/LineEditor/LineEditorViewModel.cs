@@ -10,9 +10,12 @@ using CommunityToolkit.Mvvm.Input;
 
 namespace Axphi.Presentation.LineEditor;
 
-/// <summary>判定线编辑区里一个 note 的显示数据 (按打击时间排序)。</summary>
+/// <summary>
+/// 判定线编辑区里一个 note 的显示数据 (按打击时间排序)。<see cref="X"/> 是打击时刻的横向位置 (头画在这里);
+/// <see cref="XMoves"/>: Hold 的横向位置在按住期间会变 (身体沿 X(t) 画, 见 <see cref="LineEditorViewModel.HoldPathOf"/>)。
+/// </summary>
 public readonly record struct EditorNote(
-    Note Note, double HitMs, double EndMs, double X, NoteKind Kind, bool IsHold, bool IsFake, bool IsMultiHit);
+    Note Note, double HitMs, double EndMs, double X, NoteKind Kind, bool IsHold, bool IsFake, bool IsMultiHit, bool XMoves = false);
 
 /// <summary>
 /// 编辑区里的一条网格线。Level: 0 细分, 1 拍, 2 小节。<see cref="Covered"/>: 母尺的线在别的显示尺 (连音尺等) 的范围里, 不画线 (小节线只写小节号)。
@@ -503,11 +506,51 @@ public sealed partial class LineEditorViewModel : ObservableObject
             bool hold = kind == NoteKind.Hold && n.HoldEnd is not null;
             double end = hold ? Math.Max(hit, time.ToMs(n.HoldEnd!.Value)) : hit;
             bool fake = n.Properties.IsFake.Evaluate(hit, time);
-            list.Add(new EditorNote(n, hit, end, n.Properties.Position.Evaluate(hit, time).X, kind, hold, fake,
-                !fake && counts.GetValueOrDefault((long)Math.Round(hit * 2)) > 1));
+            double x = n.Properties.Position.Evaluate(hit, time).X;
+            list.Add(new EditorNote(n, hit, end, x, kind, hold, fake,
+                !fake && counts.GetValueOrDefault((long)Math.Round(hit * 2)) > 1, hold && XVaries(n, hit, end, x)));
         }
         list.Sort((a, b) => a.HitMs.CompareTo(b.HitMs));
         return list;
+    }
+
+    // ================= 横向移动的 Hold =================
+
+    /// <summary>判断 Hold 的横向位置在 [打击, 结束] 里是否会变时, 除了关键帧再均匀取这么多个点 (表达式等)。</summary>
+    private const int VaryProbeCount = 32;
+
+    /// <summary>画横向移动的 Hold 身体时, 可见范围里每隔这么多像素采样一次。</summary>
+    public const double HoldPathStepPx = 3;
+
+    /// <summary>位置有动画 (关键帧或表达式) 且在 [打击, 结束] 里横向位置真的变了。</summary>
+    private bool XVaries(Note note, double hit, double end, double x0)
+    {
+        var pos = note.Properties.Position;
+        if (!pos.IsAnimated && !pos.HasActiveExpression) return false;
+        foreach (double t in HoldPath.SampleTimes(hit, end, hit, end, (end - hit) / VaryProbeCount, KeyframeTimes(note)))
+            if (Math.Abs(pos.Evaluate(t, Rulers).X - x0) > 1e-9) return true;
+        return false;
+    }
+
+    private IReadOnlyList<double> KeyframeTimes(Note note) => note.Properties.Position.IsAnimated ? note.Properties.Position.Resolve(Rulers).Times : [];
+
+    /// <summary>note 在 <paramref name="ms"/> 时的横向位置 (夹在打击 ~ 结束里; 横向不动的 note 就是 <see cref="EditorNote.X"/>)。</summary>
+    public double XAt(EditorNote n, double ms) =>
+        n.XMoves ? n.Note.Properties.Position.Evaluate(Math.Clamp(ms, n.HitMs, n.EndMs), Rulers).X : n.X;
+
+    /// <summary>
+    /// 横向移动的 Hold 的身体: (横向位置, 时刻) 从打击到结束, 在可见的时间范围里每 <see cref="HoldPathStepPx"/> 像素一个点
+    /// (另有两端和关键帧, 见 <see cref="HoldPath.SampleTimes"/>)。横向不动的 note 返回 null (画成竖直的)。
+    /// </summary>
+    public List<(double X, double Ms)>? HoldPathOf(EditorNote n)
+    {
+        if (!n.XMoves) return null;
+        double a = YToMs(ViewportHeight), b = YToMs(0);
+        var times = HoldPath.SampleTimes(n.HitMs, n.EndMs, Math.Min(a, b), Math.Max(a, b), HoldPathStepPx / PxPerMs, KeyframeTimes(n.Note));
+        var pos = n.Note.Properties.Position;
+        var path = new List<(double X, double Ms)>(times.Count);
+        foreach (double t in times) path.Add((t == n.HitMs ? n.X : pos.Evaluate(t, Rulers).X, t));
+        return path;
     }
 
     /// <summary>

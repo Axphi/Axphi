@@ -261,4 +261,71 @@ public sealed class LineEditorTests
         e.Timeline.Selection.SelectLine(second, toggle: false);
         Assert.AreSame(second, e.ActiveLine);
     }
+
+    // ================= 横向移动的 Hold =================
+
+    /// <summary>第 2 拍到第 6 拍的 Hold, 自己的位置 X 从 0 线性移到 4 (第 4 拍时在 2)。</summary>
+    private static (DocumentSession S, LineEditorViewModel E, Note Hold) CreateMovingHold()
+    {
+        var (s, e, line) = Create();
+        var hold = new Note(NoteKind.Hold, TimeRef.Beat(2)) { HoldEnd = TimeRef.Beat(6) };
+        hold.Properties.Position.Add(new Keyframe<Vec2>(TimeRef.Beat(2), new Vec2(0, 0)));
+        hold.Properties.Position.Add(new Keyframe<Vec2>(TimeRef.Beat(6), new Vec2(4, 0)));
+        s.Execute(new Core.Editing.AddNotesCommand([(line, hold)]));
+        return (s, e, hold);
+    }
+
+    [TestMethod]
+    public void MovingHold_BodyFollowsX_HeadStaysAtHitX()
+    {
+        var (_, e, _) = CreateMovingHold();
+        var n = e.Notes.Single();
+        Assert.IsTrue(n.XMoves);
+        Assert.AreEqual(0, n.X, 1e-9, "头在打击时的 X");
+        Assert.AreEqual(2, e.XAt(n, 2000), 1e-9);
+
+        var path = e.HoldPathOf(n)!;
+        Assert.AreEqual((0.0, 1000.0), path[0]);
+        Assert.AreEqual(4, path[^1].X, 1e-9);
+        Assert.AreEqual(3000, path[^1].Ms, 1e-9);
+        // 可见范围里密集采样 (每 3 像素), 每个点都在那一刻的 X 上
+        Assert.IsGreaterThan(100, path.Count);
+        foreach (var (x, ms) in path) Assert.AreEqual((ms - 1000) / 500, x, 1e-6);
+
+        // 不动的 Hold、Tap: 不算
+        var (_, e2, line2) = Create();
+        e2.Session.Execute(new Core.Editing.AddNotesCommand([(line2, new Note(NoteKind.Hold, TimeRef.Beat(1)) { HoldEnd = TimeRef.Beat(3) })]));
+        Assert.IsFalse(e2.Notes.Single().XMoves);
+        Assert.IsNull(e2.HoldPathOf(e2.Notes.Single()));
+    }
+
+    [TestMethod]
+    public void MovingHold_HitTestFollowsTheDrawnShape()
+    {
+        var (_, e, hold) = CreateMovingHold();
+        // 第 4 拍的高度: 身体在 X = 2, 不在头的 X = 0
+        Assert.AreEqual(EditorHitPart.Note, e.HitTest(X(2), Y(4)).Part);
+        Assert.AreEqual(EditorHitPart.None, e.HitTest(X(0), Y(4)).Part);
+        // 头 (第 2 拍) 在 X = 0
+        Assert.AreEqual(EditorHitPart.Note, e.HitTest(X(0), Y(2)).Part);
+        // 选中后尾部手柄在结束时的 X = 4
+        e.Selection.Set([hold]);
+        Assert.AreEqual(EditorHitPart.HoldTail, e.HitTest(X(4), Y(6)).Part);
+        Assert.AreEqual(EditorHitPart.None, e.HitTest(X(0), Y(6)).Part);
+    }
+
+    [TestMethod]
+    public void MovingHold_DragHorizontally_ShiftsAllXKeyframes()
+    {
+        var (s, e, hold) = CreateMovingHold();
+        // 按在身体上 (第 4 拍, X = 2) 往右拖 1 个单位
+        e.PointerPressed(X(2), Y(4), InputModifiers.None);
+        e.PointerMoved(X(3), Y(4), InputModifiers.None);
+        e.PointerReleased(InputModifiers.None);
+        var xs = hold.Properties.Position.Keyframes.Select(k => k.Value.X).ToArray();
+        CollectionAssert.AreEqual(new[] { 1.0, 5.0 }, xs);
+        Assert.AreEqual(TimeRef.Beat(2), hold.HitTime, "时间不变");
+        s.History.Undo();
+        CollectionAssert.AreEqual(new[] { 0.0, 4.0 }, hold.Properties.Position.Keyframes.Select(k => k.Value.X).ToArray());
+    }
 }

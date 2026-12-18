@@ -32,7 +32,7 @@ public sealed class EasingAmplitudeTests
     {
         var s = new DocumentSession();
         var t = Fakes.CreateTimeline(s);
-        var p = new EasingPanelViewModel(s, t, new EasingFavoritesStore(Path.Combine(_dir, "fav.json")))
+        var p = new EasingPanelViewModel(s, t.Selection, new EasingFavoritesStore(Path.Combine(_dir, "fav.json")))
         {
             PresetTabIndex = EasingPanelViewModel.CustomTabIndex,
         };
@@ -50,7 +50,7 @@ public sealed class EasingAmplitudeTests
     }
 
     private static void Select(Env e, IAnimatedProperty property, params IKeyframe[] kfs) =>
-        e.T.SelectKeyframes(kfs.Select(k => new KeyframeRef(property, k)));
+        e.T.Selection.SelectKeyframes(kfs.Select(k => new KeyframeRef(property, k)));
 
     private static void Sine(Env e)
     {
@@ -182,7 +182,7 @@ public sealed class EasingAmplitudeTests
         Assert.IsFalse(e.P.CanApply);
 
         // 取消选择: 框不能编辑 (显示"自动"), 错误消失, 按 1
-        e.T.SelectKeyframes(Array.Empty<KeyframeRef>());
+        e.T.Selection.SelectKeyframes(Array.Empty<KeyframeRef>());
         Assert.AreEqual("", e.P.CustomError);
         Assert.AreEqual(1, ((MathEasing)e.P.Curve).AmplitudeX);
 

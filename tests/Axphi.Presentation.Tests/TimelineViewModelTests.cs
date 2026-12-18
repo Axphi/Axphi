@@ -57,7 +57,7 @@ public sealed class TimelineViewModelTests
         var (sorted, times) = rot.Resolve(s.Chart.Rulers);
         Assert.AreEqual(1000, times[1], 1e-9);
         Assert.AreEqual(10, sorted[1].Value); // 拖过去的覆盖原来的 20
-        Assert.HasCount(1, t.SelectedKeyframes);
+        Assert.HasCount(1, t.Selection.Keyframes);
 
         s.History.Undo();
         Assert.HasCount(3, rot.Keyframes);
@@ -70,7 +70,7 @@ public sealed class TimelineViewModelTests
         var (s, t, rot, y) = ThreeRotationKeys();
         double x = t.MsToX(500);
         var actions = t.GraphContextActions(x, y); // 右键: 选中它
-        Assert.HasCount(1, t.SelectedKeyframes);
+        Assert.HasCount(1, t.Selection.Keyframes);
         Assert.IsTrue(actions.Single(a => a.Header == "转为双向关键帧").IsEnabled);
         Assert.IsFalse(actions.Single(a => a.Header == "转为普通关键帧").IsEnabled);
         Assert.IsEmpty(t.GraphContextActions(t.MsToX(250), y)); // 空白处没有菜单
@@ -208,8 +208,8 @@ public sealed class TimelineViewModelTests
         t.CancelInteraction();
         Assert.AreEqual(TimeRef.Beat(1), row.Property.KeyframeList.Single().Time);
         Assert.AreEqual("添加关键帧", s.History.UndoDescription);
-        Assert.HasCount(1, t.SelectedKeyframes);
-        Assert.AreSame(row.Property.KeyframeList[0], t.SelectedKeyframes.Single().Keyframe);
+        Assert.HasCount(1, t.Selection.Keyframes);
+        Assert.AreSame(row.Property.KeyframeList[0], t.Selection.Keyframes.Single().Keyframe);
     }
 
     [TestMethod]
@@ -227,7 +227,7 @@ public sealed class TimelineViewModelTests
         t.GraphPointerPressed(10, y - 8, InputModifiers.None, PointerButton.Left, 1);
         t.GraphPointerMoved(200, y + 8, InputModifiers.None);
         t.GraphPointerReleased(200, y + 8, InputModifiers.None);
-        Assert.HasCount(2, t.SelectedKeyframes);
+        Assert.HasCount(2, t.Selection.Keyframes);
 
         t.GraphPointerPressed(50, y, InputModifiers.None, PointerButton.Left, 1);
         t.GraphPointerMoved(100, y, InputModifiers.None);
@@ -393,22 +393,22 @@ public sealed class TimelineViewModelTests
         t.RulerPointerPressed(73.3, InputModifiers.None);
         t.RulerPointerReleased();
         Assert.AreEqual(734.375, t.Playhead.Ms, 1e-9);
-        Assert.AreEqual(TimeRef.Beat(1.46875), t.PlayheadTimeRef());
+        Assert.AreEqual(TimeRef.Beat(1.46875), t.Grid.PlayheadTimeRef());
 
         // 自由游标: 按毫秒
-        t.FreePlayhead = true;
+        t.Grid.FreePlayhead = true;
         t.RulerPointerPressed(73.3, InputModifiers.None);
         t.RulerPointerReleased();
         Assert.AreEqual(733, t.Playhead.Ms, 1e-9);
         // 关掉自由游标: 落回最近的单位
-        t.FreePlayhead = false;
+        t.Grid.FreePlayhead = false;
         Assert.AreEqual(734.375, t.Playhead.Ms, 1e-9);
 
         // 冻结 (BPM=0) 区间里拍子分不出时刻: 按毫秒
         s.Chart.Tempo.AddKeyframe(new TempoKeyframe(TimeRef.Ms(5000), 0));
         s.Chart.Tempo.AddKeyframe(new TempoKeyframe(TimeRef.Ms(10000), 120));
         s.MarkDirty();
-        Assert.AreEqual(7001, t.QuantizeTime(7000.6), 1e-9);
+        Assert.AreEqual(7001, t.Grid.QuantizeTime(7000.6), 1e-9);
     }
 
     [TestMethod]
@@ -417,9 +417,9 @@ public sealed class TimelineViewModelTests
         var s = new DocumentSession();
         s.Chart.Tempo.AddKeyframe(new TempoKeyframe(TimeRef.Ms(5000), 0));
         s.Chart.Tempo.AddKeyframe(new TempoKeyframe(TimeRef.Ms(10000), 120));
-        var r = Snapper.Free(7000, s.Chart.Rulers);
+        var r = TimePlacement.Free(7000, s.Chart.Rulers);
         Assert.AreEqual(TimeRef.Ms(7000), r);
-        Assert.AreEqual(RulerId.Beat, Snapper.Free(3000, s.Chart.Rulers).Ruler);
+        Assert.AreEqual(RulerId.Beat, TimePlacement.Free(3000, s.Chart.Rulers).Ruler);
     }
 
     [TestMethod]

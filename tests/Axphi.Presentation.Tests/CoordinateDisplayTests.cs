@@ -357,7 +357,7 @@ public sealed class CoordinateDisplayTests
         var s = new DocumentSession();
         var t = Fakes.CreateTimeline(s);
         var sel = new NoteSelection(s);
-        var i = new NoteInspectorViewModel(s, t, sel);
+        var i = new NoteInspectorViewModel(s, t.Grid, t, sel);
         var a = new Note(NoteKind.Tap, TimeRef.Beat(1));
         a.Properties.Speed.InitialValue = 1.5;
         s.Execute(new AddNotesCommand([(s.Chart.Lines[0], a)]));
@@ -401,7 +401,7 @@ public sealed class CoordinateDisplayTests
         var s = new DocumentSession();
         var t = Fakes.CreateTimeline(s);
         var sel = new NoteSelection(s);
-        var i = new NoteInspectorViewModel(s, t, sel);
+        var i = new NoteInspectorViewModel(s, t.Grid, t, sel);
         var line = s.Chart.Lines[0];
         var a = new Note(NoteKind.Tap, TimeRef.Beat(1));
         var b = new Note(NoteKind.Tap, TimeRef.Beat(2));
@@ -465,9 +465,9 @@ public sealed class CoordinateDisplayTests
         var s = new DocumentSession();
         var t = Fakes.CreateTimeline(s);
         var sel = new NoteSelection(s);
-        var p = new PreviewViewModel(s, t.Playhead, t.Cache, t, sel);
+        var p = new PreviewViewModel(s, t.Playhead, t.Cache, t.Selection, t, sel);
         p.SetViewport(1700, 1000);
-        var e = new LineEditorViewModel(s, t.Playhead, t, sel, p);
+        var e = new LineEditorViewModel(s, t.Playhead, t.Grid, t.Selection, t, sel, p);
         e.SetViewport(1700, 1000);
         e.Layout = CenterLayout.Split;
         Assert.AreSame(t.Preferences, e.Preferences, "判定线编辑区与时间线共用设置");

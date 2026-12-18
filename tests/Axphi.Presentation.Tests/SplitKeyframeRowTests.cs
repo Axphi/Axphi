@@ -193,7 +193,7 @@ public sealed class SplitKeyframeRowTests
         var added = KeyAt(s, rot, 2);
         Assert.AreEqual(750, s.Chart.Rulers.ToMs(added.Time), 1e-6);
         Assert.AreEqual(added.Value, added.InValue);
-        Assert.HasCount(1, t.SelectedKeyframes);
+        Assert.HasCount(1, t.Selection.Keyframes);
     }
 
     [TestMethod]

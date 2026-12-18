@@ -11,7 +11,7 @@ public readonly record struct KeyframeChange(IAnimatedProperty Property, IKeyfra
 /// <para>带 <see cref="MergeKey"/> 的命令在事务里可以链式合并: 上一步产生的关键帧 (New) 正好是下一步要替换的 (Old) 时,
 /// 合并成"最初 → 最新"。拖动关键帧时每次移动鼠标都执行一次, 合并后栈里只剩一条。</para>
 /// </summary>
-public sealed class KeyframesCommand : IUndoableCommand
+public sealed class KeyframesCommand : IUndoableCommand, IKeyframeChangeSource
 {
     private readonly List<KeyframeChange> _changes;
     private int[] _removedAt = [];
@@ -26,6 +26,8 @@ public sealed class KeyframesCommand : IUndoableCommand
     public string Description { get; }
     public string? MergeKey { get; }
     public IReadOnlyList<KeyframeChange> Changes => _changes;
+
+    IEnumerable<KeyframeChange> IKeyframeChangeSource.KeyframeChanges => _changes;
 
     public void Execute()
     {

@@ -35,8 +35,8 @@ public sealed class TimelineLayerTests
         line.End = TimeRef.Beat(6);
         var other = new JudgeLine { Name = "x", Start = TimeRef.Beat(5) }; // 出点无限
         s.Chart.AddLine(other);
-        t.SelectLine(line, toggle: false);
-        t.SelectLine(other, toggle: true);
+        t.Selection.SelectLine(line, toggle: false);
+        t.Selection.SelectLine(other, toggle: true);
 
         t.Playhead.Ms = 1500; // 拍 3
         t.TrimInToPlayheadCommand.Execute(null);
@@ -63,7 +63,7 @@ public sealed class TimelineLayerTests
         var (s, t, line) = Create();
         line.Start = TimeRef.Beat(2);
         line.End = TimeRef.Beat(4);
-        t.SelectLine(line, toggle: false);
+        t.Selection.SelectLine(line, toggle: false);
         t.Playhead.Ms = 2000; // 拍 4 = 出点
         t.TrimInToPlayheadCommand.Execute(null);
         Assert.AreEqual(TimeRef.Beat(2), line.Start);
@@ -82,7 +82,7 @@ public sealed class TimelineLayerTests
         var note = new Note(NoteKind.Hold, TimeRef.Beat(4)) { HoldEnd = TimeRef.Beat(5) };
         note.Properties.Position.Add(new Keyframe<Core.Mathematics.Vec2>(TimeRef.Beat(4), default));
         line.AddNote(note);
-        t.SelectLine(line, toggle: false);
+        t.Selection.SelectLine(line, toggle: false);
 
         t.Playhead.Ms = 2500; // 拍 5: 入点到这里 => +3 拍
         t.MoveInToPlayheadCommand.Execute(null);
@@ -110,7 +110,7 @@ public sealed class TimelineLayerTests
     {
         var (s, t, line) = Create();
         line.Properties.Rotation.Add(new Keyframe<double>(TimeRef.Beat(1), 90));
-        t.SelectLine(line, toggle: false);
+        t.Selection.SelectLine(line, toggle: false);
         t.Playhead.Ms = 1000; // 拍 2
         t.MoveInToPlayheadCommand.Execute(null);
         Assert.AreEqual(TimeRef.Beat(2), line.Start);
@@ -544,7 +544,7 @@ public sealed class TimelineLayerTests
         double before = t.ScrollMs;
         Assert.IsTrue(t.AutoScrollTick());
         Assert.IsGreaterThan(before, t.ScrollMs);
-        Assert.AreEqual(t.QuantizeTime(t.XToMs(995)), t.Playhead.Ms, 1e-6);
+        Assert.AreEqual(t.Grid.QuantizeTime(t.XToMs(995)), t.Playhead.Ms, 1e-6);
         t.RulerPointerReleased();
         Assert.IsFalse(t.AutoScrollTick());
     }

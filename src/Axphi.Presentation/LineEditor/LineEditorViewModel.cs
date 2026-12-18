@@ -53,36 +53,43 @@ public sealed partial class LineEditorViewModel : ObservableObject
 
     private List<EditorNote>? _notes;
 
-    public LineEditorViewModel(DocumentSession session, Playhead playhead, TimelineViewModel timeline, NoteSelection selection,
-        PreviewViewModel? preview = null, UserPreferences? preferences = null)
+    public LineEditorViewModel(DocumentSession session, Playhead playhead, TimeGrid grid, SelectionService layers, TimelineViewModel timeline,
+        NoteSelection selection, PreviewViewModel? preview = null, UserPreferences? preferences = null)
     {
         Session = session;
         Preferences = preferences ?? timeline.Preferences;
         Playhead = playhead;
+        Grid = grid;
         Timeline = timeline;
         Selection = selection;
         Preview = preview;
         playhead.PropertyChanged += (_, _) => Invalidate();
-        selection.Changed += (_, _) => Invalidate();
+        selection.Changed += (_, _) =>
+        {
+            Invalidate();
+            RefreshAnchorMode();
+        };
         session.ModelChanged += (_, _) =>
         {
             _notes = null;
+            RefreshAnchorMode();
             if (ActiveLine is { } l && session.Chart.FindLine(l.Id) is null) ActiveLine = null;
             Invalidate();
         };
-        timeline.SelectionChanged += (_, _) =>
+        layers.Changed += (_, _) =>
         {
-            // 时间线上正好选了一条判定线时, 编辑它
-            var lines = timeline.SelectedLines.Take(2).ToList();
+            // 时间线 (或预览) 上正好选了一条判定线时, 编辑它
+            var lines = layers.Lines.Take(2).ToList();
             if (lines.Count == 1) ActiveLine = lines[0];
         };
         timeline.EditLineRequested += (_, line) => OpenFor(line);
+        timeline.StopEditLineRequested += (_, _) => Layout = CenterLayout.Preview;
         // 坐标写法改了: 放置预览旁的 x 按新写法显示
         Preferences.PropertyChanged += (_, e) =>
         {
             if (e.PropertyName == nameof(UserPreferences.Coordinates)) RefreshGhost();
         };
-        timeline.Snapper.EnabledChanged += (_, _) => OnPropertyChanged(nameof(PlacementHint));
+        grid.Snapper.EnabledChanged += (_, _) => OnPropertyChanged(nameof(PlacementHint));
         ActiveLine = session.Chart.Lines.FirstOrDefault();
         session.DocumentReplaced += (_, _) =>
         {
@@ -97,6 +104,9 @@ public sealed partial class LineEditorViewModel : ObservableObject
 
     public DocumentSession Session { get; }
     public Playhead Playhead { get; }
+
+    /// <summary>时间网格 (吸附、显示尺、游标的落点; 和时间线共用)。</summary>
+    public TimeGrid Grid { get; }
     public TimelineViewModel Timeline { get; }
     public NoteSelection Selection { get; }
 
@@ -203,8 +213,8 @@ public sealed partial class LineEditorViewModel : ObservableObject
 
     private int _xDivisions = 16;
 
-    /// <summary>时间吸附用时间线的吸附器 (节拍细分与开关和时间线一致)。</summary>
-    public Snapper Snapper => Timeline.Snapper;
+    /// <summary>时间吸附用时间网格的吸附器 (节拍细分与开关和时间线一致)。</summary>
+    public Snapper Snapper => Grid.Snapper;
 
     // ================= 视口与坐标 =================
 
@@ -422,7 +432,7 @@ public sealed partial class LineEditorViewModel : ObservableObject
     {
         if (ticks == 0) return;
         if (Timeline.Playback.IsPlaying) Timeline.Playback.Pause();
-        Timeline.StepTick(ticks);
+        Grid.StepTick(ticks);
         RefreshGhost();
     }
 
@@ -458,8 +468,8 @@ public sealed partial class LineEditorViewModel : ObservableObject
         if (Timeline.Playback.IsPlaying) Timeline.Playback.Pause();
         // 游标是离散的 (最小单位): 连续的小步滚动先累积在未取整的时刻上, 否则每步都被取整回原处
         double basis = !double.IsNaN(_scrollRawMs) && Playhead.Ms == _scrollQuantizedMs ? _scrollRawMs : Playhead.Ms;
-        _scrollRawMs = Timeline.ClampTime(basis + px / PxPerMs);
-        Playhead.Ms = _scrollQuantizedMs = Timeline.ClampTime(Timeline.QuantizeTime(_scrollRawMs));
+        _scrollRawMs = Grid.ClampTime(basis + px / PxPerMs);
+        Playhead.Ms = _scrollQuantizedMs = Grid.ClampTime(Grid.QuantizeTime(_scrollRawMs));
         RefreshGhost();
     }
 
@@ -531,20 +541,9 @@ public sealed partial class LineEditorViewModel : ObservableObject
     /// </summary>
     public List<EditorGridLine> BeatGrid()
     {
-        var result = new List<EditorGridLine>();
-        double msBottom = YToMs(ViewportHeight + 10), msTop = YToMs(-10);
-        // 最后是无限冻结时更大的拍到不了 (毫秒是 +∞): 截到冻结的那一拍
-        double b0 = Math.Floor(Rulers.ToLocal(RulerId.Beat, msBottom)),
-            b1 = Math.Min(Math.Ceiling(Rulers.ToLocal(RulerId.Beat, msTop)), Rulers.Tempo.MaxReachableBeat);
-        int div = Math.Max(1, Snapper.BeatDivision);
-        double beatPx = (b1 - b0) > 0 ? (MsToY(Rulers.ToMs(TimeRef.Beat(b0))) - MsToY(Rulers.ToMs(TimeRef.Beat(b1)))) / (b1 - b0) : 0;
-        if (!(beatPx > 0) || !double.IsFinite(beatPx)) return result;
-        var display = Snapper.DisplayMap(Rulers);
-        foreach (var g in MeterGrid.Build(Session.Chart.Meters, b0, b1, beatPx, div, div, minPx: 6, labelPx: 16))
-        {
-            double ms = Rulers.ToMs(TimeRef.Beat(g.Beat));
-            result.Add(new EditorGridLine(MsToY(ms), g.Level switch { 3 => 2, 2 => 1, _ => 0 }, g.Label, !TimelineViewModel.IsMotherShown(display, ms)));
-        }
-        return result;
+        // 最细到吸附细分; 最后是无限冻结时网格画到冻结的那一拍为止 (见 TimeGrid.BeatLines)
+        var style = new BeatGridStyle(Math.Max(1, Snapper.BeatDivision), MinPx: 6, LabelPx: 16, Pad: false, FreezeEnds: false);
+        return Grid.BeatLines(Rulers, Session.Chart.Meters, YToMs(ViewportHeight + 10), YToMs(-10), MsToY, style)
+            .Select(l => new EditorGridLine(MsToY(l.Ms), l.Level switch { 3 => 2, 2 => 1, _ => 0 }, l.Label, l.Covered)).ToList();
     }
 }

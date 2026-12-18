@@ -23,7 +23,7 @@ public sealed class LineEditorRangeTests
         var s = new DocumentSession();
         var t = Fakes.CreateTimeline(s);
         var prefs = new UserPreferences();
-        var e = new LineEditorViewModel(s, t.Playhead, t, new NoteSelection(s), preferences: prefs);
+        var e = new LineEditorViewModel(s, t.Playhead, t.Grid, t.Selection, t, new NoteSelection(s), preferences: prefs);
         e.SetViewport(1700, 1000);
         return (s, e, s.Chart.Lines[0], prefs);
     }

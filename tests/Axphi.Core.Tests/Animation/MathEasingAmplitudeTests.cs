@@ -260,8 +260,8 @@ public sealed class MathEasingAmplitudeTests
             Assert.AreEqual(line.Properties.Position.Evaluate(ms, chart.Time), lp.Position.Evaluate(ms, loaded.Time));
         }
 
-        // 版本 6 的文件 (没有 k 字段): k = 1
-        var old = json.Replace($"\"formatVersion\":{AxpFile.CurrentFormatVersion}", "\"formatVersion\":6").Replace(",\"k\":[45,1]", "");
+        // 版本 7 的文件 (没有 k 字段): k = 1
+        var old = json.Replace($"\"formatVersion\":{AxpFile.CurrentFormatVersion}", "\"formatVersion\":7").Replace(",\"k\":[45,1]", "");
         Assert.DoesNotContain("[45,1]", old);
         var oldChart = AxpFile.Load(ZipWithChart(old)).Chart;
         var e = (MathEasing)oldChart.Lines[0].Properties.Rotation.Keyframes[0].Easing;

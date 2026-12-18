@@ -24,9 +24,11 @@ public static class SceneMetrics
     /// <summary>打击特效持续时间。</summary>
     public const double HitEffectMs = 500;
 
-    /// <summary>求值时保留的范围 (画面的 3 倍), 以外的 note 不计算 (预览可以缩小视图看画面外)。</summary>
-    public const double CullHalfWidth = Width * 1.5;
-    public const double CullHalfHeight = Height * 1.5;
+    /// <summary>
+    /// 求值时保留的范围默认是画面的几倍 (宽、高各 3 倍, 画面居中), 以外的 note 不计算 (预览可以缩小视图看画面外)。
+    /// 用户可以在 显示 面板里改 (见 <see cref="SceneEvaluator.CullScale"/>), 夹到 <see cref="MinCullScale"/>~<see cref="MaxCullScale"/>。
+    /// </summary>
+    public const double DefaultCullScale = 3, MinCullScale = 1.2, MaxCullScale = 50;
 
     /// <summary>各种 note 贴图本体的半高 (不含多押光晕), 用于命中测试。</summary>
     public static double NoteHalfHeight(NoteKind kind) => kind switch

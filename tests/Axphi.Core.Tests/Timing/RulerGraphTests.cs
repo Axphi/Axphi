@@ -156,4 +156,32 @@ public sealed class RulerGraphTests
         g.Replace(g.Find(new RulerId("R1"))! with { DivisionsPerBeat = 3 });
         Assert.IsGreaterThan(v, g.Version);
     }
+
+    [TestMethod]
+    public void NextFreeId_NeverReusesRemovedIds_SnapshotKeepsTheCounter()
+    {
+        var g = NewGraph();
+        Assert.AreEqual(new RulerId("R1"), g.NextFreeId());
+        Assert.AreEqual(new RulerId("R2"), g.NextFreeId(1), "一次加几把: 第二把");
+        g.Add(Tuplet("R1", TimeRef.Beat(0), TimeRef.Beat(4), 3));
+        g.Add(Tuplet("R2", TimeRef.Beat(4), TimeRef.Beat(8), 3));
+        Assert.IsTrue(g.TryRemove(new RulerId("R2"), out _));
+        Assert.IsTrue(g.TryRemove(new RulerId("R1"), out _));
+        Assert.AreEqual(new RulerId("R3"), g.NextFreeId(), "删掉的标识不再用 (撤销添加也一样)");
+        Assert.AreEqual(3, g.NextIdNumber);
+
+        // 文件里读到的、元数据里提到的标识: 推到它后面; 只会变大
+        g.Add(Tuplet("R7", TimeRef.Beat(0), TimeRef.Beat(4), 3));
+        Assert.AreEqual(new RulerId("R8"), g.NextFreeId());
+        g.ReserveId(new RulerId("R10"));
+        g.ReserveId(new RulerId("Triplet"));
+        g.NextIdNumber = 2;
+        Assert.AreEqual(new RulerId("R11"), g.NextFreeId());
+        Assert.AreEqual(new RulerId("R11"), g.Snapshot().NextFreeId());
+
+        Assert.AreEqual(12, RulerGraph.IdNumber(new RulerId("R12")));
+        Assert.IsNull(RulerGraph.IdNumber(new RulerId("R0")));
+        Assert.IsNull(RulerGraph.IdNumber(RulerId.Beat));
+        Assert.IsNull(RulerGraph.IdNumber(new RulerId("Rx")));
+    }
 }

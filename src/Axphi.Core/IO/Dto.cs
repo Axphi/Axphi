@@ -21,6 +21,12 @@ internal sealed class ChartDto
     /// <summary>拍号点; 省略 (旧文件, 或只有默认的 4/4) 表示全曲 4/4。</summary>
     public List<MeterDto>? Meters { get; set; }
     public List<RulerDto> Rulers { get; set; } = [];
+
+    /// <summary>
+    /// 新尺子的下一个编号 (<see cref="RulerGraph.NextIdNumber"/>; 删掉的尺子的标识不再用)。只在比现有尺子的最大编号 + 1 大时写出;
+    /// 省略 (旧文件, 或没有删过尺子) 表示现有尺子的最大编号 + 1。
+    /// </summary>
+    public int? NextRulerId { get; set; }
     public List<LineDto> Lines { get; set; } = [];
     public List<LayoutNodeDto> Layout { get; set; } = [];
 }

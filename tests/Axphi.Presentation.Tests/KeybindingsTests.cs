@@ -471,11 +471,11 @@ public sealed class KeybindingsTests
         var preview = Fakes.CreatePreview(s);
         var t = preview.Timeline;
         var notes = t.Notes;
-        var editor = new LineEditorViewModel(s, t.Playhead, t, notes, preview);
+        var editor = new LineEditorViewModel(s, t.Playhead, t.Grid, t.Selection, t, notes, preview);
         return new MainWindowViewModel(s, dialogs, new NullLauncher(), new CommandRegistry(OverridesPath),
-            new ProjectInfoViewModel(s), t, preview, editor, new NoteInspectorViewModel(s, t, notes),
-            new ClipboardController(s, t, notes, editor, new FakeClipboard()),
-            new Axphi.Presentation.Easings.EasingPanelViewModel(s, t,
+            new ProjectInfoViewModel(s), t.Selection, t, preview, editor, new NoteInspectorViewModel(s, t.Grid, t, notes),
+            new ClipboardController(s, t.Grid, t.Selection, t, notes, editor, new FakeClipboard()),
+            new Axphi.Presentation.Easings.EasingPanelViewModel(s, t.Selection,
                 new Axphi.Presentation.Easings.EasingFavoritesStore(Path.Combine(Path.GetTempPath(), $"axphi-fav-{Guid.NewGuid():N}.json"))));
     }
 
@@ -508,6 +508,29 @@ public sealed class KeybindingsTests
         c.Command.Execute(null);
         Assert.IsFalse(main.Timeline.IsCreatingRuler);
         Assert.AreEqual("创建尺子", main.Session.History.UndoDescription);
+    }
+
+    [TestMethod]
+    public void MainWindow_DeleteSelectedRuler_XAndDelete_OnlyWhileARulerIsSelected()
+    {
+        var main = CreateMainWindow(new NullDialogs());
+        var t = main.Timeline;
+        var c = main.Registry.Find("ruler.deleteSelected")!;
+        Assert.AreEqual("删除选中的尺子", c.DisplayName);
+        CollectionAssert.AreEqual(new[] { "Delete", "X" }, c.DefaultGestures.ToArray());
+        Assert.AreEqual("尺子", KeybindingsViewModel.CategoryOf(c.Id), "在快捷键设置里的分类");
+        t.RulerService.MakeTuplet(1, 2, Axphi.Core.Timing.TupletMode.PerPulse, 3);
+        var r = main.Session.Chart.Rulers.Rulers.Last(x => !x.IsRoot);
+
+        // 没选中尺子: X 是平时的删除
+        Assert.AreEqual("edit.delete", CommandRegistry.Pick(WithGesture(main.Registry, "X"), inTextInput: false)?.Id);
+        t.Selection.SelectRuler(r.Id);
+        var picked = CommandRegistry.Pick(WithGesture(main.Registry, "X"), inTextInput: false)!;
+        Assert.AreEqual("ruler.deleteSelected", picked.Id);
+        picked.Command.Execute(null);
+        Assert.IsFalse(main.Session.Chart.Rulers.Contains(r.Id));
+        Assert.IsNull(t.Selection.Ruler);
+        Assert.AreEqual("edit.delete", CommandRegistry.Pick(WithGesture(main.Registry, "Delete"), inTextInput: false)?.Id);
     }
 
     [TestMethod]
@@ -868,7 +891,7 @@ public sealed class KeybindingsTests
         main.LineEditor.Layout = Axphi.Presentation.LineEditor.CenterLayout.Overlay;
         main.LineEditor.IsPointerInside = true;
         Assert.AreEqual("note.flick", CommandRegistry.Pick(WithGesture(r, "R"), inTextInput: false)?.Id, "编辑模式, 鼠标在编辑区: Flick");
-        main.Timeline.SelectLine(main.Session.Chart.Lines[0], toggle: false);
+        main.Timeline.Selection.SelectLine(main.Session.Chart.Lines[0], toggle: false);
         Assert.AreEqual("note.flick", CommandRegistry.Pick(WithGesture(r, "R"), inTextInput: false)?.Id, "选中了图层也是 Flick");
         main.LineEditor.Layout = Axphi.Presentation.LineEditor.CenterLayout.Split;
         Assert.AreEqual("note.flick", CommandRegistry.Pick(WithGesture(r, "R"), inTextInput: false)?.Id);
@@ -877,7 +900,7 @@ public sealed class KeybindingsTests
         // 编辑模式, 鼠标不在编辑区里 (例如在时间线上): R 显示旋转
         main.LineEditor.IsPointerInside = false;
         Assert.AreEqual("view.revealRotation", CommandRegistry.Pick(WithGesture(r, "R"), inTextInput: false)?.Id, "鼠标在编辑区外");
-        main.Timeline.ClearLayerSelection();
+        main.Timeline.Selection.ClearLayers();
         Assert.AreEqual("view.revealRotation", CommandRegistry.Pick(WithGesture(r, "R"), inTextInput: false)?.Id, "没选中图层也是旋转");
 
         // 预览模式下鼠标标记不起作用
@@ -1021,6 +1044,35 @@ public sealed class KeybindingsTests
         }
     }
 
+    [TestMethod]
+    public void MainWindow_N_WorkAreaEndOutsideEditMode_RevealsNotesInEditMode_ShiftNAlways()
+    {
+        var main = CreateMainWindow(new NullDialogs());
+        var r = main.Registry;
+        Assert.IsEmpty(r.FindConflicts(), "N 分给了互斥的场合, 不算冲突");
+        Assert.IsFalse(r.Find("view.revealNotes")!.WorksInTextInput);
+        var line = main.Session.Chart.Lines[0];
+        main.Timeline.Selection.SelectLine(line, toggle: false);
+
+        // 预览模式: N = 设置工作区结尾 (同 AE)
+        Assert.AreEqual("time.workEnd", CommandRegistry.Pick(WithGesture(r, "N"), inTextInput: false)!.Id);
+        // Shift+N 任何时候都是 note 行
+        CommandRegistry.Pick(WithGesture(r, "Shift+N"), inTextInput: false)!.Command.Execute(null);
+        Assert.IsTrue(main.Timeline.Rows.OfType<Axphi.Presentation.Timeline.NoteRow>().Any(), "Shift+N 加入 note 行");
+        CommandRegistry.Pick(WithGesture(r, "Shift+N"), inTextInput: false)!.Command.Execute(null);
+        Assert.IsFalse(main.Timeline.Rows.OfType<Axphi.Presentation.Timeline.NoteRow>().Any());
+
+        // 判定线编辑模式: N = 只显示 note 行
+        main.LineEditor.Layout = Axphi.Presentation.LineEditor.CenterLayout.Overlay;
+        var n = CommandRegistry.Pick(WithGesture(r, "N"), inTextInput: false)!;
+        Assert.AreEqual("view.revealNotes", n.Id);
+        n.Command.Execute(null);
+        Assert.IsEmpty(Shown(main, line), "只显示 note 行, 不显示属性");
+        Assert.IsTrue(main.Timeline.Rows.OfType<Axphi.Presentation.Timeline.NoteRow>().Any());
+        CommandRegistry.Pick(WithGesture(r, "N"), inTextInput: false)!.Command.Execute(null);
+        Assert.IsFalse(main.Timeline.IsLineExpanded(line), "再按一次折叠");
+    }
+
     private static string[] Shown(MainWindowViewModel main, Axphi.Core.Model.JudgeLine line) =>
         main.Timeline.Rows.OfType<Axphi.Presentation.Timeline.PropertyRow>()
             .Where(p => ReferenceEquals(p.Owner, line) && p.NoteOwner is null).Select(p => p.Id).ToArray();
@@ -1079,7 +1131,7 @@ public sealed class KeybindingsTests
         main.Session.MarkDirty();
         int undo = main.Session.History.UndoCount;
         main.Timeline.Notes.Set([note]);
-        main.Timeline.SelectKeyframes([new Axphi.Presentation.Timeline.KeyframeRef(rot, rot.Keyframes[0])]);
+        main.Timeline.Selection.SelectKeyframes([new Axphi.Presentation.Timeline.KeyframeRef(rot, rot.Keyframes[0])]);
         main.DeleteCommand.Execute(null);
         CollectionAssert.AreEqual(new[] { 20.0 }, rot.Keyframes.Select(k => k.Value).ToArray(), "删了选中的关键帧");
         CollectionAssert.AreEqual(new[] { other }, line.Notes.ToArray(), "也删了选中的 note");

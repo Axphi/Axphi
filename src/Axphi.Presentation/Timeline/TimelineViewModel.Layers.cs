@@ -70,12 +70,12 @@ public sealed partial class TimelineViewModel
         }
 
         if (add || !IsSelected(row)) SelectRow(row, false, add);
-        if (!add) ClearKeyframeSelection();
+        if (!add) Selection.ClearKeyframes();
         var line = row.Line;
         if (zone == LayerBarZone.Body)
         {
             // 拖动的是选中的判定线之一时整体移动所有选中的判定线
-            var lines = IsLineSelected(line) ? SelectedLines.ToList() : [line];
+            var lines = Selection.IsLineSelected(line) ? Selection.Lines.ToList() : [line];
             _layerLines = lines.Select(l => (l, l.Start, l.End)).ToList();
             _layerNotes = lines.SelectMany(l => l.Notes).Select(n => (n, n.HitTime, n.HoldEnd)).ToList();
             _dragItems = lines.SelectMany(AllProperties)
@@ -103,35 +103,19 @@ public sealed partial class TimelineViewModel
             .Concat(line.Notes.SelectMany(n => PropertyCatalog.Note.Select(d => d.Get(n))));
 
     /// <summary>
-    /// 把被拖动的判定线整体平移到指针处。吸附时按锚点判定线的入点或出点 (取离吸附目标较近的一端);
-    /// 两端都无限时按按下处的时刻。其余时间都按 <see cref="Snapper.Shift"/> 等量平移。
+    /// 把被拖动的判定线整体平移到指针处。吸附时按锚点判定线的入点或出点 (取离吸附目标较近的一端, 见 <see cref="GroupTimeDrag.PlaceEdges"/>);
+    /// 两端都无限时按按下处的时刻。其余时间都按 <see cref="TimePlacement.Shift"/> 等量平移。
     /// </summary>
     private void MoveLayersTo(double x, bool snap)
     {
         if (_layerAnchor is null) return;
         double delta = XToMs(x) - _pressTimeMs;
         var anchor = _layerLines.First(l => ReferenceEquals(l.Line, _layerAnchor));
-        TimeRef? anchorStart = anchor.Start, anchorEnd = anchor.End;
+        // 两端都无限时按按下处的时刻
+        TimeRef[] edges = anchor is { Start: { } s0, End: { } e0 } ? [s0, e0] : [anchor.Start ?? anchor.End ?? Snapper.Place(_pressTimeMs, Rulers)];
+        var (anchorFrom, anchorTo) = GroupTimeDrag.PlaceEdges(Snapper, Rulers, edges, delta, snap, DragSnapOptions);
 
-        TimeRef anchorFrom = anchorStart ?? anchorEnd ?? Snapper.Place(_pressTimeMs, Rulers);
-        TimeRef anchorTo = Snapper.Place(Rulers.ToMs(anchorFrom) + delta, Rulers);
-        if (snap)
-        {
-            double best = double.PositiveInfinity;
-            foreach (var edge in new[] { anchorStart, anchorEnd, anchorStart is null && anchorEnd is null ? anchorFrom : (TimeRef?)null })
-            {
-                if (edge is not { } from) continue;
-                if (Snapper.TrySnap(Rulers.ToMs(from) + delta, Rulers, PxPerMs, out var to, out double dist, Playhead.Ms, targets: _snapTargets)
-                    && dist < best)
-                {
-                    best = dist;
-                    anchorFrom = from;
-                    anchorTo = to;
-                }
-            }
-        }
-
-        TimeRef Shift(TimeRef t) => Snapper.Shift(t, anchorFrom, anchorTo, Rulers);
+        TimeRef Shift(TimeRef t) => TimePlacement.Shift(t, anchorFrom, anchorTo, Rulers);
 
         var spans = _layerLines.Select(l => (l.Line, l.Start is { } s ? Shift(s) : (TimeRef?)null, l.End is { } e ? Shift(e) : (TimeRef?)null)).ToList();
         var changes = new List<KeyframeChange>();
@@ -139,7 +123,6 @@ public sealed partial class TimelineViewModel
         {
             var nk = d.Current.WithTime(d.Property.CoerceTime(Shift(d.Original.Time)));
             changes.Add(new KeyframeChange(d.Property, d.Current, nk));
-            ReplaceSelected(d.Property, d.Current, nk);
             d.Current = nk;
         }
         var notes = _layerNotes.Select(n => (n.Note, Shift(n.Hit), n.End is { } e ? Shift(e) : (TimeRef?)null)).ToList();
@@ -155,7 +138,7 @@ public sealed partial class TimelineViewModel
     {
         if (_trimLine is not { } line) return;
         double ms = _trimOriginMs + XToMs(x) - _pressTimeMs;
-        var to = snap ? Snapper.Snap(ms, Rulers, PxPerMs, Playhead.Ms, targets: _snapTargets) : Snapper.Place(ms, Rulers);
+        var to = PlaceTime(ms, snap);
 
         // 至少留 1 像素
         double minLen = 1 / PxPerMs;
@@ -191,9 +174,9 @@ public sealed partial class TimelineViewModel
 
     private void TrimSelectedToPlayhead(bool start)
     {
-        var lines = SelectedLines.ToList();
+        var lines = Selection.Lines.ToList();
         if (lines.Count == 0) return;
-        var to = PlayheadTimeRef();
+        var to = Grid.PlayheadTimeRef();
         double ms = Rulers.ToMs(to);
         using var tx = Session.BeginTransaction(start ? "修剪入点" : "修剪出点");
         foreach (var line in lines)
@@ -215,16 +198,16 @@ public sealed partial class TimelineViewModel
 
     private void MoveSelectedToPlayhead(bool start)
     {
-        var lines = SelectedLines.ToList();
+        var lines = Selection.Lines.ToList();
         if (lines.Count == 0) return;
-        var to = PlayheadTimeRef();
+        var to = Grid.PlayheadTimeRef();
         const string desc = "移动图层";
         using var tx = Session.BeginTransaction(desc);
         foreach (var line in lines)
         {
             var from = (start ? line.Start : line.End) ?? Snapper.Place(start ? 0 : DurationMs, Rulers);
             if (Math.Abs(Rulers.ToMs(from) - Rulers.ToMs(to)) < 1e-9) continue;
-            TimeRef Shift(TimeRef t) => Snapper.Shift(t, from, to, Rulers);
+            TimeRef Shift(TimeRef t) => TimePlacement.Shift(t, from, to, Rulers);
 
             // 被移动的那一端无限时变为游标处; 另一端无限时仍然无限
             TimeRef? newStart = line.Start is { } s ? Shift(s) : start ? to : null;
@@ -235,7 +218,6 @@ public sealed partial class TimelineViewModel
                 {
                     var nk = k.WithTime(p.CoerceTime(Shift(k.Time)));
                     changes.Add(new KeyframeChange(p, k, nk));
-                    ReplaceSelected(p, k, nk);
                 }
             var notes = line.Notes.Select(n => (n, Shift(n.HitTime), n.HoldEnd is { } he ? Shift(he) : (TimeRef?)null)).ToList();
             Session.Execute(new LineTimingCommand(desc, [(line, newStart, newEnd)],
@@ -300,7 +282,7 @@ public sealed partial class TimelineViewModel
         var meta = Session.Metadata;
         void AddEdge(TimeRef t)
         {
-            if (!counts.ContainsKey(t) && !list.Contains(t)) list.Add(t);
+            if (Rulers.Contains(t.Ruler) && !counts.ContainsKey(t) && !list.Contains(t)) list.Add(t);
         }
         if (!excludeEdges.HasFlag(SnapEdges.WorkAreaStart) && meta.WorkAreaStart is { } ws) AddEdge(ws);
         if (!excludeEdges.HasFlag(SnapEdges.WorkAreaEnd) && meta.WorkAreaEnd is { } we) AddEdge(we);
@@ -416,11 +398,7 @@ public sealed partial class TimelineViewModel
             }
             // 依次换算: 每条线换父级时画面都不动, 所以后面的线看到的仍是原来的画面
             var plan = ParentConversion.Plan(Chart, line, id, Playhead.Ms);
-            var reselect = plan.New is { } n
-                ? LineTransformState.KeyframePairs(line, plan.Old, n).Where(x => IsSelected(new KeyframeRef(x.Property, x.From))).ToList()
-                : [];
-            Session.Execute(new SetParentCommand(line, id, plan.Old, plan.New));
-            foreach (var (prop, _, to) in reselect) _selectedKeyframes.Add(new KeyframeRef(prop, to));
+            Session.Execute(new SetParentCommand(line, id, plan.Old, plan.New)); // 选中的关键帧跟着换 (见 SelectionService)
             string name = string.IsNullOrEmpty(line.Name) ? "判定线" : line.Name;
             warnings.AddRange(plan.Warnings.Select(w => $"{name}: {w}"));
         }
@@ -454,7 +432,7 @@ public sealed partial class TimelineViewModel
         line.ParentId is { } id && Chart.FindLine(id) is { } p ? (string.IsNullOrEmpty(p.Name) ? "判定线" : p.Name) : "无";
 
     /// <summary>设置父级时作用的判定线 (同 AE): 这条线是选中的线之一时是所有选中的线, 否则只是它。</summary>
-    private List<JudgeLine> ParentTargets(JudgeLine line) => IsLineSelected(line) ? SelectedLines.ToList() : [line];
+    private List<JudgeLine> ParentTargets(JudgeLine line) => Selection.IsLineSelected(line) ? Selection.Lines.ToList() : [line];
 
     /// <summary>父级菜单: "无" + 其他判定线 (会成环的禁用), 当前父级打勾。选中多条线时对所有选中的线生效。</summary>
     public IReadOnlyList<TimelineAction> ParentChoices(JudgeLine line)

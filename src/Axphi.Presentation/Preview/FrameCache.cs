@@ -33,7 +33,7 @@ public sealed class FrameCache
             if (!ReferenceEquals(_chart, session.Chart))
             {
                 _chart = session.Chart;
-                _evaluator = new SceneEvaluator(_chart);
+                _evaluator = new SceneEvaluator(_chart) { CullScale = _evaluator.CullScale };
             }
             else
             {
@@ -55,6 +55,21 @@ public sealed class FrameCache
     public event EventHandler? Changed;
 
     public SceneEvaluator Evaluator => _evaluator;
+
+    /// <summary>
+    /// note 剔除范围是画面的几倍 (见 <see cref="SceneEvaluator.CullScale"/>; 预览按 显示 面板里的设置设它)。
+    /// 改了以后缓存的帧作废。
+    /// </summary>
+    public double CullScale
+    {
+        get => _evaluator.CullScale;
+        set
+        {
+            double old = _evaluator.CullScale;
+            _evaluator.CullScale = value;
+            if (_evaluator.CullScale != old) Clear();
+        }
+    }
 
     public long FrameOf(double ms) => (long)Math.Floor(ms * Fps / 1000 + 1e-9);
 

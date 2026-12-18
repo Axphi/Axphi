@@ -50,10 +50,10 @@ public sealed class SnapModifierTests
         t.ModifiersChanged(InputModifiers.None);
         Assert.AreEqual(734.375, Ms(), 1e-6);
         // "自由"只影响游标: 物体仍落在最小单位上
-        t.FreePlayhead = true;
+        t.Grid.FreePlayhead = true;
         t.ModifiersChanged(InputModifiers.None);
         Assert.AreEqual(734.375, Ms(), 1e-6);
-        t.FreePlayhead = false;
+        t.Grid.FreePlayhead = false;
         t.GraphPointerReleased(73, y, InputModifiers.None);
         Assert.AreEqual("移动关键帧", s.History.UndoDescription);
 
@@ -111,7 +111,7 @@ public sealed class SnapModifierTests
         var s = new DocumentSession();
         var t = Fakes.CreateTimeline(s);
         t.Snapper.Enabled = false; // 默认 (同旧版)
-        var e = new LineEditorViewModel(s, t.Playhead, t, new NoteSelection(s));
+        var e = new LineEditorViewModel(s, t.Playhead, t.Grid, t.Selection, t, new NoteSelection(s));
         e.SetViewport(1700, 1000);
         return (s, e, s.Chart.Lines[0]);
     }

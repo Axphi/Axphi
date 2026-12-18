@@ -1,5 +1,6 @@
 using Axphi.Core.Animation;
 using Axphi.Core.Model;
+using Axphi.Presentation.Editing;
 using CommunityToolkit.Mvvm.Input;
 
 namespace Axphi.Presentation.Timeline;
@@ -15,13 +16,19 @@ public enum RevealMode
 }
 
 /// <summary>
-/// 时间线: U / UU 和 A P S R T (同 AE)。选中的图层 (没选图层时所有图层) 只显示有动画的属性 (UU: 改过的属性), 其他属性隐藏;
-/// 再按一次 U 折叠。点小三角展开/折叠会清除这个筛选 (展开后显示全部属性)。
+/// 时间线: U / UU 和 A P S R T (同 AE), 以及 N (note 行)。选中的图层 (没选图层时所有图层) 只显示有动画的属性 (UU: 改过的属性), 其他属性隐藏;
+/// 再按一次 U 折叠。点小三角展开/折叠会清除这个筛选 (展开后显示全部属性和 note 行)。
 /// </summary>
 public sealed partial class TimelineViewModel
 {
     /// <summary>两次 U 相隔不超过这么多毫秒算作 UU。</summary>
     public const int RevealDoublePressMs = 400;
+
+    /// <summary>
+    /// note 行在显示筛选里的 Id (N 键, 同 P 之于位置): 和判定线的属性一起筛选, 展开且没筛选的线也显示 note 行。
+    /// U / UU 只筛选属性, 不含 note 行。
+    /// </summary>
+    public const string NotesRevealId = "notes";
 
     /// <summary>判定线 Id → 按 U 显示的属性 Id (空集合表示按 U 时没有可显示的属性, 折叠着)。</summary>
     private readonly Dictionary<string, HashSet<string>> _revealFilters = [];
@@ -96,7 +103,8 @@ public sealed partial class TimelineViewModel
     }
 
     /// <summary>
-    /// 对 U 作用的判定线 (选中的; 没选图层时所有判定线) 显示属性 <paramref name="propertyId"/> (同 AE 的 P、Shift+P 等):
+    /// 对 U 作用的判定线 (选中的; 没选图层时所有判定线) 显示属性 <paramref name="propertyId"/> (同 AE 的 P、Shift+P 等;
+    /// <see cref="NotesRevealId"/> 是 note 行, N、Shift+N):
     /// <list type="bullet">
     /// <item>不加 Shift: 只显示这一个属性 (其他属性隐藏); 这些线都已经只显示它时折叠 (再按一次收起)。</item>
     /// <item>Shift (<paramref name="additive"/>): 这些线都已经显示它时把它移出, 否则加入当前显示的属性 (折叠着的线算没有显示任何属性,
@@ -106,7 +114,7 @@ public sealed partial class TimelineViewModel
     /// </summary>
     public void RevealProperty(string propertyId, bool additive)
     {
-        var all = PropertyCatalog.Visible(PropertyCatalog.Line, Chart.IsIllegalMode).Select(d => d.Id).ToList();
+        var all = PropertyCatalog.Visible(PropertyCatalog.Line, Chart.IsIllegalMode).Select(d => d.Id).Append(NotesRevealId).ToList();
         if (!all.Contains(propertyId)) return;
         var targets = RevealTargets();
         if (targets.Count == 0) return;
@@ -154,8 +162,8 @@ public sealed partial class TimelineViewModel
     private List<JudgeLine> RevealTargets()
     {
         var tracks = Chart.Layout.Descendants().OfType<LineTrack>();
-        if (_selectedNodes.Count > 0)
-            tracks = tracks.Where(t => _selectedNodes.Contains(t) || Ancestors(t).Any(_selectedNodes.Contains));
+        if (Selection.Nodes.Count > 0)
+            tracks = tracks.Where(t => Selection.IsSelected(t) || SelectionService.Ancestors(t).Any(Selection.IsSelected));
         return tracks.Select(t => Chart.FindLine(t.LineId)).OfType<JudgeLine>().ToList();
     }
 

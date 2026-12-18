@@ -174,7 +174,7 @@ public sealed class BpmKeyframeDragTests
         e.T.GraphPointerReleased(e.BeatX(8), e.Y, InputModifiers.None);
         e.T.GraphPointerPressed(e.BeatX(10), ry, InputModifiers.Shift, PointerButton.Left, 1);
         e.T.GraphPointerReleased(e.BeatX(10), ry, InputModifiers.Shift);
-        Assert.HasCount(2, e.T.SelectedKeyframes);
+        Assert.HasCount(2, e.T.Selection.Keyframes);
         DragTo(e, e.BeatX(8), e.BeatX(12));
         Assert.AreEqual(TimeRef.Beat(14), rot.Keyframes.Single().Time, "按冻结的网格一起平移 4 拍");
         e.T.GraphPointerReleased(e.BeatX(12), e.Y, InputModifiers.None);

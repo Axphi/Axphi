@@ -225,19 +225,18 @@ public sealed partial class TimelineViewModel
 
     // ================= 修改 =================
 
-    /// <summary>把起点关键帧 <paramref name="start"/> 换成 <paramref name="changed"/> (一步撤销), 跟踪悬停、编辑中的引用和选择。返回新关键帧。</summary>
+    /// <summary>把起点关键帧 <paramref name="start"/> 换成 <paramref name="changed"/> (一步撤销), 跟踪悬停、编辑中的引用 (选择自动跟着换, 见 SelectionService)。返回新关键帧。</summary>
     private TempoKeyframe? ReplaceTempoKeyframe(TempoKeyframe start, TempoKeyframe changed, string description, string? mergeKey = null)
     {
         if (Chart.Tempo.IndexOf(start) < 0) return null;
         if (changed.SameCurve(start) && changed.Bpm == start.Bpm && changed.Time == start.Time) return start;
-        // 先把引用换成新关键帧再执行 (执行后时间线会清理失效的选择)
+        // 先把引用换成新关键帧再执行
         if (ReferenceEquals(_rampHover, start)) _rampHover = changed;
         if (ReferenceEquals(_rampEditor, start)) _rampEditor = changed;
         if (ReferenceEquals(_blendDragKey, start)) _blendDragKey = changed;
-        bool selected = _selectedKeyframes.Contains(new KeyframeRef(Chart.TempoProperty, start));
-        ReplaceSelected(Chart.TempoProperty, start, changed);
+        bool selected = Selection.IsSelected(new KeyframeRef(Chart.TempoProperty, start));
         Session.Execute(new KeyframesCommand(description, [new KeyframeChange(Chart.TempoProperty, start, changed)], mergeKey));
-        if (selected) RaiseSelectionChanged();
+        if (selected) Selection.NotifyChanged();
         Invalidate();
         return changed;
     }
@@ -404,7 +403,10 @@ public sealed partial class TimelineViewModel
 
     // ================= 生成的等分尺 (尺子道) =================
 
-    /// <summary>尺子道里生成的等分尺 (每段 BPM 曲线一根): 画在最下面一排 (在所有派生尺子之下), 淡色, 不能编辑、不能吸附。</summary>
+    /// <summary>
+    /// 尺子道里生成的等分尺 (每段 BPM 曲线一根): 画在最下面一排 (在所有派生尺子之下), 淡色, 不能编辑、不能吸附。
+    /// <see cref="Label"/> 是等分数 (同派生尺子, 写在左脚左边)。
+    /// </summary>
     public sealed record GeneratedRulerBar(TempoRamp Ramp, int Row, double X0, double X1, string Label, IReadOnlyList<double> Ticks);
 
     /// <summary>有 BPM 曲线时尺子道多出的一排 (生成的等分尺) 的排号; 没有时为 -1。</summary>
@@ -420,7 +422,7 @@ public sealed partial class TimelineViewModel
         {
             double x0 = MsToX(RampBoundaryMs(ramp, 0)), x1 = MsToX(RampBoundaryMs(ramp, ramp.Steps));
             if (!double.IsFinite(x0) || !double.IsFinite(x1) || x1 < -2 || x0 > ViewportWidth + 2) continue;
-            result.Add(new GeneratedRulerBar(ramp, row, x0, x1, $"BPM 曲线 · {ramp.Steps} 等分", RampTicks(ramp)));
+            result.Add(new GeneratedRulerBar(ramp, row, x0, x1, ramp.Steps.ToString(CultureInfo.InvariantCulture), RampTicks(ramp)));
         }
         return result;
     }
@@ -439,7 +441,7 @@ public sealed partial class TimelineViewModel
 
     /// <summary>生成等分尺的描述 (悬停提示)。</summary>
     public string DescribeGeneratedRuler(TempoRamp ramp) =>
-        $"BPM 曲线生成的等分尺: {BeatRangeName(ramp.StartBeat, ramp.EndBeat)}, {ramp.Steps} 等分 ({SamplingName(ramp.From.Blend)})\n"
+        $"BPM 曲线生成的等分尺: {RulerService.BeatRangeName(ramp.StartBeat, ramp.EndBeat)}, {ramp.Steps} 等分 ({SamplingName(ramp.From.Blend)})\n"
         + "每一格是一个常值 BPM; 只用来显示, 不能吸附。在 BPM 行的连接条上修改";
 
     /// <summary>文档换了 / 状态失效: 清掉 BPM 曲线的悬停和编辑状态。</summary>

@@ -30,6 +30,9 @@ public sealed class DisplayRulerMap
         _spans = spans;
     }
 
+    /// <summary>这张显示尺所属的尺子 (按它换算毫秒)。</summary>
+    public RulerGraph Rulers => _graph;
+
     /// <summary>从 -∞ 到 +∞ 首尾相接的各段, 按时间排序; 相邻两段的显示尺不同。</summary>
     public IReadOnlyList<DisplaySpan> Spans => _spans;
 
@@ -114,7 +117,7 @@ public sealed class DisplayRulerMap
     /// <paramref name="ms"/> 前后最近的显示刻度: 从 <paramref name="ms"/> 所在的段往两边找, 每段只取它范围内的刻度,
     /// 直到前后各找到一个 (所在的段的在前面)。母尺的刻度是每拍 <paramref name="beatDivision"/> 份。
     /// <paramref name="include"/> 返回 false 的段 (例如不吸附的尺子) 跳过。
-    /// 不处理 BPM=0 的冻结 (那里拍子分不出时刻, 由调用方另外处理)。
+    /// 不处理 BPM=0 的冻结 (那里拍子分不出时刻; 冻结里的落点和冻结结束点见 <see cref="TimePlacement"/>)。
     /// </summary>
     public List<DisplayTick> TicksAround(double ms, int beatDivision, Func<RulerId, bool>? include = null)
     {

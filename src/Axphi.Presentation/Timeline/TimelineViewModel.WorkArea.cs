@@ -56,8 +56,8 @@ public sealed partial class TimelineViewModel
     private void BeginWorkAreaDrag(WorkAreaZone zone)
     {
         _workZone = zone;
-        _workOrigStart = Session.Metadata.WorkAreaStart;
-        _workOrigEnd = Session.Metadata.WorkAreaEnd;
+        _workOrigStart = WorkArea.Valid(Session.Metadata.WorkAreaStart, Rulers);
+        _workOrigEnd = WorkArea.Valid(Session.Metadata.WorkAreaEnd, Rulers);
         // 吸附目标不含正在拖的端点自己 (整体移动时两端都不含); 合成结尾、另一端照样吸附
         _snapTargets = CollectSnapTargets(excludeEdges: zone switch
         {
@@ -78,40 +78,23 @@ public sealed partial class TimelineViewModel
         double delta = XToMs(x) - _pressTimeMs;
         double minLen = 1 / PxPerMs;
 
-        TimeRef SnapOrFree(double ms) =>
-            snap ? Snapper.Snap(ms, Rulers, PxPerMs, Playhead.Ms, targets: _snapTargets) : Snapper.Place(ms, Rulers);
-
         switch (_workZone)
         {
             case WorkAreaZone.Start:
-                var s = SnapOrFree(startMs + delta);
+                var s = PlaceTime(startMs + delta, snap);
                 if (Rulers.ToMs(s) > endMs - minLen) s = Snapper.Place(endMs - minLen, Rulers, -1);
                 meta.WorkAreaStart = s;
                 break;
             case WorkAreaZone.End:
-                var e = SnapOrFree(endMs + delta);
+                var e = PlaceTime(endMs + delta, snap);
                 if (Rulers.ToMs(e) < startMs + minLen) e = Snapper.Place(startMs + minLen, Rulers, +1);
                 meta.WorkAreaEnd = e;
                 break;
             case WorkAreaZone.Body:
                 // 整体移动: 两端中离吸附目标较近的一端吸附, 另一端等量平移
-                TimeRef from = startRef, to = Snapper.Place(startMs + delta, Rulers);
-                if (snap)
-                {
-                    double best = double.PositiveInfinity;
-                    foreach (var edge in new[] { startRef, endRef })
-                    {
-                        if (Snapper.TrySnap(Rulers.ToMs(edge) + delta, Rulers, PxPerMs, out var t, out double dist, Playhead.Ms, targets: _snapTargets)
-                            && dist < best)
-                        {
-                            best = dist;
-                            from = edge;
-                            to = t;
-                        }
-                    }
-                }
-                meta.WorkAreaStart = Snapper.Shift(startRef, from, to, Rulers);
-                meta.WorkAreaEnd = Snapper.Shift(endRef, from, to, Rulers);
+                var (from, to) = GroupTimeDrag.PlaceEdges(Snapper, Rulers, [startRef, endRef], delta, snap, DragSnapOptions);
+                meta.WorkAreaStart = TimePlacement.Shift(startRef, from, to, Rulers);
+                meta.WorkAreaEnd = TimePlacement.Shift(endRef, from, to, Rulers);
                 break;
         }
         Invalidate();
@@ -150,7 +133,7 @@ public sealed partial class TimelineViewModel
         double ms = Playhead.Ms;
         if (ms >= DurationMs) return;
         var end = ms >= WorkAreaMs.End ? null : Session.Metadata.WorkAreaEnd;
-        SetWorkArea(PlayheadTimeRef(), end, "设置工作区起点");
+        SetWorkArea(Grid.PlayheadTimeRef(), end, "设置工作区起点");
     }
 
     /// <summary>把工作区终点设到游标处 (在起点之前时起点恢复为开头)。</summary>
@@ -160,7 +143,7 @@ public sealed partial class TimelineViewModel
         double ms = Playhead.Ms;
         if (ms <= 0) return;
         var start = ms <= WorkAreaMs.Start ? null : Session.Metadata.WorkAreaStart;
-        SetWorkArea(start, PlayheadTimeRef(), "设置工作区终点");
+        SetWorkArea(start, Grid.PlayheadTimeRef(), "设置工作区终点");
     }
 
     // ================= 合成结尾 (时长) =================
@@ -205,7 +188,7 @@ public sealed partial class TimelineViewModel
     private void DragDurationTo(double x, bool snap)
     {
         double ms = _durationOrigMs + XToMs(x) - _pressTimeMs;
-        var to = snap ? Snapper.Snap(ms, Rulers, PxPerMs, Playhead.Ms, targets: _snapTargets) : Snapper.Place(ms, Rulers);
+        var to = PlaceTime(ms, snap);
         double end = Math.Round(Math.Max(Rulers.ToMs(to), MinDurationMs), 3);
         if (!double.IsFinite(end) || Math.Abs(end - DurationMs) < 0.0005) return;
         _scrollExtentHoldMs = Math.Max(_scrollExtentHoldMs, end);

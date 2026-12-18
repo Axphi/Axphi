@@ -38,7 +38,6 @@ public sealed partial class TimelineViewModel
         value = PropertyRules.Constrain(prop, Chart.IsIllegalMode, value);
         if (KeyframeAtPlayhead(row) is not { } existing || Equals(existing.BoxedInValue, value)) return false;
         var replaced = existing.WithInValue(value);
-        ReplaceSelected(prop, existing, replaced); // 先改选择: 执行后会清理失效的选择
         Session.Execute(new KeyframesCommand("修改" + row.Name + "进入值", [new KeyframeChange(prop, existing, replaced)], mergeKey));
         return true;
     }
@@ -93,11 +92,11 @@ public sealed partial class TimelineViewModel
             return ApplyToKeyframes([new KeyframeRef(prop, k)], x => x.IsSplit ? x.WithInValue(null) : SplitOf(x),
                 k.IsSplit ? "转为普通关键帧" : "转为双向关键帧");
         var value = CurrentValue(row);
-        var nk = PropertyRules.CreateKeyframe(prop, Chart.IsIllegalMode, PlayheadTimeRef(), value, Easing.Linear).WithInValue(value);
+        var nk = PropertyRules.CreateKeyframe(prop, Chart.IsIllegalMode, Grid.PlayheadTimeRef(), value, Easing.Linear).WithInValue(value);
         Session.Execute(new KeyframesCommand("添加双向关键帧", [new KeyframeChange(prop, null, nk)]));
-        _selectedKeyframes.Clear();
-        _selectedKeyframes.Add(new KeyframeRef(prop, nk));
-        RaiseSelectionChanged();
+        Selection.KeyframeSet.Clear();
+        Selection.KeyframeSet.Add(new KeyframeRef(prop, nk));
+        Selection.NotifyChanged();
         return true;
     }
 
@@ -139,10 +138,10 @@ public sealed partial class TimelineViewModel
     }
 
     /// <summary>选中的关键帧里有能转成双向的 (属性支持, 还不是双向)。</summary>
-    private bool CanSplitKeyframes() => _selectedKeyframes.Any(k => k.Property.SupportsSplitKeyframes && !k.Keyframe.IsSplit);
+    private bool CanSplitKeyframes() => Selection.Keyframes.Any(k => k.Property.SupportsSplitKeyframes && !k.Keyframe.IsSplit);
 
     /// <summary>选中的关键帧里有双向的。</summary>
-    private bool CanUnsplitKeyframes() => _selectedKeyframes.Any(k => k.Keyframe.IsSplit);
+    private bool CanUnsplitKeyframes() => Selection.Keyframes.Any(k => k.Keyframe.IsSplit);
 
     /// <summary>
     /// 把选中的关键帧转成双向的: 进入值先取它现在的值 (画面不变), 之后可以单独修改 (<see cref="RequestInValueEdit"/>)。
@@ -150,7 +149,7 @@ public sealed partial class TimelineViewModel
     [RelayCommand(CanExecute = nameof(CanSplitKeyframes))]
     private void SplitKeyframes()
     {
-        var targets = _selectedKeyframes.Where(k => k.Property.SupportsSplitKeyframes && !k.Keyframe.IsSplit).ToList();
+        var targets = Selection.Keyframes.Where(k => k.Property.SupportsSplitKeyframes && !k.Keyframe.IsSplit).ToList();
         ApplyToKeyframes(targets, SplitOf, "转为双向关键帧");
     }
 
@@ -161,7 +160,7 @@ public sealed partial class TimelineViewModel
     [RelayCommand(CanExecute = nameof(CanUnsplitKeyframes))]
     private void UnsplitKeyframes()
     {
-        var targets = _selectedKeyframes.Where(k => k.Keyframe.IsSplit).ToList();
+        var targets = Selection.Keyframes.Where(k => k.Keyframe.IsSplit).ToList();
         ApplyToKeyframes(targets, k => k.WithInValue(null), "转为普通关键帧");
     }
 
@@ -171,7 +170,7 @@ public sealed partial class TimelineViewModel
     public bool SetSelectedInValue(object value)
     {
         var type = value.GetType();
-        var targets = _selectedKeyframes.Where(k => k.Property.SupportsSplitKeyframes && k.Property.ValueType == type).ToList();
+        var targets = Selection.Keyframes.Where(k => k.Property.SupportsSplitKeyframes && k.Property.ValueType == type).ToList();
         return ApplyToKeyframes(targets, k => Equals(k.BoxedInValue, value) ? k : k.WithInValue(value), "修改进入值");
     }
 
@@ -181,7 +180,7 @@ public sealed partial class TimelineViewModel
     /// </summary>
     public void RequestInValueEdit()
     {
-        var first = _selectedKeyframes.FirstOrDefault(k => k.Property.SupportsSplitKeyframes);
+        var first = Selection.Keyframes.FirstOrDefault(k => k.Property.SupportsSplitKeyframes);
         if (first.Property is null) return;
         var prop = first.Property;
         var current = first.Keyframe.BoxedInValue ?? first.Keyframe.BoxedValue;
@@ -210,27 +209,27 @@ public sealed partial class TimelineViewModel
     /// </summary>
     private void ToggleSplitOnClick(KeyframeRef hit, JudgeLine? owner)
     {
-        if (_selectedKeyframes.Contains(hit))
+        if (Selection.IsSelected(hit))
         {
             bool unsplit = hit.Keyframe.IsSplit;
-            var targets = _selectedKeyframes
+            var targets = Selection.Keyframes
                 .Where(k => k.Property.SupportsSplitKeyframes && k.Keyframe.IsSplit == unsplit)
                 .ToList();
             if (!ApplyToKeyframes(targets, k => unsplit ? k.WithInValue(null) : SplitOf(k), unsplit ? "转为普通关键帧" : "转为双向关键帧"))
-                RaiseSelectionChanged();
+                Selection.NotifyChanged();
             return;
         }
-        _selectedKeyframes.Clear();
-        _selectedMeterBeats.Clear();
-        _selectedProperties.Clear();
-        _selectedKeyframes.Add(hit);
-        if (owner is not null) SelectOwnerLayers([owner], []);
+        Selection.KeyframeSet.Clear();
+        Selection.MeterSet.Clear();
+        Selection.PropertySet.Clear();
+        Selection.KeyframeSet.Add(hit);
+        if (owner is not null) Selection.SelectOwnerLayers([owner], []);
         bool split = hit.Keyframe.IsSplit;
         if (!ApplyToKeyframes([hit], k => k.IsSplit ? k.WithInValue(null) : SplitOf(k), split ? "转为普通关键帧" : "转为双向关键帧"))
-            RaiseSelectionChanged();
+            Selection.NotifyChanged();
     }
 
-    /// <summary>对一批关键帧做同样的替换 (一步撤销), 选择跟着换。返回是否有改动。</summary>
+    /// <summary>对一批关键帧做同样的替换 (一步撤销), 选择跟着换 (见 SelectionService)。返回是否有改动。</summary>
     private bool ApplyToKeyframes(IEnumerable<KeyframeRef> targets, Func<IKeyframe, IKeyframe> map, string description)
     {
         var changes = new List<KeyframeChange>();
@@ -239,11 +238,10 @@ public sealed partial class TimelineViewModel
             var nk = map(t.Keyframe);
             if (ReferenceEquals(nk, t.Keyframe)) continue;
             changes.Add(new KeyframeChange(t.Property, t.Keyframe, nk));
-            ReplaceSelected(t.Property, t.Keyframe, nk);
         }
         if (changes.Count == 0) return false;
         Session.Execute(new KeyframesCommand(description, changes));
-        RaiseSelectionChanged();
+        Selection.NotifyChanged();
         return true;
     }
 
@@ -254,15 +252,15 @@ public sealed partial class TimelineViewModel
     public IReadOnlyList<TimelineAction> GraphContextActions(double x, double y)
     {
         if (HitTestKeyframe(x, y) is not { } hit) return BpmRampContextActions(x, y) ?? [];
-        if (!_selectedKeyframes.Contains(hit))
+        if (!Selection.IsSelected(hit))
         {
-            _selectedKeyframes.Clear();
-            _selectedKeyframes.Add(hit);
-            _selectedProperties.Clear();
-            if ((RowAtY(y) as PropertyRow)?.Owner is { } owner) SelectOwnerLayers([owner], []);
-            RaiseSelectionChanged();
+            Selection.KeyframeSet.Clear();
+            Selection.KeyframeSet.Add(hit);
+            Selection.PropertySet.Clear();
+            if ((RowAtY(y) as PropertyRow)?.Owner is { } owner) Selection.SelectOwnerLayers([owner], []);
+            Selection.NotifyChanged();
         }
-        bool anySplittable = _selectedKeyframes.Any(k => k.Property.SupportsSplitKeyframes);
+        bool anySplittable = Selection.Keyframes.Any(k => k.Property.SupportsSplitKeyframes);
         var list = new List<TimelineAction>
         {
             new("转为双向关键帧", () => SplitKeyframesCommand.Execute(null), CanSplitKeyframes()),
@@ -271,7 +269,7 @@ public sealed partial class TimelineViewModel
         };
         // 关键帧表达式: 编辑的是右键的这个关键帧, 移除作用于选中的全部
         if (PropertyRowOf(hit.Property) is { } row
-            && KeyframeExpressionActions(row, hit.Keyframe, _selectedKeyframes.ToList()) is { Count: > 0 } exprActions)
+            && KeyframeExpressionActions(row, hit.Keyframe, Selection.Keyframes.ToList()) is { Count: > 0 } exprActions)
         {
             list.Add(TimelineAction.Separator);
             list.AddRange(exprActions);

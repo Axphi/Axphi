@@ -65,8 +65,8 @@ public sealed class TimeField : ObservableObject, IScrubValue
     public void ScrubTo(double delta)
     {
         if (_scrub is null) return;
-        int div = Math.Max(1, _owner.Timeline.Snapper.BeatDivision);
-        _scrubDelta = Snapper.Normalize(Math.Round(delta * div) / div);
+        int div = Math.Max(1, _owner.Grid.Snapper.BeatDivision);
+        _scrubDelta = TimePlacement.Normalize(Math.Round(delta * div) / div);
         ApplyDelta(_scrub, _scrubDelta);
         OnPropertyChanged(nameof(DisplayText));
     }
@@ -102,7 +102,7 @@ public sealed class TimeField : ObservableObject, IScrubValue
         }
 
         TimeRef target;
-        if (TimeFormat.TryParseBeat(text, out double beat)) target = TimeRef.Beat(Snapper.Normalize(beat));
+        if (TimeFormat.TryParseBeat(text, out double beat)) target = TimeRef.Beat(TimePlacement.Normalize(beat));
         else if (TimeRef.TryParse(text.Trim(), out var r) && _owner.Rulers.Contains(r.Ruler)) target = r;
         else return false;
 
@@ -117,7 +117,7 @@ public sealed class TimeField : ObservableObject, IScrubValue
         else
         {
             if (note.HitTime == target) return true;
-            var end = note.HoldEnd is { } e ? Snapper.Shift(e, note.HitTime, target, rulers) : (TimeRef?)null;
+            var end = note.HoldEnd is { } e ? TimePlacement.Shift(e, note.HitTime, target, rulers) : (TimeRef?)null;
             _owner.Session.Execute(new SetNoteTimesCommand([(note, target, end)], Description));
         }
         return true;
@@ -140,7 +140,7 @@ public sealed class TimeField : ObservableObject, IScrubValue
             else
             {
                 var nh = ShiftBeats(hit, delta, rulers);
-                changes.Add((note, nh, end is { } e ? Snapper.Shift(e, hit, nh, rulers) : null));
+                changes.Add((note, nh, end is { } e ? TimePlacement.Shift(e, hit, nh, rulers) : null));
             }
         }
         if (changes.Any(c => c.Item1.HitTime != c.Item2 || c.Item1.HoldEnd != c.Item3))
@@ -159,7 +159,7 @@ public sealed class TimeField : ObservableObject, IScrubValue
     private static TimeRef ShiftBeats(TimeRef t, double delta, RulerGraph rulers)
     {
         double b = rulers.ToBeat(t);
-        return Snapper.Shift(t, TimeRef.Beat(b), TimeRef.Beat(b + delta), rulers);
+        return TimePlacement.Shift(t, TimeRef.Beat(b), TimeRef.Beat(b + delta), rulers);
     }
 
     internal void Refresh() => OnPropertyChanged(string.Empty);

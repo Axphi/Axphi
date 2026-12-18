@@ -395,16 +395,16 @@ public sealed partial class TimelineViewModel
         {
             if (button == PointerButton.Left && !mods.HasFlag(InputModifiers.Ctrl))
             {
-                _selectedNodes.Clear();
-                _selectedProperties.Clear();
-                RaiseSelectionChanged();
+                Selection.NodeSet.Clear();
+                Selection.PropertySet.Clear();
+                Selection.NotifyChanged();
             }
             return;
         }
 
         if (button == PointerButton.Right)
         {
-            if (NodeOf(hit.Row) is { } n && !_selectedNodes.Contains(n)) SelectRow(hit.Row, false, false);
+            if (NodeOf(hit.Row) is { } n && !Selection.IsSelected(n)) SelectRow(hit.Row, false, false);
             return;
         }
         if (button != PointerButton.Left) return;
@@ -457,6 +457,12 @@ public sealed partial class TimelineViewModel
                 return;
             case HeaderZone.EditLine:
                 var editRow = (LineRow)hit.Row;
+                // 正在编辑的线再点一次: 退出判定线编辑模式 (开关); 别的线: 换成编辑它
+                if (ReferenceEquals(EditingLine, editRow.Line))
+                {
+                    StopEditLineRequested?.Invoke(this, EventArgs.Empty);
+                    return;
+                }
                 if (!IsSelected(editRow)) SelectRow(editRow, false, false);
                 RequestEditLine(editRow.Line);
                 return;
@@ -639,7 +645,7 @@ public sealed partial class TimelineViewModel
         var structural = rows.Where(r => r is LineRow or GroupRow).ToList();
         if (structural.Count == 0) return new DropTarget(Chart.Layout, 0, rows.Count > 0 ? rows[^1].Bottom : 0, 0, null);
 
-        var dragged = TopLevelSelected();
+        var dragged = Selection.TopLevelNodes();
         if (cy >= structural[^1].Bottom || cy >= rows[^1].Bottom)
             return Valid(new DropTarget(Chart.Layout, Chart.Layout.Children.Count, rows[^1].Bottom, 0, null));
 
@@ -690,7 +696,7 @@ public sealed partial class TimelineViewModel
 
     private void MoveSelectedTo(DropTarget drop)
     {
-        var nodes = TopLevelSelected();
+        var nodes = Selection.TopLevelNodes();
         if (nodes.Count == 0) return;
         using var tx = Session.BeginTransaction("移动图层");
         int index = drop.Index;
@@ -764,28 +770,28 @@ public sealed partial class TimelineViewModel
             }
             if (toggle)
             {
-                if (!_selectedKeyframes.Remove(hit))
+                if (!Selection.KeyframeSet.Remove(hit))
                 {
-                    _selectedKeyframes.Add(hit);
-                    if (owner is not null) SelectOwnerLayers([owner], _selectedNodes.ToList());
+                    Selection.KeyframeSet.Add(hit);
+                    if (owner is not null) Selection.SelectOwnerLayers([owner], Selection.Nodes.ToList());
                 }
-                RaiseSelectionChanged();
+                Selection.NotifyChanged();
                 return;
             }
-            if (!_selectedKeyframes.Contains(hit))
+            if (!Selection.IsSelected(hit))
             {
                 if (!add)
                 {
-                    _selectedKeyframes.Clear();
-                    _selectedMeterBeats.Clear();
-                    _selectedProperties.Clear();
+                    Selection.KeyframeSet.Clear();
+                    Selection.MeterSet.Clear();
+                    Selection.PropertySet.Clear();
                 }
-                _selectedKeyframes.Add(hit);
-                if (owner is not null) SelectOwnerLayers([owner], add ? _selectedNodes.ToList() : []);
-                if (!add) DropNotesForNewKeyframes(); // note 和关键帧同等: 不按修饰键单击换成只选这个关键帧
-                RaiseSelectionChanged();
+                Selection.KeyframeSet.Add(hit);
+                if (owner is not null) Selection.SelectOwnerLayers([owner], add ? Selection.Nodes.ToList() : []);
+                if (!add) Selection.DropNotesForNewKeyframes(); // note 和关键帧同等: 不按修饰键单击换成只选这个关键帧
+                Selection.NotifyChanged();
             }
-            _dragItems = _selectedKeyframes.Select(k => new DragItem(k.Property, k.Keyframe)).ToList();
+            _dragItems = Selection.Keyframes.Select(k => new DragItem(k.Property, k.Keyframe)).ToList();
             _dragAnchor = _dragItems.First(d => ReferenceEquals(d.Original, hit.Keyframe) && ReferenceEquals(d.Property, hit.Property));
             _dragAnchorMs = Rulers.ToMs(hit.Keyframe.Time);
             _drag = DragKind.PendingKeyframeDrag;
@@ -831,14 +837,14 @@ public sealed partial class TimelineViewModel
         }
 
         // 空白处: 开始框选
-        _marqueeBase = toggle || add ? [.. _selectedKeyframes] : [];
-        _marqueeMeterBase = toggle || add ? [.. _selectedMeterBeats] : [];
-        _marqueeNodeBase = [.. _selectedNodes];
+        _marqueeBase = toggle || add ? [.. Selection.Keyframes] : [];
+        _marqueeMeterBase = toggle || add ? [.. Selection.MeterPoints] : [];
+        _marqueeNodeBase = [.. Selection.Nodes];
         _marqueeAdditive = toggle || add;
         if (!toggle && !add)
         {
-            _selectedProperties.Clear();
-            ClearKeyframeSelection();
+            Selection.PropertySet.Clear();
+            Selection.ClearKeyframes();
         }
         BeginNoteMarquee(keep: toggle || add);
         // 不按修饰键在空白处按下: 取消选中 note (和关键帧一样; 否则之前在预览、判定线编辑区选的 note 会和框到的关键帧一起被复制)
@@ -944,14 +950,14 @@ public sealed partial class TimelineViewModel
         {
             // 单击已选中的关键帧 (没有拖动): 只选它
             var hit = HitTestKeyframe(x, y);
-            if (hit is { } h && _selectedKeyframes.Count > 1)
+            if (hit is { } h && Selection.Keyframes.Count > 1)
             {
-                _selectedKeyframes.Clear();
-                _selectedKeyframes.Add(h);
-                _selectedProperties.Clear();
-                if ((RowAtY(y) as PropertyRow)?.Owner is { } owner) SelectOwnerLayers([owner], []);
-                DropNotesForNewKeyframes();
-                RaiseSelectionChanged();
+                Selection.KeyframeSet.Clear();
+                Selection.KeyframeSet.Add(h);
+                Selection.PropertySet.Clear();
+                if ((RowAtY(y) as PropertyRow)?.Owner is { } owner) Selection.SelectOwnerLayers([owner], []);
+                Selection.DropNotesForNewKeyframes();
+                Selection.NotifyChanged();
             }
         }
         EndInteraction();
@@ -997,33 +1003,58 @@ public sealed partial class TimelineViewModel
     {
         if (_dragAnchor is null) return;
         _pointerCorrection = 0;
-        bool live = _tempoDrag && _tempoDragMode != TempoDragMode.FrozenGrid;
-        // 实时 B 按拖动开始时的映射试放, 其他一起拖的关键帧也按它平移 (和试放一致); 其他情况按当前的网格
-        var rulers = _tempoDrag && _tempoDragMode == TempoDragMode.KeyframeFollowsPointer ? _dragStartRulers! : Rulers;
-        TimeRef anchorTo;
-        if (_tempoDrag && _tempoDragMode == TempoDragMode.KeyframeFollowsPointer) anchorTo = SolveAnchorUnderPointer(x - _grabPx, snap);
+        var items = _dragItems.Select(d => d.Original.Time).ToList();
+        int grabbed = _dragItems.IndexOf(_dragAnchor);
+        RulerGraph rulers;
+        TimeRef[] placed;
+        if (_tempoDrag && _tempoDragMode == TempoDragMode.KeyframeFollowsPointer)
+        {
+            // 实时 B 按拖动开始时的映射试放, 其他一起拖的关键帧也按它平移 (和试放一致)
+            rulers = _dragStartRulers!;
+            placed = GroupTimeDrag.ShiftAll(items, grabbed, SolveAnchorUnderPointer(x - _grabPx, snap), rulers);
+        }
         else
         {
-            // 实时 A: 网格会移动, 按关键帧和指针的像素距离; 其他情况按按下以来指针移动的时间
+            // 按当前的网格: 抓着的 (普通关键帧设置为谁近吸谁时离吸附点最近的) 吸附, 其余等量平移 (见 GroupTimeDrag)。
+            // 实时 A 的网格会移动, 按关键帧和指针的像素距离; 其他情况按按下以来指针移动的时间
+            rulers = Rulers;
+            bool live = _tempoDrag && _tempoDragMode != TempoDragMode.FrozenGrid;
             double ms = live ? XToMs(x - _grabPx) : _dragAnchorMs + XToMs(x) - _pressTimeMs;
-            anchorTo = snap ? Snapper.Snap(ms, Rulers, PxPerMs, Playhead.Ms, targets: _snapTargets) : Snapper.Place(ms, Rulers);
+            placed = PlaceGroup(items, grabbed, ms, snap, _tempoDrag ? GroupDragSnap.Grabbed : Preferences.GroupDragSnap);
         }
-        var anchorFrom = _dragAnchor.Original.Time;
-        var targets = _dragItems.Select(d => (d, CoerceDragTime(d.Property,
-            ReferenceEquals(d, _dragAnchor) ? anchorTo : Snapper.Shift(d.Original.Time, anchorFrom, anchorTo, rulers), rulers))).ToList();
-        if (_tempoDrag) KeepTempoKeyframesReachable(targets, rulers);
+        var targets = _dragItems.Select((d, i) => (d, CoerceDragTime(d.Property, placed[i], rulers))).ToList();
+        KeepTempoKeyframesReachable(targets, rulers);
+        MoveDragItems(targets);
+        AfterTempoDragMove(x);
+    }
+
+    /// <summary>把拖动的关键帧移到新时刻 (同一个拖动事务里合并成一步)。</summary>
+    private void MoveDragItems(List<(DragItem Item, TimeRef Time)> targets)
+    {
         var changes = new List<KeyframeChange>();
         foreach (var (d, t) in targets)
         {
             if (t == d.Current.Time) continue;
             var nk = d.Current.WithTime(t);
             changes.Add(new KeyframeChange(d.Property, d.Current, nk));
-            ReplaceSelected(d.Property, d.Current, nk);
             d.Current = nk;
         }
         if (changes.Count > 0) Session.Execute(new KeyframesCommand("移动关键帧", changes, "kf-drag"));
-        AfterTempoDragMove(x);
     }
+
+    /// <summary>
+    /// 时间线上整组拖动的落点: 第 <paramref name="grabbed"/> 个 (抓着的) 被指针拖到 <paramref name="grabbedMs"/>。
+    /// 吸附哪一个: 给了 <paramref name="mode"/> 时按它, 否则按设置 (<see cref="Services.UserPreferences.GroupDragSnap"/>); 谁近吸谁时只看视图里的。
+    /// </summary>
+    private TimeRef[] PlaceGroup(IReadOnlyList<TimeRef> items, int grabbed, double grabbedMs, bool snap, GroupDragSnap? mode = null) =>
+        GroupTimeDrag.Place(Snapper, Rulers, items, grabbed, grabbedMs, snap, mode ?? Preferences.GroupDragSnap,
+            DragSnapOptions with { IsCandidate = ms => IsVisibleX(MsToX(ms)) });
+
+    /// <summary>时间线上拖动一个时间的落点 (吸附时吸到网格、<see cref="_snapTargets"/>、游标; 否则放到刻度上)。</summary>
+    private TimeRef PlaceTime(double ms, bool snap) => GroupTimeDrag.PlaceOne(Snapper, Rulers, ms, snap, DragSnapOptions);
+
+    /// <summary>时间线上拖动时的吸附参数: 按现在的缩放, 吸附目标是拖动开始时收集的 <see cref="_snapTargets"/> 和游标。</summary>
+    private GroupTimeDrag.SnapOptions DragSnapOptions => new(PxPerMs, PlayheadMs: Playhead.Ms, Targets: _snapTargets);
 
     /// <summary>
     /// 拖动结束时, 同一属性在同一时刻只能有一个关键帧: 拖过去的关键帧覆盖原来在那里的 (同 AE);
@@ -1055,7 +1086,6 @@ public sealed partial class TimelineViewModel
             }
         }
         if (removed.Count == 0) return;
-        foreach (var r in removed) _selectedKeyframes.Remove(new KeyframeRef(r.Property, r.Old!));
         Session.Execute(new KeyframesCommand("覆盖同一时刻的关键帧", removed));
     }
 
@@ -1072,8 +1102,8 @@ public sealed partial class TimelineViewModel
         if (_drag != DragKind.Marquee) return;
         var (msA, msB, top, bottom) = MarqueeContentRect();
         double reachMs = MarqueeKeyframeReach / PxPerMs;
-        _selectedKeyframes.Clear();
-        _selectedKeyframes.UnionWith(_marqueeBase);
+        Selection.KeyframeSet.Clear();
+        Selection.KeyframeSet.UnionWith(_marqueeBase);
         var owners = new HashSet<JudgeLine>(ReferenceEqualityComparer.Instance);
         foreach (var row in Rows.OfType<PropertyRow>())
         {
@@ -1084,16 +1114,16 @@ public sealed partial class TimelineViewModel
             for (int i = 0; i < times.Count; i++)
             {
                 if (times[i] < msA - reachMs || times[i] > msB + reachMs) continue;
-                _selectedKeyframes.Add(new KeyframeRef(row.Property, kfs[i]));
+                Selection.KeyframeSet.Add(new KeyframeRef(row.Property, kfs[i]));
                 if (row.Owner is { } o) owners.Add(o);
             }
         }
         // 框到的关键帧所在的图层也选中 (同 AE); 一个都没框到时保持按下时的图层选择
-        _selectedNodes.Clear();
-        _selectedNodes.UnionWith(_marqueeNodeBase);
-        if (owners.Count > 0) SelectOwnerLayers(owners, _marqueeAdditive ? _marqueeNodeBase : []);
+        Selection.NodeSet.Clear();
+        Selection.NodeSet.UnionWith(_marqueeNodeBase);
+        if (owners.Count > 0) Selection.SelectOwnerLayers(owners, _marqueeAdditive ? _marqueeNodeBase : []);
         UpdateMarqueeMeters(msA, msB, top, bottom);
-        RaiseSelectionChanged();
+        Selection.NotifyChanged();
         UpdateMarqueeNotes(msA, msB, top, bottom);
     }
 
@@ -1110,8 +1140,8 @@ public sealed partial class TimelineViewModel
         _lastX = x;
         _lastMods = mods;
         _rulerDrag = true;
-        // 创建尺子状态: 按在把手上时拖动把手
-        if (!onWorkAreaBar && HitTestRulerHandle(x) is >= 0 and var handle)
+        // 创建尺子状态: 按在把手上时拖动把手 (工作区条上也是: 把手优先于工作区的手柄)
+        if (HitTestRulerHandle(x) is >= 0 and var handle)
         {
             BeginRulerHandleDrag(handle);
             return;
@@ -1152,13 +1182,13 @@ public sealed partial class TimelineViewModel
         }
         if (_drag != DragKind.Playhead) return;
         double ms = XToMs(x);
-        Playhead.Ms = ClampTime(mods.HasFlag(InputModifiers.Shift) ? SnapPlayhead(ms) : QuantizeTime(ms));
+        Playhead.Ms = Grid.ClampTime(mods.HasFlag(InputModifiers.Shift) ? SnapPlayhead(ms) : Grid.QuantizeTime(ms));
     }
 
     public void RulerPointerReleased()
     {
         if (_drag == DragKind.WorkArea) CommitWorkAreaDrag();
-        if (_drag == DragKind.RulerHandle) EndRulerHandleDrag();
+        if (_drag == DragKind.RulerHandle) RulerService.EndHandleDrag();
         EndInteraction();
     }
 
@@ -1169,15 +1199,10 @@ public sealed partial class TimelineViewModel
     {
         if (_drag == DragKind.AudioScrub && _audioZone == HeaderZone.AudioVolume) Audio.SetVolume(_audioStart);
         if (_drag == DragKind.WorkArea) RestoreWorkArea();
-        if (_drag == DragKind.RulerHandle) RestoreRulerHandle();
+        if (_drag == DragKind.RulerHandle) RulerService.RestoreHandle();
         if (_drag == DragKind.NoteRowResize && _resizeLine is { } resized) SetNoteRowHeight(resized, _resizeStartHeight);
         if (_drag is DragKind.MeterDrag or DragKind.PendingMeterDrag) CancelMeterDrag();
-        if (_tx is not null)
-        {
-            // 先把选择映射回原关键帧, 再回滚 (回滚会触发清理失效选择)
-            foreach (var d in _dragItems) ReplaceSelected(d.Property, d.Current, d.Original);
-            _tx.Rollback();
-        }
+        _tx?.Rollback(); // 选中的关键帧跟着换回原来的 (见 SelectionService)
         CancelTempoDrag();
         EndInteraction();
     }
@@ -1189,7 +1214,7 @@ public sealed partial class TimelineViewModel
             Session.MarkViewStateDirty();
         _tx = null;
         _drag = DragKind.None;
-        _draftHandle = -1;
+        RulerService.ClearHandle();
         _scrubIn = false;
         _dragItems = [];
         _dragAnchor = null;
@@ -1247,6 +1272,9 @@ public sealed partial class TimelineViewModel
     /// <summary>打开判定线编辑区编辑 <paramref name="line"/> (轨道头的编辑按钮、右键菜单)。</summary>
     public void RequestEditLine(JudgeLine line) => EditLineRequested?.Invoke(this, line);
 
+    /// <summary>请求退出判定线编辑模式 (再点一次正在编辑的线的编辑按钮; 判定线编辑区订阅它)。</summary>
+    public event EventHandler? StopEditLineRequested;
+
     /// <summary>判定线编辑区正在编辑的线 (编辑区打开时; 轨道头上它的编辑按钮高亮)。由编辑区设置。</summary>
     public JudgeLine? EditingLine
     {
@@ -1268,8 +1296,8 @@ public sealed partial class TimelineViewModel
     {
         // 拍号行: 只有拍号相关的项 (没有图层菜单: 它的"删除"会删掉选中的图层)
         if (row is MeterRow) return MeterRowContextActions();
-        bool hasNodes = _selectedNodes.Count > 0;
-        bool hasGroup = _selectedNodes.OfType<LineGroup>().Any();
+        bool hasNodes = Selection.Nodes.Count > 0;
+        bool hasGroup = Selection.Nodes.OfType<LineGroup>().Any();
         var list = new List<TimelineAction>
         {
             new("新建判定线", () => NewLineCommand.Execute(null)),

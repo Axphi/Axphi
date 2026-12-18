@@ -69,6 +69,12 @@ public sealed partial class DocumentSession : ObservableObject
     /// <summary>撤销/重做可用性变化。</summary>
     public event EventHandler? HistoryChanged;
 
+    /// <summary>
+    /// 撤销栈里的一条命令刚生效 (执行、撤销、重做、事务回滚, 包括事务进行中的每一步), 参数说明是哪个命令、哪个方向。
+    /// 先于 <see cref="ModelChanged"/> 和 <see cref="ChartChanged"/> 触发: 指向被换掉的对象的引用 (例如选中的关键帧) 在这里跟着换。
+    /// </summary>
+    public event EventHandler<HistoryAppliedEventArgs>? CommandApplied;
+
     public void Execute(IUndoableCommand command) => History.Execute(command);
 
     public Transaction BeginTransaction(string description) => History.BeginTransaction(description);
@@ -189,9 +195,10 @@ public sealed partial class DocumentSession : ObservableObject
         HistoryChanged?.Invoke(this, EventArgs.Empty);
     }
 
-    private void OnHistoryApplied(object? sender, EventArgs e)
+    private void OnHistoryApplied(object? sender, HistoryAppliedEventArgs e)
     {
-        if (History.LastAppliedAffectsModel) RaiseModelChanged();
+        CommandApplied?.Invoke(this, e);
+        if (e.AffectsModel) RaiseModelChanged();
         ChartChanged?.Invoke(this, EventArgs.Empty);
     }
 

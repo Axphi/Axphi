@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Axphi.Core.Animation;
+using Axphi.Core.Scene;
 using Axphi.Presentation.Timeline;
 using CommunityToolkit.Mvvm.ComponentModel;
 
@@ -208,6 +209,30 @@ public sealed class UserPreferences : ObservableObject
         }
     }
 
+    /// <summary>
+    /// 预览里 note 的剔除范围: 画面的几倍 (宽、高各乘这个数, 画面居中), 中心在范围外的 note 不计算、不画 (默认 3, 即每边多出一个画面)。
+    /// 调大可以在缩小的预览里看到更远的 note, 但 note 多时更慢。夹到 <see cref="SceneMetrics.MinCullScale"/>~<see cref="SceneMetrics.MaxCullScale"/>, 取 1 位小数。
+    /// </summary>
+    public double NoteCullScale
+    {
+        get => _data.NoteCullScale;
+        set
+        {
+            value = ClampCullScale(value);
+            if (_data.NoteCullScale == value)
+            {
+                OnPropertyChanged(); // 超出范围被夹住时, 让输入框显示夹住后的值
+                return;
+            }
+            _data.NoteCullScale = value;
+            Save();
+            OnPropertyChanged();
+        }
+    }
+
+    private static double ClampCullScale(double value) =>
+        ClampOr(value, SceneMetrics.MinCullScale, SceneMetrics.MaxCullScale, SceneMetrics.DefaultCullScale, 1);
+
     /// <summary>拖动 BPM 关键帧时时间线怎么动 (见 <see cref="Timeline.TempoDragMode"/>)。</summary>
     public TempoDragMode TempoDragMode
     {
@@ -217,6 +242,19 @@ public sealed class UserPreferences : ObservableObject
             // 实时 A 在设置界面里不可选 (实验功能); 这里不拦, 测试还要用它
             if (_data.TempoDragMode == value || !Enum.IsDefined(value)) return;
             _data.TempoDragMode = value;
+            Save();
+            OnPropertyChanged();
+        }
+    }
+
+    /// <summary>拖动多个关键帧 (或 note) 时吸附哪一个: 只吸附抓着的那个 (默认), 或谁离吸附点近就吸谁 (见 <see cref="GroupTimeDrag"/>)。</summary>
+    public GroupDragSnap GroupDragSnap
+    {
+        get => _data.GroupDragSnap;
+        set
+        {
+            if (_data.GroupDragSnap == value || !Enum.IsDefined(value)) return;
+            _data.GroupDragSnap = value;
             Save();
             OnPropertyChanged();
         }
@@ -238,12 +276,14 @@ public sealed class UserPreferences : ObservableObject
             if (!Enum.IsDefined(_data.CoordinateConvention)) _data.CoordinateConvention = default;
             if (!Enum.IsDefined(_data.CoordinateUnit)) _data.CoordinateUnit = default;
             if (!Enum.IsDefined(_data.ParentingBehavior)) _data.ParentingBehavior = default;
+            if (!Enum.IsDefined(_data.GroupDragSnap)) _data.GroupDragSnap = default;
             // 实时 A 是实验功能, 暂不可选: 以前选过的回到默认 (实时 B)
             if (!Enum.IsDefined(_data.TempoDragMode) || _data.TempoDragMode == TempoDragMode.PointerFollowsKeyframe) _data.TempoDragMode = default;
             _data.LineEditorWheelTicks = Math.Clamp(_data.LineEditorWheelTicks, MinLineEditorWheelTicks, MaxLineEditorWheelTicks);
             _data.LineEditorZoomStep = ClampOr(_data.LineEditorZoomStep, MinLineEditorZoomStep, MaxLineEditorZoomStep, DefaultLineEditorZoomStep, 3);
             _data.ShiftStepTicks = Math.Clamp(_data.ShiftStepTicks, MinShiftStepTicks, MaxShiftStepTicks);
             _data.MathEasingLimitFactor = ClampFactor(_data.MathEasingLimitFactor);
+            _data.NoteCullScale = ClampCullScale(_data.NoteCullScale);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
         {
@@ -309,8 +349,14 @@ internal sealed class PreferencesDto
     [JsonPropertyName("tempoDragMode")]
     public TempoDragMode TempoDragMode { get; set; }
 
+    [JsonPropertyName("groupDragSnap")]
+    public GroupDragSnap GroupDragSnap { get; set; }
+
     [JsonPropertyName("mathEasingLimitFactor")]
     public double MathEasingLimitFactor { get; set; } = MathEasing.DefaultLimitFactor;
+
+    [JsonPropertyName("noteCullScale")]
+    public double NoteCullScale { get; set; } = SceneMetrics.DefaultCullScale;
 }
 
 /// <remarks>枚举存成名字 ("Screen"、"Pixels"), 方便手改。</remarks>

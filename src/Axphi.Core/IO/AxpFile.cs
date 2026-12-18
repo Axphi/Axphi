@@ -26,12 +26,14 @@ public static class AxpFile
     /// <item>6: BPM 关键帧可以带 BPM 曲线: 缓动 <c>e</c> (省略 = 定格)、等分数 <c>steps</c> (省略 = 16)、
     /// 采样方式 <c>blend</c> (省略 = 积分相等, 否则下和 0 → 上和 1 的比例)。版本 2~5 的文件照常读 (BPM 关键帧都是定格, 和原来一样);
     /// 旧程序会忽略这些字段, 把曲线当成定格 (之后所有 note 的时刻都变了), 所以提升版本让它拒绝打开。</item>
-    /// <item>7: 表达式缓动可带幅度 <c>"k": [kx, ky]</c> (省略 = 1, 见 <see cref="Animation.MathEasing.AmplitudeX"/>): 公式两端值相同
-    /// (例如 sin 在 [0, 2π] 上) 时, 前后关键帧值相同的段按 A + k·(f(x) − f(a)) 动。版本 2~6 的文件照常读 (幅度为 1; 旧版不接受两端值相同的公式,
+    /// <item>7: 尺子的标识只增不减: 新尺子的下一个编号 <c>nextRulerId</c> (删过尺子时才写出; 省略 = 现有尺子的最大编号 + 1)。
+    /// 版本 2~6 的文件照常读; 旧程序会忽略它, 把删掉的尺子的标识再给新尺子, 所以提升版本让它拒绝打开。</item>
+    /// <item>8: 表达式缓动可带幅度 <c>"k": [kx, ky]</c> (省略 = 1, 见 <see cref="Animation.MathEasing.AmplitudeX"/>): 公式两端值相同
+    /// (例如 sin 在 [0, 2π] 上) 时, 前后关键帧值相同的段按 A + k·(f(x) − f(a)) 动。版本 2~7 的文件照常读 (幅度为 1; 旧版不接受两端值相同的公式,
     /// 所以旧文件里几乎没有这样的曲线); 旧程序会把这样的曲线当成错误 (按直线或原样求值), 所以提升版本让它拒绝打开。</item>
     /// </list>
     /// </summary>
-    public const int CurrentFormatVersion = 7;
+    public const int CurrentFormatVersion = 8;
 
     /// <summary>能读取的最低版本; 更低的是旧版 (WPF) 工程。</summary>
     public const int MinSupportedFormatVersion = 2;
@@ -84,9 +86,12 @@ public static class AxpFile
         var audio = ReadBytes(zip, AudioEntry);
         var ill = ReadBytes(zip, IllustrationEntry);
 
+        var chart = ChartMapper.FromDto(chartDto);
+        // 元数据里还记着的尺子标识 (旧文件里可能有已经删掉的尺子): 新尺子不用它们
+        foreach (var id in ProjectTimeRefs.RulerIdsInMetadata(meta.Editor)) chart.Rulers.ReserveId(id);
         return new Project
         {
-            Chart = ChartMapper.FromDto(chartDto),
+            Chart = chart,
             Metadata = meta.Editor,
             Audio = audio is null ? null : new ProjectAsset(meta.AudioFileName ?? AudioEntry, audio),
             Illustration = ill is null ? null : new ProjectAsset(meta.IllustrationFileName ?? IllustrationEntry, ill),

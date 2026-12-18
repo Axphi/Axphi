@@ -26,6 +26,7 @@ internal static class ChartMapper
         Tempo = ToDto(chart.Tempo),
         Meters = ToDto(chart.Meters),
         Rulers = ToDto(chart.Rulers),
+        NextRulerId = chart.Rulers.NextIdNumber > NextIdNumberOf(chart.Rulers.Rulers) ? chart.Rulers.NextIdNumber : null,
         Lines = chart.Lines.Select(ToDto).ToList(),
         Layout = chart.Layout.Children.Select(ToDto).ToList(),
     };
@@ -115,6 +116,9 @@ internal static class ChartMapper
         return result.Select(p => new MeterPoint(p.Beat, p.Signature)).ToList();
     }
 
+    /// <summary>只看现有尺子时新尺子的下一个编号: 最大编号 + 1。</summary>
+    private static int NextIdNumberOf(IEnumerable<Ruler> rulers) => rulers.Select(r => RulerGraph.IdNumber(r.Id) ?? 0).DefaultIfEmpty(0).Max() + 1;
+
     internal static List<RulerDto> ToDto(RulerGraph rulers) => rulers.Rulers.Select(r => new RulerDto
     {
         Id = r.Id.Value, Name = r.Name, Domain = r.Domain, Start = r.Start, End = r.End,
@@ -138,6 +142,7 @@ internal static class ChartMapper
 
         chart.Tempo.SetKeyframes(dto.Tempo.Keyframes.Select(FromDto));
         LoadRulers(chart.Rulers, dto.Rulers);
+        if (dto.NextRulerId is { } next) chart.Rulers.NextIdNumber = next;
         // 拍号点可以在派生尺子上: 尺子读好之后再读
         LoadMeters(chart.Meters, dto.Meters, dto.FormatVersion, chart.Rulers);
 

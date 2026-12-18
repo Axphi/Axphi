@@ -267,7 +267,7 @@ public sealed class AxpFileTests
         }
 
         Assert.ThrowsExactly<InvalidDataException>(() => AxpFile.Load(Make("{\"formatVersion\":99}")));
-        Assert.ThrowsExactly<InvalidDataException>(() => AxpFile.Load(Make("{\"formatVersion\":8}")));
+        Assert.ThrowsExactly<InvalidDataException>(() => AxpFile.Load(Make("{\"formatVersion\":9}")));
         // 旧版 (WPF) 工程: 交给 LegacyAxpImporter 转换
         Assert.ThrowsExactly<LegacyAxpFormatException>(() => AxpFile.Load(Make("{\"judgementLines\":[]}")));
         Assert.ThrowsExactly<LegacyAxpFormatException>(() => AxpFile.Load(Make("{\"Duration\":0,\"JudgementLines\":[],\"formatVersion\":\"1.0\"}")));
@@ -275,9 +275,11 @@ public sealed class AxpFileTests
     }
 
     [TestMethod]
-    public void Version7_Written_Version2To6StillLoad()
+    public void Version8_Written_Version2To7StillLoad()
     {
-        StringAssert.StartsWith(ChartJson(new Chart()), "{\"formatVersion\":7");
+        StringAssert.StartsWith(ChartJson(new Chart()), "{\"formatVersion\":8");
+        var v7 = AxpFile.Load(ZipWithChart("{\"formatVersion\":7,\"lines\":[]}"));
+        Assert.IsNotNull(v7.Chart);
         var v6 = AxpFile.Load(ZipWithChart("{\"formatVersion\":6,\"lines\":[]}"));
         Assert.IsNotNull(v6.Chart);
         var v5 = AxpFile.Load(ZipWithChart("{\"formatVersion\":5,\"lines\":[]}"));
@@ -288,6 +290,34 @@ public sealed class AxpFileTests
         Assert.IsNotNull(v3.Chart);
         var v4 = AxpFile.Load(ZipWithChart("{\"formatVersion\":4,\"lines\":[]}"));
         Assert.IsNotNull(v4.Chart);
+    }
+
+    [TestMethod]
+    public void RulerIds_DeletedIdsAreNotReused_AfterSaveAndLoad()
+    {
+        var project = BuildProject(); // R1, R2
+        Assert.DoesNotContain("nextRulerId", ChartJson(project.Chart), "没删过尺子: 不写出");
+        Assert.AreEqual(new RulerId("R3"), RoundTrip(project).Chart.Rulers.NextFreeId());
+
+        var chart = project.Chart;
+        Assert.IsTrue(chart.Rulers.TryRemove(new RulerId("R2"), out _));
+        StringAssert.Contains(ChartJson(chart), "\"nextRulerId\":3");
+        Assert.AreEqual(new RulerId("R3"), RoundTrip(project).Chart.Rulers.NextFreeId(), "删掉的 R2 不再用");
+    }
+
+    [TestMethod]
+    public void RulerIds_MentionedInMetadata_AreNotReused()
+    {
+        // 旧文件: 元数据里指定的显示尺、工作区端点是已经删掉的尺子
+        var ms = new MemoryStream();
+        using (var zip = new ZipArchive(ms, ZipArchiveMode.Create, leaveOpen: true))
+        {
+            using (var w = new StreamWriter(zip.CreateEntry("chart.json").Open())) w.Write("{\"formatVersion\":6,\"lines\":[]}");
+            using (var w = new StreamWriter(zip.CreateEntry("metadata.json").Open()))
+                w.Write("{\"formatVersion\":6,\"editor\":{\"displayRulers\":[\"B0\",\"R5\"],\"workAreaEnd\":\"R3:2\"}}");
+        }
+        ms.Position = 0;
+        Assert.AreEqual(new RulerId("R6"), AxpFile.Load(ms).Chart.Rulers.NextFreeId());
     }
 
     [TestMethod]

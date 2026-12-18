@@ -163,7 +163,7 @@ public sealed class ScaleOpacityEditingTests
         var dir = Directory.CreateTempSubdirectory("axphi-scale-easing-").FullName;
         try
         {
-            var p = new EasingPanelViewModel(s, t, new EasingFavoritesStore(Path.Combine(dir, "fav.json")));
+            var p = new EasingPanelViewModel(s, t.Selection, new EasingFavoritesStore(Path.Combine(dir, "fav.json")));
             var line = s.Chart.Lines[0];
             var k0 = new Keyframe<Vec2>(TimeRef.Ms(0), Vec2.One, Easing.Hold);
             var k1 = new Keyframe<Vec2>(TimeRef.Ms(500), new Vec2(-1, 1), Easing.Hold);
@@ -172,12 +172,12 @@ public sealed class ScaleOpacityEditingTests
             line.Properties.Rotation.SetAll([r0, new Keyframe<double>(TimeRef.Ms(500), 10)]);
             s.MarkDirty();
 
-            t.SelectKeyframes([new KeyframeRef(line.Properties.Scale, k0), new KeyframeRef(line.Properties.Scale, k1)]);
+            t.Selection.SelectKeyframes([new KeyframeRef(line.Properties.Scale, k0), new KeyframeRef(line.Properties.Scale, k1)]);
             Assert.IsFalse(p.HasKeyframes);
             StringAssert.Contains(p.SelectionText, "只能是 ±100%");
             Assert.IsFalse(p.ApplyCommand.CanExecute(null));
 
-            t.SelectKeyframes([new KeyframeRef(line.Properties.Scale, k0), new KeyframeRef(line.Properties.Rotation, r0)]);
+            t.Selection.SelectKeyframes([new KeyframeRef(line.Properties.Scale, k0), new KeyframeRef(line.Properties.Rotation, r0)]);
             Assert.AreEqual(1, p.EligibleCount);
             StringAssert.Contains(p.SelectionText, "1 个缩放关键帧");
             p.UseCurve(Easing.Linear);
@@ -198,8 +198,8 @@ public sealed class ScaleOpacityEditingTests
         var s = new DocumentSession();
         var t = Fakes.CreateTimeline(s);
         var notes = new NoteSelection(s);
-        var editor = new LineEditor.LineEditorViewModel(s, t.Playhead, t, notes);
-        var c = new ClipboardController(s, t, notes, editor, new FakeClipboard());
+        var editor = new LineEditor.LineEditorViewModel(s, t.Playhead, t.Grid, t.Selection, t, notes);
+        var c = new ClipboardController(s, t.Grid, t.Selection, t, notes, editor, new FakeClipboard());
         var a = s.Chart.Lines[0];
         var b = new JudgeLine { Name = "B" };
         s.Chart.AddLine(b);
@@ -208,11 +208,11 @@ public sealed class ScaleOpacityEditingTests
         var k0 = new Keyframe<Vec2>(TimeRef.Beat(0), new Vec2(0.5, 1));
         var k1 = new Keyframe<Vec2>(TimeRef.Beat(1), new Vec2(-2, 1));
         a.Properties.Scale.SetAll([k0, k1]);
-        t.SelectKeyframes([new KeyframeRef(a.Properties.Scale, k0), new KeyframeRef(a.Properties.Scale, k1)]);
+        t.Selection.SelectKeyframes([new KeyframeRef(a.Properties.Scale, k0), new KeyframeRef(a.Properties.Scale, k1)]);
         await c.CopyCommand.ExecuteAsync(null);
 
-        t.ClearKeyframeSelection();
-        t.SelectLine(b, toggle: false);
+        t.Selection.ClearKeyframes();
+        t.Selection.SelectLine(b, toggle: false);
         await c.PasteCommand.ExecuteAsync(null);
         var pasted = b.Properties.Scale.Keyframes;
         Assert.HasCount(2, pasted);
@@ -226,18 +226,18 @@ public sealed class ScaleOpacityEditingTests
         var s = new DocumentSession();
         var t = Fakes.CreateTimeline(s);
         var notes = new NoteSelection(s);
-        var editor = new LineEditor.LineEditorViewModel(s, t.Playhead, t, notes);
-        var c = new ClipboardController(s, t, notes, editor, new FakeClipboard());
+        var editor = new LineEditor.LineEditorViewModel(s, t.Playhead, t.Grid, t.Selection, t, notes);
+        var c = new ClipboardController(s, t.Grid, t.Selection, t, notes, editor, new FakeClipboard());
         var a = s.Chart.Lines[0];
         var b = new JudgeLine { Name = "B" };
         s.Chart.AddLine(b);
         s.NotifyViewStateChanged();
         var k = new Keyframe<double>(TimeRef.Beat(0), -1); // 例如从 RPE 导入的负数不透明度
         a.Properties.Opacity.Add(k);
-        t.SelectKeyframes([new KeyframeRef(a.Properties.Opacity, k)]);
+        t.Selection.SelectKeyframes([new KeyframeRef(a.Properties.Opacity, k)]);
         await c.CopyCommand.ExecuteAsync(null);
-        t.ClearKeyframeSelection();
-        t.SelectLine(b, toggle: false);
+        t.Selection.ClearKeyframes();
+        t.Selection.SelectLine(b, toggle: false);
         await c.PasteCommand.ExecuteAsync(null);
         Assert.AreEqual(0.0, b.Properties.Opacity.Keyframes.Single().Value);
         Assert.AreEqual(-1.0, a.Properties.Opacity.Keyframes.Single().Value, "原来的数据不动");
@@ -424,7 +424,7 @@ public sealed class ScaleOpacityEditingTests
         s.Chart.IsIllegalMode = true; // note 不透明度是非法属性
         var t = Fakes.CreateTimeline(s);
         var sel = new NoteSelection(s);
-        var i = new NoteInspectorViewModel(s, t, sel);
+        var i = new NoteInspectorViewModel(s, t.Grid, t, sel);
         var a = new Note(NoteKind.Tap, TimeRef.Beat(1));
         var b = new Note(NoteKind.Tap, TimeRef.Beat(2));
         s.Execute(new AddNotesCommand([(s.Chart.Lines[0], a), (s.Chart.Lines[0], b)]));

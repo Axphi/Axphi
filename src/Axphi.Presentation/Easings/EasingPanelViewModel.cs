@@ -4,6 +4,7 @@ using Axphi.Core.Editing;
 using Axphi.Core.Mathematics;
 using Axphi.Core.Model;
 using Axphi.Presentation.Documents;
+using Axphi.Presentation.Editing;
 using Axphi.Presentation.Services;
 using Axphi.Presentation.Timeline;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -33,18 +34,17 @@ public sealed partial class EasingPanelViewModel : ObservableObject
     private readonly UserPreferences _prefs;
     private Easing _curve = Easing.Linear;
     private (double X, double Y)[] _samples = [];
-    private bool _selfSelecting;
 
     // 编辑过程 (拖动控制点或数值框)
     private bool _editing;
     private Easing? _curveAtBegin;
     private int _dragHandle;
 
-    public EasingPanelViewModel(DocumentSession session, TimelineViewModel timeline, EasingFavoritesStore favorites,
+    public EasingPanelViewModel(DocumentSession session, SelectionService selection, EasingFavoritesStore favorites,
         UserPreferences? preferences = null)
     {
         Session = session;
-        Timeline = timeline;
+        Selection = selection;
         _store = favorites;
         _prefs = preferences ?? new UserPreferences();
         _prefs.PropertyChanged += (_, e) =>
@@ -57,16 +57,18 @@ public sealed partial class EasingPanelViewModel : ObservableObject
         Y2 = new ControlPointValue(this, 3);
         Favorites = new ObservableCollection<EasingFavorite>(_store.Load());
 
-        timeline.SelectionChanged += (_, _) => OnSelectionChanged();
-        session.ChartChanged += (_, _) => OnSelectionChanged();
-        session.DocumentReplaced += (_, _) => OnSelectionChanged();
+        selection.Changed += (_, _) => RefreshSelectionInfo();
+        session.ChartChanged += (_, _) => RefreshSelectionInfo();
+        session.DocumentReplaced += (_, _) => RefreshSelectionInfo();
         session.ModelChanged += (_, _) => OnPropertyChanged(nameof(DirectionHint));
         UpdateSamples();
         RefreshSelectionInfo();
     }
 
     public DocumentSession Session { get; }
-    public TimelineViewModel Timeline { get; }
+
+    /// <summary>选中的关键帧 (缓动应用到它们上面)。</summary>
+    public SelectionService Selection { get; }
 
     /// <summary>关键帧的缓动作用于哪一段 (谱面的缓动方向, 在 编辑 → 设置 里修改)。</summary>
     public string DirectionHint => Session.Chart.EasingDirection == EasingDirection.FromPrevious
@@ -414,12 +416,6 @@ public sealed partial class EasingPanelViewModel : ObservableObject
     public static bool SupportsEasing(IAnimatedProperty property) =>
         property.ValueType == typeof(double) || property.ValueType == typeof(Vec2);
 
-    /// <summary>选择或谱面变化: 只更新选中信息, 不改当前曲线 (面板是刷子, 不载入关键帧的缓动)。</summary>
-    private void OnSelectionChanged()
-    {
-        if (!_selfSelecting) RefreshSelectionInfo();
-    }
-
     /// <summary>
     /// 这个关键帧能否设置缓动: 属性支持缓动 (<see cref="SupportsEasing"/>), 且不是合法模式下的判定线缩放
     /// (只能 ±100%, 翻转是瞬间的, 只能定格; 见 <see cref="PropertyRules.AllowsEasing"/>)。
@@ -448,9 +444,10 @@ public sealed partial class EasingPanelViewModel : ObservableObject
         return result;
     }
 
+    /// <summary>选择或谱面变化: 只更新选中信息, 不改当前曲线 (面板是刷子, 不载入关键帧的缓动)。</summary>
     private void RefreshSelectionInfo()
     {
-        var all = Timeline.SelectedKeyframes;
+        var all = Selection.Keyframes;
         var eligible = all.Where(IsEligible).ToList();
         int flips = all.Count(r => SupportsEasing(r.Property) && !IsEligible(r));
         int ignored = all.Count - eligible.Count - flips;
@@ -472,35 +469,20 @@ public sealed partial class EasingPanelViewModel : ObservableObject
         if (_candidateSource is not null && !_candidateSource.SetEquals(eligible)) CloseCandidates();
     }
 
-    private void SelectSelf(IEnumerable<KeyframeRef> refs)
-    {
-        _selfSelecting = true;
-        try { Timeline.SelectKeyframes(refs); }
-        finally { _selfSelecting = false; }
-    }
-
     /// <summary>
     /// 把 <paramref name="curve"/> 写入选中且支持缓动的关键帧 (同一属性选中多个时只改它们之间的段, 见 <see cref="ApplyTargets"/>), 作为一条命令。
-    /// 关键帧是不可变记录, 修改即替换: 先把选择换成新关键帧再执行 (执行后时间线会清理失效的选择)。
+    /// 关键帧是不可变记录, 修改即替换; 选择自动换成新关键帧 (见 <see cref="SelectionService"/>)。
     /// </summary>
     private bool ApplyCore(Easing curve, string description)
     {
         var changes = new List<KeyframeChange>();
-        var selection = new List<KeyframeRef>();
-        var targets = ApplyTargets(Timeline.SelectedKeyframes.Where(IsEligible)).ToHashSet();
-        foreach (var r in Timeline.SelectedKeyframes)
+        var targets = ApplyTargets(Selection.Keyframes.Where(IsEligible)).ToHashSet();
+        foreach (var r in Selection.Keyframes)
         {
-            if (!targets.Contains(r) || r.Keyframe.Easing.Equals(curve))
-            {
-                selection.Add(r);
-                continue;
-            }
-            var nk = r.Keyframe.WithEasing(curve);
-            changes.Add(new KeyframeChange(r.Property, r.Keyframe, nk));
-            selection.Add(new KeyframeRef(r.Property, nk));
+            if (!targets.Contains(r) || r.Keyframe.Easing.Equals(curve)) continue;
+            changes.Add(new KeyframeChange(r.Property, r.Keyframe, r.Keyframe.WithEasing(curve)));
         }
         if (changes.Count == 0) return false;
-        SelectSelf(selection);
         Session.Execute(new KeyframesCommand(description, changes));
         return true;
     }
@@ -535,7 +517,7 @@ public sealed partial class EasingPanelViewModel : ObservableObject
     private void Read()
     {
         if (_editing) return;
-        var eligible = Timeline.SelectedKeyframes.Where(IsEligible).ToList();
+        var eligible = Selection.Keyframes.Where(IsEligible).ToList();
         if (eligible.Count == 0) return;
         if (PickForRead(eligible) is { } easing)
         {
@@ -1039,7 +1021,7 @@ public sealed partial class EasingPanelViewModel : ObservableObject
         var m = curve as MathEasing;
         bool kx = false, ky = false, vec = false, unreachable = false;
         var segments = new List<(double[] A, double[] B)>();
-        foreach (var r in ApplyTargets(Timeline.SelectedKeyframes.Where(IsEligible)))
+        foreach (var r in ApplyTargets(Selection.Keyframes.Where(IsEligible)))
         {
             if (SegmentOf(r) is not { } seg) continue;
             // BPM 曲线不用幅度 (前后 BPM 相同就不变), 只看走不到 B 的情况

@@ -28,9 +28,10 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
     public MainWindowViewModel(
         DocumentSession session, IDialogService dialogs, IInstanceLauncher launcher, CommandRegistry registry,
-        ProjectInfoViewModel projectInfo, TimelineViewModel timeline, PreviewViewModel preview, LineEditorViewModel lineEditor,
-        NoteInspectorViewModel inspector, ClipboardController clipboard, EasingPanelViewModel easing)
+        ProjectInfoViewModel projectInfo, SelectionService selection, TimelineViewModel timeline, PreviewViewModel preview,
+        LineEditorViewModel lineEditor, NoteInspectorViewModel inspector, ClipboardController clipboard, EasingPanelViewModel easing)
     {
+        Selection = selection;
         Inspector = inspector;
         Clipboard = clipboard;
         Easing = easing;
@@ -76,6 +77,9 @@ public sealed partial class MainWindowViewModel : ObservableObject
     public DocumentSession Session { get; }
 
     public ProjectInfoViewModel ProjectInfo { get; }
+
+    /// <summary>选择 (快捷键场合看尺子道里有没有选中尺子)。</summary>
+    public SelectionService Selection { get; }
 
     public TimelineViewModel Timeline { get; }
 
@@ -133,7 +137,13 @@ public sealed partial class MainWindowViewModel : ObservableObject
     public ShortcutContext RevealRotationKey => _revealRotationKey ??= new("R 键", "非判定线编辑模式, 或鼠标不在编辑区里",
         () => !FlickKey.IsActive);
 
-    private ShortcutContext? _editingLine, _notEditingLine, _flickKey, _revealRotationKey;
+    /// <summary>快捷键场合: 尺子道里选中了一把尺子 (Delete / X 删除它)。与 <see cref="NoRulerSelected"/> 互斥。</summary>
+    public ShortcutContext RulerSelected => _rulerSelected ??= new("尺子", "尺子道里选中了尺子", () => Selection.Ruler is not null);
+
+    /// <summary>快捷键场合: 尺子道里没有选中尺子 (平时的删除)。</summary>
+    public ShortcutContext NoRulerSelected => _noRulerSelected ??= new("尺子", "尺子道里没有选中尺子", () => Selection.Ruler is null);
+
+    private ShortcutContext? _editingLine, _notEditingLine, _flickKey, _revealRotationKey, _rulerSelected, _noRulerSelected;
 
     private void RegisterCommands()
     {
@@ -156,7 +166,9 @@ public sealed partial class MainWindowViewModel : ObservableObject
         Registry.Register("edit.duplicate", "重复图层", Clipboard.DuplicateCommand, "Ctrl+D").WorksInTextInput = false;
 
         var t = Timeline;
-        Registry.Register("edit.delete", "删除", DeleteCommand, "Delete", "X");
+        // 尺子道里选中了尺子时 Delete / X 删的是这把尺子 (场合互斥, 不算冲突)
+        Registry.Register("edit.delete", "删除", DeleteCommand, "Delete", "X").Context = NoRulerSelected;
+        Registry.Register("ruler.deleteSelected", "删除选中的尺子", t.DeleteSelectedRulerCommand, "Delete", "X").Context = RulerSelected;
         Registry.Register("edit.selectAll", "全选图层", t.SelectAllLayersCommand, "Ctrl+A");
         Registry.Register("layer.new", "新建判定线", t.NewLineCommand, "Ctrl+Y");
         Registry.Register("layer.newGroup", "新建线组", t.NewGroupCommand, "Ctrl+Shift+Y");
@@ -179,7 +191,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
         Registry.Register("time.prevKeyframe", "上一个关键帧", t.PreviousKeyframeCommand, "J");
         Registry.Register("time.nextKeyframe", "下一个关键帧", t.NextKeyframeCommand, "K");
         Registry.Register("time.workStart", "设置工作区开头", t.SetWorkAreaStartCommand, "B");
-        Registry.Register("time.workEnd", "设置工作区结尾", t.SetWorkAreaEndCommand, "N");
+        // N: 不在判定线编辑模式时同 AE 设置工作区结尾; 判定线编辑模式里是只显示 note 行 (见下面的 view.revealNotes)
+        Registry.Register("time.workEnd", "设置工作区结尾", t.SetWorkAreaEndCommand, "N").Context = NotEditingLine;
         Registry.Register("playback.loopWorkArea", "在工作区内循环", Playback.ToggleLoopWorkAreaCommand);
         // 创建尺子: 按一次进入创建状态 (游标处的小节 / 尺子), 再按一次确定 (Esc 取消)
         Registry.Register("ruler.create", "创建尺子 / 确定尺子", t.CreateOrCommitRulerCommand, "Ctrl+R");
@@ -201,6 +214,12 @@ public sealed partial class MainWindowViewModel : ObservableObject
                 new RelayCommand(() => t.RevealProperty(id, additive: true)), "Shift+" + key);
             if (id == "rotation") solo.Context = add.Context = RevealRotationKey;
         }
+        // N: note 行 (同 P 之于位置)。N 不在判定线编辑模式时是设置工作区结尾 (同 AE), 所以只显示 note 行只在判定线编辑模式里;
+        // Shift+N 没有别的用处, 任何时候都能用
+        Registry.Register("view.revealNotes", "只显示 note 行",
+            new RelayCommand(() => t.RevealProperty(TimelineViewModel.NotesRevealId, additive: false)), "N").Context = EditingLine;
+        Registry.Register("view.revealNotesAdd", "显示/隐藏 note 行 (加入当前显示的属性)",
+            new RelayCommand(() => t.RevealProperty(TimelineViewModel.NotesRevealId, additive: true)), "Shift+N");
         Registry.Register("view.resetPreview", "重置预览视图", Preview.ResetViewCommand, "Ctrl+D0");
         Registry.Register("view.clearCache", "清除帧缓存", Preview.ClearCacheCommand);
         Registry.Register("playback.hitsounds", "打击音", Playback.ToggleHitsoundsCommand);
@@ -598,7 +617,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
     /// <summary>
     /// 删除: 选中的关键帧和 note 一起删 (一步撤销), 都没选时删时间线上选中的拍号点或图层 (与复制一致, 见 <see cref="ClipboardController"/>)。
-    /// 选中的关键帧在某个选中的 note 自己的属性上时, 那个 note 不删 (见 <see cref="TimelineViewModel.SelectedItemNotes"/>)。
+    /// 选中的关键帧在某个选中的 note 自己的属性上时, 那个 note 不删 (见 <see cref="SelectionService.ItemNotes"/>)。
     /// </summary>
     [RelayCommand]
     private void Delete()

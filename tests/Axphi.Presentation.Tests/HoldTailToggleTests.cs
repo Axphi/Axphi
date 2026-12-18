@@ -141,7 +141,7 @@ public sealed class HoldTailToggleTests
         var (s, t) = Create();
         var line = s.Chart.Lines[0];
         line.SpeedMode = SpeedMode.Integral; // 默认值 (Create 里改成了实时, 实时本身就算改过)
-        t.ClearLayerSelection();
+        t.Selection.ClearLayers();
         t.RevealProperties(RevealMode.Modified, toggle: false);
         Assert.DoesNotContain("speed", t.Rows.OfType<PropertyRow>().Select(r => r.Id).ToList(), "什么都没改");
         // UU (显示改过的属性): Hold 尾部改过, 速度属性也算改过

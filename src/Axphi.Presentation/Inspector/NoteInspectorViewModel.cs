@@ -1,6 +1,5 @@
 using Axphi.Core.Animation;
 using Axphi.Core.Editing;
-using Axphi.Core.History;
 using Axphi.Core.Model;
 using Axphi.Core.Timing;
 using Axphi.Presentation.Documents;
@@ -24,9 +23,10 @@ public sealed class NoteInspectorViewModel : ObservableObject
     private readonly NoteSelection _selection;
     private List<Note> _notes = [];
 
-    public NoteInspectorViewModel(DocumentSession session, TimelineViewModel timeline, NoteSelection selection)
+    public NoteInspectorViewModel(DocumentSession session, TimeGrid grid, TimelineViewModel timeline, NoteSelection selection)
     {
         Session = session;
+        Grid = grid;
         Timeline = timeline;
         _selection = selection;
 
@@ -55,6 +55,7 @@ public sealed class NoteInspectorViewModel : ObservableObject
     }
 
     internal DocumentSession Session { get; }
+    internal TimeGrid Grid { get; }
     internal TimelineViewModel Timeline { get; }
     internal RulerGraph Rulers => Session.Chart.Rulers;
     internal double PlayheadMs => Timeline.Playhead.Ms;
@@ -99,27 +100,15 @@ public sealed class NoteInspectorViewModel : ObservableObject
 
     // ---------------- 锚点模式 (不可动画) ----------------
 
-    public static IReadOnlyList<ChoiceOption<NoteAnchorMode>> AnchorModes { get; } =
-    [
-        new(NoteAnchorMode.Self, "自身"),
-        new(NoteAnchorMode.LandingPoint, "落点"),
-        new(NoteAnchorMode.LineCenter, "判定线中心"),
-    ];
+    public static IReadOnlyList<ChoiceOption<NoteAnchorMode>> AnchorModes => NoteAnchorModes.Options;
 
     /// <summary>锚点模式; 各 note 不同时为 null (显示"混合")。</summary>
     public ChoiceOption<NoteAnchorMode>? AnchorMode
     {
-        get => Common(n => n.AnchorMode) is { } m ? AnchorModes.First(o => o.Value == m) : null;
+        get => NoteAnchorModes.Common(_notes) is { } m ? AnchorModes.First(o => o.Value == m) : null;
         set
         {
-            if (value is null || _notes.Count == 0) return;
-            var notes = _notes.Where(n => n.AnchorMode != value.Value).ToList();
-            if (notes.Count == 0) return;
-            const string desc = "修改锚点模式";
-            using var tx = Session.BeginTransaction(desc);
-            foreach (var n in notes)
-                Session.Execute(new SetValueCommand<NoteAnchorMode>(desc, n, nameof(Note.AnchorMode), v => n.AnchorMode = v, n.AnchorMode, value.Value));
-            tx.Commit();
+            if (value is not null) NoteAnchorModes.Apply(Session, _notes.ToList(), value.Value);
         }
     }
 
@@ -174,7 +163,7 @@ public sealed class NoteInspectorViewModel : ObservableObject
         if (kind == NoteKind.Hold)
         {
             var ends = notes.Where(n => n.HoldEnd is null)
-                .Select(n => (n, n.HitTime, (TimeRef?)TimeRef.Beat(Snapper.Normalize(Rulers.ToBeat(n.HitTime) + 1))))
+                .Select(n => (n, n.HitTime, (TimeRef?)TimeRef.Beat(TimePlacement.Normalize(Rulers.ToBeat(n.HitTime) + 1))))
                 .ToList();
             if (ends.Count > 0) Session.Execute(new SetNoteTimesCommand(ends, "修改" + Kind.Name));
         }
@@ -194,7 +183,7 @@ public sealed class NoteInspectorViewModel : ObservableObject
             Session.Execute(new KeyframesCommand("删除关键帧", existing.Select(e => new KeyframeChange(e.Prop, e.Key, null))));
             return;
         }
-        var time = Timeline.PlayheadTimeRef();
+        var time = Grid.PlayheadTimeRef();
         var added = existing.Where(e => e.Key is null)
             .Select(e => new KeyframeChange(e.Prop, null,
                 PropertyRules.CreateKeyframe(e.Prop, IsIllegalMode, time, e.Prop.EvaluateBoxed(ms, Rulers), Easing.Linear)))

@@ -96,7 +96,7 @@ public sealed class MeterDragTests
     {
         var (s, t, y) = Create();
         // 第 2 小节 (第 4~8 拍) 变成三连音: 一格 1/3 拍
-        Assert.IsTrue(t.MakeTuplet(1, 2, TupletMode.PerPulse, 3));
+        Assert.IsTrue(t.RulerService.MakeTuplet(1, 2, TupletMode.PerPulse, 3));
         var r = s.Chart.Rulers.Rulers.Single(x => !x.IsRoot);
         // 不吸附: 落到这一时刻生效的尺子 (三连音尺) 的刻度上: 383px = 第 7.66 拍 → 第 11 格 (第 7⅔ 拍)
         Drag(t, 400, 383, y, InputModifiers.Shift);
@@ -106,8 +106,8 @@ public sealed class MeterDragTests
         Assert.IsTrue(bar.IsTruncated);
         Assert.AreEqual(11.0 / 3, bar.Length, 1e-12);
         // 被拍号点用着的连音尺不能删
-        Assert.IsNotNull(t.RulerRemovalBlocker(r));
-        StringAssert.Contains(t.RulerRemovalBlocker(r)!, "拍号点");
+        Assert.IsNotNull(t.RulerService.RemovalBlocker(r));
+        StringAssert.Contains(t.RulerService.RemovalBlocker(r)!, "拍号点");
     }
 
     [TestMethod]
@@ -294,23 +294,23 @@ public sealed class MeterDragTests
         SetMeterAt(t, 16.5, Sig(3, 4));
 
         // 每小节 3 等分: 截短的小节自己 3 等分 (一格 2.5/3 拍)
-        Assert.AreEqual(3, t.TupletSegments(4, 5, TupletMode.PerBar, 3));
-        Assert.IsTrue(t.MakeTuplet(4, 5, TupletMode.PerBar, 3));
+        Assert.AreEqual(3, t.RulerService.TupletSegments(4, 5, TupletMode.PerBar, 3));
+        Assert.IsTrue(t.RulerService.MakeTuplet(4, 5, TupletMode.PerBar, 3));
         var perBar = s.Chart.Rulers.Rulers.Single(x => !x.IsRoot);
         Assert.AreEqual((TimeRef.Beat(14), TimeRef.Beat(16.5), 3), (perBar.Start, perBar.End, perBar.Segments));
-        StringAssert.Contains(t.RulerDivisionName(perBar), "每小节 3 等分");
+        StringAssert.Contains(t.RulerService.DivisionName(perBar), "每小节 3 等分");
         s.History.Undo();
 
         // 每拍 3 等分: 只覆盖完整的 2 拍 (剩下半拍仍用母尺)
-        Assert.AreEqual(6, t.TupletSegments(4, 5, TupletMode.PerPulse, 3));
-        Assert.IsTrue(t.MakeTuplet(4, 5, TupletMode.PerPulse, 3));
+        Assert.AreEqual(6, t.RulerService.TupletSegments(4, 5, TupletMode.PerPulse, 3));
+        Assert.IsTrue(t.RulerService.MakeTuplet(4, 5, TupletMode.PerPulse, 3));
         var perPulse = s.Chart.Rulers.Rulers.Single(x => !x.IsRoot);
         Assert.AreEqual((TimeRef.Beat(14), TimeRef.Beat(16), 6), (perPulse.Start, perPulse.End, perPulse.Segments));
-        StringAssert.Contains(t.RulerDivisionName(perPulse), "三连音");
+        StringAssert.Contains(t.RulerService.DivisionName(perPulse), "三连音");
         s.History.Undo();
 
         // 跨过截短小节的范围: 完整小节一把, 截短的一把, 后面的 3/4 一把
-        Assert.IsTrue(t.MakeTuplet(3, 6, TupletMode.PerBar, 2));
+        Assert.IsTrue(t.RulerService.MakeTuplet(3, 6, TupletMode.PerBar, 2));
         var rulers = s.Chart.Rulers.Rulers.Where(x => !x.IsRoot).ToList();
         Assert.HasCount(3, rulers);
         Assert.AreEqual((TimeRef.Beat(11), TimeRef.Beat(14), 2), (rulers[0].Start, rulers[0].End, rulers[0].Segments));
@@ -324,15 +324,15 @@ public sealed class MeterDragTests
         var (s, t, _) = Create();
         SetMeterAt(t, 16, Sig(3, 4)); // 第 5 小节 (第 14 拍起, 4/4) 只有 2 拍
         // 第 4 小节 (3/4, 第 11~14 拍) 每拍 2 等分; 尺子道上把终点拖到第 16.3 拍附近: 停在截短的小节线 (第 16 拍) 上
-        Assert.IsTrue(t.MakeTuplet(3, 4, TupletMode.PerPulse, 2));
+        Assert.IsTrue(t.RulerService.MakeTuplet(3, 4, TupletMode.PerPulse, 2));
         var r = s.Chart.Rulers.Rulers.Single(x => !x.IsRoot);
         Assert.AreEqual(TimeRef.Beat(14), r.End);
-        var resized = t.ResizedRuler(r, start: false, 16.3);
+        var resized = t.RulerService.Resized(r, start: false, 16.3);
         Assert.IsNotNull(resized);
         Assert.AreEqual(TimeRef.Beat(16), resized.End);
         Assert.AreEqual(10, resized.Segments);
-        Assert.AreEqual("第 4–5 小节", t.RulerRangeName(resized));
-        StringAssert.Contains(t.RulerDivisionName(resized), "每拍 2 等分");
+        Assert.AreEqual("第 4–5 小节", t.RulerService.RangeName(resized));
+        StringAssert.Contains(t.RulerService.DivisionName(resized), "每拍 2 等分");
     }
 
     [TestMethod]
@@ -358,7 +358,7 @@ public sealed class MeterDragTests
     public void OffGridBarLines_AreSnapTargets()
     {
         var (s, t, y) = Create();
-        Assert.IsTrue(t.MakeTuplet(1, 2, TupletMode.PerPulse, 3));
+        Assert.IsTrue(t.RulerService.MakeTuplet(1, 2, TupletMode.PerPulse, 3));
         var r = s.Chart.Rulers.Rulers.Single(x => !x.IsRoot);
         // 拍号点放在三连音的刻度上 (第 7⅔ 拍): 后面的小节线 (7⅔ + 3 = 10⅔ 拍) 不在网格上, 但关键帧吸得上
         Drag(t, 400, 383, y, InputModifiers.Shift);

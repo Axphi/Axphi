@@ -44,7 +44,7 @@ public sealed class RulerGraph : ITimeResolver
     /// </summary>
     public RulerGraph Snapshot()
     {
-        var copy = new RulerGraph(_tempo.Snapshot()) { _ownVersion = _ownVersion, _easingDirection = _easingDirection };
+        var copy = new RulerGraph(_tempo.Snapshot()) { _ownVersion = _ownVersion, _easingDirection = _easingDirection, _nextIdNumber = _nextIdNumber };
         copy._rulers.Clear();
         copy._order.Clear();
         foreach (var id in _order) copy.AddUnchecked(_rulers[id]);
@@ -74,14 +74,37 @@ public sealed class RulerGraph : ITimeResolver
 
     public bool Contains(RulerId id) => _rulers.ContainsKey(id);
 
-    /// <summary>生成一个未被占用的标识 (R1, R2, ...)。</summary>
-    public RulerId NextFreeId(string prefix = "R")
+    /// <summary>
+    /// 新尺子的标识 R1, R2, ... 的下一个编号: 只增不减 —— 删掉 (或撤销添加) 的尺子的标识不会再给新尺子,
+    /// 按标识记住的东西 (显示尺的选择、工作区端点、颜色) 不会张冠李戴。加入 R<i>n</i> 时推到 n + 1 以后;
+    /// 存在文件里 (见 <see cref="IO.AxpFile"/>), 读进来以后同样不会退回去。
+    /// </summary>
+    public int NextIdNumber
     {
-        for (int n = 1; ; n++)
-        {
-            var id = new RulerId(prefix + n);
-            if (!_rulers.ContainsKey(id)) return id;
-        }
+        get => _nextIdNumber;
+        set => _nextIdNumber = Math.Max(_nextIdNumber, value);
+    }
+
+    private int _nextIdNumber = 1;
+
+    /// <summary>
+    /// 下一把新尺子的标识 (R<i>n</i>, 见 <see cref="NextIdNumber"/>); 一次加几把时第 <paramref name="offset"/> 把 (从 0 起) 用
+    /// <c>NextFreeId(offset)</c>。只是查看, 加入 (<see cref="Add"/>) 时才占用。
+    /// </summary>
+    public RulerId NextFreeId(int offset = 0) => new("R" + (_nextIdNumber + offset));
+
+    /// <summary>别处还记着的标识 (例如工程元数据里的显示尺): 以后的新尺子不用它。不是 R<i>n</i> 形式的忽略。</summary>
+    public void ReserveId(RulerId id)
+    {
+        if (IdNumber(id) is { } n) NextIdNumber = n + 1;
+    }
+
+    /// <summary>标识 R<i>n</i> 的编号 n; 别的形式返回 null。</summary>
+    public static int? IdNumber(RulerId id)
+    {
+        string v = id.Value;
+        return v.Length > 1 && v[0] == 'R' && int.TryParse(v.AsSpan(1), System.Globalization.NumberStyles.None,
+            System.Globalization.CultureInfo.InvariantCulture, out int n) && n > 0 ? n : null;
     }
 
     public void Add(Ruler ruler)
@@ -165,6 +188,17 @@ public sealed class RulerGraph : ITimeResolver
 
     public double ToMs(TimeRef time) => Resolve(time).Ms;
 
+    /// <summary>
+    /// 同一时刻挂在根尺子上的写法: 拍子 (B0) 上的同一拍; BPM 为 0 的冻结里拍子分不出时刻, 用毫秒 (T0)。
+    /// 删除 / 修改一把尺子时, 挂在它上面又没有别处可去的时间改成这样 (位置不变)。
+    /// </summary>
+    public TimeRef ToRootRef(TimeRef time)
+    {
+        if (time.Ruler.IsRoot) return time;
+        double ms = ToMs(time), beat = ToBeat(time);
+        return double.IsFinite(beat) && Math.Abs(ToMs(TimeRef.Beat(beat)) - ms) < 0.01 ? TimeRef.Beat(beat) : TimeRef.Ms(ms);
+    }
+
     public double ToBeat(TimeRef time) => Resolve(time).Beat;
 
     /// <summary>
@@ -243,5 +277,6 @@ public sealed class RulerGraph : ITimeResolver
     {
         _rulers[ruler.Id] = ruler;
         _order.Add(ruler.Id);
+        ReserveId(ruler.Id);
     }
 }

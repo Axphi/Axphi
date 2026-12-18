@@ -17,15 +17,13 @@ public enum PlaybackFollowMode
 
 /// <summary>
 /// 游标的离散化 (同 AE 的帧): 游标依附在拍尺上, 默认只能停在最小单位 (1/128 小节, 见 <see cref="UnitsPerBeat"/>) 上;
-/// 打开"自由"后游标按毫秒移动 (只是视觉上的, 方便查看单位之间的画面)。播放时游标连续走 (画面按毫秒渲染, 不会一卡一卡), 暂停时落到最近的单位上。
+/// 打开"自由" (<see cref="TimeGrid.FreePlayhead"/>) 后游标按毫秒移动 (只是视觉上的, 方便查看单位之间的画面)。
+/// 播放时游标连续走 (画面按毫秒渲染, 不会一卡一卡), 暂停时落到最近的单位上 (见 <see cref="TimeGrid.QuantizeTime"/>)。
 /// 关键帧、note、图层等物体不受"自由"影响, 松开时总是落在最近的单位上 (见 <see cref="Snapper.Place"/>);
-/// 在自由游标处加关键帧也落到最近的单位上。
+/// 在自由游标处加关键帧也落到最近的单位上 (见 <see cref="TimeGrid.PlayheadTimeRef"/>)。
 /// </summary>
 public sealed partial class TimelineViewModel
 {
-    /// <summary>自由游标: 游标按毫秒移动, 可以停在拍尺的最小单位之间 (只影响游标, 不影响物体的位置)。</summary>
-    [ObservableProperty] private bool _freePlayhead;
-
     [ObservableProperty] private PlaybackFollowMode _followMode = PlaybackFollowMode.Page;
 
     public static IReadOnlyList<ChoiceOption<PlaybackFollowMode>> FollowModes { get; } =
@@ -47,29 +45,6 @@ public sealed partial class TimelineViewModel
 
     partial void OnFollowModeChanged(PlaybackFollowMode value) => OnPropertyChanged(nameof(SelectedFollowMode));
 
-    partial void OnFreePlayheadChanged(bool value)
-    {
-        if (!value && !Playback.IsPlaying) Playhead.Ms = ClampTime(QuantizeTime(Playhead.Ms));
-    }
-
-    /// <summary>
-    /// 把时刻落到游标能停的位置: 默认取拍尺上最近的最小单位; 自由游标时取整毫秒。
-    /// BPM 为 0 的冻结区间里拍子分不出时刻, 也取整毫秒。
-    /// </summary>
-    public double QuantizeTime(double ms) => Snapper.PlaceMs(ms, Rulers, FreePlayhead);
-
-    /// <summary>游标处的时刻 (加关键帧用): 游标在最小单位上时精确地取那个拍; 否则吸附到半像素内的刻度。</summary>
-    public TimeRef PlayheadTimeRef()
-    {
-        if (!FreePlayhead)
-        {
-            // 游标停在生效尺子 (母尺单位或连音尺) 的刻度上时, 精确地取那个刻度
-            var t = Snapper.Place(Playhead.Ms, Rulers);
-            if (Math.Abs(Rulers.ToMs(t) - Playhead.Ms) < 0.01) return t;
-        }
-        return Snapper.Snap(Playhead.Ms, Rulers, PxPerMs, thresholdPx: 0.5);
-    }
-
     /// <summary>
     /// 按住 Shift 拖动游标时的落点: 阈值 (<see cref="Snapper.DefaultThresholdPx"/>) 内有吸附目标 (所有关键帧 —— 包括折叠着看不见的、note、
     /// 图层入点/出点、拍号点、工作区两端、合成结尾, 见 <see cref="CollectSnapTargets"/>) 时停在离指针最近的那个上 (精确地停在它的时刻, 不再取到最小单位, 否则不在单位上的关键帧吸不上);
@@ -88,7 +63,7 @@ public sealed partial class TimelineViewModel
             }
         }
         if (double.IsFinite(target)) return target;
-        return QuantizeTime(Rulers.ToMs(Snapper.Snap(ms, Rulers, PxPerMs, thresholdPx: 1e9)));
+        return Grid.QuantizeTime(Rulers.ToMs(Snapper.Snap(ms, Rulers, PxPerMs, thresholdPx: 1e9)));
     }
 
     /// <summary>

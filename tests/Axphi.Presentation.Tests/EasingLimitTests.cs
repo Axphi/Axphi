@@ -28,7 +28,7 @@ public sealed class EasingLimitTests
         var s = new DocumentSession();
         var t = Fakes.CreateTimeline(s);
         var prefs = new UserPreferences(null);
-        return (new EasingPanelViewModel(s, t, new EasingFavoritesStore(FavPath), prefs), prefs);
+        return (new EasingPanelViewModel(s, t.Selection, new EasingFavoritesStore(FavPath), prefs), prefs);
     }
 
     private static void Type(EasingPanelViewModel p, string formula, string a, string b)

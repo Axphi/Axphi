@@ -51,24 +51,45 @@ public sealed class AddRulersCommand(RulerGraph graph, IReadOnlyList<Ruler> rule
     }
 }
 
-/// <summary>删除一把没被任何东西引用的派生尺子 (调用方先检查, 见 <see cref="Model.Chart.TryRemoveRuler"/>)。撤销时重新加回 (排在最后)。</summary>
-public sealed class RemoveRulerCommand(RulerGraph graph, Ruler ruler, string description = "删除尺子") : IUndoableCommand
+/// <summary>
+/// 删除一把谱面里没有东西用到的派生尺子 (调用方先检查, 见 <see cref="Model.Chart.RulerInUse"/>)。撤销时重新加回 (排在最后)。
+/// 给了 <paramref name="metadata"/> 时一并处理工程元数据里的引用 (它们不挡删除, 见 <see cref="Model.ProjectTimeRefs.InMetadata"/>):
+/// 落在这把尺子上的工作区端点改挂到拍子上的同一时刻 (<see cref="RulerGraph.ToRootRef"/>), 它不再是显示尺 (清掉元数据里对它的引用; 它的标识不会再给新尺子, 见 <see cref="RulerGraph.NextFreeId"/>);
+/// 撤销时都换回来。不给的话这些引用会指向不存在的尺子。
+/// </summary>
+public sealed class RemoveRulerCommand(RulerGraph graph, Ruler ruler, string description = "删除尺子", Model.ProjectMetadata? metadata = null)
+    : IUndoableCommand
 {
+    private Action? _restoreMetadata;
+    private List<string>? _oldDisplayRulers;
+
     public string Description { get; } = description;
 
     public void Execute()
     {
+        // 先按删除前的尺子算出同一时刻
+        var rebound = metadata is null ? [] : Model.ProjectTimeRefs.InMetadata(metadata).Distinct()
+            .Where(t => t.Ruler == ruler.Id).ToDictionary(t => t, graph.ToRootRef);
         if (!graph.TryRemove(ruler.Id, out var by))
             throw new InvalidOperationException($"尺子 {ruler.Id} 不能删除" + (by.Count > 0 ? $": 被 {string.Join("、", by)} 引用。" : "。"));
+        if (metadata is null) return;
+        _restoreMetadata = Model.ProjectTimeRefs.RewriteMetadata(metadata, t => rebound.GetValueOrDefault(t, t));
+        _oldDisplayRulers = metadata.DisplayRulers?.ToList();
+        if (metadata.DisplayRulers is { } shown && shown.RemoveAll(v => v == ruler.Id.Value) > 0 && shown.Count == 0) metadata.DisplayRulers = null;
     }
 
-    public void Undo() => graph.Add(ruler);
+    public void Undo()
+    {
+        graph.Add(ruler);
+        _restoreMetadata?.Invoke();
+        if (metadata is not null) metadata.DisplayRulers = _oldDisplayRulers?.ToList();
+    }
 }
 
 /// <summary>
-/// 修改一把派生尺子的定义 (起止、等分数), 一步撤销。用到这把尺子的时间 (note、关键帧、图层起止、合成时长、别的尺子的端点、拍号点)
-/// 都保持原来的位置不动: 新尺子上恰好有刻度的, 换成新尺子上的那个刻度 (仍挂在这把尺子上); 没有的 (等分数变了对不上,
-/// 或者范围缩小后落在尺子外面) 改为挂在拍子 (B0) 上的同一位置 (BPM 为 0 的冻结中改为毫秒)。
+/// 修改一把派生尺子的定义 (起止、等分数), 一步撤销。用到这把尺子的时间 (谱面里的, 见 <see cref="Model.ProjectTimeRefs.InChart"/>;
+/// 别的尺子的端点; 给了 <c>metadata</c> 时还有工作区两端) 都保持原来的位置不动: 新尺子上恰好有刻度的, 换成新尺子上的那个刻度
+/// (仍挂在这把尺子上); 没有的 (等分数变了对不上, 或者范围缩小后落在尺子外面) 改为挂在拍子 (B0) 上的同一位置 (BPM 为 0 的冻结中改为毫秒)。
 /// </summary>
 public sealed class EditRulerCommand : IUndoableCommand
 {
@@ -84,9 +105,13 @@ public sealed class EditRulerCommand : IUndoableCommand
     private readonly SetNoteTimesCommand? _notes;
     private readonly IReadOnlyList<MeterPoint>? _oldMeters;
     private readonly IReadOnlyList<MeterPoint>? _newMeters;
+    private readonly Model.ProjectMetadata? _metadata;
+    private readonly Func<TimeRef, TimeRef> _map;
+    private Action? _restoreMetadata;
 
-    public EditRulerCommand(Model.Chart chart, Ruler newDefinition, string description)
+    public EditRulerCommand(Model.Chart chart, Ruler newDefinition, string description, Model.ProjectMetadata? metadata = null)
     {
+        _metadata = metadata;
         _chart = chart;
         _graph = chart.Rulers;
         _old = _graph.Find(newDefinition.Id) ?? throw new InvalidOperationException($"尺子 {newDefinition.Id} 不存在。");
@@ -97,27 +122,10 @@ public sealed class EditRulerCommand : IUndoableCommand
         var id = _old.Id;
 
         // 先按旧定义解析出所有用到它的时间, 再换上新定义求新的写法 (最后换回去)
-        var refs = new HashSet<TimeRef>();
-        void Collect(TimeRef? t)
-        {
-            if (t is { } v && v.Ruler == id) refs.Add(v);
-        }
-        Collect(chart.Duration);
-        foreach (var m in chart.Meters.Points) Collect(m.Time);
-        foreach (var r in _graph.Rulers)
-            if (!r.IsRoot && r.Id != id) { Collect(r.Start); Collect(r.End); }
-        foreach (var line in chart.Lines)
-        {
-            Collect(line.Start);
-            Collect(line.End);
-            foreach (var p in Model.PropertyCatalog.Line) foreach (var k in p.Get(line).KeyframeList) Collect(k.Time);
-            foreach (var note in line.Notes)
-            {
-                Collect(note.HitTime);
-                Collect(note.HoldEnd);
-                foreach (var p in Model.PropertyCatalog.Note) foreach (var k in p.Get(note).KeyframeList) Collect(k.Time);
-            }
-        }
+        var all = Model.ProjectTimeRefs.InChart(chart)
+            .Concat(_graph.Rulers.Where(r => !r.IsRoot && r.Id != id).SelectMany(r => new[] { r.Start, r.End }));
+        if (metadata is not null) all = all.Concat(Model.ProjectTimeRefs.InMetadata(metadata));
+        var refs = all.Where(t => t.Ruler == id).ToHashSet();
 
         var old = refs.ToDictionary(t => t, t => (Ms: _graph.ToMs(t), Beat: _graph.ToBeat(t)));
         var map = new Dictionary<TimeRef, TimeRef>();
@@ -132,6 +140,8 @@ public sealed class EditRulerCommand : IUndoableCommand
         }
         TimeRef Map(TimeRef t) => t.Ruler == id ? map[t] : t;
         TimeRef? MapN(TimeRef? t) => t is { } v ? Map(v) : null;
+        // 元数据 (不进撤销栈的编辑器状态) 执行时可能已经和构造时不同: 不认识的引用原样保留
+        _map = t => t.Ruler == id && map.TryGetValue(t, out var v) ? v : t;
 
         _oldDuration = chart.Duration;
         _newDuration = Map(chart.Duration);
@@ -148,17 +158,14 @@ public sealed class EditRulerCommand : IUndoableCommand
             foreach (var k in p.KeyframeList)
                 if (k.Time.Ruler == id && Map(k.Time) != k.Time) keyframes.Add(new KeyframeChange(p, k, k.WithTime(Map(k.Time))));
         }
+        foreach (var p in Model.ProjectTimeRefs.AnimatedProperties(chart)) Keys(p);
         foreach (var line in chart.Lines)
         {
             if (line.Start?.Ruler == id || line.End?.Ruler == id)
                 _lines.Add((line, line.Start, line.End, MapN(line.Start), MapN(line.End)));
-            foreach (var p in Model.PropertyCatalog.Line) Keys(p.Get(line));
             foreach (var note in line.Notes)
-            {
                 if (note.HitTime.Ruler == id || note.HoldEnd?.Ruler == id)
                     notes.Add((note, Map(note.HitTime), MapN(note.HoldEnd)));
-                foreach (var p in Model.PropertyCatalog.Note) Keys(p.Get(note));
-            }
         }
         if (keyframes.Count > 0) _keyframes = new KeyframesCommand(description, keyframes);
         if (chart.Meters.Points.Any(m => m.Time.Ruler == id))
@@ -216,10 +223,12 @@ public sealed class EditRulerCommand : IUndoableCommand
         _keyframes?.Execute();
         _notes?.Execute();
         if (_newMeters is not null) _chart.Meters.SetPoints(_newMeters);
+        if (_metadata is not null) _restoreMetadata = Model.ProjectTimeRefs.RewriteMetadata(_metadata, _map);
     }
 
     public void Undo()
     {
+        _restoreMetadata?.Invoke();
         _notes?.Undo();
         _keyframes?.Undo();
         _chart.Duration = _oldDuration;

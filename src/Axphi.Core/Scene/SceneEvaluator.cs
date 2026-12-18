@@ -464,7 +464,8 @@ public sealed class SceneEvaluator(Chart chart)
                 p.EndMs = new double[n];
                 for (int k = 0; k < n; k++) (p.EndMs[k], p.Order[k]) = byEnd[k];
             }
-            sameGlobal &= same && ReferenceEquals(previous[i], old);
+            // 先看 sameGlobal (短路): 线比上次多时 (例如撤销删除判定线, 插回前面) previous 没有第 i 项
+            sameGlobal = sameGlobal && same && ReferenceEquals(previous[i], old);
             prep[i] = p;
         }
 

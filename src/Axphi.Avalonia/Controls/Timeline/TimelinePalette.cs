@@ -145,7 +145,7 @@ internal static class TimelinePalette
     public static readonly IPen TupletGridEdge = Pen("#80D08A3C", 1);
 
     /// <summary>
-    /// 派生尺子的颜色 (按 <c>TimelineViewModel.RulerColorIndex</c>; 第一种同原来的连音橙色)。每种颜色一组画刷、画笔:
+    /// 派生尺子的颜色 (按 <c>RulerColors.IndexOf</c>; 第一种同原来的连音橙色)。每种颜色一组画刷、画笔:
     /// 尺子道里的尺子 (亮: 显示尺; 暗: 被别的尺子盖住的部分、没设为显示尺的等分数)、时间尺上的刻度条和刻度,
     /// 关键帧区域里显示段的底色和刻度线 (降低饱和度、很淡, 不抢关键帧和 note 的眼)、创建尺子时的把手。
     /// </summary>

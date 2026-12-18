@@ -441,7 +441,7 @@ public sealed partial class TimelineViewModel
 
     /// <summary>生成等分尺的描述 (悬停提示)。</summary>
     public string DescribeGeneratedRuler(TempoRamp ramp) =>
-        $"BPM 曲线生成的等分尺: {BeatRangeName(ramp.StartBeat, ramp.EndBeat)}, {ramp.Steps} 等分 ({SamplingName(ramp.From.Blend)})\n"
+        $"BPM 曲线生成的等分尺: {RulerService.BeatRangeName(ramp.StartBeat, ramp.EndBeat)}, {ramp.Steps} 等分 ({SamplingName(ramp.From.Blend)})\n"
         + "每一格是一个常值 BPM; 只用来显示, 不能吸附。在 BPM 行的连接条上修改";
 
     /// <summary>文档换了 / 状态失效: 清掉 BPM 曲线的悬停和编辑状态。</summary>

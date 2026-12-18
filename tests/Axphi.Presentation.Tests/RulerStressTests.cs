@@ -85,7 +85,7 @@ public sealed class RulerStressTests
                     var mode = rng.Next(2) == 0 ? TupletMode.PerPulse : TupletMode.PerBar;
                     int n = new[] { 2, 3, 5, 6, 7 }[rng.Next(5)];
                     Log($"{i}: 连音 {first}..{first + len} {mode} {n}");
-                    t.MakeTuplet(first, first + len, mode, n);
+                    t.RulerService.MakeTuplet(first, first + len, mode, n);
                     break;
                 }
                 case 2:
@@ -95,15 +95,15 @@ public sealed class RulerStressTests
                     // Ctrl+R: 游标随机 (常常落在已有的尺子上, 新尺子挂在它下面)
                     t.Playhead.Ms = rng.NextDouble() * 20000;
                     Log($"{i}: Ctrl+R @ {t.Playhead.Ms:0.###}");
-                    if (!t.BeginRulerCreation()) break;
+                    if (!t.RulerService.BeginCreation()) break;
                     if (rng.Next(3) == 0)
                         foreach (char c in rng.Next(1, 300).ToString(System.Globalization.CultureInfo.InvariantCulture))
-                            t.RulerDraftKeyDown(RulerDraftKey.Digit, c - '0');
-                    if (rng.Next(4) == 0) t.RulerDraftKeyDown(RulerDraftKey.Down);
-                    Log($"   草稿 {t.CurrentRulerDraft}");
+                            t.RulerService.DraftKeyDown(RulerDraftKey.Digit, c - '0');
+                    if (rng.Next(4) == 0) t.RulerService.DraftKeyDown(RulerDraftKey.Down);
+                    Log($"   草稿 {t.RulerService.Draft}");
                     Phase = "draft"; Query(t, rng);
-                    if (rng.Next(6) == 0) t.CancelRulerCreation();
-                    else t.CommitRulerCreation();
+                    if (rng.Next(6) == 0) t.RulerService.CancelCreation();
+                    else t.RulerService.CommitCreation();
                     break;
                 }
                 case 5:
@@ -124,7 +124,7 @@ public sealed class RulerStressTests
                     Log($"{i}: 删除 {r.Id} ({r.Start} – {r.End}, {r.Segments} 格)");
                     // 同右键菜单: 先算菜单 (含能不能删), 再删
                     _ = t.RulerLaneContextActions(t.MsToX(s.Chart.Rulers.ToMs(r.Start)) + 1, 20);
-                    t.RemoveRuler(r);
+                    t.RulerService.Remove(r);
                     break;
                 }
                 case 9:

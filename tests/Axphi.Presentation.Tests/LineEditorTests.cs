@@ -65,7 +65,7 @@ public sealed class LineEditorTests
     {
         var (s, e, _) = Create();
         // 第 1 小节 (0~4 拍) 变成三连音
-        Assert.IsTrue(e.Timeline.MakeTuplet(0, 1, TupletMode.PerPulse, 3));
+        Assert.IsTrue(e.Timeline.RulerService.MakeTuplet(0, 1, TupletMode.PerPulse, 3));
         var r = s.Chart.Rulers.Rulers.Single(x => !x.IsRoot);
         Assert.AreEqual(new TimeRef(r.Id, 1), e.SnapTime(500.0 / 3 + 5, snap: true)); // 1/3 拍附近
         // 三连音尺是这一小节的显示尺: 母尺的 1/4 拍被它代替, 不吸附

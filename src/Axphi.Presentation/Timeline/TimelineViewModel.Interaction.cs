@@ -1188,7 +1188,7 @@ public sealed partial class TimelineViewModel
     public void RulerPointerReleased()
     {
         if (_drag == DragKind.WorkArea) CommitWorkAreaDrag();
-        if (_drag == DragKind.RulerHandle) EndRulerHandleDrag();
+        if (_drag == DragKind.RulerHandle) RulerService.EndHandleDrag();
         EndInteraction();
     }
 
@@ -1199,7 +1199,7 @@ public sealed partial class TimelineViewModel
     {
         if (_drag == DragKind.AudioScrub && _audioZone == HeaderZone.AudioVolume) Audio.SetVolume(_audioStart);
         if (_drag == DragKind.WorkArea) RestoreWorkArea();
-        if (_drag == DragKind.RulerHandle) RestoreRulerHandle();
+        if (_drag == DragKind.RulerHandle) RulerService.RestoreHandle();
         if (_drag == DragKind.NoteRowResize && _resizeLine is { } resized) SetNoteRowHeight(resized, _resizeStartHeight);
         if (_drag is DragKind.MeterDrag or DragKind.PendingMeterDrag) CancelMeterDrag();
         _tx?.Rollback(); // 选中的关键帧跟着换回原来的 (见 SelectionService)
@@ -1214,7 +1214,7 @@ public sealed partial class TimelineViewModel
             Session.MarkViewStateDirty();
         _tx = null;
         _drag = DragKind.None;
-        _draftHandle = -1;
+        RulerService.ClearHandle();
         _scrubIn = false;
         _dragItems = [];
         _dragAnchor = null;

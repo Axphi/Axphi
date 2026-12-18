@@ -72,6 +72,7 @@ public partial class App : Application
         s.AddSingleton<PreviewViewModel>();
         s.AddSingleton<NoteSelection>();
         s.AddSingleton<SelectionService>();
+        s.AddSingleton<RulerService>();
         s.AddSingleton<Axphi.Presentation.LineEditor.LineEditorViewModel>();
         s.AddSingleton<Axphi.Presentation.Inspector.NoteInspectorViewModel>();
         s.AddSingleton<ClipboardController>();

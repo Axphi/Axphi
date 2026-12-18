@@ -45,8 +45,8 @@ public sealed class RulerLaneTests
     {
         var (s, t) = Create();
         double oneRow = t.RulerLaneHeight;
-        t.MakeTuplet(1, 3, TupletMode.PerBar, 5);   // 第 2–3 小节 (第 4~12 拍) 每小节 5 等分
-        t.MakeTuplet(1, 2, TupletMode.PerPulse, 3); // 第 2 小节每拍 3 等分 (嵌在里面)
+        t.RulerService.MakeTuplet(1, 3, TupletMode.PerBar, 5);   // 第 2–3 小节 (第 4~12 拍) 每小节 5 等分
+        t.RulerService.MakeTuplet(1, 2, TupletMode.PerPulse, 3); // 第 2 小节每拍 3 等分 (嵌在里面)
         var bars = t.RulerLaneBars();
         Assert.HasCount(2, bars);
         var outer = bars.Single(b => b.Ruler.Segments == 10);
@@ -68,7 +68,7 @@ public sealed class RulerLaneTests
     public void CollapseState_InMetadata_NotUndoable_MarksDirty()
     {
         var (s, t) = Create();
-        t.MakeTuplet(0, 1, TupletMode.PerPulse, 3);
+        t.RulerService.MakeTuplet(0, 1, TupletMode.PerPulse, 3);
         Assert.IsTrue(t.RulerLaneExpanded, "默认展开");
         int undoCount = s.History.UndoCount;
         t.ToggleRulerLaneCommand.Execute(null);
@@ -102,7 +102,7 @@ public sealed class RulerLaneTests
     public void ContextMenu_ChangeDivision_OneUndo_NotesKeepPosition()
     {
         var (s, t) = Create();
-        t.MakeTuplet(1, 2, TupletMode.PerPulse, 3);
+        t.RulerService.MakeTuplet(1, 2, TupletMode.PerPulse, 3);
         var r = s.Chart.Rulers.Rulers.Single(x => !x.IsRoot);
         var note = new Note(NoteKind.Tap, new TimeRef(r.Id, 3)); // 第 5 拍
         s.Execute(new AddNotesCommand([(s.Chart.Lines[0], note)]));
@@ -135,7 +135,7 @@ public sealed class RulerLaneTests
     public void DragEnd_SnapsToBarLine_PreviewUntilRelease_OneUndo()
     {
         var (s, t) = Create();
-        t.MakeTuplet(1, 2, TupletMode.PerPulse, 3);  // 第 4~8 拍 (x 200~400)
+        t.RulerService.MakeTuplet(1, 2, TupletMode.PerPulse, 3);  // 第 4~8 拍 (x 200~400)
         var r = s.Chart.Rulers.Rulers.Single(x => !x.IsRoot);
         int undoCount = s.History.UndoCount;
 
@@ -176,18 +176,18 @@ public sealed class RulerLaneTests
         // 第 1 小节 (0~4 拍) 每小节 5 等分: 一格 0.8 拍; 拖到第 8 拍可以 (10 格), 第 11 拍 (11 拍 / 0.8 不是整数) 不行
         var r = new Ruler { Id = new RulerId("R1"), Start = TimeRef.Beat(0), End = TimeRef.Beat(4), DivisionsPerBeat = 5, Beats = 1 };
         s.Execute(new AddRulersCommand(s.Chart.Rulers, [r], "x"));
-        Assert.AreEqual(TimeRef.Beat(8), t.ResizedRuler(r, start: false, 8.3)!.End);
-        Assert.AreEqual(TimeRef.Beat(8), t.ResizedRuler(r, start: false, 10.6)!.End, "第 11 拍对不上刻度, 取更近的能用的");
-        Assert.AreEqual(2, t.ResizedRuler(r, start: false, 8)!.Beats);
-        Assert.AreEqual(TimeRef.Beat(4), t.ResizedRuler(r, start: false, 4.4)!.End, "回到原位");
-        Assert.AreSame(r, t.ResizedRuler(r, start: false, 4.4), "原位不改名");
+        Assert.AreEqual(TimeRef.Beat(8), t.RulerService.Resized(r, start: false, 8.3)!.End);
+        Assert.AreEqual(TimeRef.Beat(8), t.RulerService.Resized(r, start: false, 10.6)!.End, "第 11 拍对不上刻度, 取更近的能用的");
+        Assert.AreEqual(2, t.RulerService.Resized(r, start: false, 8)!.Beats);
+        Assert.AreEqual(TimeRef.Beat(4), t.RulerService.Resized(r, start: false, 4.4)!.End, "回到原位");
+        Assert.AreSame(r, t.RulerService.Resized(r, start: false, 4.4), "原位不改名");
     }
 
     [TestMethod]
     public void BeatRangeName_BarsOrPositions()
     {
         var (_, t) = Create();
-        Assert.AreEqual("第 2 小节", t.BeatRangeName(4, 8));
-        Assert.AreEqual("第 2 小节第 2 拍 – 第 3 小节第 2.5 拍", t.BeatRangeName(5, 9.5));
+        Assert.AreEqual("第 2 小节", t.RulerService.BeatRangeName(4, 8));
+        Assert.AreEqual("第 2 小节第 2 拍 – 第 3 小节第 2.5 拍", t.RulerService.BeatRangeName(5, 9.5));
     }
 }

@@ -42,7 +42,7 @@ public sealed class RulerCreateTests
         t.CreateOrCommitRulerCommand.Execute(null);
         Assert.IsTrue(t.IsCreatingRuler);
         Assert.AreEqual("确定尺子", t.CreateRulerButtonText);
-        Assert.AreEqual(new RulerDraft(TimeRef.Beat(4), TimeRef.Beat(8), 12), t.CurrentRulerDraft, "默认每拍 3 等分: 4/4 一小节 12 等分");
+        Assert.AreEqual(new RulerDraft(TimeRef.Beat(4), TimeRef.Beat(8), 12), t.RulerService.Draft, "默认每拍 3 等分: 4/4 一小节 12 等分");
         var view = t.RulerDraftViewData()!;
         Assert.AreEqual(200, view.X0, 1e-6);
         Assert.AreEqual(400, view.X1, 1e-6);
@@ -69,20 +69,20 @@ public sealed class RulerCreateTests
         // 第 6 拍起 3/4: 第 2 小节 (第 4 拍起) 被截短成 2 拍
         s.Chart.Meters.SetPoints([new MeterPoint(0, TimeSignature.Common), new MeterPoint(6, new TimeSignature(3, 4))]);
         t.Playhead.Ms = 2600;
-        Assert.IsTrue(t.BeginRulerCreation());
-        Assert.AreEqual(new RulerDraft(TimeRef.Beat(4), TimeRef.Beat(6), 6), t.CurrentRulerDraft);
+        Assert.IsTrue(t.RulerService.BeginCreation());
+        Assert.AreEqual(new RulerDraft(TimeRef.Beat(4), TimeRef.Beat(6), 6), t.RulerService.Draft);
     }
 
     [TestMethod]
     public void CtrlR_InsideDerivedRuler_UsesItsRange_NewRulerHangsUnderIt()
     {
         var (s, t) = Create();
-        t.MakeTuplet(1, 2, TupletMode.PerPulse, 3);
+        t.RulerService.MakeTuplet(1, 2, TupletMode.PerPulse, 3);
         var tri = Derived(s);
         t.Playhead.Ms = 2600;
-        Assert.IsTrue(t.BeginRulerCreation());
-        Assert.AreEqual(new RulerDraft(new TimeRef(tri.Id, 0), new TimeRef(tri.Id, 12), 24), t.CurrentRulerDraft, "默认把每一格再分两份");
-        Assert.IsTrue(t.CommitRulerCreation());
+        Assert.IsTrue(t.RulerService.BeginCreation());
+        Assert.AreEqual(new RulerDraft(new TimeRef(tri.Id, 0), new TimeRef(tri.Id, 12), 24), t.RulerService.Draft, "默认把每一格再分两份");
+        Assert.IsTrue(t.RulerService.CommitCreation());
         var child = Derived(s);
         Assert.AreEqual(tri.Id, child.Start.Ruler, "两端在三连音尺上 (尺子 DAG)");
         Assert.IsTrue(s.Chart.Rulers.DependsOn(child.Id, tri.Id));
@@ -102,7 +102,7 @@ public sealed class RulerCreateTests
         s.Chart.Tempo.AddKeyframe(new TempoKeyframe(TimeRef.Beat(2), 0));
         s.Chart.Tempo.AddKeyframe(new TempoKeyframe(TimeRef.Ms(2000), 120));
         string? notice = null;
-        t.RulerNoticeRaised += (_, m) => notice = m;
+        t.RulerService.NoticeRaised += (_, m) => notice = m;
         t.Playhead.Ms = 1500;
         t.CreateOrCommitRulerCommand.Execute(null);
         Assert.IsFalse(t.IsCreatingRuler);
@@ -117,7 +117,7 @@ public sealed class RulerCreateTests
     {
         var (s, t) = Create();
         t.Playhead.Ms = 2600; // x = 260
-        t.BeginRulerCreation();
+        t.RulerService.BeginCreation();
         Assert.AreEqual(0, t.HitTestRulerHandle(203));
         Assert.AreEqual(1, t.HitTestRulerHandle(397));
         Assert.AreEqual(-1, t.HitTestRulerHandle(300));
@@ -125,22 +125,22 @@ public sealed class RulerCreateTests
         // 左把手: 不吸附时落在最小单位上 (第 5.36 拍 → 5.375), Shift 吸附到 1/4 拍网格 (5.25)
         t.RulerPointerPressed(200, InputModifiers.None);
         t.RulerPointerMoved(268, InputModifiers.None);
-        Assert.AreEqual(TimeRef.Beat(5.375), t.CurrentRulerDraft!.Start);
+        Assert.AreEqual(TimeRef.Beat(5.375), t.RulerService.Draft!.Start);
         t.RulerPointerMoved(268, InputModifiers.Shift);
-        Assert.AreEqual(TimeRef.Beat(5.25), t.CurrentRulerDraft!.Start);
+        Assert.AreEqual(TimeRef.Beat(5.25), t.RulerService.Draft!.Start);
         // 拖过右把手: 停在右把手前面的刻度上 (左右不交换)
         t.RulerPointerMoved(900, InputModifiers.None);
-        Assert.AreEqual(TimeRef.Beat(8 - 1.0 / 32), t.CurrentRulerDraft!.Start);
-        Assert.AreEqual(TimeRef.Beat(8), t.CurrentRulerDraft!.End);
+        Assert.AreEqual(TimeRef.Beat(8 - 1.0 / 32), t.RulerService.Draft!.Start);
+        Assert.AreEqual(TimeRef.Beat(8), t.RulerService.Draft!.End);
         t.RulerPointerReleased();
-        Assert.AreEqual(TimeRef.Beat(8 - 1.0 / 32), t.CurrentRulerDraft!.Start);
+        Assert.AreEqual(TimeRef.Beat(8 - 1.0 / 32), t.RulerService.Draft!.Start);
 
         // 拖动中 Esc: 回到拖动前
         t.RulerPointerPressed(400, InputModifiers.None);
         t.RulerPointerMoved(500, InputModifiers.None);
-        Assert.AreEqual(TimeRef.Beat(10), t.CurrentRulerDraft!.End);
+        Assert.AreEqual(TimeRef.Beat(10), t.RulerService.Draft!.End);
         t.CancelInteraction();
-        Assert.AreEqual(TimeRef.Beat(8), t.CurrentRulerDraft!.End);
+        Assert.AreEqual(TimeRef.Beat(8), t.RulerService.Draft!.End);
         Assert.IsTrue(t.IsCreatingRuler, "取消拖动不退出创建状态");
         Assert.AreEqual(0, s.History.UndoCount, "拖动把手不进撤销栈");
     }
@@ -149,19 +149,19 @@ public sealed class RulerCreateTests
     public void Handles_LandOnDisplayRulerTicks_NotOnCoveredMotherTicks()
     {
         var (s, t) = Create();
-        t.MakeTuplet(2, 3, TupletMode.PerPulse, 3); // 第 3 小节 (第 8~12 拍, x 400~600) 三连音
+        t.RulerService.MakeTuplet(2, 3, TupletMode.PerPulse, 3); // 第 3 小节 (第 8~12 拍, x 400~600) 三连音
         var tri = Derived(s);
         t.Playhead.Ms = 2600;
-        t.BeginRulerCreation(); // 第 2 小节
+        t.RulerService.BeginCreation(); // 第 2 小节
         t.RulerPointerPressed(400, InputModifiers.None);
         // 第 8.6 拍: 三连音尺的范围里, 落在它的第 2 格 (8.667 拍) 上, 不是母尺的 1/32 拍
         t.RulerPointerMoved(430, InputModifiers.None);
-        Assert.AreEqual(new TimeRef(tri.Id, 2), t.CurrentRulerDraft!.End);
+        Assert.AreEqual(new TimeRef(tri.Id, 2), t.RulerService.Draft!.End);
         // Shift 吸附: 母尺的 1/4 拍 (8.5) 被三连音尺盖住, 吸到三连音的刻度
         t.RulerPointerMoved(426, InputModifiers.Shift);
-        Assert.AreEqual(tri.Id, t.CurrentRulerDraft!.End.Ruler);
+        Assert.AreEqual(tri.Id, t.RulerService.Draft!.End.Ruler);
         t.RulerPointerReleased();
-        Assert.IsTrue(t.CommitRulerCreation());
+        Assert.IsTrue(t.RulerService.CommitCreation());
         var r = Derived(s);
         Assert.AreEqual(TimeRef.Beat(4), r.Start);
         Assert.AreEqual(tri.Id, r.End.Ruler, "终点在三连音尺的刻度上");
@@ -173,43 +173,43 @@ public sealed class RulerCreateTests
     public void Divisions_DigitsTypeUpDownStep_TakePriority_EscCancels()
     {
         var (s, t) = Create();
-        Assert.IsFalse(t.RulerDraftKeyDown(RulerDraftKey.Up), "不在创建状态: 按键交给别人 (判定线编辑区的 ↑)");
+        Assert.IsFalse(t.RulerService.DraftKeyDown(RulerDraftKey.Up), "不在创建状态: 按键交给别人 (判定线编辑区的 ↑)");
         t.Playhead.Ms = 2600;
-        t.BeginRulerCreation();
-        Assert.IsTrue(t.RulerDraftKeyDown(RulerDraftKey.Digit, 1));
-        Assert.IsTrue(t.RulerDraftKeyDown(RulerDraftKey.Digit, 6));
-        Assert.AreEqual(16, t.CurrentRulerDraft!.Divisions);
+        t.RulerService.BeginCreation();
+        Assert.IsTrue(t.RulerService.DraftKeyDown(RulerDraftKey.Digit, 1));
+        Assert.IsTrue(t.RulerService.DraftKeyDown(RulerDraftKey.Digit, 6));
+        Assert.AreEqual(16, t.RulerService.Draft!.Divisions);
         Assert.IsTrue(t.RulerDraftViewData()!.Typing);
         double playhead = t.Playhead.Ms;
-        Assert.IsTrue(t.RulerDraftKeyDown(RulerDraftKey.Up), "↑ 由创建尺子处理 (优先于判定线编辑区的 ↑)");
-        Assert.AreEqual(17, t.CurrentRulerDraft!.Divisions);
+        Assert.IsTrue(t.RulerService.DraftKeyDown(RulerDraftKey.Up), "↑ 由创建尺子处理 (优先于判定线编辑区的 ↑)");
+        Assert.AreEqual(17, t.RulerService.Draft!.Divisions);
         Assert.AreEqual(playhead, t.Playhead.Ms, "游标不动");
-        t.RulerDraftKeyDown(RulerDraftKey.Down);
-        t.RulerDraftKeyDown(RulerDraftKey.Down);
-        Assert.AreEqual(15, t.CurrentRulerDraft!.Divisions);
+        t.RulerService.DraftKeyDown(RulerDraftKey.Down);
+        t.RulerService.DraftKeyDown(RulerDraftKey.Down);
+        Assert.AreEqual(15, t.RulerService.Draft!.Divisions);
         // ↑ ↓ 之后再输入数字: 从头输入
-        t.RulerDraftKeyDown(RulerDraftKey.Digit, 5);
-        Assert.AreEqual(5, t.CurrentRulerDraft!.Divisions);
-        t.RulerDraftKeyDown(RulerDraftKey.Digit, 0);
-        Assert.AreEqual(50, t.CurrentRulerDraft!.Divisions);
-        t.RulerDraftKeyDown(RulerDraftKey.Digit, 9); // 509 超过上限 256: 从这一位重新开始
-        Assert.AreEqual(9, t.CurrentRulerDraft!.Divisions);
-        t.RulerDraftKeyDown(RulerDraftKey.Digit, 3);
-        t.RulerDraftKeyDown(RulerDraftKey.Backspace);
-        Assert.AreEqual(9, t.CurrentRulerDraft!.Divisions);
-        t.RulerDraftKeyDown(RulerDraftKey.Down);
-        for (int i = 0; i < 20; i++) t.RulerDraftKeyDown(RulerDraftKey.Down);
-        Assert.AreEqual(TimelineViewModel.MinRulerDivisions, t.CurrentRulerDraft!.Divisions);
+        t.RulerService.DraftKeyDown(RulerDraftKey.Digit, 5);
+        Assert.AreEqual(5, t.RulerService.Draft!.Divisions);
+        t.RulerService.DraftKeyDown(RulerDraftKey.Digit, 0);
+        Assert.AreEqual(50, t.RulerService.Draft!.Divisions);
+        t.RulerService.DraftKeyDown(RulerDraftKey.Digit, 9); // 509 超过上限 256: 从这一位重新开始
+        Assert.AreEqual(9, t.RulerService.Draft!.Divisions);
+        t.RulerService.DraftKeyDown(RulerDraftKey.Digit, 3);
+        t.RulerService.DraftKeyDown(RulerDraftKey.Backspace);
+        Assert.AreEqual(9, t.RulerService.Draft!.Divisions);
+        t.RulerService.DraftKeyDown(RulerDraftKey.Down);
+        for (int i = 0; i < 20; i++) t.RulerService.DraftKeyDown(RulerDraftKey.Down);
+        Assert.AreEqual(RulerEdits.MinDivisions, t.RulerService.Draft!.Divisions);
 
-        Assert.IsTrue(t.RulerDraftKeyDown(RulerDraftKey.Escape));
+        Assert.IsTrue(t.RulerService.DraftKeyDown(RulerDraftKey.Escape));
         Assert.IsFalse(t.IsCreatingRuler);
         Assert.AreEqual(0, s.History.UndoCount);
         Assert.IsFalse(s.Chart.Rulers.Rulers.Any(x => !x.IsRoot));
 
         // Enter 也确定
-        t.BeginRulerCreation();
-        t.RulerDraftKeyDown(RulerDraftKey.Digit, 5);
-        Assert.IsTrue(t.RulerDraftKeyDown(RulerDraftKey.Enter));
+        t.RulerService.BeginCreation();
+        t.RulerService.DraftKeyDown(RulerDraftKey.Digit, 5);
+        Assert.IsTrue(t.RulerService.DraftKeyDown(RulerDraftKey.Enter));
         Assert.AreEqual(5, Derived(s).Segments);
         Assert.AreEqual(1, s.History.UndoCount);
     }
@@ -219,14 +219,14 @@ public sealed class RulerCreateTests
     {
         var (s, t) = Create();
         t.Playhead.Ms = 2600;
-        t.BeginRulerCreation();
-        t.CommitRulerCreation();
+        t.RulerService.BeginCreation();
+        t.RulerService.CommitCreation();
         // 同样的尺子再来一次: 提示, 不加
-        t.BeginRulerCreation(); // 现在游标在刚建的尺子里: 范围是它, 24 等分
-        t.RulerDraftKeyDown(RulerDraftKey.Digit, 1);
-        t.RulerDraftKeyDown(RulerDraftKey.Digit, 2);
-        Assert.IsFalse(t.CommitRulerCreation());
-        Assert.AreEqual("这里已经有一把同样的尺子", t.LastRulerNotice);
+        t.RulerService.BeginCreation(); // 现在游标在刚建的尺子里: 范围是它, 24 等分
+        t.RulerService.DraftKeyDown(RulerDraftKey.Digit, 1);
+        t.RulerService.DraftKeyDown(RulerDraftKey.Digit, 2);
+        Assert.IsFalse(t.RulerService.CommitCreation());
+        Assert.AreEqual("这里已经有一把同样的尺子", t.RulerService.LastNotice);
         Assert.IsTrue(t.IsCreatingRuler);
         // 撤销掉把手所在的尺子: 退出创建状态
         s.History.Undo();
@@ -239,7 +239,7 @@ public sealed class RulerCreateTests
     public void DisplayRuler_ClickInLaneToggles_PersistedAsViewState_ChangesGridAndSnapping()
     {
         var (s, t) = Create();
-        t.MakeTuplet(1, 2, TupletMode.PerPulse, 3); // 第 2 小节三连音
+        t.RulerService.MakeTuplet(1, 2, TupletMode.PerPulse, 3); // 第 2 小节三连音
         var tri = Derived(s);
         int undo = s.History.UndoCount;
         var path = Path.Combine(Path.GetTempPath(), $"axphi-dr-{Guid.NewGuid():N}.axp");
@@ -304,7 +304,7 @@ public sealed class RulerCreateTests
     public void Place_UsesChosenDisplayRuler_ForEverythingThatLands()
     {
         var (s, t) = Create();
-        t.MakeTuplet(1, 2, TupletMode.PerPulse, 3);
+        t.RulerService.MakeTuplet(1, 2, TupletMode.PerPulse, 3);
         var tri = Derived(s);
         Assert.AreEqual(new TimeRef(tri.Id, 1), t.Snapper.Place(2000 + 150, s.Chart.Rulers));
         t.Grid.SetDisplayRulerChosen(RulerId.Beat, true);
@@ -317,7 +317,7 @@ public sealed class RulerCreateTests
     public void StepTick_FollowsDisplayRulerTicks_AndCrossesFreezes()
     {
         var (s, t) = Create();
-        t.MakeTuplet(1, 2, TupletMode.PerPulse, 3); // 第 2 小节 (2000~4000ms) 三连音
+        t.RulerService.MakeTuplet(1, 2, TupletMode.PerPulse, 3); // 第 2 小节 (2000~4000ms) 三连音
         t.Playhead.Ms = 2000;
         t.Grid.StepTick(1);
         Assert.AreEqual(2000 + 500.0 / 3, t.Playhead.Ms, 1e-6, "三连音尺的范围里按它的刻度走");
@@ -351,8 +351,8 @@ public sealed class RulerCreateTests
         var (s, t) = Create();
         Assert.AreEqual("1/4", t.RulerLaneMotherView().Label, "母尺左端只写短名字");
         Assert.IsGreaterThan(TimelineViewModel.RulerLaneRowTop(TimelineViewModel.RulerLaneMotherRow), TimelineViewModel.RulerLaneRowTop(0));
-        t.MakeTuplet(1, 2, TupletMode.PerPulse, 3); // P: 第 4~8 拍
-        t.MakeTuplet(1, 3, TupletMode.PerBar, 5);   // Q: 第 4~12 拍 (长的在上面: 第 0 排; P 和它重叠, 第 1 排)
+        t.RulerService.MakeTuplet(1, 2, TupletMode.PerPulse, 3); // P: 第 4~8 拍
+        t.RulerService.MakeTuplet(1, 3, TupletMode.PerBar, 5);   // Q: 第 4~12 拍 (长的在上面: 第 0 排; P 和它重叠, 第 1 排)
         var rulers = s.Chart.Rulers.Rulers.Where(r => !r.IsRoot).ToList();
         var p = rulers.Single(r => r.Segments == 12);
         var q = rulers.Single(r => r.Segments == 10);

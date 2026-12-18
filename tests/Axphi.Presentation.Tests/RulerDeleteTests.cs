@@ -53,14 +53,14 @@ public sealed class RulerDeleteTests
     public void Delete_RulerUnderWorkArea_WorkAreaStaysInPlace_UndoRedo()
     {
         var (s, t) = Create();
-        t.MakeTuplet(1, 2, TupletMode.PerPulse, 3);
+        t.RulerService.MakeTuplet(1, 2, TupletMode.PerPulse, 3);
         var tri = Derived(s);
         SetWorkArea(s, new TimeRef(tri.Id, 3), new TimeRef(tri.Id, 9)); // 第 5 拍、第 7 拍
         var before = t.WorkAreaMs;
         Assert.AreEqual(2500, before.Start, 1e-6);
-        Assert.IsNull(t.RulerRemovalBlocker(tri), "工作区不算用到这把尺子 (不挡删除)");
+        Assert.IsNull(t.RulerService.RemovalBlocker(tri), "工作区不算用到这把尺子 (不挡删除)");
 
-        Assert.IsTrue(t.RemoveRuler(tri));
+        Assert.IsTrue(t.RulerService.Remove(tri));
         Assert.IsFalse(s.Chart.Rulers.Contains(tri.Id));
         Render(t);
         Assert.AreEqual(before, t.WorkAreaMs, "工作区不动");
@@ -87,7 +87,7 @@ public sealed class RulerDeleteTests
     public void Delete_FromLaneMenu_WhileWorkAreaHandleWasDroppedOnTheRuler()
     {
         var (s, t) = Create();
-        t.MakeTuplet(1, 2, TupletMode.PerPulse, 3);
+        t.RulerService.MakeTuplet(1, 2, TupletMode.PerPulse, 3);
         var tri = Derived(s);
         // 拖工作区起点到第 2 小节里: 落在三连音尺的刻度上
         t.RulerPointerPressed(0, InputModifiers.None, onWorkAreaBar: true);
@@ -124,10 +124,10 @@ public sealed class RulerDeleteTests
     public void EditRuler_KeepsWorkAreaInPlace()
     {
         var (s, t) = Create();
-        t.MakeTuplet(1, 2, TupletMode.PerPulse, 3);
+        t.RulerService.MakeTuplet(1, 2, TupletMode.PerPulse, 3);
         var tri = Derived(s);
         SetWorkArea(s, new TimeRef(tri.Id, 3), null);
-        Assert.IsTrue(t.SetRulerDivision(tri, 4));
+        Assert.IsTrue(t.RulerService.SetDivision(tri, 4));
         Assert.AreEqual(2500, t.WorkAreaMs.Start, 1e-6, "第 5 拍: 新尺子上也有这个刻度");
         Assert.AreEqual(new TimeRef(tri.Id, 4), s.Metadata.WorkAreaStart);
         s.History.Undo();
@@ -138,14 +138,14 @@ public sealed class RulerDeleteTests
     public void Delete_DisplayRuler_ForgetsTheChoice_UndoRestoresIt()
     {
         var (s, t) = Create();
-        t.MakeTuplet(1, 2, TupletMode.PerPulse, 3);
+        t.RulerService.MakeTuplet(1, 2, TupletMode.PerPulse, 3);
         var tri = Derived(s);
         t.Grid.SetDisplayRulerChosen(tri.Id, true);
         t.Grid.SetDisplayRulerChosen(RulerId.Beat, true);
-        Assert.IsTrue(t.RemoveRuler(tri));
+        Assert.IsTrue(t.RulerService.Remove(tri));
         CollectionAssert.AreEqual(new[] { "B0" }, s.Metadata.DisplayRulers);
         // 新尺子不用删掉的尺子的标识, 也就不会继承它的选择
-        t.MakeTuplet(2, 3, TupletMode.PerPulse, 5);
+        t.RulerService.MakeTuplet(2, 3, TupletMode.PerPulse, 5);
         Assert.AreNotEqual(tri.Id, Derived(s).Id);
         Assert.IsFalse(t.Grid.IsDisplayRulerChosen(Derived(s).Id));
         Assert.IsFalse(t.Grid.IsDisplayRulerChosen(tri.Id));
@@ -159,27 +159,27 @@ public sealed class RulerDeleteTests
     public void Delete_RulerOthersHangOn_IsRefused_NothingDangles()
     {
         var (s, t) = Create();
-        t.MakeTuplet(1, 2, TupletMode.PerPulse, 3);
+        t.RulerService.MakeTuplet(1, 2, TupletMode.PerPulse, 3);
         var tri = Derived(s);
         t.Playhead.Ms = 2600;
-        t.BeginRulerCreation();
-        t.CommitRulerCreation();
+        t.RulerService.BeginCreation();
+        t.RulerService.CommitCreation();
         var child = Derived(s);
         Assert.AreEqual(tri.Id, child.Start.Ruler, "Ctrl+R 在三连音尺里: 挂在它上面");
 
-        StringAssert.Contains(t.RulerRemovalBlocker(tri), "被其他尺子引用");
-        StringAssert.Contains(t.RulerRemovalBlocker(tri), child.Id.Value);
-        Assert.IsFalse(t.RemoveRuler(tri));
+        StringAssert.Contains(t.RulerService.RemovalBlocker(tri), "被其他尺子引用");
+        StringAssert.Contains(t.RulerService.RemovalBlocker(tri), child.Id.Value);
+        Assert.IsFalse(t.RulerService.Remove(tri));
         Assert.IsFalse(s.Chart.TryRemoveRuler(tri.Id, out var reason));
         StringAssert.Contains(reason, "被其他尺子引用");
         t.Selection.SelectRuler(tri.Id);
         t.DeleteSelectedRulerCommand.Execute(null);
         Assert.IsTrue(s.Chart.Rulers.Contains(tri.Id));
-        StringAssert.Contains(t.LastRulerNotice, "被其他尺子引用");
+        StringAssert.Contains(t.RulerService.LastNotice, "被其他尺子引用");
 
         // 先删挂在上面的, 再删它
-        Assert.IsTrue(t.RemoveRuler(child));
-        Assert.IsTrue(t.RemoveRuler(tri));
+        Assert.IsTrue(t.RulerService.Remove(child));
+        Assert.IsTrue(t.RulerService.Remove(tri));
         Render(t);
         s.History.Undo();
         s.History.Undo();
@@ -191,12 +191,12 @@ public sealed class RulerDeleteTests
     public void Delete_WhileCreatingOnThatRuler_CancelsCreation()
     {
         var (s, t) = Create();
-        t.MakeTuplet(1, 2, TupletMode.PerPulse, 3);
+        t.RulerService.MakeTuplet(1, 2, TupletMode.PerPulse, 3);
         var tri = Derived(s);
         t.Playhead.Ms = 2600;
-        Assert.IsTrue(t.BeginRulerCreation());
-        Assert.AreEqual(tri.Id, t.CurrentRulerDraft!.Start.Ruler);
-        Assert.IsTrue(t.RemoveRuler(tri));
+        Assert.IsTrue(t.RulerService.BeginCreation());
+        Assert.AreEqual(tri.Id, t.RulerService.Draft!.Start.Ruler);
+        Assert.IsTrue(t.RulerService.Remove(tri));
         Assert.IsFalse(t.IsCreatingRuler);
         Assert.IsNull(t.RulerDraftViewData());
         Render(t);
@@ -207,12 +207,12 @@ public sealed class RulerDeleteTests
     {
         // BPM 关键帧只能放在 B0 / T0 上, 但也走同一个 TimeRef 遍历 (以前改尺子时漏掉了它们)
         var (s, t) = Create();
-        t.MakeTuplet(1, 2, TupletMode.PerPulse, 3);
+        t.RulerService.MakeTuplet(1, 2, TupletMode.PerPulse, 3);
         var tri = Derived(s);
         var k = new TempoKeyframe(TimeRef.Beat(6), 90);
         s.Execute(new KeyframesCommand("BPM", [new KeyframeChange(s.Chart.TempoProperty, null, k)]));
         CollectionAssert.Contains(ProjectTimeRefs.InChart(s.Chart).ToList(), TimeRef.Beat(6));
-        Assert.IsTrue(t.SetRulerDivision(tri, 4));
+        Assert.IsTrue(t.RulerService.SetDivision(tri, 4));
         Assert.AreEqual(TimeRef.Beat(6), s.Chart.Tempo.Keyframes.Single(x => x.Bpm == 90).Time);
         Render(t);
     }
@@ -224,11 +224,11 @@ public sealed class RulerDeleteTests
     {
         var (s, t) = Create();
         t.RulerLaneExpanded = true;
-        t.MakeTuplet(1, 2, TupletMode.PerPulse, 3);
+        t.RulerService.MakeTuplet(1, 2, TupletMode.PerPulse, 3);
         var tri = Derived(s);
         t.Playhead.Ms = 2600;
-        t.BeginRulerCreation();
-        t.CommitRulerCreation();
+        t.RulerService.BeginCreation();
+        t.RulerService.CommitCreation();
         var child = Derived(s);
 
         Assert.IsFalse(t.RulerLanePointerPressed(300, RowY(0)));
@@ -244,7 +244,7 @@ public sealed class RulerDeleteTests
         Assert.IsTrue(t.RulerLaneMotherView().IsSelected);
         Assert.IsTrue(t.RulerLaneBars().All(b => b.IsAffected));
         t.DeleteSelectedRulerCommand.Execute(null);
-        Assert.AreEqual("母尺不能删除", t.LastRulerNotice);
+        Assert.AreEqual("母尺不能删除", t.RulerService.LastNotice);
 
         // 空白处: 取消选中
         t.RulerLanePointerPressed(900, RowY(0));
@@ -265,7 +265,7 @@ public sealed class RulerDeleteTests
     {
         var (s, t) = Create();
         t.RulerLaneExpanded = true;
-        t.MakeTuplet(1, 2, TupletMode.PerPulse, 3);
+        t.RulerService.MakeTuplet(1, 2, TupletMode.PerPulse, 3);
         var tri = Derived(s);
         t.RulerLanePointerPressed(300, RowY(0));
         Assert.IsTrue(t.DeleteSelectedRulerCommand.CanExecute(null));
@@ -283,23 +283,23 @@ public sealed class RulerDeleteTests
     public void RulerColour_FollowsItsId_NotChangedByDeletingOthers_DraftUsesTheNewRulersColour()
     {
         var (s, t) = Create();
-        t.MakeTuplet(1, 2, TupletMode.PerPulse, 3);
-        t.MakeTuplet(3, 4, TupletMode.PerPulse, 5);
-        t.MakeTuplet(5, 6, TupletMode.PerPulse, 7);
+        t.RulerService.MakeTuplet(1, 2, TupletMode.PerPulse, 3);
+        t.RulerService.MakeTuplet(3, 4, TupletMode.PerPulse, 5);
+        t.RulerService.MakeTuplet(5, 6, TupletMode.PerPulse, 7);
         var ids = s.Chart.Rulers.Rulers.Where(r => !r.IsRoot).Select(r => r.Id).ToArray();
-        var colours = ids.Select(TimelineViewModel.RulerColorIndex).ToArray();
+        var colours = ids.Select(RulerColors.IndexOf).ToArray();
         Assert.AreEqual(3, colours.Distinct().Count());
-        t.RemoveRuler(s.Chart.Rulers.Find(ids[0])!);
-        Assert.AreEqual(colours[2], TimelineViewModel.RulerColorIndex(ids[2]), "删掉前面的尺子, 后面的不变色");
+        t.RulerService.Remove(s.Chart.Rulers.Find(ids[0])!);
+        Assert.AreEqual(colours[2], RulerColors.IndexOf(ids[2]), "删掉前面的尺子, 后面的不变色");
         Assert.AreEqual(colours[2], t.RulerLaneBars().Single(b => b.Ruler.Id == ids[2]).ColorIndex);
 
         // 创建尺子的把手: 新尺子将用的颜色 (删掉的 R1 的标识不再用, 新尺子是 R4)
         t.Playhead.Ms = 9000;
-        Assert.IsTrue(t.BeginRulerCreation());
+        Assert.IsTrue(t.RulerService.BeginCreation());
         Assert.AreEqual(new RulerId("R4"), s.Chart.Rulers.NextFreeId());
-        int next = TimelineViewModel.RulerColorIndex(new RulerId("R4"));
+        int next = RulerColors.IndexOf(new RulerId("R4"));
         Assert.AreEqual(next, t.RulerDraftViewData()!.ColorIndex);
-        t.CommitRulerCreation();
+        t.RulerService.CommitCreation();
         Assert.AreEqual(new RulerId("R4"), Derived(s).Id);
         Assert.AreEqual(next, t.RulerLaneBars().Single(b => b.Ruler.Id == Derived(s).Id).ColorIndex);
     }
@@ -312,13 +312,13 @@ public sealed class RulerDeleteTests
         var (s, t) = Create();
         SetWorkArea(s, TimeRef.Beat(4), TimeRef.Beat(16)); // 工作区起点在第 2 小节开头 (x 200)
         t.Playhead.Ms = 2600;
-        Assert.IsTrue(t.BeginRulerCreation()); // 把手在 x 200 / 400
+        Assert.IsTrue(t.RulerService.BeginCreation()); // 把手在 x 200 / 400
         Assert.AreEqual(WorkAreaZone.Start, t.HitTestWorkArea(200));
 
         t.RulerPointerPressed(201, InputModifiers.None, onWorkAreaBar: true);
         t.RulerPointerMoved(251, InputModifiers.None);
         t.RulerPointerReleased();
-        Assert.AreNotEqual(TimeRef.Beat(4), t.CurrentRulerDraft!.Start, "拖的是创建尺子的左把手");
+        Assert.AreNotEqual(TimeRef.Beat(4), t.RulerService.Draft!.Start, "拖的是创建尺子的左把手");
         Assert.AreEqual(TimeRef.Beat(4), s.Metadata.WorkAreaStart, "工作区不动");
     }
 }

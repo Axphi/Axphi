@@ -48,8 +48,8 @@ public sealed partial class TimelineViewModel : ObservableObject
     /// </summary>
     private Note? _propertiesNote;
 
-    public TimelineViewModel(DocumentSession session, Playhead playhead, TimeGrid grid, SelectionService selection, AudioTrack audio,
-        PlaybackController playback, FrameCache cache, UserPreferences? preferences = null)
+    public TimelineViewModel(DocumentSession session, Playhead playhead, TimeGrid grid, SelectionService selection, RulerService rulers,
+        AudioTrack audio, PlaybackController playback, FrameCache cache, UserPreferences? preferences = null)
     {
         Preferences = preferences ?? new UserPreferences();
         // 坐标写法改了: 轨道头上的数值立刻按新写法显示
@@ -74,6 +74,16 @@ public sealed partial class TimelineViewModel : ObservableObject
         Audio = audio;
         Playback = playback;
         Selection = selection;
+        RulerService = rulers;
+        rulers.CreatingChanged += (_, _) =>
+        {
+            OnPropertyChanged(nameof(IsCreatingRuler));
+            OnPropertyChanged(nameof(CreateRulerButtonText));
+            Invalidate();
+        };
+        rulers.DraftChanged += (_, _) => Invalidate();
+        // 拖动把手的时候确定 / 取消了创建尺子: 结束拖动
+        rulers.HandleDragInterrupted += (_, _) => CancelInteraction();
         selection.Changed += (_, _) => OnSelectionChanged();
         selection.RulerChanged += (_, _) =>
         {
@@ -93,7 +103,6 @@ public sealed partial class TimelineViewModel : ObservableObject
         session.ChartChanged += (_, _) =>
         {
             _rowsDirty = true;
-            ValidateRulerDraft();
             // 撤销 / 重做后选中的关键帧换成了对应的关键帧 (见 SelectionService): 能不能转双向等跟着变
             NotifySelectionCommands();
             OnPropertyChanged(nameof(PlayheadBeat)); // 拍号、BPM 改了
@@ -122,6 +131,9 @@ public sealed partial class TimelineViewModel : ObservableObject
 
     /// <summary>选择 (关键帧、图层、属性、拍号点、尺子; 预览、判定线编辑区等共用, 见 <see cref="SelectionService"/>)。</summary>
     public SelectionService Selection { get; }
+
+    /// <summary>尺子服务: 编辑尺子、创建尺子、尺子道的排法 (时间线只管画和指针手势)。</summary>
+    public RulerService RulerService { get; }
 
     /// <summary>选中的 note (预览、判定线编辑区共用; 同 <see cref="SelectionService.Notes"/>)。</summary>
     public NoteSelection Notes { get; }
@@ -335,7 +347,6 @@ public sealed partial class TimelineViewModel : ObservableObject
     private void ResetForNewDocument()
     {
         ResetBpmRampState();
-        CancelRulerCreation();
         _expandedLines.Clear();
         _revealFilters.Clear();
         _propertiesNote = null;

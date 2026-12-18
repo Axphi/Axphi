@@ -139,13 +139,13 @@ public partial class MainWindow : Window
         var t = vm.Timeline;
         bool handled = e.Key switch
         {
-            >= Key.D0 and <= Key.D9 => t.RulerDraftKeyDown(Presentation.Timeline.RulerDraftKey.Digit, e.Key - Key.D0),
-            >= Key.NumPad0 and <= Key.NumPad9 => t.RulerDraftKeyDown(Presentation.Timeline.RulerDraftKey.Digit, e.Key - Key.NumPad0),
-            Key.Up => t.RulerDraftKeyDown(Presentation.Timeline.RulerDraftKey.Up),
-            Key.Down => t.RulerDraftKeyDown(Presentation.Timeline.RulerDraftKey.Down),
-            Key.Back => t.RulerDraftKeyDown(Presentation.Timeline.RulerDraftKey.Backspace),
-            Key.Enter => t.RulerDraftKeyDown(Presentation.Timeline.RulerDraftKey.Enter),
-            Key.Escape => t.RulerDraftKeyDown(Presentation.Timeline.RulerDraftKey.Escape),
+            >= Key.D0 and <= Key.D9 => t.RulerService.DraftKeyDown(Presentation.Timeline.RulerDraftKey.Digit, e.Key - Key.D0),
+            >= Key.NumPad0 and <= Key.NumPad9 => t.RulerService.DraftKeyDown(Presentation.Timeline.RulerDraftKey.Digit, e.Key - Key.NumPad0),
+            Key.Up => t.RulerService.DraftKeyDown(Presentation.Timeline.RulerDraftKey.Up),
+            Key.Down => t.RulerService.DraftKeyDown(Presentation.Timeline.RulerDraftKey.Down),
+            Key.Back => t.RulerService.DraftKeyDown(Presentation.Timeline.RulerDraftKey.Backspace),
+            Key.Enter => t.RulerService.DraftKeyDown(Presentation.Timeline.RulerDraftKey.Enter),
+            Key.Escape => t.RulerService.DraftKeyDown(Presentation.Timeline.RulerDraftKey.Escape),
             _ => false,
         };
         if (handled) e.Handled = true;

@@ -134,7 +134,7 @@ public sealed class MeterTimelineTests
     {
         var (s, t) = Create();
         // 第 2 小节 (第 4~8 拍, 4/4) 变成三连音: 4 拍 × 3 = 12 格
-        Assert.IsTrue(t.MakeTuplet(1, 2, TupletMode.PerPulse, 3));
+        Assert.IsTrue(t.RulerService.MakeTuplet(1, 2, TupletMode.PerPulse, 3));
         var r = s.Chart.Rulers.Rulers.Single(x => !x.IsRoot);
         Assert.AreEqual(TimeRef.Beat(4), r.Start);
         Assert.AreEqual(TimeRef.Beat(8), r.End);
@@ -147,7 +147,7 @@ public sealed class MeterTimelineTests
         Assert.AreEqual(new TimeRef(r.Id, 1), snapped);
 
         // 同样的再来一次: 不重复生成
-        Assert.IsFalse(t.MakeTuplet(1, 2, TupletMode.PerPulse, 3));
+        Assert.IsFalse(t.RulerService.MakeTuplet(1, 2, TupletMode.PerPulse, 3));
 
         // 画出来: 刻度间距 50/3 px
         var view = t.DerivedRulerViews().Single();
@@ -170,7 +170,7 @@ public sealed class MeterTimelineTests
         s.Metadata.WorkAreaStart = TimeRef.Beat(4.2);
         s.Metadata.WorkAreaEnd = TimeRef.Beat(13.8);
         Assert.AreEqual((1L, 4L), t.WorkAreaBars());
-        Assert.AreEqual(4 * 3 + 2 * 6 * 3, t.TupletSegments(1, 4, TupletMode.PerPulse, 3));
+        Assert.AreEqual(4 * 3 + 2 * 6 * 3, t.RulerService.TupletSegments(1, 4, TupletMode.PerPulse, 3));
 
         var menu = Find(t.RulerContextActions(10), "工作区 (第 2–4 小节) 变成连音");
         var item = Find(menu.Children!, "三连音");
@@ -195,7 +195,7 @@ public sealed class MeterTimelineTests
         var (s, t) = Create();
         s.Chart.Meters.SetPoints([new MeterPoint(0, Sig(3, 4))]);
         s.MarkDirty();
-        Assert.IsTrue(t.MakeTuplet(0, 1, TupletMode.PerBar, 2)); // 3/4 一小节 2 等分
+        Assert.IsTrue(t.RulerService.MakeTuplet(0, 1, TupletMode.PerBar, 2)); // 3/4 一小节 2 等分
         var r = s.Chart.Rulers.Rulers.Single(x => !x.IsRoot);
         Assert.AreEqual(2, r.Segments);
         Assert.AreEqual(1.5, s.Chart.Rulers.ToBeat(new TimeRef(r.Id, 1)), 1e-9);

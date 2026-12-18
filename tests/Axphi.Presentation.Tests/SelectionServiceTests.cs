@@ -181,7 +181,7 @@ public sealed class SelectionServiceTests
     public void SelectingSomethingElse_UnselectsTheRuler_RemovedRulerIsUnselected()
     {
         var e = Create();
-        Assert.IsTrue(e.T.MakeTuplet(0, 1, TupletMode.PerPulse, 3));
+        Assert.IsTrue(e.T.RulerService.MakeTuplet(0, 1, TupletMode.PerPulse, 3));
         var id = e.S.Chart.Rulers.Rulers.Single(r => !r.IsRoot).Id;
         int rulerChanged = 0;
         e.Sel.RulerChanged += (_, _) => rulerChanged++;

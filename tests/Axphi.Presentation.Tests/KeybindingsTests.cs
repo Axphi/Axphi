@@ -519,7 +519,7 @@ public sealed class KeybindingsTests
         Assert.AreEqual("删除选中的尺子", c.DisplayName);
         CollectionAssert.AreEqual(new[] { "Delete", "X" }, c.DefaultGestures.ToArray());
         Assert.AreEqual("尺子", KeybindingsViewModel.CategoryOf(c.Id), "在快捷键设置里的分类");
-        t.MakeTuplet(1, 2, Axphi.Presentation.Timeline.TupletMode.PerPulse, 3);
+        t.RulerService.MakeTuplet(1, 2, Axphi.Core.Timing.TupletMode.PerPulse, 3);
         var r = main.Session.Chart.Rulers.Rulers.Last(x => !x.IsRoot);
 
         // 没选中尺子: X 是平时的删除

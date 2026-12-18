@@ -84,7 +84,7 @@ public partial class TimelineView : UserControl
             _vm.PromptRequested -= OnPromptRequested;
             _vm.BpmStepsEditRequested -= OnBpmStepsEditRequested;
             _vm.BpmRampEditorChanged -= OnBpmRampEditorChanged;
-            _vm.RulerNoticeRaised -= OnRulerNoticeRaised;
+            _vm.RulerService.NoticeRaised -= OnRulerNoticeRaised;
         }
         CancelExpressionEdit();
         HideStepsBox();
@@ -106,7 +106,7 @@ public partial class TimelineView : UserControl
         _vm.PromptRequested += OnPromptRequested;
         _vm.BpmStepsEditRequested += OnBpmStepsEditRequested;
         _vm.BpmRampEditorChanged += OnBpmRampEditorChanged;
-        _vm.RulerNoticeRaised += OnRulerNoticeRaised;
+        _vm.RulerService.NoticeRaised += OnRulerNoticeRaised;
         ExprHelp.Text = TimelineViewModel.ExpressionHelp;
         SnapToggle.IsChecked = _vm.Snapper.Enabled;
         DivisionCombo.SelectedIndex = Array.IndexOf(Divisions, _vm.Snapper.BeatDivision);

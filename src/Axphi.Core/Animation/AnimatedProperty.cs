@@ -250,6 +250,12 @@ public sealed class AnimatedProperty<T> : IAnimatedProperty, IExpressionTarget, 
     private void EnsureSorted(ITimeResolver time)
     {
         if (!_dirty && _resolvedVersion == time.Version) return;
+        Sort(time);
+    }
+
+    // 与 EnsureSorted 分开: 排序用的 lambda 捕获局部变量, 闭包在方法开头就分配, 放在一起时每次求值都要分配一次
+    private void Sort(ITimeResolver time)
+    {
         int n = _keyframes.Count;
         var sorted = _keyframes.ToArray();
         var times = new double[n];

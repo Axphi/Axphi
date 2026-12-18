@@ -238,4 +238,50 @@ public sealed class SettingsTests
             File.Delete(path);
         }
     }
+
+    /// <summary>设置文件的格式 (字段名、枚举存名字、缩进、没设置过的触摸板习惯不写) 不变, 旧文件照常能读。</summary>
+    [TestMethod]
+    public void PreferencesFile_FormatIsStable()
+    {
+        string path = Path.Combine(Path.GetTempPath(), $"axphi-prefs-{Guid.NewGuid():N}.json");
+        try
+        {
+            var prefs = new Services.UserPreferences(path);
+            prefs.ReverseLineEditorWheel = true;
+            prefs.CoordinateUnit = CoordinateUnit.Pixels;
+            prefs.TempoDragMode = Services.TempoDragMode.FrozenGrid;
+            prefs.NoteCullScale = 2.5;
+            Assert.AreEqual(Expected.ReplaceLineEndings("\n"), File.ReadAllText(path).ReplaceLineEndings("\n"));
+
+            prefs.TrackpadMode = false;
+            StringAssert.Contains(File.ReadAllText(path), "\"trackpadMode\": false");
+
+            var reloaded = new Services.UserPreferences(path);
+            Assert.IsTrue(reloaded.ReverseLineEditorWheel);
+            Assert.AreEqual(CoordinateUnit.Pixels, reloaded.CoordinateUnit);
+            Assert.AreEqual(Services.TempoDragMode.FrozenGrid, reloaded.TempoDragMode);
+            Assert.AreEqual(2.5, reloaded.NoteCullScale);
+            Assert.IsFalse(reloaded.TrackpadMode);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    private const string Expected = """
+        {
+          "reverseLineEditorWheel": true,
+          "coordinateConvention": "Axphi",
+          "coordinateUnit": "Pixels",
+          "lineEditorWheelTicks": 2,
+          "lineEditorZoomStep": 1.1,
+          "shiftStepTicks": 16,
+          "parentingBehavior": "KeepPlacement",
+          "tempoDragMode": "FrozenGrid",
+          "groupDragSnap": "Grabbed",
+          "mathEasingLimitFactor": 10000,
+          "noteCullScale": 2.5
+        }
+        """;
 }

@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Axphi.Core.Animation;
@@ -10,6 +11,8 @@ namespace Axphi.Presentation.Services;
 /// <summary>
 /// 本机的使用习惯设置 (与工程无关, 所有工程共用): 存在 %APPDATA%/Axphi/preferences.json, 修改后立即保存。
 /// 没有文件路径时只在内存里 (测试、没有注入时的默认值)。
+/// <para>加一项设置: <see cref="PreferencesDto"/> 里加一个字段 (存的名字和默认值), 这里加一个属性 (读写那个字段, 用 <see cref="Set{T}"/>
+/// 等保存并通知; 有范围或是枚举的, 读文件时在 <see cref="Load"/> 里也校验一下)。设置页按同名转发通知, 见 SettingsViewModel。</para>
 /// </summary>
 public sealed class UserPreferences : ObservableObject
 {
@@ -35,13 +38,7 @@ public sealed class UserPreferences : ObservableObject
     public bool ReverseLineEditorWheel
     {
         get => _data.ReverseLineEditorWheel;
-        set
-        {
-            if (_data.ReverseLineEditorWheel == value) return;
-            _data.ReverseLineEditorWheel = value;
-            Save();
-            OnPropertyChanged();
-        }
+        set => Set(ref _data.ReverseLineEditorWheel, value);
     }
 
     public const int DefaultLineEditorWheelTicks = 2, MinLineEditorWheelTicks = 1, MaxLineEditorWheelTicks = 256;
@@ -57,18 +54,7 @@ public sealed class UserPreferences : ObservableObject
     public int LineEditorWheelTicks
     {
         get => _data.LineEditorWheelTicks;
-        set
-        {
-            value = Math.Clamp(value, MinLineEditorWheelTicks, MaxLineEditorWheelTicks);
-            if (_data.LineEditorWheelTicks == value)
-            {
-                OnPropertyChanged(); // 超出范围被夹住时, 让输入框显示夹住后的值
-                return;
-            }
-            _data.LineEditorWheelTicks = value;
-            Save();
-            OnPropertyChanged();
-        }
+        set => SetClamped(ref _data.LineEditorWheelTicks, Math.Clamp(value, MinLineEditorWheelTicks, MaxLineEditorWheelTicks));
     }
 
     /// <summary>
@@ -78,18 +64,7 @@ public sealed class UserPreferences : ObservableObject
     public double LineEditorZoomStep
     {
         get => _data.LineEditorZoomStep;
-        set
-        {
-            value = ClampOr(value, MinLineEditorZoomStep, MaxLineEditorZoomStep, DefaultLineEditorZoomStep, 3);
-            if (_data.LineEditorZoomStep == value)
-            {
-                OnPropertyChanged();
-                return;
-            }
-            _data.LineEditorZoomStep = value;
-            Save();
-            OnPropertyChanged();
-        }
+        set => SetClamped(ref _data.LineEditorZoomStep, ClampOr(value, MinLineEditorZoomStep, MaxLineEditorZoomStep, DefaultLineEditorZoomStep, 3));
     }
 
     public const int DefaultShiftStepTicks = 16, MinShiftStepTicks = 2, MaxShiftStepTicks = 256;
@@ -101,18 +76,7 @@ public sealed class UserPreferences : ObservableObject
     public int ShiftStepTicks
     {
         get => _data.ShiftStepTicks;
-        set
-        {
-            value = Math.Clamp(value, MinShiftStepTicks, MaxShiftStepTicks);
-            if (_data.ShiftStepTicks == value)
-            {
-                OnPropertyChanged(); // 超出范围被夹住时, 让输入框显示夹住后的值
-                return;
-            }
-            _data.ShiftStepTicks = value;
-            Save();
-            OnPropertyChanged();
-        }
+        set => SetClamped(ref _data.ShiftStepTicks, Math.Clamp(value, MinShiftStepTicks, MaxShiftStepTicks));
     }
 
     /// <summary>
@@ -123,18 +87,7 @@ public sealed class UserPreferences : ObservableObject
     public double MathEasingLimitFactor
     {
         get => _data.MathEasingLimitFactor;
-        set
-        {
-            value = ClampFactor(value);
-            if (_data.MathEasingLimitFactor == value)
-            {
-                OnPropertyChanged();
-                return;
-            }
-            _data.MathEasingLimitFactor = value;
-            Save();
-            OnPropertyChanged();
-        }
+        set => SetClamped(ref _data.MathEasingLimitFactor, ClampFactor(value));
     }
 
     private static double ClampFactor(double value) =>
@@ -169,12 +122,8 @@ public sealed class UserPreferences : ObservableObject
         get => _data.CoordinateConvention;
         set
         {
-            if (_data.CoordinateConvention == value || !Enum.IsDefined(value)) return;
-            _data.CoordinateConvention = value;
-            _coordinates = null;
-            Save();
-            OnPropertyChanged();
-            OnPropertyChanged(nameof(Coordinates));
+            _coordinates = null; // 先清掉: 收到通知的一方可能马上读 Coordinates
+            if (SetEnum(ref _data.CoordinateConvention, value)) OnPropertyChanged(nameof(Coordinates));
         }
     }
 
@@ -184,12 +133,8 @@ public sealed class UserPreferences : ObservableObject
         get => _data.CoordinateUnit;
         set
         {
-            if (_data.CoordinateUnit == value || !Enum.IsDefined(value)) return;
-            _data.CoordinateUnit = value;
-            _coordinates = null;
-            Save();
-            OnPropertyChanged();
-            OnPropertyChanged(nameof(Coordinates));
+            _coordinates = null; // 先清掉: 收到通知的一方可能马上读 Coordinates
+            if (SetEnum(ref _data.CoordinateUnit, value)) OnPropertyChanged(nameof(Coordinates));
         }
     }
 
@@ -200,13 +145,7 @@ public sealed class UserPreferences : ObservableObject
     public ParentingBehavior ParentingBehavior
     {
         get => _data.ParentingBehavior;
-        set
-        {
-            if (_data.ParentingBehavior == value || !Enum.IsDefined(value)) return;
-            _data.ParentingBehavior = value;
-            Save();
-            OnPropertyChanged();
-        }
+        set => SetEnum(ref _data.ParentingBehavior, value);
     }
 
     /// <summary>
@@ -216,18 +155,7 @@ public sealed class UserPreferences : ObservableObject
     public double NoteCullScale
     {
         get => _data.NoteCullScale;
-        set
-        {
-            value = ClampCullScale(value);
-            if (_data.NoteCullScale == value)
-            {
-                OnPropertyChanged(); // 超出范围被夹住时, 让输入框显示夹住后的值
-                return;
-            }
-            _data.NoteCullScale = value;
-            Save();
-            OnPropertyChanged();
-        }
+        set => SetClamped(ref _data.NoteCullScale, ClampCullScale(value));
     }
 
     private static double ClampCullScale(double value) =>
@@ -237,33 +165,43 @@ public sealed class UserPreferences : ObservableObject
     public TempoDragMode TempoDragMode
     {
         get => _data.TempoDragMode;
-        set
-        {
-            // 实时 A 在设置界面里不可选 (实验功能); 这里不拦, 测试还要用它
-            if (_data.TempoDragMode == value || !Enum.IsDefined(value)) return;
-            _data.TempoDragMode = value;
-            Save();
-            OnPropertyChanged();
-        }
+        // 实时 A 在设置界面里不可选 (实验功能); 这里不拦, 测试还要用它
+        set => SetEnum(ref _data.TempoDragMode, value);
     }
 
     /// <summary>拖动多个关键帧 (或 note) 时吸附哪一个: 只吸附抓着的那个 (默认), 或谁离吸附点近就吸谁 (见 <see cref="GroupTimeDrag"/>)。</summary>
     public GroupDragSnap GroupDragSnap
     {
         get => _data.GroupDragSnap;
-        set
-        {
-            if (_data.GroupDragSnap == value || !Enum.IsDefined(value)) return;
-            _data.GroupDragSnap = value;
-            Save();
-            OnPropertyChanged();
-        }
+        set => SetEnum(ref _data.GroupDragSnap, value);
     }
 
     private CoordinateDisplay? _coordinates;
 
     /// <summary>当前的坐标写法 (显示、输入、拖动数值时的换算)。设置变化时一起通知。</summary>
     public CoordinateDisplay Coordinates => _coordinates ??= new(CoordinateConvention, CoordinateUnit);
+
+    // ================= 写入一项设置: 变了就保存并通知 =================
+
+    /// <summary>值变了: 保存, 通知。返回是否变了。</summary>
+    private bool Set<T>(ref T field, T value, [CallerMemberName] string? name = null)
+    {
+        if (EqualityComparer<T>.Default.Equals(field, value)) return false;
+        field = value;
+        Save();
+        OnPropertyChanged(name);
+        return true;
+    }
+
+    /// <summary>已经夹到范围内的值: 没变时也通知 (超出范围被夹住时, 让输入框显示夹住后的值)。</summary>
+    private void SetClamped<T>(ref T field, T value, [CallerMemberName] string? name = null)
+    {
+        if (!Set(ref field, value, name)) OnPropertyChanged(name);
+    }
+
+    /// <summary>枚举: 不认识的值 (不是定义过的成员) 忽略。返回是否变了。</summary>
+    private bool SetEnum<T>(ref T field, T value, [CallerMemberName] string? name = null) where T : struct, Enum =>
+        Enum.IsDefined(value) && Set(ref field, value, name);
 
     /// <summary>读取设置。文件不存在、读不了或损坏时用默认值 (不阻止启动)。</summary>
     private void Load()
@@ -308,49 +246,50 @@ public sealed class UserPreferences : ObservableObject
     }
 }
 
+/// <summary>设置文件的内容 (字段名就是文件里的名字)。用字段, 好让 <see cref="UserPreferences"/> 的属性直接 ref 写入。</summary>
 internal sealed class PreferencesDto
 {
     [JsonPropertyName("reverseLineEditorWheel")]
-    public bool ReverseLineEditorWheel { get; set; }
+    public bool ReverseLineEditorWheel;
 
     /// <summary>null: 没设置过, 按系统取默认值。</summary>
     [JsonPropertyName("trackpadMode")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public bool? TrackpadMode { get; set; }
+    public bool? TrackpadMode;
 
     [JsonPropertyName("coordinateConvention")]
-    public CoordinateConvention CoordinateConvention { get; set; }
+    public CoordinateConvention CoordinateConvention;
 
     [JsonPropertyName("coordinateUnit")]
-    public CoordinateUnit CoordinateUnit { get; set; }
+    public CoordinateUnit CoordinateUnit;
 
     /// <summary>鼠标滚轮每格的刻度数。旧版本的 "lineEditorWheelStep" (像素) 不再读取, 见 <see cref="UserPreferences.LineEditorWheelTicks"/>。</summary>
     [JsonPropertyName("lineEditorWheelTicks")]
-    public int LineEditorWheelTicks { get; set; } = UserPreferences.DefaultLineEditorWheelTicks;
+    public int LineEditorWheelTicks = UserPreferences.DefaultLineEditorWheelTicks;
 
     [JsonPropertyName("lineEditorZoomStep")]
-    public double LineEditorZoomStep { get; set; } = UserPreferences.DefaultLineEditorZoomStep;
+    public double LineEditorZoomStep = UserPreferences.DefaultLineEditorZoomStep;
 
     [JsonPropertyName("shiftStepTicks")]
-    public int ShiftStepTicks { get; set; } = UserPreferences.DefaultShiftStepTicks;
+    public int ShiftStepTicks = UserPreferences.DefaultShiftStepTicks;
 
     [JsonPropertyName("parentingBehavior")]
-    public ParentingBehavior ParentingBehavior { get; set; }
+    public ParentingBehavior ParentingBehavior;
 
     [JsonPropertyName("tempoDragMode")]
-    public TempoDragMode TempoDragMode { get; set; }
+    public TempoDragMode TempoDragMode;
 
     [JsonPropertyName("groupDragSnap")]
-    public GroupDragSnap GroupDragSnap { get; set; }
+    public GroupDragSnap GroupDragSnap;
 
     [JsonPropertyName("mathEasingLimitFactor")]
-    public double MathEasingLimitFactor { get; set; } = MathEasing.DefaultLimitFactor;
+    public double MathEasingLimitFactor = MathEasing.DefaultLimitFactor;
 
     [JsonPropertyName("noteCullScale")]
-    public double NoteCullScale { get; set; } = SceneMetrics.DefaultCullScale;
+    public double NoteCullScale = SceneMetrics.DefaultCullScale;
 }
 
 /// <remarks>枚举存成名字 ("Screen"、"Pixels"), 方便手改。</remarks>
-[JsonSourceGenerationOptions(WriteIndented = true, UseStringEnumConverter = true)]
+[JsonSourceGenerationOptions(WriteIndented = true, UseStringEnumConverter = true, IncludeFields = true)]
 [JsonSerializable(typeof(PreferencesDto))]
 internal sealed partial class PreferencesJsonContext : JsonSerializerContext;

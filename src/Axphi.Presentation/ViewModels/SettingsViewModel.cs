@@ -31,48 +31,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         if (registry is not null) registry.Changed += (_, _) => RefreshKeybindingConflicts();
         Preview = preview;
         Preferences = preferences ?? new UserPreferences();
-        Preferences.PropertyChanged += (_, e) =>
-        {
-            switch (e.PropertyName)
-            {
-                case nameof(UserPreferences.ReverseLineEditorWheel):
-                    OnPropertyChanged(nameof(ReverseLineEditorWheel));
-                    break;
-                case nameof(UserPreferences.LineEditorWheelTicks):
-                    OnPropertyChanged(nameof(LineEditorWheelTicks));
-                    OnPropertyChanged(nameof(LineEditorWheelTicksText));
-                    break;
-                case nameof(UserPreferences.LineEditorZoomStep):
-                    OnPropertyChanged(nameof(LineEditorZoomStep));
-                    break;
-                case nameof(UserPreferences.TrackpadMode):
-                    OnPropertyChanged(nameof(TrackpadMode));
-                    break;
-                case nameof(UserPreferences.ShiftStepTicks):
-                    OnPropertyChanged(nameof(ShiftStepTicks));
-                    break;
-                case nameof(UserPreferences.MathEasingLimitFactor):
-                    OnPropertyChanged(nameof(SelectedMathEasingLimit));
-                    break;
-                case nameof(UserPreferences.CoordinateConvention):
-                    OnPropertyChanged(nameof(SelectedCoordinateConvention));
-                    OnPropertyChanged(nameof(CoordinateExample));
-                    break;
-                case nameof(UserPreferences.CoordinateUnit):
-                    OnPropertyChanged(nameof(SelectedCoordinateUnit));
-                    OnPropertyChanged(nameof(CoordinateExample));
-                    break;
-                case nameof(UserPreferences.ParentingBehavior):
-                    OnPropertyChanged(nameof(SelectedParentingBehavior));
-                    break;
-                case nameof(UserPreferences.TempoDragMode):
-                    OnPropertyChanged(nameof(SelectedTempoDragMode));
-                    break;
-                case nameof(UserPreferences.GroupDragSnap):
-                    OnPropertyChanged(nameof(SelectedGroupDragSnap));
-                    break;
-            }
-        };
+        Preferences.PropertyChanged += (_, e) => OnPreferenceChanged(e.PropertyName);
         _editKeybindings = editKeybindings;
         // 撤销、重做、换工程后刷新
         session.ChartChanged += (_, _) =>
@@ -202,6 +161,29 @@ public sealed partial class SettingsViewModel : ObservableObject
     // ================= 编辑器 (本机) =================
 
     public UserPreferences Preferences { get; }
+
+    /// <summary>
+    /// 本机设置变了: 这里同名的属性 (直接转发的开关、数值) 和 "Selected + 同名" 的下拉选项跟着通知;
+    /// 名字对不上的派生属性单独列出。加一项设置时按这个命名就不用改这里。
+    /// </summary>
+    private void OnPreferenceChanged(string? name)
+    {
+        if (string.IsNullOrEmpty(name)) return;
+        OnPropertyChanged(name);
+        OnPropertyChanged("Selected" + name);
+        switch (name)
+        {
+            case nameof(UserPreferences.LineEditorWheelTicks):
+                OnPropertyChanged(nameof(LineEditorWheelTicksText));
+                break;
+            case nameof(UserPreferences.MathEasingLimitFactor):
+                OnPropertyChanged(nameof(SelectedMathEasingLimit));
+                break;
+            case nameof(UserPreferences.Coordinates):
+                OnPropertyChanged(nameof(CoordinateExample));
+                break;
+        }
+    }
 
     /// <summary>判定线编辑区: 反转滚轮拖动时间的方向 (向下滚 = 往后)。</summary>
     public bool ReverseLineEditorWheel

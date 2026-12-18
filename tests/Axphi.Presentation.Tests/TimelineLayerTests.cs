@@ -296,6 +296,57 @@ public sealed class TimelineLayerTests
     }
 
     [TestMethod]
+    public void FakeNoteRow_ClickTogglesCheckbox_OneUndoPerClick_KeyframesWhenAnimated()
+    {
+        var (s, t, line) = Create();
+        var a = new Note(NoteKind.Tap, TimeRef.Beat(1));
+        s.Execute(new AddNotesCommand([(line, a)]));
+        t.Notes.Set([a]);
+        var fake = t.Rows.OfType<PropertyRow>().Single(r => r.NoteOwner is not null && r.Id == "fake");
+        double y = CenterY(t, fake);
+
+        // 数值是一个开关 (勾选框 + 开 / 关), 不是输入框
+        var slot = t.ValueSlots(fake).Single();
+        Assert.IsFalse(slot.Toggle);
+        Assert.AreEqual("关", slot.Number);
+        var host = Fakes.HostOf(t);
+        int undo = s.History.UndoCount;
+        // 点在勾选框上
+        double boxX = slot.X - HeaderValueSlot.ToggleBoxWidth / 2;
+        Assert.AreEqual(HeaderZone.Value0, t.HitTestHeader(boxX, y).Zone);
+        t.HeaderPointerPressed(boxX, y, InputModifiers.None, PointerButton.Left, 1);
+        t.HeaderPointerReleased(boxX, y, InputModifiers.None);
+        Assert.IsTrue(a.Properties.IsFake.InitialValue, "单击切换");
+        Assert.AreEqual(undo + 1, s.History.UndoCount, "一次一步撤销");
+        Assert.IsTrue(t.ValueSlots(fake).Single().Toggle);
+        // 点在文字上: 再切回来
+        double textX = slot.X + 2;
+        t.HeaderPointerPressed(textX, y, InputModifiers.None, PointerButton.Left, 1);
+        t.HeaderPointerReleased(textX, y, InputModifiers.None);
+        Assert.IsFalse(a.Properties.IsFake.InitialValue);
+        Assert.AreEqual(undo + 2, s.History.UndoCount);
+        s.History.Undo();
+        Assert.IsTrue(a.Properties.IsFake.InitialValue);
+        s.History.Undo();
+
+        // 有关键帧时: 在游标处写 / 改关键帧 (同别的属性)
+        t.Playhead.Ms = 0;
+        t.ToggleKeyframeAtPlayhead(fake);
+        Assert.HasCount(1, a.Properties.IsFake.Keyframes);
+        t.Playhead.Ms = 2000;
+        t.HeaderPointerPressed(textX, y, InputModifiers.None, PointerButton.Left, 1);
+        t.HeaderPointerReleased(textX, y, InputModifiers.None);
+        Assert.HasCount(2, a.Properties.IsFake.Keyframes, "游标处新建关键帧");
+        Assert.IsTrue(a.Properties.IsFake.Keyframes[1].Value);
+        Assert.IsFalse(a.Properties.IsFake.Keyframes[0].Value);
+        t.HeaderPointerPressed(textX, y, InputModifiers.None, PointerButton.Left, 1);
+        t.HeaderPointerReleased(textX, y, InputModifiers.None);
+        Assert.HasCount(2, a.Properties.IsFake.Keyframes, "游标处已有关键帧: 改它");
+        Assert.IsFalse(a.Properties.IsFake.Keyframes[1].Value);
+        CollectionAssert.DoesNotContain(host.Calls, nameof(FakeTimelineHost.EditValue), "没有弹出输入框");
+    }
+
+    [TestMethod]
     public void NoteRow_ListsAllNotes_ClickDragTailMarquee_LikeOldVersion()
     {
         var (s, t, line) = Create();

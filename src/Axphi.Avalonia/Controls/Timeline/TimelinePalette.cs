@@ -27,6 +27,11 @@ internal static class TimelinePalette
     public static readonly IBrush TextDim = Brush("#8A8A8A");
     public static readonly IBrush Value = Brush("#4DA3FF");
     public static readonly IBrush Accent = Brush("#4DA3FF");
+
+    /// <summary>轨道头上开关 (假 note 等布尔属性) 的勾选框: 关时的边框, 开时的白勾 (以框的左上角为原点)。</summary>
+    public static readonly IPen ToggleBoxBorder = Pen("#8A8A8A", 1);
+    public static readonly IPen ToggleCheckPen = new ImmutablePen(Brushes.White, 1.8, lineCap: PenLineCap.Round, lineJoin: PenLineJoin.Round);
+    public static readonly Geometry ToggleCheck = Geometry.Parse("M 2.8,6.2 L 5.1,8.6 L 9.4,3.6");
     public static readonly IBrush AccentFaint = Brush("#264DA3FF");
     public static readonly IBrush Keyframe = Brush("#BDBDBD");
     public static readonly IBrush KeyframeSelected = Brush("#4DA3FF");

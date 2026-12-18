@@ -34,9 +34,6 @@ public sealed partial class TimelineViewModel
         "value 原值 · time 毫秒 · sec 秒 · beat 拍 · bpm · self / thisLine / parent · line(\"名字\").rotation · at(\"position\", 毫秒)\n" +
         "vec(x, y) add sub mul div lerp clamp len rotate · 多行时用 return · Ctrl+Enter 确定, Esc 取消";
 
-    /// <summary>请求视图打开某表达式行的编辑框。</summary>
-    public event EventHandler<ExpressionRow>? ExpressionEditRequested;
-
     /// <summary>属性有表达式 (启用, 或停用但还有文本)。</summary>
     public static bool HasExpression(IExpressionTarget target) =>
         target.ExpressionEnabled || !string.IsNullOrWhiteSpace(target.ExpressionText);
@@ -167,7 +164,7 @@ public sealed partial class TimelineViewModel
     /// <summary>请求打开某属性的表达式编辑框 (属性行可见且有表达式时)。</summary>
     public void RequestExpressionEdit(IAnimatedProperty property)
     {
-        if (ExpressionRowOf(property) is { } er) ExpressionEditRequested?.Invoke(this, er);
+        if (ExpressionRowOf(property) is { } er) Host?.EditExpression(er);
     }
 
     /// <summary>右键菜单里的表达式项 (属性行、表达式行)。</summary>

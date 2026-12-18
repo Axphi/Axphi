@@ -85,6 +85,8 @@ public sealed partial class TimelineViewModel : ObservableObject
             Invalidate();
         };
         rulers.DraftChanged += (_, _) => Invalidate();
+        // 创建 / 删除尺子等的简短提示: 和设置父级的警告走同一个通道
+        rulers.NoticeRaised += (_, message) => Host?.ShowNotice(new TimelineNotice(message, NoticeLevel.Hint));
         // 拖动把手的时候确定 / 取消了创建尺子: 结束拖动
         rulers.HandleDragInterrupted += (_, _) => CancelInteraction();
         selection.Changed += (_, _) => OnSelectionChanged();
@@ -170,11 +172,10 @@ public sealed partial class TimelineViewModel : ObservableObject
     /// <summary>需要重绘。</summary>
     public event EventHandler? Invalidated;
 
-    /// <summary>请求视图在某行上显示改名输入框。</summary>
-    public event EventHandler<TimelineRow>? RenameRequested;
-
-    /// <summary>请求视图在某属性行的某个分量上显示数值输入框。</summary>
-    public event EventHandler<(PropertyRow Row, int Component)>? ValueEditRequested;
+    /// <summary>
+    /// 视图: 显示输入框、编辑框、菜单、提示 (见 <see cref="ITimelineHost"/>)。视图绑定时设置, 解除绑定时清掉; 没有时这些请求被忽略。
+    /// </summary>
+    public ITimelineHost? Host { get; set; }
 
     public void Invalidate() => Invalidated?.Invoke(this, EventArgs.Empty);
 
@@ -926,7 +927,7 @@ public sealed partial class TimelineViewModel : ObservableObject
     private void RenameSelection()
     {
         var row = Rows.FirstOrDefault(r => IsSelected(r));
-        if (row is not null) RenameRequested?.Invoke(this, row);
+        if (row is not null) Host?.EditName(row);
     }
 
     public void Rename(TimelineRow row, string name)

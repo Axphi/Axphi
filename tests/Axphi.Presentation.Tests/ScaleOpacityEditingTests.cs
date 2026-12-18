@@ -104,7 +104,7 @@ public sealed class ScaleOpacityEditingTests
         var scale = s.Chart.Lines[0].Properties.Scale;
         double y = CenterY(t, row);
         bool editRequested = false;
-        t.ValueEditRequested += (_, _) => editRequested = true;
+        Fakes.HostOf(t).OnEditValue += (_, _) => editRequested = true;
 
         Click(t, ValueX(t, row, HeaderZone.Value1), y);
         Assert.AreEqual(new Vec2(1, -1), scale.InitialValue, "单击 Y 分量: 翻转");
@@ -396,7 +396,7 @@ public sealed class ScaleOpacityEditingTests
         t.MeasureText = (text, size) => text.Length * 8;
         var row = Row(t, "rotation");
         bool edit = false;
-        t.ValueEditRequested += (_, _) => edit = true;
+        Fakes.HostOf(t).OnEditValue += (_, _) => edit = true;
         Click(t, t.Layout.ValueX + 100, CenterY(t, row));
         Assert.IsFalse(edit, "点在数值文字外面不进入输入");
         Click(t, t.Layout.ValueX + 4, CenterY(t, row));

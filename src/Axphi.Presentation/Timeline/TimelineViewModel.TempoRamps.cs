@@ -66,12 +66,6 @@ public sealed partial class TimelineViewModel
     private TempoKeyframe? _rampHover;
     private TempoKeyframe? _rampEditor;
 
-    /// <summary>请求视图在连接条的数字上显示输入框 (改等分数)。</summary>
-    public event EventHandler<BpmStepsEdit>? BpmStepsEditRequested;
-
-    /// <summary>请求视图打开 (或关闭: null) 采样方式编辑框。</summary>
-    public event EventHandler<TempoRamp?>? BpmRampEditorChanged;
-
     private PropertyRow? BpmRow => Rows.OfType<PropertyRow>().FirstOrDefault(r => ReferenceEquals(r.Property, Chart.TempoProperty));
 
     /// <summary>从 <paramref name="key"/> 开始的曲线段 (关键帧已不在了、或已不是曲线时为 null)。</summary>
@@ -309,7 +303,7 @@ public sealed partial class TimelineViewModel
         if (RampOf(start) is not { } ramp) return;
         _rampEditor = start;
         Invalidate();
-        BpmRampEditorChanged?.Invoke(this, ramp);
+        Host?.ShowBpmRampEditor(ramp);
     }
 
     /// <summary>关闭采样方式编辑框。</summary>
@@ -319,7 +313,7 @@ public sealed partial class TimelineViewModel
         if (_rampEditor is null) return;
         _rampEditor = null;
         Invalidate();
-        BpmRampEditorChanged?.Invoke(this, null);
+        Host?.ShowBpmRampEditor(null);
     }
 
     /// <summary>
@@ -342,7 +336,7 @@ public sealed partial class TimelineViewModel
         var bar = BpmRampBars().FirstOrDefault(b => ReferenceEquals(b.Ramp.From, ramp.From));
         if (bar is null) return;
         double w = Math.Max(bar.LabelWidth, 36);
-        BpmStepsEditRequested?.Invoke(this, new BpmStepsEdit(ramp.From, (bar.X0 + bar.X1) / 2 - w / 2, bar.Top + bar.Height / 2, w, bar.Height,
+        Host?.EditBpmSteps(new BpmStepsEdit(ramp.From, (bar.X0 + bar.X1) / 2 - w / 2, bar.Top + bar.Height / 2, w, bar.Height,
             ramp.Steps.ToString(CultureInfo.InvariantCulture)));
     }
 
@@ -443,7 +437,7 @@ public sealed partial class TimelineViewModel
         if (_rampEditor is not null)
         {
             _rampEditor = null;
-            BpmRampEditorChanged?.Invoke(this, null);
+            Host?.ShowBpmRampEditor(null);
         }
     }
 }

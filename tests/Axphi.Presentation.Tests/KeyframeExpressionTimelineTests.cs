@@ -62,7 +62,7 @@ public sealed class KeyframeExpressionTimelineTests
         var (_, t, rot) = Create();
         var row = Prop(t, "rotation");
         KeyframeExpressionEdit? requested = null;
-        t.KeyframeExpressionEditRequested += (_, e) => requested = e;
+        Fakes.HostOf(t).OnEditKeyframeExpression += e => requested = e;
 
         var actions = t.GraphContextActions(t.MsToX(1000), CenterY(t, row));
         var edit = Find(actions, "编辑关键帧表达式…");
@@ -82,7 +82,7 @@ public sealed class KeyframeExpressionTimelineTests
         SetMiddle(s, rot, Middle(rot) with { InValue = 30 });
         var row = Prop(t, "rotation");
         KeyframeExpressionEdit? requested = null;
-        t.KeyframeExpressionEditRequested += (_, e) => requested = e;
+        Fakes.HostOf(t).OnEditKeyframeExpression += e => requested = e;
         var actions = t.GraphContextActions(t.MsToX(1000), CenterY(t, row));
         Assert.IsFalse(actions.Any(a => a.Header == "编辑关键帧表达式…"));
         Find(actions, "编辑关键帧表达式 (进入值)…").Execute!();

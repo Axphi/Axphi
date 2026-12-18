@@ -126,8 +126,8 @@ public sealed class SplitKeyframeRowTests
         var row = Prop(t, "rotation");
         (PropertyRow Row, int Component)? inEdit = null;
         bool outEdit = false;
-        t.InValueEditRequested += (_, e) => inEdit = e;
-        t.ValueEditRequested += (_, _) => outEdit = true;
+        Fakes.HostOf(t).OnEditInValue += (r, c) => inEdit = (r, c);
+        Fakes.HostOf(t).OnEditValue += (_, _) => outEdit = true;
         double y = CenterY(t, row);
         t.HeaderPointerPressed(InX, y, InputModifiers.None, PointerButton.Left, 1);
         t.HeaderPointerReleased(InX, y, InputModifiers.None);

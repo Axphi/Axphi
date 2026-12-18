@@ -82,7 +82,7 @@ public sealed class BpmRampTimelineTests
         var e = Create(Easing.Linear);
         var bar = e.T.BpmRampBars().Single();
         BpmStepsEdit? request = null;
-        e.T.BpmStepsEditRequested += (_, r) => request = r;
+        Fakes.HostOf(e.T).OnEditBpmSteps += r => request = r;
 
         double nx = bar.LabelX + bar.LabelWidth / 2;
         Assert.AreEqual(BpmRampZone.Number, e.T.HitTestBpmRamp(nx, e.Y)!.Value.Zone);
@@ -176,7 +176,7 @@ public sealed class BpmRampTimelineTests
     {
         var e = Create(Easing.Linear, steps: 4);
         TempoRamp? opened = null;
-        e.T.BpmRampEditorChanged += (_, r) => opened = r;
+        Fakes.HostOf(e.T).OnShowBpmRampEditor += r => opened = r;
         e.T.OpenBpmRampEditor(e.A);
         Assert.AreSame(e.A, opened!.From);
         Assert.AreSame(e.A, e.T.BpmRampEditorRamp!.From);
@@ -243,7 +243,7 @@ public sealed class BpmRampTimelineTests
         Assert.AreEqual(64, e.First.Steps);
 
         TempoRamp? opened = null;
-        e.T.BpmRampEditorChanged += (_, r) => opened = r;
+        Fakes.HostOf(e.T).OnShowBpmRampEditor += r => opened = r;
         Find(e.T.GraphContextActions(bar.X0 + 10, e.Y), "下和 ↔ 上和").Execute!();
         Assert.IsNotNull(opened);
 
@@ -258,7 +258,7 @@ public sealed class BpmRampTimelineTests
         var e = Create(Easing.Linear);
         var bar = e.T.BpmRampBars().Single();
         TempoRamp? opened = null;
-        e.T.BpmRampEditorChanged += (_, r) => opened = r;
+        Fakes.HostOf(e.T).OnShowBpmRampEditor += r => opened = r;
         e.T.GraphPointerPressed(bar.X0 + 10, e.Y, InputModifiers.None, PointerButton.Left, 2);
         e.T.GraphPointerReleased(bar.X0 + 10, e.Y, InputModifiers.None);
         Assert.AreSame(e.A, opened!.From);

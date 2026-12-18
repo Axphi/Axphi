@@ -38,7 +38,7 @@ public sealed class TimelineExpressionTests
         var (s, t, line) = Create();
         var rot = Prop(t, "rotation");
         ExpressionRow? requested = null;
-        t.ExpressionEditRequested += (_, r) => requested = r;
+        Fakes.HostOf(t).OnEditExpression += r => requested = r;
         int rowsBefore = t.Rows.Count;
 
         t.HeaderPointerPressed(KeyframeToggleX(t), CenterY(t, rot), InputModifiers.Alt, PointerButton.Left, 1);
@@ -257,7 +257,7 @@ public sealed class TimelineExpressionTests
         s.Execute(new SetExpressionCommand(line.Properties.Rotation, true, "value"));
         var er = t.ExpressionRowOf(line.Properties.Rotation)!;
         ExpressionRow? requested = null;
-        t.ExpressionEditRequested += (_, r) => requested = r;
+        Fakes.HostOf(t).OnEditExpression += r => requested = r;
 
         t.GraphPointerPressed(300, CenterY(t, er), InputModifiers.None, PointerButton.Left, 1);
         Assert.IsNull(t.Marquee);

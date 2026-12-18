@@ -30,9 +30,6 @@ public sealed partial class TimelineViewModel
         "value 关键帧里存的值 · time 毫秒 · sec 秒 · beat 拍 · bpm · self / thisLine / parent · line(\"名字\").rotation\n" +
         "两个关键帧之间按缓动混合两端在当前时刻的结果 · 多行时用 return · Ctrl+Enter 确定, Esc 取消";
 
-    /// <summary>请求视图打开关键帧表达式的编辑框。</summary>
-    public event EventHandler<KeyframeExpressionEdit>? KeyframeExpressionEditRequested;
-
     /// <summary>属性 (当前可见的行里) 的属性行。</summary>
     public PropertyRow? PropertyRowOf(IAnimatedProperty property) =>
         Rows.OfType<PropertyRow>().FirstOrDefault(r => ReferenceEquals(r.Property, property));
@@ -51,7 +48,7 @@ public sealed partial class TimelineViewModel
         // 属性行滚进可见区域 (编辑框盖在它下面)
         if (row.Top < ScrollY) ScrollTo(y: row.Top);
         else if (row.Bottom > ScrollY + ViewportHeight) ScrollTo(y: row.Bottom - ViewportHeight);
-        KeyframeExpressionEditRequested?.Invoke(this, new KeyframeExpressionEdit(row, keyframe, inSlot));
+        Host?.EditKeyframeExpression(new KeyframeExpressionEdit(row, keyframe, inSlot));
     }
 
     /// <summary>编辑框里的初始文本。</summary>

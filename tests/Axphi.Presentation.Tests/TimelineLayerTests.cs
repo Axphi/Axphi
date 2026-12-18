@@ -596,7 +596,7 @@ public sealed class TimelineLayerTests
 
         // 点击父级列 (松开时) 请求下拉; 选 "无"
         LineRow? requested = null;
-        t.ParentMenuRequested += (_, r) => requested = r;
+        Fakes.HostOf(t).OnShowParentMenu += r => requested = r;
         double mx = t.Layout.ValueX + 10;
         Assert.AreEqual(HeaderZone.ParentMenu, t.HitTestHeader(mx, CenterY(t, RowOf(t, line2))).Zone);
         t.HeaderPointerPressed(mx, CenterY(t, RowOf(t, line2)), InputModifiers.None, PointerButton.Left, 1);

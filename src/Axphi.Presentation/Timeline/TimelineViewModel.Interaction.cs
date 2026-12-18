@@ -293,19 +293,16 @@ public sealed partial class TimelineViewModel
     /// </summary>
     public double TakePointerCorrection() => (Gesture as KeyframeDragGesture)?.TakePointerCorrection() ?? 0;
 
-    /// <summary>请求视图在音频行的偏移或音量上显示数值输入框。</summary>
-    public event EventHandler<HeaderZone>? AudioValueEditRequested;
-
-    internal void RequestAudioValueEdit(HeaderZone zone) => AudioValueEditRequested?.Invoke(this, zone);
+    internal void RequestAudioValueEdit(HeaderZone zone) => Host?.EditAudioValue(zone);
 
     /// <summary>请求视图在属性行的数值 (第 <paramref name="component"/> 个分量, -1 表示整个值) 上显示输入框。</summary>
-    internal void RequestValueEdit(PropertyRow row, int component) => ValueEditRequested?.Invoke(this, (row, component));
+    internal void RequestValueEdit(PropertyRow row, int component) => Host?.EditValue(row, component);
 
     /// <summary>请求视图在游标处双向关键帧的进入值上显示输入框。</summary>
-    internal void RequestInValueEdit(PropertyRow row, int component) => InValueEditRequested?.Invoke(this, (row, component));
+    internal void RequestInValueEdit(PropertyRow row, int component) => Host?.EditInValue(row, component);
 
     /// <summary>请求视图在判定线行的父级列弹出父级菜单。</summary>
-    internal void RequestParentMenu(LineRow row) => ParentMenuRequested?.Invoke(this, row);
+    internal void RequestParentMenu(LineRow row) => Host?.ShowParentMenu(row);
 
     // ================= 轨道头 =================
 
@@ -482,7 +479,7 @@ public sealed partial class TimelineViewModel
             case HeaderZone.Name:
                 if (hit.Row is ExpressionRow exprRow)
                 {
-                    if (clickCount >= 2) ExpressionEditRequested?.Invoke(this, exprRow);
+                    if (clickCount >= 2) Host?.EditExpression(exprRow);
                     return;
                 }
                 bool toggle = mods.HasFlag(InputModifiers.Ctrl), range = mods.HasFlag(InputModifiers.Shift);
@@ -494,7 +491,7 @@ public sealed partial class TimelineViewModel
                 }
                 if (clickCount >= 2)
                 {
-                    RenameRequested?.Invoke(this, hit.Row);
+                    Host?.EditName(hit.Row);
                     return;
                 }
                 if (toggle || range || !IsSelected(hit.Row)) SelectRow(hit.Row, toggle, range);
@@ -709,7 +706,7 @@ public sealed partial class TimelineViewModel
         if (row is ExpressionRow exprRow)
         {
             // 表达式行: 点击文本区域打开编辑框
-            ExpressionEditRequested?.Invoke(this, exprRow);
+            Host?.EditExpression(exprRow);
             return;
         }
         if (row is LineRow lr && !toggle && TryBeginLayerBarDrag(lr, x, y, add, clickCount)) return;
@@ -914,7 +911,7 @@ public sealed partial class TimelineViewModel
             new("新建判定线", () => NewLineCommand.Execute(null)),
             new("新建线组", () => NewGroupCommand.Execute(null)),
             TimelineAction.Separator,
-            new("重命名", () => { if (row is LineRow or GroupRow) RenameRequested?.Invoke(this, row); }, row is LineRow or GroupRow),
+            new("重命名", () => { if (row is LineRow or GroupRow) Host?.EditName(row); }, row is LineRow or GroupRow),
             new("删除", () => DeleteSelectionCommand.Execute(null), CanDeleteSelection()),
             TimelineAction.Separator,
             new("编组", () => GroupSelectionCommand.Execute(null), hasNodes),

@@ -13,9 +13,6 @@ namespace Axphi.Presentation.Timeline;
 /// </summary>
 public sealed partial class TimelineViewModel
 {
-    /// <summary>请求视图在属性行的进入值 (第几个分量) 上显示输入框。</summary>
-    public event EventHandler<(PropertyRow Row, int Component)>? InValueEditRequested;
-
     /// <summary>
     /// 游标处的双向关键帧 (属性行的数值区要分成 "进入值 → 离开值" 时); 不是双向的、属性不支持双向 (离散类型、BPM)
     /// 或表达式启用 (显示的是表达式的结果) 时为 null。
@@ -191,7 +188,7 @@ public sealed partial class TimelineViewModel
         else if (row.Bottom > ScrollY + ViewportHeight) ScrollTo(y: row.Bottom - ViewportHeight);
         // 参照的属性行 (找不到时退回第一行, 那时按属性本身的单位显示)
         ValueDisplay display = row is PropertyRow pr && ReferenceEquals(pr.Property, prop) ? DisplayOf(pr) : ValueFormat.UnitOf(prop);
-        PromptRequested?.Invoke(this, new TimelinePrompt(row, ValueFormat.EditText(current, -1, display),
+        Host?.ShowPrompt(new TimelinePrompt(row, ValueFormat.EditText(current, -1, display),
             "进入值: 到达这一时刻之前的值 (这一时刻起是离开值, 即游标停在这里时显示的值)",
             text =>
             {

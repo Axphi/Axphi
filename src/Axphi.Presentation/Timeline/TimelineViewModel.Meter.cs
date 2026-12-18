@@ -35,9 +35,6 @@ public sealed partial class TimelineViewModel
     /// <summary>时间线用的拍号表: 平时是谱面的; 拖动 BPM 关键帧时是按冻结的尺子 (<see cref="Rulers"/>) 解析的副本。</summary>
     public MeterMap Meters => Grid.Meters;
 
-    /// <summary>请求视图显示输入框 (输入拍号、连音的等分数)。</summary>
-    public event EventHandler<TimelinePrompt>? PromptRequested;
-
     private double PlayheadBeatValue => Rulers.ToLocal(RulerId.Beat, Playhead.Ms);
 
     /// <summary>游标处的拍号。</summary>
@@ -374,7 +371,7 @@ public sealed partial class TimelineViewModel
         if (Rows.OfType<MeterRow>().FirstOrDefault() is not { } row) return;
         if (row.Top < ScrollY) ScrollTo(y: row.Top);
         else if (row.Bottom > ScrollY + ViewportHeight) ScrollTo(y: row.Bottom - ViewportHeight);
-        PromptRequested?.Invoke(this, new TimelinePrompt(row, text, hint, commit));
+        Host?.ShowPrompt(new TimelinePrompt(row, text, hint, commit));
     }
 
     // ================= N 连音 =================

@@ -16,7 +16,7 @@ namespace Axphi.Views;
 /// 时间线面板: 组合时间尺、轨道头、关键帧区域三个自绘控件, 同步滚动条,
 /// 管理浮动输入框 (改名、输入数值、编辑表达式) 和右键菜单。
 /// </summary>
-public partial class TimelineView : UserControl
+public partial class TimelineView : UserControl, ITimelineHost
 {
     /// <summary>吸附细分 (每拍几份): 只有 2 的幂。三连音等连音用拍号行 / 拍尺右键的"变成连音"生成派生尺子。</summary>
     private static readonly int[] Divisions = [1, 2, 4, 8, 16, 32];
@@ -73,18 +73,7 @@ public partial class TimelineView : UserControl
         if (_vm is not null)
         {
             _vm.Invalidated -= OnInvalidated;
-            _vm.RenameRequested -= OnRenameRequested;
-            _vm.ValueEditRequested -= OnValueEditRequested;
-            _vm.InValueEditRequested -= OnInValueEditRequested;
-            _vm.AudioValueEditRequested -= OnAudioValueEditRequested;
-            _vm.ParentMenuRequested -= OnParentMenuRequested;
-            _vm.ParentWarningRaised -= OnParentWarningRaised;
-            _vm.ExpressionEditRequested -= OnExpressionEditRequested;
-            _vm.KeyframeExpressionEditRequested -= OnKeyframeExpressionEditRequested;
-            _vm.PromptRequested -= OnPromptRequested;
-            _vm.BpmStepsEditRequested -= OnBpmStepsEditRequested;
-            _vm.BpmRampEditorChanged -= OnBpmRampEditorChanged;
-            _vm.RulerService.NoticeRaised -= OnRulerNoticeRaised;
+            if (ReferenceEquals(_vm.Host, this)) _vm.Host = null;
         }
         CancelExpressionEdit();
         HideStepsBox();
@@ -95,18 +84,7 @@ public partial class TimelineView : UserControl
 
         _vm.HeaderWidth = Root.ColumnDefinitions[0].Width.Value;
         _vm.Invalidated += OnInvalidated;
-        _vm.RenameRequested += OnRenameRequested;
-        _vm.ValueEditRequested += OnValueEditRequested;
-        _vm.InValueEditRequested += OnInValueEditRequested;
-        _vm.AudioValueEditRequested += OnAudioValueEditRequested;
-        _vm.ParentMenuRequested += OnParentMenuRequested;
-        _vm.ParentWarningRaised += OnParentWarningRaised;
-        _vm.ExpressionEditRequested += OnExpressionEditRequested;
-        _vm.KeyframeExpressionEditRequested += OnKeyframeExpressionEditRequested;
-        _vm.PromptRequested += OnPromptRequested;
-        _vm.BpmStepsEditRequested += OnBpmStepsEditRequested;
-        _vm.BpmRampEditorChanged += OnBpmRampEditorChanged;
-        _vm.RulerService.NoticeRaised += OnRulerNoticeRaised;
+        _vm.Host = this;
         ExprHelp.Text = TimelineViewModel.ExpressionHelp;
         SnapToggle.IsChecked = _vm.Snapper.Enabled;
         DivisionCombo.SelectedIndex = Array.IndexOf(Divisions, _vm.Snapper.BeatDivision);
@@ -151,7 +129,7 @@ public partial class TimelineView : UserControl
 
     // ---------------- 浮动输入框 ----------------
 
-    private void OnRenameRequested(object? sender, TimelineRow row)
+    void ITimelineHost.EditName(TimelineRow row)
     {
         if (_vm is null) return;
         var l = _vm.Layout;
@@ -159,10 +137,9 @@ public partial class TimelineView : UserControl
         ShowEditBox(x, row, _vm.HeaderWidth - x - 6, row.Name, text => _vm.Rename(row, text));
     }
 
-    private void OnValueEditRequested(object? sender, (PropertyRow Row, int Component) e)
+    void ITimelineHost.EditValue(PropertyRow row, int comp)
     {
         if (_vm is null) return;
-        var (row, comp) = e;
         int comps = ValueFormat.ScrubComponents(row.Property.ValueType);
         var (x, w) = _vm.ValueBoxOf(row, inValue: false, comp);
         bool split = _vm.SplitKeyframeAtPlayhead(row) is not null;
@@ -173,17 +150,16 @@ public partial class TimelineView : UserControl
     }
 
     /// <summary>输入双向关键帧的进入值: 输入框盖在数值区左半边 (Vec2 的一个分量) 上。</summary>
-    private void OnInValueEditRequested(object? sender, (PropertyRow Row, int Component) e)
+    void ITimelineHost.EditInValue(PropertyRow row, int comp)
     {
-        if (_vm is null || _vm.SplitKeyframeAtPlayhead(e.Row)?.BoxedInValue is not { } current) return;
-        var (row, comp) = e;
+        if (_vm is null || _vm.SplitKeyframeAtPlayhead(row)?.BoxedInValue is not { } current) return;
         int comps = ValueFormat.ScrubComponents(row.Property.ValueType);
         var (x, w) = _vm.ValueBoxOf(row, inValue: true, comp);
         ShowEditBox(x - 4, row, w + 4, _vm.ComponentText(row, current, comps == 2 ? comp : -1),
             t => _vm.TrySetInValueFromText(row, t, comps == 2 ? comp : -1), fitText: true);
     }
 
-    private void OnAudioValueEditRequested(object? sender, HeaderZone zone)
+    void ITimelineHost.EditAudioValue(HeaderZone zone)
     {
         if (_vm is null) return;
         bool volume = zone == HeaderZone.AudioVolume;
@@ -197,7 +173,7 @@ public partial class TimelineView : UserControl
     }
 
     /// <summary>输入拍号、连音等分数: 输入框盖在拍号行的数值上, 提示文字用工具提示显示。</summary>
-    private void OnPromptRequested(object? sender, TimelinePrompt prompt)
+    void ITimelineHost.ShowPrompt(TimelinePrompt prompt)
     {
         if (_vm is null) return;
         var l = _vm.Layout;
@@ -296,7 +272,7 @@ public partial class TimelineView : UserControl
         }, RoutingStrategies.Bubble);
     }
 
-    private void OnExpressionEditRequested(object? sender, ExpressionRow row)
+    void ITimelineHost.EditExpression(ExpressionRow row)
     {
         if (_vm is null) return;
         if (IsEditingExpression) CommitExpressionEdit();
@@ -309,7 +285,7 @@ public partial class TimelineView : UserControl
     }
 
     /// <summary>编辑关键帧表达式: 同一个编辑框, 盖在属性行下面, 顶上一行标题说明编辑的是哪个关键帧的哪个值。</summary>
-    private void OnKeyframeExpressionEditRequested(object? sender, KeyframeExpressionEdit edit)
+    void ITimelineHost.EditKeyframeExpression(KeyframeExpressionEdit edit)
     {
         if (_vm is null) return;
         if (IsEditingExpression) CommitExpressionEdit();
@@ -464,7 +440,7 @@ public partial class TimelineView : UserControl
     /// 判定线行的父级下拉: "无" + 其他判定线, 当前父级打点。
     /// 像下拉框一样总在父级列的正下方、左对齐弹出 (不跟着鼠标点在哪里)。
     /// </summary>
-    private void OnParentMenuRequested(object? sender, LineRow row)
+    void ITimelineHost.ShowParentMenu(LineRow row)
     {
         if (_vm is null) return;
         var l = _vm.Layout;
@@ -488,11 +464,18 @@ public partial class TimelineView : UserControl
         menu.Open(Header);
     }
 
+    /// <summary>提示: 简短的在 "创建尺子" 按钮下面浮出一下, 警告弹出对话框。</summary>
+    void ITimelineHost.ShowNotice(TimelineNotice notice)
+    {
+        if (notice.Level == NoticeLevel.Warning) ShowWarning(notice.Title ?? "提示", notice.Message);
+        else ShowHint(notice.Message);
+    }
+
     private Flyout? _rulerNotice;
     private DispatcherTimer? _rulerNoticeTimer;
 
-    /// <summary>创建尺子的简短提示 (例如"此处不允许创建尺子"): 在 "创建尺子" 按钮下面浮出, 2 秒后消失。</summary>
-    private void OnRulerNoticeRaised(object? sender, string message)
+    /// <summary>简短提示 (例如"此处不允许创建尺子"): 在 "创建尺子" 按钮下面浮出, 2 秒后消失。</summary>
+    private void ShowHint(string message)
     {
         _rulerNotice?.Hide();
         _rulerNotice = new Flyout
@@ -512,11 +495,11 @@ public partial class TimelineView : UserControl
         _rulerNoticeTimer.Start();
     }
 
-    /// <summary>设置父级时无法完全保持位置: 提示用户 (操作已经完成, 可以撤销)。</summary>
-    private void OnParentWarningRaised(object? sender, string message)
+    /// <summary>警告 (例如设置父级时无法完全保持位置; 操作已经完成, 可以撤销): 对话框。</summary>
+    private void ShowWarning(string title, string message)
     {
         if (TopLevel.GetTopLevel(this) is Window owner)
-            _ = Dialogs.MessageDialog.ShowAsync(owner, "设置父级", message, ["确定"]);
+            _ = Dialogs.MessageDialog.ShowAsync(owner, title, message, ["确定"]);
     }
 
     private void ShowMenu(IReadOnlyList<TimelineAction> actions, bool radio, Control? target = null) =>
@@ -659,7 +642,7 @@ public partial class TimelineView : UserControl
         _vm?.EndBpmBlendDrag();
     }
 
-    private void OnBpmRampEditorChanged(object? sender, Core.Timing.TempoRamp? ramp)
+    void ITimelineHost.ShowBpmRampEditor(Core.Timing.TempoRamp? ramp)
     {
         if (ramp is null)
         {
@@ -701,7 +684,7 @@ public partial class TimelineView : UserControl
         Canvas.SetTop(RampEditor, ay);
     }
 
-    private void OnBpmStepsEditRequested(object? sender, BpmStepsEdit edit)
+    void ITimelineHost.EditBpmSteps(BpmStepsEdit edit)
     {
         if (_commitEdit is not null) CommitEdit();
         _stepsKey = edit.From;

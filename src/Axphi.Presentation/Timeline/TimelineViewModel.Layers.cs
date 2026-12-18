@@ -27,9 +27,6 @@ public sealed partial class TimelineViewModel
     /// <summary>父级关联器拖动中: 起点行中心 (内容坐标 y) 与当前指针 (视图坐标)。</summary>
     public (double FromY, double X, double Y)? PickWhip => (Gesture as PickWhipGesture)?.Whip;
 
-    /// <summary>请求视图在判定线行的父级列弹出父级菜单 (<see cref="ParentChoices"/>)。</summary>
-    public event EventHandler<LineRow>? ParentMenuRequested;
-
     // ================= 图层条 =================
 
     /// <summary>
@@ -304,7 +301,7 @@ public sealed partial class TimelineViewModel
     /// <summary>
     /// 把几条判定线的父级都设为 <paramref name="parent"/> (一步撤销)。父级自己、会成环的线、父级已经是它的线跳过。
     /// 保持位置时按游标时刻换算位置、缩放、旋转 (见 <see cref="ParentConversion"/>), 有无法完全保持的情况时发出
-    /// <see cref="ParentWarningRaised"/>。返回改了几条线。
+    /// 警告 (<see cref="ITimelineHost.ShowNotice"/>)。返回改了几条线。
     /// </summary>
     public int SetParents(IEnumerable<JudgeLine> lines, JudgeLine? parent, bool invertPreference = false)
     {
@@ -345,11 +342,9 @@ public sealed partial class TimelineViewModel
     public string? LastParentWarning { get; private set; }
 
     /// <summary>
-    /// 设置父级 (或删除父级时换算子线) 时无法完全保持位置 (属性表达式、关键帧表达式、锚点动画等), 请求视图提示用户。
+    /// 设置父级 (或删除父级时换算子线) 时无法完全保持位置 (属性表达式、关键帧表达式、锚点动画等): 警告用户 (操作已经完成, 可以撤销)。
     /// </summary>
-    public event EventHandler<string>? ParentWarningRaised;
-
-    private void RaiseParentWarning(string message) => ParentWarningRaised?.Invoke(this, message);
+    private void RaiseParentWarning(string message) => Host?.ShowNotice(new TimelineNotice(message, NoticeLevel.Warning, "设置父级"));
 
     /// <summary>
     /// 父级菜单里选择时是否按住了 Shift (视图在菜单项被点击前设置, 用一次就清掉): 按住时与设置相反 (同 AE)。

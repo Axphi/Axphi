@@ -171,7 +171,7 @@ public sealed class TimelineParentingTests
         child.Properties.Rotation.ExpressionText = "time * 10";
         s.MarkDirty();
         string? warning = null;
-        t.ParentWarningRaised += (_, w) => warning = w;
+        Fakes.HostOf(t).OnShowNotice += n => { if (n.Level == NoticeLevel.Warning) warning = n.Message; };
 
         t.SetParent(child, parent);
         Assert.IsNotNull(warning);
@@ -291,7 +291,7 @@ public sealed class TimelineParentingTests
         child.Properties.Rotation.ExpressionText = "time * 10";
         s.MarkDirty();
         string? warning = null;
-        t.ParentWarningRaised += (_, w) => warning = w;
+        Fakes.HostOf(t).OnShowNotice += n => { if (n.Level == NoticeLevel.Warning) warning = n.Message; };
         t.Selection.SelectLine(parent, toggle: false);
         t.DeleteSelectionCommand.Execute(null);
         Assert.IsNotNull(warning);

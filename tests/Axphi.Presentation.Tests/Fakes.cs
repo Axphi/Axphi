@@ -78,6 +78,15 @@ internal static class Fakes
         return t;
     }
 
+    /// <summary>时间线的假视图 (没有时创建一个并设给 <see cref="TimelineViewModel.Host"/>)。</summary>
+    public static FakeTimelineHost HostOf(TimelineViewModel t)
+    {
+        if (t.Host is FakeTimelineHost h) return h;
+        h = new FakeTimelineHost();
+        t.Host = h;
+        return h;
+    }
+
     /// <summary>预览 (视口 1600×900: 每单位 96 像素, 世界原点在 (800, 450))。</summary>
     public static PreviewViewModel CreatePreview(DocumentSession s)
     {

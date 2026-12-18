@@ -112,7 +112,7 @@ public sealed class TempoTimelineTests
 
         // 要输入拍号时自动展开
         TimelinePrompt? prompt = null;
-        t.PromptRequested += (_, p) => prompt = p;
+        Fakes.HostOf(t).OnShowPrompt += p => prompt = p;
         t.RequestMeterEdit();
         Assert.IsTrue(t.IsAudioExpanded);
         Assert.AreSame(t.Rows.OfType<MeterRow>().Single(), prompt?.Row);

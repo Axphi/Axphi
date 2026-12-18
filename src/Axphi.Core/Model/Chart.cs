@@ -148,57 +148,28 @@ public sealed class Chart
         }
     }
 
+    /// <summary>谱面里所有 <see cref="TimeRef"/> 所引用的尺子 (见 <see cref="ProjectTimeRefs.InChart"/>), 用于判断尺子能否删除。</summary>
+    public IEnumerable<RulerId> ReferencedRulers() => ProjectTimeRefs.InChart(this).Select(t => t.Ruler);
+
     /// <summary>
-    /// 枚举谱面里所有 <see cref="TimeRef"/> 所引用的尺子, 用于判断尺子能否删除。
+    /// 尺子不能删除的原因, 能删除时为 null: 谱面里还有时间用到它 (关键帧、note、拍号点等, 见 <see cref="ProjectTimeRefs.InChart"/>),
+    /// 或者别的尺子挂在它上面。工作区等元数据里的引用不挡删除 (删除时挪开, 见 <see cref="Editing.RemoveRulerCommand"/>)。
     /// </summary>
-    public IEnumerable<RulerId> ReferencedRulers()
+    public string? RulerInUse(RulerId id)
     {
-        yield return Duration.Ruler;
-        foreach (var k in Tempo.Keyframes) yield return k.Time.Ruler;
-        foreach (var m in Meters.Points) yield return m.Time.Ruler;
-        foreach (var line in _lines)
-        {
-            if (line.Start is { } s) yield return s.Ruler;
-            if (line.End is { } e) yield return e.Ruler;
-            foreach (var r in PropertyRulers(line.Properties)) yield return r;
-            foreach (var note in line.Notes)
-            {
-                yield return note.HitTime.Ruler;
-                if (note.HoldEnd is { } h) yield return h.Ruler;
-                foreach (var r in PropertyRulers(note.Properties)) yield return r;
-            }
-        }
+        if (id.IsRoot) return "根尺子不能删除";
+        if (ReferencedRulers().Contains(id)) return "仍被关键帧、note 或拍号点使用";
+        var by = Rulers.GetDependents(id).Where(d => Rulers.Find(d) is { } r && (r.Start.Ruler == id || r.End.Ruler == id)).ToList();
+        if (by.Count > 0) return $"被其他尺子引用 ({string.Join("、", by)})";
+        return null;
     }
 
-    private static IEnumerable<RulerId> PropertyRulers(LineProperties p) =>
-        p.Anchor.Keyframes.Select(k => k.Time.Ruler)
-            .Concat(p.Position.Keyframes.Select(k => k.Time.Ruler))
-            .Concat(p.Scale.Keyframes.Select(k => k.Time.Ruler))
-            .Concat(p.Rotation.Keyframes.Select(k => k.Time.Ruler))
-            .Concat(p.Opacity.Keyframes.Select(k => k.Time.Ruler))
-            .Concat(p.Speed.Keyframes.Select(k => k.Time.Ruler));
-
-    private static IEnumerable<RulerId> PropertyRulers(NoteProperties p) =>
-        p.Kind.Keyframes.Select(k => k.Time.Ruler)
-            .Concat(p.Anchor.Keyframes.Select(k => k.Time.Ruler))
-            .Concat(p.Position.Keyframes.Select(k => k.Time.Ruler))
-            .Concat(p.Scale.Keyframes.Select(k => k.Time.Ruler))
-            .Concat(p.Rotation.Keyframes.Select(k => k.Time.Ruler))
-            .Concat(p.Opacity.Keyframes.Select(k => k.Time.Ruler))
-            .Concat(p.Speed.Keyframes.Select(k => k.Time.Ruler))
-            .Concat(p.IsFake.Keyframes.Select(k => k.Time.Ruler));
-
-    /// <summary>删除尺子: 既不能被其他尺子引用, 也不能被谱面里的任何时间引用。</summary>
+    /// <summary>删除尺子 (不进撤销栈; 编辑器里用 <see cref="Editing.RemoveRulerCommand"/>): 见 <see cref="RulerInUse"/>。</summary>
     public bool TryRemoveRuler(RulerId id, out string? reason)
     {
-        if (ReferencedRulers().Contains(id))
+        if (RulerInUse(id) is { } blocker || !Rulers.TryRemove(id, out _))
         {
-            reason = $"尺子 {id} 仍被关键帧、note 或拍号点使用。";
-            return false;
-        }
-        if (!Rulers.TryRemove(id, out var by))
-        {
-            reason = by.Count > 0 ? $"尺子 {id} 被 {string.Join("、", by)} 引用。" : $"尺子 {id} 不能删除。";
+            reason = $"尺子 {id} 不能删除: {RulerInUse(id) ?? "不存在"}。";
             return false;
         }
         reason = null;

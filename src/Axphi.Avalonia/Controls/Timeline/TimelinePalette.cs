@@ -145,27 +145,40 @@ internal static class TimelinePalette
     public static readonly IPen TupletGridEdge = Pen("#80D08A3C", 1);
 
     /// <summary>
-    /// 派生尺子的颜色 (按 <c>TimelineViewModel.RulerColorIndex</c> 轮流; 第一种同原来的连音橙色)。每种颜色一组画刷、画笔:
-    /// 尺子道横条、时间尺上的刻度条和刻度、网格上的刻度线和端点线、显示段的淡底色。
+    /// 派生尺子的颜色 (按 <c>TimelineViewModel.RulerColorIndex</c>; 第一种同原来的连音橙色)。每种颜色一组画刷、画笔:
+    /// 尺子道里的尺子 (亮: 显示尺; 暗: 被别的尺子盖住的部分、没设为显示尺的等分数)、时间尺上的刻度条和刻度,
+    /// 关键帧区域里显示段的底色和刻度线 (降低饱和度、很淡, 不抢关键帧和 note 的眼)、创建尺子时的把手。
     /// </summary>
     public sealed class RulerInk(Color c)
     {
+        /// <summary>关键帧区域用的颜色: 往灰色里掺一半, 饱和度降下来。</summary>
+        private static readonly Color Gray = Color.FromRgb(150, 150, 150);
+
         public Color Color { get; } = c;
-        public IBrush Bar { get; } = new ImmutableSolidColorBrush(Shade(c, 0.62));
-        public IBrush BarCovered { get; } = new ImmutableSolidColorBrush(Shade(c, 0.62), 0.38);
         public IBrush Solid { get; } = new ImmutableSolidColorBrush(c);
-        public IBrush Label { get; } = new ImmutableSolidColorBrush(Mix(c, Colors.White, 0.7));
         public IBrush Strip { get; } = new ImmutableSolidColorBrush(c, 0.6);
-        public IBrush Tint { get; } = new ImmutableSolidColorBrush(c, 0.07);
+        public IBrush Tint { get; } = new ImmutableSolidColorBrush(Mix(c, Gray, 0.5), 0.045);
         public IBrush RulerTint { get; } = new ImmutableSolidColorBrush(c, 0.13);
         public IPen Tick { get; } = new ImmutablePen(new ImmutableSolidColorBrush(c, 0.7), 1);
         public IPen Edge { get; } = new ImmutablePen(new ImmutableSolidColorBrush(c, 0.88), 1);
-        public IPen Grid { get; } = new ImmutablePen(new ImmutableSolidColorBrush(c, 0.25), 1);
-        public IPen GridEdge { get; } = new ImmutablePen(new ImmutableSolidColorBrush(c, 0.5), 1);
-        public IPen Helper { get; } = new ImmutablePen(new ImmutableSolidColorBrush(c, 0.8), 1, new ImmutableDashStyle([2, 2], 0));
-        public IPen Outline { get; } = new ImmutablePen(new ImmutableSolidColorBrush(Mix(c, Colors.White, 0.55)), 1);
+        public IPen Grid { get; } = new ImmutablePen(new ImmutableSolidColorBrush(Mix(c, Gray, 0.5), 0.2), 1);
+        public IPen GridEdge { get; } = new ImmutablePen(new ImmutableSolidColorBrush(Mix(c, Gray, 0.4), 0.38), 1);
 
-        private static Color Shade(Color c, double k) => Color.FromRgb((byte)(c.R * k), (byte)(c.G * k), (byte)(c.B * k));
+        /// <summary>尺子道: 亮 (显示尺) 和暗 (不是显示尺) 的线, 等分数。</summary>
+        public IPen LaneLine { get; } = new ImmutablePen(new ImmutableSolidColorBrush(Mix(c, Colors.White, 0.12)), 1);
+        public IPen LaneLineDim { get; } = new ImmutablePen(new ImmutableSolidColorBrush(c, 0.38), 1);
+        public IBrush LaneLabel { get; } = new ImmutableSolidColorBrush(Mix(c, Colors.White, 0.25));
+        public IBrush LaneLabelDim { get; } = new ImmutableSolidColorBrush(c, 0.5);
+
+        /// <summary>尺子道: 脚落在更上面的尺子上时往上指的细线 (和箭头)。</summary>
+        public IPen Helper { get; } = new ImmutablePen(new ImmutableSolidColorBrush(c, 0.7), 1);
+
+        /// <summary>创建尺子: 把手 (像游标)、把手之间的淡底色、松开后的刻度。</summary>
+        public IPen Handle { get; } = new ImmutablePen(new ImmutableSolidColorBrush(c), 1);
+        public IBrush HandleFill { get; } = new ImmutableSolidColorBrush(c);
+        public IBrush DraftTint { get; } = new ImmutableSolidColorBrush(c, 0.09);
+        public IPen DraftTick { get; } = new ImmutablePen(new ImmutableSolidColorBrush(c, 0.63), 1);
+        public IBrush DraftLabelText { get; } = new ImmutableSolidColorBrush(Mix(c, Colors.White, 0.55));
 
         private static Color Mix(Color a, Color b, double t) =>
             Color.FromRgb((byte)(a.R + (b.R - a.R) * t), (byte)(a.G + (b.G - a.G) * t), (byte)(a.B + (b.B - a.B) * t));
@@ -180,19 +193,24 @@ internal static class TimelinePalette
     /// <summary>派生尺子的颜色 (序号按尺子的创建顺序轮流)。</summary>
     public static RulerInk RulerColor(int index) => RulerInks[((index % RulerInks.Length) + RulerInks.Length) % RulerInks.Length];
 
-    /// <summary>母尺那一排的线和字、被指定为显示尺时的描边。</summary>
-    public static readonly IPen MotherLine = Pen("#8A8A8A", 1);
+    /// <summary>尺子道里母尺的线 (亮: 母尺是显示尺的段; 暗: 被别的尺子盖住的段)、刻度、左端的名字 (亮: 设为显示尺)。</summary>
+    public static readonly IPen MotherLine = Pen("#A0A0A0", 1);
     public static readonly IPen MotherLineCovered = Pen("#4A4A4A", 1);
-    public static readonly IPen MotherTick = Pen("#9A9A9A", 1);
-    public static readonly IPen ChosenOutline = Pen("#F0F0F0", 1);
+    public static readonly IPen MotherTick = Pen("#8A8A8A", 1);
+    public static readonly IPen MotherTickMinor = Pen("#5A5A5A", 1);
+    public static readonly IBrush MotherLabel = Brush("#C8C8C8");
+    public static readonly IBrush MotherLabelDim = Brush("#6A6A6A");
 
-    /// <summary>创建尺子时的两个把手 (像两根游标)、它们之间的淡底色、预览刻度、左把手上写等分数的小牌子。</summary>
-    public static readonly IPen DraftHandle = Pen("#F2C14E", 1);
-    public static readonly IBrush DraftHandleFill = Brush("#F2C14E");
-    public static readonly IBrush DraftTint = Brush("#18F2C14E");
-    public static readonly IPen DraftTick = Pen("#A0F2C14E", 1);
-    public static readonly IBrush DraftLabelBg = Brush("#F0262014");
-    public static readonly IBrush DraftLabelText = Brush("#FFE7A8");
+    /// <summary>尺子道里选中的尺子 (白色高亮, 垫在线下面) 和受它影响的尺子 (淡一些)。</summary>
+    public static readonly IPen RulerSelectedGlow = Pen("#E6FFFFFF", 3);
+    public static readonly IPen RulerAffectedGlow = Pen("#59FFFFFF", 3);
+
+    /// <summary>BPM 曲线生成的等分尺在尺子道里的线和字。</summary>
+    public static readonly IPen GeneratedRulerLine = Pen("#8890D0C4", 1);
+    public static readonly IBrush GeneratedRulerLabel = Brush("#9090D0C4");
+
+    /// <summary>左把手上写等分数的小牌子的底色。</summary>
+    public static readonly IBrush DraftLabelBg = Brush("#F0201E1A");
 
     /// <summary>把手头: 左把手是向右的旗子 (┏), 右把手向左 (┓), 一眼看出哪边是起点。</summary>
     public static Geometry DraftHandleGeometry(bool left) => left ? DraftHeadLeft : DraftHeadRight;

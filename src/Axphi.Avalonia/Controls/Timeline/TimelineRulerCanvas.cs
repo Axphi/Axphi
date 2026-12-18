@@ -124,34 +124,36 @@ public sealed class TimelineRulerCanvas : TimelineCanvasBase
     /// <summary>左把手上写等分数的小牌子 (相对时间尺): 在把手右边、时间刻度那一半里。</summary>
     internal static Rect DraftLabelRect(RulerDraftView draft, double width)
     {
-        double w = Math.Max(22, P.TextOf(draft.Divisions.ToString(System.Globalization.CultureInfo.InvariantCulture), P.DraftLabelText, 11).Width + 10);
+        double w = Math.Max(22, P.TextOf(draft.Divisions.ToString(System.Globalization.CultureInfo.InvariantCulture), P.RulerColor(draft.ColorIndex).DraftLabelText, 11).Width + 10);
         double x = Math.Clamp(draft.X0 + 4, 2, Math.Max(2, width - w - 2));
         return new Rect(Math.Round(x) + 0.5, 1.5, w, 15);
     }
 
+    /// <summary>正在创建的尺子: 用新尺子将用的颜色 (确定后尺子道、网格上它就是这个颜色)。</summary>
     private static void DrawRulerDraft(DrawingContext dc, RulerDraftView draft, double mid, Rect b)
     {
+        var ink = P.RulerColor(draft.ColorIndex);
         double l = Math.Max(-2, draft.X0), r = Math.Min(b.Width + 2, draft.X1);
-        if (r > l) dc.DrawRectangle(P.DraftTint, null, new Rect(l, 0, r - l, b.Height));
+        if (r > l) dc.DrawRectangle(ink.DraftTint, null, new Rect(l, 0, r - l, b.Height));
         foreach (double tx in draft.Ticks)
         {
             double x = Math.Round(tx) + 0.5;
-            dc.DrawLine(P.DraftTick, new Point(x, mid + 4), new Point(x, mid + 12));
+            dc.DrawLine(ink.DraftTick, new Point(x, mid + 4), new Point(x, mid + 12));
         }
         for (int i = 0; i < 2; i++)
         {
             double x = Math.Round(i == 0 ? draft.X0 : draft.X1) + 0.5;
             if (x < -8 || x > b.Width + 8) continue;
-            dc.DrawLine(P.DraftHandle, new Point(x, 0), new Point(x, b.Height));
-            P.DrawAt(dc, P.DraftHandleGeometry(i == 0), P.DraftHandleFill, null, x, mid);
+            dc.DrawLine(ink.Handle, new Point(x, 0), new Point(x, b.Height));
+            P.DrawAt(dc, P.DraftHandleGeometry(i == 0), ink.HandleFill, null, x, mid);
         }
         var box = DraftLabelRect(draft, b.Width);
-        dc.DrawRectangle(P.DraftLabelBg, P.DraftHandle, box, 2, 2);
-        var text = P.TextOf(draft.Divisions.ToString(System.Globalization.CultureInfo.InvariantCulture), P.DraftLabelText, 11);
+        dc.DrawRectangle(P.DraftLabelBg, ink.Handle, box, 2, 2);
+        var text = P.TextOf(draft.Divisions.ToString(System.Globalization.CultureInfo.InvariantCulture), ink.DraftLabelText, 11);
         var at = new Point(Math.Round(box.X + (box.Width - text.Width) / 2), Math.Round(box.Y + (box.Height - text.Height) / 2));
         dc.DrawText(text, at);
         // 正在输入: 数字后面一个光标
-        if (draft.Typing) dc.DrawLine(P.DraftHandle, new Point(at.X + text.Width + 1.5, box.Y + 3), new Point(at.X + text.Width + 1.5, box.Bottom - 3));
+        if (draft.Typing) dc.DrawLine(ink.Handle, new Point(at.X + text.Width + 1.5, box.Y + 3), new Point(at.X + text.Width + 1.5, box.Bottom - 3));
     }
 
     protected override void OnPointerPressed(PointerPressedEventArgs e)
@@ -180,10 +182,12 @@ public sealed class TimelineRulerCanvas : TimelineCanvasBase
         // 拍尺 (下半) 上悬停: 指针处的小节 (被截短的小节写出它有几拍)
         SetTip(!ViewModel.IsInteracting && IsOnBeatRuler(p.Y) ? ViewModel.BeatRulerTooltip(p.X) : null);
         if (!ViewModel.IsInteracting)
-            Cursor = IsOnWorkBar(p.Y)
-                ? ViewModel.HitTestWorkArea(p.X) is Presentation.Timeline.WorkAreaZone.Start or Presentation.Timeline.WorkAreaZone.End ? ResizeCursor : Cursor.Default
-                // 游标头、创建尺子的把手上显示左右箭头 (可左右拖动)
-                : Math.Abs(p.X - ViewModel.MsToX(ViewModel.Playhead.Ms)) <= PlayheadGrabPx || ViewModel.HitTestRulerHandle(p.X) >= 0 ? ResizeCursor : Cursor.Default;
+            // 创建尺子的把手 (优先于工作区的手柄)、工作区手柄、游标头上显示左右箭头 (可左右拖动)
+            Cursor = ViewModel.HitTestRulerHandle(p.X) >= 0
+                ? ResizeCursor
+                : IsOnWorkBar(p.Y)
+                    ? ViewModel.HitTestWorkArea(p.X) is Presentation.Timeline.WorkAreaZone.Start or Presentation.Timeline.WorkAreaZone.End ? ResizeCursor : Cursor.Default
+                    : Math.Abs(p.X - ViewModel.MsToX(ViewModel.Playhead.Ms)) <= PlayheadGrabPx ? ResizeCursor : Cursor.Default;
     }
 
     /// <summary>游标头左右多少像素内显示左右箭头。</summary>

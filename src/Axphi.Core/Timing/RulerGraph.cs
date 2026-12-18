@@ -165,6 +165,17 @@ public sealed class RulerGraph : ITimeResolver
 
     public double ToMs(TimeRef time) => Resolve(time).Ms;
 
+    /// <summary>
+    /// 同一时刻挂在根尺子上的写法: 拍子 (B0) 上的同一拍; BPM 为 0 的冻结里拍子分不出时刻, 用毫秒 (T0)。
+    /// 删除 / 修改一把尺子时, 挂在它上面又没有别处可去的时间改成这样 (位置不变)。
+    /// </summary>
+    public TimeRef ToRootRef(TimeRef time)
+    {
+        if (time.Ruler.IsRoot) return time;
+        double ms = ToMs(time), beat = ToBeat(time);
+        return double.IsFinite(beat) && Math.Abs(ToMs(TimeRef.Beat(beat)) - ms) < 0.01 ? TimeRef.Beat(beat) : TimeRef.Ms(ms);
+    }
+
     public double ToBeat(TimeRef time) => Resolve(time).Beat;
 
     /// <summary>

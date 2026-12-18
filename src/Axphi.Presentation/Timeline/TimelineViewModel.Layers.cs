@@ -300,7 +300,7 @@ public sealed partial class TimelineViewModel
         var meta = Session.Metadata;
         void AddEdge(TimeRef t)
         {
-            if (!counts.ContainsKey(t) && !list.Contains(t)) list.Add(t);
+            if (Rulers.Contains(t.Ruler) && !counts.ContainsKey(t) && !list.Contains(t)) list.Add(t);
         }
         if (!excludeEdges.HasFlag(SnapEdges.WorkAreaStart) && meta.WorkAreaStart is { } ws) AddEdge(ws);
         if (!excludeEdges.HasFlag(SnapEdges.WorkAreaEnd) && meta.WorkAreaEnd is { } we) AddEdge(we);

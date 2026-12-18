@@ -18,6 +18,7 @@ public sealed partial class KeybindingsViewModel : ObservableObject
         ("layer", "图层"),
         ("playback", "播放"),
         ("time", "时间导航"),
+        ("ruler", "尺子"),
         ("note", "放置 Note"),
         ("view", "视图"),
     ];

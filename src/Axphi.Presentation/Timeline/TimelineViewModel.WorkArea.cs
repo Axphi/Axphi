@@ -56,8 +56,8 @@ public sealed partial class TimelineViewModel
     private void BeginWorkAreaDrag(WorkAreaZone zone)
     {
         _workZone = zone;
-        _workOrigStart = Session.Metadata.WorkAreaStart;
-        _workOrigEnd = Session.Metadata.WorkAreaEnd;
+        _workOrigStart = WorkArea.Valid(Session.Metadata.WorkAreaStart, Rulers);
+        _workOrigEnd = WorkArea.Valid(Session.Metadata.WorkAreaEnd, Rulers);
         // 吸附目标不含正在拖的端点自己 (整体移动时两端都不含); 合成结尾、另一端照样吸附
         _snapTargets = CollectSnapTargets(excludeEdges: zone switch
         {

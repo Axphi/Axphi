@@ -252,8 +252,14 @@ public sealed class RulerCreateTests
         Assert.HasCount(1, t.DerivedRulerViews());
         Assert.AreEqual(new TimeRef(tri.Id, 1), t.Snapper.Snap(2000 + 125 + 20, s.Chart.Rulers, t.PxPerMs), "1/4 拍被盖住, 吸到 1/3 拍");
 
-        // 单击母尺那一排: 母尺设为显示尺 (盖过三连音尺)
+        // 单击母尺那一排: 只是选中母尺, 不改显示尺
         Assert.IsFalse(t.RulerLanePointerPressed(300, RowY(TimelineViewModel.RulerLaneMotherRow)));
+        Assert.AreEqual(RulerId.Beat, t.SelectedRuler);
+        Assert.IsFalse(t.IsDisplayRulerChosen(RulerId.Beat));
+        // 单击母尺左端的 "1/4": 母尺设为显示尺 (盖过三连音尺)
+        var (m0, m1) = t.MotherLabelSpan();
+        Assert.AreEqual(RulerBarZone.Label, t.HitTestRulerLane((m0 + m1) / 2, RowY(TimelineViewModel.RulerLaneMotherRow))!.Value.Zone);
+        Assert.IsFalse(t.RulerLanePointerPressed((m0 + m1) / 2, RowY(TimelineViewModel.RulerLaneMotherRow)));
         Assert.IsTrue(t.IsDisplayRulerChosen(RulerId.Beat));
         CollectionAssert.AreEqual(new[] { "B0" }, GetChosen(s));
         Assert.IsTrue(t.RulerLaneMotherView().IsChosen);
@@ -263,8 +269,10 @@ public sealed class RulerCreateTests
         Assert.AreEqual(undo, s.History.UndoCount, "不进撤销栈");
         Assert.IsTrue(s.IsDirty, "要保存");
 
-        // 再单击三连音尺: 它也是显示尺 (可以有多把), 它的范围里用它
-        t.RulerLanePointerPressed(300, RowY(0));
+        // 再单击三连音尺左边的等分数: 它也是显示尺 (可以有多把), 它的范围里用它
+        var (l0, l1) = TimelineViewModel.RulerLabelSpan(t.RulerLaneBars().Single());
+        Assert.IsLessThan(200, l1, "数字在左脚左边");
+        t.RulerLanePointerPressed((l0 + l1) / 2, RowY(0));
         Assert.IsTrue(t.IsDisplayRulerChosen(tri.Id));
         Assert.AreEqual(tri.Id, t.DisplayRulers.At(2600));
         Assert.IsTrue(t.RulerLaneBars().Single().IsChosen);
@@ -341,7 +349,7 @@ public sealed class RulerCreateTests
     public void Lane_MotherOnTop_HangingFeetPointToTheirRuler()
     {
         var (s, t) = Create();
-        Assert.AreEqual("1/4 分尺 (母尺)", t.RulerLaneMotherView().Label);
+        Assert.AreEqual("1/4", t.RulerLaneMotherView().Label, "母尺左端只写短名字");
         Assert.IsGreaterThan(TimelineViewModel.RulerLaneRowTop(TimelineViewModel.RulerLaneMotherRow), TimelineViewModel.RulerLaneRowTop(0));
         t.MakeTuplet(1, 2, TupletMode.PerPulse, 3); // P: 第 4~8 拍
         t.MakeTuplet(1, 3, TupletMode.PerBar, 5);   // Q: 第 4~12 拍 (长的在上面: 第 0 排; P 和它重叠, 第 1 排)

@@ -9,7 +9,9 @@ namespace Axphi.Presentation.Timeline;
 /// 离散 (同 AE 的帧): 关键帧、note、图层等一切位置都落在尺子的离散点上 —— B0 的最小单位 (每拍 <see cref="UnitsPerBeat"/> 份,
 /// 4/4 拍即 1/128 小节)。时间线上的"自由"只影响游标 (可以停在单位之间, 视觉用), 不影响物体的位置;
 /// 想要连续的时间位置, 将来要声明一把自由尺并在其中放置 (随处自由会破坏音乐的小节性)。
-/// BPM=0 冻结期间拍子分不出时刻, 用 T0 整毫秒。
+/// BPM=0 冻结期间拍子分不出时刻, 用 T0 整毫秒。冻结结束的那一刻 (拍子从冻结的那一拍接着走, 是 T0 上结束冻结的 BPM 关键帧的位置)
+/// 是冻结 (连续的毫秒) 和拍子 (离散的刻度) 的交界: 拍尺上同一拍在冻结起点和这里各有一个位置, B0 的拍只能表示起点,
+/// 所以这里是一个单独的刻度 (T0 上的那个毫秒), 吸附和放置都能落上去。
 /// </para>
 /// </summary>
 public sealed class Snapper
@@ -104,6 +106,9 @@ public sealed class Snapper
             Consider(t.Time.Ruler == RulerId.Beat ? TimeRef.Beat(Normalize(t.Time.Local)) : t.Time, t.Ms, true);
         if (map.At(ms) == RulerId.Beat && rulers.Find(RulerId.Time) is { SnapEnabled: true } && IsFrozen(ms, rulers))
             Consider(TimeRef.Ms(Math.Round(ms)), Math.Round(ms), true);
+        if (IsSnapRuler(RulerId.Beat, rulers))
+            foreach (var end in FreezeEnds(ms, rulers, map, bestDist))
+                Consider(TimeRef.Ms(end), end, true);
 
         if (targets is not null)
             foreach (var t in targets) Consider(t, rulers.ToMs(t), false);
@@ -151,12 +156,16 @@ public sealed class Snapper
     {
         if (!double.IsFinite(ms)) return Free(ms, rulers);
         var map = DisplayMap(rulers);
+        const double eps = 1e-6; // 恰好在刻度上时不要因浮点误差跳到下一格
         if (map.At(ms) == RulerId.Beat && IsFrozen(ms, rulers))
         {
             Func<double, double> round = direction switch { < 0 => Math.Floor, > 0 => Math.Ceiling, _ => Math.Round };
-            return TimeRef.Ms(round(ms));
+            double r = round(ms);
+            // 冻结结束的那一刻 (不一定是整毫秒) 比取整更近时落在它上面
+            foreach (var end in FreezeEnds(ms, rulers, map, 1))
+                if (Math.Abs(end - ms) < Math.Abs(r - ms) && !(direction < 0 && end > ms + eps || direction > 0 && end < ms - eps)) r = end;
+            return TimeRef.Ms(r);
         }
-        const double eps = 1e-6; // 恰好在刻度上时不要因浮点误差跳到下一格
         TimeRef? best = null;
         double bestDist = double.PositiveInfinity;
         foreach (var t in map.TicksAround(ms, UnitsPerBeat))
@@ -169,6 +178,16 @@ public sealed class Snapper
                 best = t.Time.Ruler == RulerId.Beat ? TimeRef.Beat(Normalize(t.Time.Local)) : t.Time;
             }
         }
+        // 冻结结束的那一刻也是母尺上的一个刻度
+        foreach (var end in FreezeEnds(ms, rulers, map, bestDist))
+        {
+            if (direction < 0 && end > ms + eps || direction > 0 && end < ms - eps) continue;
+            if (Math.Abs(end - ms) < bestDist - 1e-9)
+            {
+                bestDist = Math.Abs(end - ms);
+                best = TimeRef.Ms(end);
+            }
+        }
         return best ?? Free(ms, rulers);
     }
 
@@ -179,6 +198,19 @@ public sealed class Snapper
         if (free) return Math.Round(ms);
         double q = rulers.ToMs(Place(ms, rulers));
         return double.IsFinite(q) ? q : Math.Round(ms);
+    }
+
+    /// <summary>
+    /// 离 <paramref name="ms"/> 不超过 <paramref name="maxDist"/> 毫秒的冻结结束点 (拍子重新开始走的时刻), 只取母尺是显示尺的地方
+    /// (冻结结束点在 B0 上没有写法, 是 T0 的毫秒)。
+    /// </summary>
+    internal static IEnumerable<double> FreezeEnds(double ms, RulerGraph rulers, DisplayRulerMap map, double maxDist)
+    {
+        foreach (var f in rulers.Tempo.Freezes)
+        {
+            if (f.IsEndless || !(Math.Abs(f.EndMs - ms) <= maxDist)) continue;
+            if (map.At(f.EndMs) == RulerId.Beat) yield return f.EndMs;
+        }
     }
 
     /// <summary>BPM=0 冻结中: 拍子无法区分这一时刻。</summary>

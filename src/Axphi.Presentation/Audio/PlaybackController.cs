@@ -332,6 +332,7 @@ public sealed partial class PlaybackController : ObservableObject
             foreach (var note in line.Notes)
             {
                 double hit = time.ToMs(note.HitTime);
+                if (!double.IsFinite(hit)) continue; // 在无限冻结之后, 永远到不了
                 if (note.Properties.IsFake.Evaluate(hit, time)) continue;
                 var kind = note.Properties.Kind.Evaluate(hit, time) switch
                 {

@@ -39,6 +39,10 @@ public sealed class TimelineGraphCanvas : TimelineCanvasBase
             if (bg is not null) dc.DrawRectangle(bg, null, new Rect(0, y, b.Width, row.Height));
         }
 
+        // BPM 为 0 的冻结: 拍子不走, 没有网格线, 画一层淡色
+        foreach (var (fx0, fx1) in vm.FrozenSpans())
+            if (fx1 > fx0) dc.DrawRectangle(P.FrozenTint, null, new Rect(fx0, 0, fx1 - fx0, b.Height));
+
         // 网格: 母尺的线 (被别的显示尺代替的不画)
         foreach (var g in vm.BeatGrid())
         {

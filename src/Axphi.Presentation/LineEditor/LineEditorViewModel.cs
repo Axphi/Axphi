@@ -533,10 +533,12 @@ public sealed partial class LineEditorViewModel : ObservableObject
     {
         var result = new List<EditorGridLine>();
         double msBottom = YToMs(ViewportHeight + 10), msTop = YToMs(-10);
-        double b0 = Math.Floor(Rulers.ToLocal(RulerId.Beat, msBottom)), b1 = Math.Ceiling(Rulers.ToLocal(RulerId.Beat, msTop));
+        // 最后是无限冻结时更大的拍到不了 (毫秒是 +∞): 截到冻结的那一拍
+        double b0 = Math.Floor(Rulers.ToLocal(RulerId.Beat, msBottom)),
+            b1 = Math.Min(Math.Ceiling(Rulers.ToLocal(RulerId.Beat, msTop)), Rulers.Tempo.MaxReachableBeat);
         int div = Math.Max(1, Snapper.BeatDivision);
         double beatPx = (b1 - b0) > 0 ? (MsToY(Rulers.ToMs(TimeRef.Beat(b0))) - MsToY(Rulers.ToMs(TimeRef.Beat(b1)))) / (b1 - b0) : 0;
-        if (!(beatPx > 0)) return result;
+        if (!(beatPx > 0) || !double.IsFinite(beatPx)) return result;
         var display = Snapper.DisplayMap(Rulers);
         foreach (var g in MeterGrid.Build(Session.Chart.Meters, b0, b1, beatPx, div, div, minPx: 6, labelPx: 16))
         {

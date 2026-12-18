@@ -51,10 +51,21 @@ public sealed record TempoKeyframe(TimeRef Time, double Bpm) : IKeyframe
 public readonly record struct TempoSegment(double Ms, double Beat, double Bpm);
 
 /// <summary>
+/// 一段 BPM 为 0 的冻结: [<see cref="StartMs"/>, <see cref="EndMs"/>) 里拍子停在 <see cref="Beat"/> 上。
+/// <see cref="EndMs"/> 为 +∞ 时是无限冻结 (后面没有能结束它的关键帧)。
+/// </summary>
+public readonly record struct TempoFreeze(double StartMs, double EndMs, double Beat)
+{
+    public bool IsEndless => double.IsPositiveInfinity(EndMs);
+}
+
+/// <summary>
 /// 节拍 ↔ 毫秒映射。BPM 允许为 0 (时间冻结), 不允许为负。
 /// <para>缓动不是定格的 BPM 关键帧到下一个关键帧之间是一条 BPM 曲线, 按阶梯生效 (见 <see cref="TempoCurve"/>、<see cref="Ramps"/>):
 /// <see cref="Segments"/> 里就是一份份的常值, 所有换算 (以及在它上面的尺子、note、关键帧、音频、导出) 都按阶梯。</para>
-/// <para>冻结期间拍子不前进, 因此"拍 → 毫秒"是一对多的: 约定取冻结的起点。</para>
+/// <para>冻结期间拍子不前进, 因此"拍 → 毫秒"是一对多的: 约定取冻结的起点。冻结里 (包括结束冻结的那一刻) 的时刻只能用毫秒 (T0) 表示,
+/// 所以 B0 上的关键帧结束不了冻结: 冻结只能由 T0 上的关键帧结束, 在它之前 B0 上拍数更大的位置都到不了 (见 <see cref="BeatToMs"/>)。
+/// 冻结结束时拍子从冻结的那一拍接着走 (见 <see cref="Freezes"/>)。</para>
 /// <para>时间零点为拍 0 = 0 毫秒 (音频偏移在播放层处理, 不在这里)。</para>
 /// </summary>
 public sealed class TempoMap
@@ -62,6 +73,7 @@ public sealed class TempoMap
     private readonly List<TempoKeyframe> _keyframes = [];
     private TempoSegment[] _segments = [];
     private TempoRamp[] _ramps = [];
+    private TempoFreeze[] _freezes = [];
     private double _initialBpm;
     private bool _dirty = true;
 
@@ -91,6 +103,40 @@ public sealed class TempoMap
     public IReadOnlyList<TempoSegment> Segments
     {
         get { EnsureBuilt(); return _segments; }
+    }
+
+    /// <summary>所有 BPM 为 0 的冻结 (相邻的合并), 按时间排序。最后一个可能是无限冻结。</summary>
+    public IReadOnlyList<TempoFreeze> Freezes
+    {
+        get { EnsureBuilt(); return _freezes; }
+    }
+
+    /// <summary>
+    /// 能到达的最大拍: 最后是无限冻结时是冻结的那一拍 (更大的拍 <see cref="BeatToMs"/> 为 +∞), 否则 +∞。
+    /// 画网格等按拍取范围时用它截断, 免得一端是无穷远。
+    /// </summary>
+    public double MaxReachableBeat
+    {
+        get
+        {
+            EnsureBuilt();
+            var last = _segments[^1];
+            return last.Bpm > 0 ? double.PositiveInfinity : last.Beat;
+        }
+    }
+
+    /// <summary>
+    /// <paramref name="ms"/> 所在的冻结 (StartMs &lt; ms &lt; EndMs, 两端不算); 不在冻结里时为 null。
+    /// 冻结的起点就是那一拍 (B0 能表示), 终点是拍子重新开始走的地方 (毫秒尺上的关键帧)。
+    /// </summary>
+    public TempoFreeze? FreezeAt(double ms)
+    {
+        foreach (var f in Freezes)
+        {
+            if (f.StartMs >= ms) break;
+            if (ms < f.EndMs) return f;
+        }
+        return null;
     }
 
     /// <summary>所有 BPM 曲线段 (缓动不是定格、后面有关键帧的), 按时间排序。</summary>
@@ -218,6 +264,7 @@ public sealed class TempoMap
     {
         if (!_dirty) return;
         (_segments, _ramps) = Build();
+        _freezes = BuildFreezes(_segments);
         _dirty = false;
     }
 
@@ -271,6 +318,21 @@ public sealed class TempoMap
             }
         }
         return (segs.ToArray(), ramps.ToArray());
+    }
+
+    private static TempoFreeze[] BuildFreezes(TempoSegment[] segs)
+    {
+        var result = new List<TempoFreeze>();
+        for (int i = 0; i < segs.Length; i++)
+        {
+            if (segs[i].Bpm > 0) continue;
+            int j = i;
+            while (j + 1 < segs.Length && segs[j + 1].Bpm <= 0) j++;
+            double end = j + 1 < segs.Length ? segs[j + 1].Ms : double.PositiveInfinity;
+            if (end > segs[i].Ms) result.Add(new TempoFreeze(segs[i].Ms, end, segs[i].Beat));
+            i = j;
+        }
+        return result.ToArray();
     }
 
     /// <summary>在 (<paramref name="ms"/>, <paramref name="beat"/>) 处开始新的一段常值; 与上一段同一时刻时替换它 (拍不变)。</summary>

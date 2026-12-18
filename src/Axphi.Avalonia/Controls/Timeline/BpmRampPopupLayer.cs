@@ -8,6 +8,7 @@ namespace Axphi.Controls.Timeline;
 
 /// <summary>
 /// BPM 曲线的浮出小图 (悬停在 BPM 行的连接条上, 或正在改采样方式时): 精确的缓动曲线 (橙) 和实际生效的阶梯 (青绿, 画在上层)。
+/// 直角的正方形; 顶上左边是等分数 ("16 等分"), 右边是采样方式; 绘图区上下两条横线标出 BPM 的范围 (一般就是起止 BPM)。
 /// 这一层盖住时间尺、尺子道和关键帧区域 (不接收指针), 所以 BPM 行靠近顶部时小图也能画在它上方。
 /// 位置和曲线由 <see cref="TimelineViewModel.BpmRampPopupView"/> 给出 (相对关键帧区域); <see cref="GraphOffsetX"/> / <see cref="GraphOffsetY"/>
 /// 是关键帧区域左上角在这一层里的位置。这一层放在窗口的浮层 (OverlayLayer) 里, 所以小图可以伸出时间线面板, 盖在预览区上。
@@ -46,16 +47,20 @@ public sealed class BpmRampPopupLayer : Control
     {
         if (_vm?.BpmRampPopupView() is not { } pop) return;
         var box = new Rect(Math.Round(pop.X + GraphOffsetX) + 0.5, Math.Round(pop.Y + GraphOffsetY) + 0.5, pop.Width, pop.Height);
-        dc.DrawRectangle(P.BpmPopupBg, P.BpmPopupBorder, box, 3, 3);
+        dc.DrawRectangle(P.BpmPopupBg, P.BpmPopupBorder, box);
 
-        var title = P.TextOf(pop.Title, P.Text, 10);
-        P.DrawTextClipped(dc, title, box.X + 6, box.Y + 8, box.Right - 6);
+        // 顶上一行: 左 "N 等分", 右 采样方式
+        var sampling = P.TextOf(pop.SamplingText, P.Text, 10);
+        double samplingX = Math.Max(box.X + box.Width / 2, box.Right - 8 - sampling.Width);
+        P.DrawTextClipped(dc, sampling, samplingX, box.Y + 12, box.Right - 6);
+        var steps = P.TextOf(pop.StepsText, P.Text, 10);
+        P.DrawTextClipped(dc, steps, box.X + 8, box.Y + 12, samplingX - 8);
 
         // 绘图区: 左边留出 BPM 刻度的位置
         var maxText = P.TextOf(TimeFormat.Number(Math.Round(pop.MaxBpm, 1)), P.TextDim, 9);
         var minText = P.TextOf(TimeFormat.Number(Math.Round(pop.MinBpm, 1)), P.TextDim, 9);
         double left = box.X + 8 + Math.Max(maxText.Width, minText.Width), right = box.Right - 8;
-        double top = box.Y + 20, bottom = box.Bottom - 16;
+        double top = box.Y + 26, bottom = box.Bottom - 18;
         if (right - left < 20 || bottom - top < 10) return;
         dc.DrawText(maxText, new Point(left - 3 - maxText.Width, top - maxText.Height / 2));
         dc.DrawText(minText, new Point(left - 3 - minText.Width, bottom - minText.Height / 2));
@@ -80,8 +85,8 @@ public sealed class BpmRampPopupLayer : Control
 
             // 实际生效的阶梯 (上层)
             int n = pop.Steps.Count;
-            var steps = new StreamGeometry();
-            using (var ctx = steps.Open())
+            var stairs = new StreamGeometry();
+            using (var ctx = stairs.Open())
             {
                 ctx.BeginFigure(new Point(X(0), Y(pop.Steps[0])), false);
                 for (int i = 0; i < n; i++)
@@ -92,13 +97,13 @@ public sealed class BpmRampPopupLayer : Control
                 }
                 ctx.EndFigure(false);
             }
-            dc.DrawGeometry(null, P.BpmPopupSteps, steps);
+            dc.DrawGeometry(null, P.BpmPopupSteps, stairs);
         }
 
         // 图例
         var curveLabel = P.TextOf("— 曲线", P.BpmPopupCurveText, 9);
-        var stepsLabel = P.TextOf("— 实际 (阶梯)", P.BpmPopupStepsText, 9);
-        double ly = box.Bottom - 13;
+        var stepsLabel = P.TextOf("— 实际", P.BpmPopupStepsText, 9);
+        double ly = box.Bottom - 14;
         dc.DrawText(stepsLabel, new Point(right - stepsLabel.Width, ly));
         dc.DrawText(curveLabel, new Point(right - stepsLabel.Width - 10 - curveLabel.Width, ly));
     }

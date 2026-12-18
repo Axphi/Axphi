@@ -1009,11 +1009,12 @@ public sealed partial class TimelineViewModel
             anchorTo = snap ? Snapper.Snap(ms, Rulers, PxPerMs, Playhead.Ms, targets: _snapTargets) : Snapper.Place(ms, Rulers);
         }
         var anchorFrom = _dragAnchor.Original.Time;
+        var targets = _dragItems.Select(d => (d, CoerceDragTime(d.Property,
+            ReferenceEquals(d, _dragAnchor) ? anchorTo : Snapper.Shift(d.Original.Time, anchorFrom, anchorTo, rulers), rulers))).ToList();
+        if (_tempoDrag) KeepTempoKeyframesReachable(targets, rulers);
         var changes = new List<KeyframeChange>();
-        foreach (var d in _dragItems)
+        foreach (var (d, t) in targets)
         {
-            var t = CoerceDragTime(d.Property,
-                ReferenceEquals(d, _dragAnchor) ? anchorTo : Snapper.Shift(d.Original.Time, anchorFrom, anchorTo, rulers), rulers);
             if (t == d.Current.Time) continue;
             var nk = d.Current.WithTime(t);
             changes.Add(new KeyframeChange(d.Property, d.Current, nk));

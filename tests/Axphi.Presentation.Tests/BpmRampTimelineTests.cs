@@ -146,8 +146,9 @@ public sealed class BpmRampTimelineTests
         Assert.AreEqual(120, pop.Curve[0].Bpm, 1e-9);
         Assert.AreEqual(180, pop.Curve[^1].Bpm, 1e-9);
         Assert.IsTrue(pop.MinBpm <= 120 && pop.MaxBpm >= 180);
-        StringAssert.Contains(pop.Title, "8 等分");
-        StringAssert.Contains(pop.Title, "积分相等");
+        Assert.AreEqual("8 等分", pop.StepsText);
+        Assert.AreEqual("积分相等", pop.SamplingText);
+        Assert.AreEqual(pop.Width, pop.Height, "正方形");
 
         // 关键帧上不算悬停在条上; 离开就没有
         e.T.UpdateBpmRampHover(bar.X0, e.Y);

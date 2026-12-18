@@ -116,17 +116,6 @@ public sealed class Snapper
         return false;
     }
 
-    /// <summary>
-    /// 时刻 <paramref name="ms"/> 处默认的显示尺 (不看用户指定的): 在覆盖这一时刻的可见尺子里, 没有被 (同样覆盖这一时刻的) 别的尺子依赖的那把
-    /// (这一时刻尺子 DAG 的终点, 即嵌套最深的); 有多把时越后创建的越优先。没有时返回 null, 用母尺 B0。见 <see cref="DisplayRulerMap"/>。
-    /// <para>例: 三连音尺上嵌套了一把只覆盖其中一段的五连音尺, 那一段用五连音尺, 三连音尺的其余部分仍用三连音尺。</para>
-    /// </summary>
-    public static Ruler? ActiveRulerAt(double ms, RulerGraph rulers)
-    {
-        var id = DisplayRulerMap.Build(rulers).At(ms);
-        return id == RulerId.Beat ? null : rulers.Find(id);
-    }
-
     /// <summary>时刻 <paramref name="ms"/> 处的显示尺 (看用户指定的显示尺)。</summary>
     public RulerId DisplayRulerAt(double ms, RulerGraph rulers) => DisplayMap(rulers).At(ms);
 

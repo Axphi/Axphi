@@ -91,15 +91,15 @@ public sealed class SnapModifierTests
         // 嵌套: 在三连音尺的第 3~6 格 (5~6 拍) 上再建一把 5 等分的尺: 那一段用内层的 (嵌套最深)
         var inner = new Ruler { Id = rulers.NextFreeId(), Name = "五连音", Start = new TimeRef(tri.Id, 3), End = new TimeRef(tri.Id, 6), DivisionsPerBeat = 5, Beats = 1 };
         rulers.Add(inner);
-        Assert.AreEqual(inner.Id, Snapper.ActiveRulerAt(Ms(5.5), rulers)?.Id);
+        Assert.AreEqual(inner.Id, snapper.DisplayRulerAt(Ms(5.5), rulers));
         Assert.AreEqual(new TimeRef(inner.Id, 2), snapper.Place(Ms(5.41), rulers));          // 5 + 2/5 拍
         // 三连音尺的其余部分仍用三连音尺
-        Assert.AreEqual(tri.Id, Snapper.ActiveRulerAt(Ms(4.3), rulers)?.Id);
-        Assert.AreEqual(tri.Id, Snapper.ActiveRulerAt(Ms(7.5), rulers)?.Id);
+        Assert.AreEqual(tri.Id, snapper.DisplayRulerAt(Ms(4.3), rulers));
+        Assert.AreEqual(tri.Id, snapper.DisplayRulerAt(Ms(7.5), rulers));
         // 后建的、不相干的重叠尺子优先
         var later = new Ruler { Id = rulers.NextFreeId(), Name = "七连音", Start = TimeRef.Beat(7), End = TimeRef.Beat(8), DivisionsPerBeat = 7, Beats = 1 };
         rulers.Add(later);
-        Assert.AreEqual(later.Id, Snapper.ActiveRulerAt(Ms(7.5), rulers)?.Id);
+        Assert.AreEqual(later.Id, snapper.DisplayRulerAt(Ms(7.5), rulers));
     }
 
     // 判定线编辑区: 视口 1700×1000, 每单位 100 像素, x=0 在 850; 判定线 y=820; 每拍 125 像素; 横向分割步长 1

@@ -1,4 +1,5 @@
 using System.Numerics;
+using System.Runtime.InteropServices;
 using Axphi.Core.Animation;
 using Axphi.Core.Mathematics;
 using Axphi.Core.Model;
@@ -36,6 +37,7 @@ public sealed class SceneEvaluator(Chart chart)
     private byte[] _worldState = [];
     private readonly List<NoteVisual> _noteBuffer = [];
     private readonly List<HitEffectVisual> _effectBuffer = [];
+    private readonly List<int> _candidates = [];
 
     public Chart Chart { get; } = chart;
 
@@ -155,43 +157,73 @@ public sealed class SceneEvaluator(Chart chart)
 
     // ================= note =================
 
+    /// <summary>
+    /// 按下落距离开窗 (见 <see cref="NoteWindow"/>): 关掉时每个没结束的 note 都算一遍再剔除 (测试拿它对比开窗的结果)。
+    /// 两种方式画出来的 note 完全相同。
+    /// </summary>
+    internal bool UseNoteWindow { get; set; } = true;
+
     private void EvaluateNotes(int lineIndex, double ms, bool illegal)
     {
         var prep = _lines[lineIndex];
         var line = Chart.Lines[lineIndex];
         var world = _world[lineIndex];
         double lineSpeed = line.Properties.Speed.Evaluate(ms, Time);
-        double fNow = line.SpeedMode == SpeedMode.Integral ? prep.Integrator.Integral(ms, Time) : 0;
+        bool integral = line.SpeedMode == SpeedMode.Integral;
+        double fNow = integral ? prep.Integrator.Integral(ms, Time) : 0;
 
         // 已经结束的 note (非 Hold 过了打击时间、Hold 过了结束时间) 不再显示; 按结束时间二分跳过
         int start = LowerBound(prep.EndMs, ms);
-        for (int k = start; k < prep.Order.Length; k++)
+        var window = UseNoteWindow ? WindowOf(lineIndex) : null;
+        if (window is null || !window.TryRange(world, _cullScale, integral, lineSpeed, integral ? fNow : ms, out double lo, out double hi))
         {
-            int ni = prep.Order[k];
-            if (ms >= prep.HoldEndMs[ni]) continue;
-            var g = NoteGeometryAt(lineIndex, ni, ms, illegal, lineSpeed, fNow);
-
-            // 粗略剔除: 头和尾都远在画面外
-            if (OutOfView(world.Transform(g.Natural)) && OutOfView(world.Transform(g.Natural + new Vec2(0, g.Tail - g.Head)))) continue;
-
-            var flags = NoteVisualFlags.None;
-            if (prep.IsFake[ni]) flags |= NoteVisualFlags.Fake;
-            if (prep.IsMultiHit[ni]) flags |= NoteVisualFlags.MultiHit;
-            if (g.IsHold) flags |= NoteVisualFlags.Hold;
-            if (g.Holding) flags |= NoteVisualFlags.Holding;
-            if (g.Below) flags |= NoteVisualFlags.Below;
-
-            _noteBuffer.Add(new NoteVisual
-            {
-                LineIndex = lineIndex,
-                NoteIndex = ni,
-                Local = ToMatrix(g.Local),
-                Opacity = (float)g.Opacity,
-                HoldLength = (float)g.HoldLength,
-                Kind = g.Kind,
-                Flags = flags,
-            });
+            for (int k = start; k < prep.Order.Length; k++) AddNote(lineIndex, k, ms, illegal, lineSpeed, fNow, world);
+            return;
         }
+
+        // 开窗: 键在 [lo, hi] 里的普通 note, 加上不能开窗的 note; 按原来的顺序 (消失时间) 求值, 画出来的顺序与不开窗时相同
+        var candidates = _candidates;
+        candidates.Clear();
+        for (int i = LowerBound(window.Keys, lo), end = UpperBound(window.Keys, hi); i < end; i++)
+            if (window.Order[i] >= start) candidates.Add(window.Order[i]);
+        candidates.Sort();
+        var always = window.Always;
+        int a = LowerBound(always, start), c = 0;
+        while (a < always.Length || c < candidates.Count)
+        {
+            int k = c >= candidates.Count || a < always.Length && always[a] < candidates[c] ? always[a++] : candidates[c++];
+            AddNote(lineIndex, k, ms, illegal, lineSpeed, fNow, world);
+        }
+    }
+
+    /// <summary>求按消失时间排第 <paramref name="k"/> 的 note; 在剔除范围内就加进本帧。</summary>
+    private void AddNote(int lineIndex, int k, double ms, bool illegal, double lineSpeed, double fNow, Affine2 world)
+    {
+        var prep = _lines[lineIndex];
+        int ni = prep.Order[k];
+        if (ms >= prep.HoldEndMs[ni]) return;
+        var g = NoteGeometryAt(lineIndex, ni, ms, illegal, lineSpeed, fNow);
+
+        // 粗略剔除: 头和尾都远在画面外
+        if (OutOfView(world.Transform(g.Natural)) && OutOfView(world.Transform(g.Natural + new Vec2(0, g.Tail - g.Head)))) return;
+
+        var flags = NoteVisualFlags.None;
+        if (prep.IsFake[ni]) flags |= NoteVisualFlags.Fake;
+        if (prep.IsMultiHit[ni]) flags |= NoteVisualFlags.MultiHit;
+        if (g.IsHold) flags |= NoteVisualFlags.Hold;
+        if (g.Holding) flags |= NoteVisualFlags.Holding;
+        if (g.Below) flags |= NoteVisualFlags.Below;
+
+        _noteBuffer.Add(new NoteVisual
+        {
+            LineIndex = lineIndex,
+            NoteIndex = ni,
+            Local = ToMatrix(g.Local),
+            Opacity = (float)g.Opacity,
+            HoldLength = (float)g.HoldLength,
+            Kind = g.Kind,
+            Flags = flags,
+        });
     }
 
     /// <summary>
@@ -340,30 +372,41 @@ public sealed class SceneEvaluator(Chart chart)
 
     // ================= 准备 =================
 
+    /// <summary>
+    /// 与时间无关的准备工作。每条线的打击时间、结束时间、是否 Hold、是否假 note 每次都重新求;
+    /// 一条线 (同一个对象, note 列表没变) 的这些和上次完全相同时沿用它按消失时间的排序 (note 的速度、位置也没变时还沿用开窗表),
+    /// 所有线都相同 (而且顺序没变) 时多押、打击特效、连击这些全谱的结果也沿用 (拖动判定线的关键帧时就是这样)。
+    /// </summary>
     private void Prepare()
     {
         if (_prepared) return;
         var lines = Chart.Lines;
         var indexOf = new Dictionary<string, int>(lines.Count);
         for (int i = 0; i < lines.Count; i++) indexOf[lines[i].Id] = i;
+        var previous = _lines;
+        var byLine = new Dictionary<JudgeLine, LinePrep>(previous.Length, ReferenceEqualityComparer.Instance);
+        foreach (var old in previous) byLine[old.Line] = old;
 
         var prep = new LinePrep[lines.Count];
-        var hits = new List<HitRef>();
-        var holds = new List<HitRef>();
-        var hitCount = new Dictionary<long, int>();
+        bool sameGlobal = previous.Length == lines.Count;
         for (int i = 0; i < lines.Count; i++)
         {
             var line = lines[i];
             int n = line.Notes.Count;
+            var old = byLine.GetValueOrDefault(line);
             var p = new LinePrep
             {
+                Line = line,
                 ParentIndex = line.ParentId is { } pid && indexOf.TryGetValue(pid, out int pi) ? pi : -1,
-                Integrator = new SpeedIntegrator(line.Properties.Speed),
+                // 积分器自己按速度属性和尺子的版本判断要不要重建, 沿用的结果与新建的相同
+                Integrator = old?.Integrator ?? new SpeedIntegrator(line.Properties.Speed),
                 HitMs = new double[n],
                 HoldEndMs = new double[n],
                 IsHold = new bool[n],
                 IsFake = new bool[n],
-                IsMultiHit = new bool[n],
+                NoteSpeed = new double[n],
+                NotePosition = new Vec2[n],
+                Moving = new bool[n],
             };
             for (int j = 0; j < n; j++)
             {
@@ -373,20 +416,93 @@ public sealed class SceneEvaluator(Chart chart)
                 p.IsHold[j] = note.HoldEnd is not null && note.JudgedKind(Time) == NoteKind.Hold;
                 p.HoldEndMs[j] = p.IsHold[j] ? Math.Max(hit, Time.ToMs(note.HoldEnd!.Value)) : hit;
                 p.IsFake[j] = note.Properties.IsFake.Evaluate(hit, Time);
-                if (p.IsFake[j]) continue;
-                var r = new HitRef(i, j, hit, p.HoldEndMs[j]);
-                (p.IsHold[j] ? holds : hits).Add(r);
-                long key = (long)Math.Round(hit * 2); // 0.5ms 内算同时
-                hitCount[key] = hitCount.GetValueOrDefault(key) + 1;
+                var np = note.Properties;
+                p.NoteSpeed[j] = np.Speed.InitialValue;
+                p.NotePosition[j] = np.Position.InitialValue;
+                p.Moving[j] = np.Speed.IsAnimated || np.Position.IsAnimated;
             }
-            // 按"消失时间"排序, 求值时二分跳过已结束的
-            p.Order = Enumerable.Range(0, n).OrderBy(j => p.HoldEndMs[j]).ToArray();
-            p.EndMs = p.Order.Select(j => p.HoldEndMs[j]).ToArray();
+            bool same = old is not null && old.NotesRevision == line.NotesRevision && SameTiming(old, p);
+            p.NotesRevision = line.NotesRevision;
+            if (same)
+            {
+                p.Order = old!.Order;
+                p.EndMs = old.EndMs;
+                // 开窗表还能用: 开窗用到的 note 速度、位置也没变 (表达式的变化由 WindowOf 按 ExpressionEpoch 判断)
+                if (old.Window is not null && SameMotion(old, p)) p.Window = old.Window;
+            }
+            else
+            {
+                // 按"消失时间"排序 (稳定: 同一时刻按 note 下标), 求值时二分跳过已结束的
+                var byEnd = new (double EndMs, int Note)[n];
+                for (int j = 0; j < n; j++) byEnd[j] = (p.HoldEndMs[j], j);
+                Array.Sort(byEnd);
+                p.Order = new int[n];
+                p.EndMs = new double[n];
+                for (int k = 0; k < n; k++) (p.EndMs[k], p.Order[k]) = byEnd[k];
+            }
+            sameGlobal &= same && ReferenceEquals(previous[i], old);
             prep[i] = p;
         }
+
+        if (sameGlobal)
+        {
+            for (int i = 0; i < prep.Length; i++) prep[i].IsMultiHit = previous[i].IsMultiHit;
+        }
+        else
+        {
+            PrepareGlobal(prep);
+        }
+        _lines = prep;
+        _prepared = true;
+    }
+
+    /// <summary>两次准备之间一条线的打击时间、结束时间 (按位比较)、是否 Hold、是否假 note 都没变。</summary>
+    private static bool SameTiming(LinePrep a, LinePrep b) =>
+        MemoryMarshal.Cast<double, long>(a.HitMs.AsSpan()).SequenceEqual(MemoryMarshal.Cast<double, long>(b.HitMs.AsSpan()))
+        && MemoryMarshal.Cast<double, long>(a.HoldEndMs.AsSpan()).SequenceEqual(MemoryMarshal.Cast<double, long>(b.HoldEndMs.AsSpan()))
+        && a.IsHold.AsSpan().SequenceEqual(b.IsHold)
+        && a.IsFake.AsSpan().SequenceEqual(b.IsFake);
+
+    /// <summary>两次准备之间一条线的 note 速度、位置的初始值 (按位比较)、有没有动画都没变。</summary>
+    private static bool SameMotion(LinePrep a, LinePrep b) =>
+        MemoryMarshal.Cast<double, long>(a.NoteSpeed.AsSpan()).SequenceEqual(MemoryMarshal.Cast<double, long>(b.NoteSpeed.AsSpan()))
+        && MemoryMarshal.Cast<Vec2, long>(a.NotePosition.AsSpan()).SequenceEqual(MemoryMarshal.Cast<Vec2, long>(b.NotePosition.AsSpan()))
+        && a.Moving.AsSpan().SequenceEqual(b.Moving);
+
+    /// <summary>全谱的部分: 多押、打击特效用的 note 表 (按打击时间)、连击用的判定时间。</summary>
+    private void PrepareGlobal(LinePrep[] prep)
+    {
+        int total = 0;
+        foreach (var p in prep) total += p.HitMs.Length;
+        var hits = new List<HitRef>(total);
+        var holds = new List<HitRef>();
+        var keys = new long[total];
+        int keyCount = 0;
         for (int i = 0; i < prep.Length; i++)
-            for (int j = 0; j < prep[i].HitMs.Length; j++)
-                prep[i].IsMultiHit[j] = !prep[i].IsFake[j] && hitCount.GetValueOrDefault((long)Math.Round(prep[i].HitMs[j] * 2)) > 1;
+        {
+            var p = prep[i];
+            for (int j = 0; j < p.HitMs.Length; j++)
+            {
+                if (p.IsFake[j]) continue;
+                var r = new HitRef(i, j, p.HitMs[j], p.HoldEndMs[j]);
+                (p.IsHold[j] ? holds : hits).Add(r);
+                keys[keyCount++] = MultiHitKey(p.HitMs[j]);
+            }
+        }
+        // 多押: 同一时刻 (MultiHitKey 相同) 有不止一个真 note
+        Array.Sort(keys, 0, keyCount);
+        var sorted = keys.AsSpan(0, keyCount);
+        foreach (var p in prep)
+        {
+            p.IsMultiHit = new bool[p.HitMs.Length];
+            for (int j = 0; j < p.HitMs.Length; j++)
+            {
+                if (p.IsFake[j]) continue;
+                long key = MultiHitKey(p.HitMs[j]);
+                int at = sorted.BinarySearch(key);
+                p.IsMultiHit[j] = at >= 0 && (at > 0 && sorted[at - 1] == key || at + 1 < sorted.Length && sorted[at + 1] == key);
+            }
+        }
 
         hits.Sort((a, b) => a.HitMs.CompareTo(b.HitMs));
         // 游戏里 Hold 按到尾部才结算 (计入连击), 其他 note 在打击时刻
@@ -395,10 +511,138 @@ public sealed class SceneEvaluator(Chart chart)
         for (int k = 0; k < holds.Count; k++) judge[hits.Count + k] = holds[k].EndMs;
         Array.Sort(judge);
         _judgeMs = judge;
-        _lines = prep;
         _hits = [.. hits];
         _holds = [.. holds];
-        _prepared = true;
+    }
+
+    /// <summary>0.5ms 内算同时。</summary>
+    private static long MultiHitKey(double hitMs) => (long)Math.Round(hitMs * 2);
+
+    // ================= note 开窗 =================
+
+    /// <summary>可以开窗的 note 的速度下限 (绝对值; 更慢的 note 窗口太宽, 照旧逐个算)。</summary>
+    private const double MinWindowSpeed = 0.25;
+
+    /// <summary>
+    /// 这条线的开窗表; 线速或尺子变了就重建。建表要求每个 note 的 F(打击), 和逐个算一帧差不多贵,
+    /// 所以准备之后第一次求值不建 (拖动时每一步只求一帧), 第二次才建 (播放、拖游标时连续求很多帧)。
+    /// </summary>
+    private NoteWindow? WindowOf(int lineIndex)
+    {
+        var prep = _lines[lineIndex];
+        var line = Chart.Lines[lineIndex];
+        if (prep.Window is { } w && w.SpeedRevision == line.Properties.Speed.Revision && w.TimeVersion == Time.Version
+            && w.ExpressionEpoch == ExpressionEpoch.Current && w.SpeedMode == line.SpeedMode)
+            return w;
+        if (++prep.Evaluations < 2) return null;
+        return prep.Window = BuildWindow(lineIndex);
+    }
+
+    private NoteWindow BuildWindow(int lineIndex)
+    {
+        var prep = _lines[lineIndex];
+        var line = Chart.Lines[lineIndex];
+        var speed = line.Properties.Speed;
+        var window = new NoteWindow
+        {
+            SpeedRevision = speed.Revision,
+            TimeVersion = Time.Version,
+            ExpressionEpoch = ExpressionEpoch.Current,
+            SpeedMode = line.SpeedMode,
+        };
+        // 线速带表达式时积分可能在求值中途变化 (例如表达式超时被停用), 不开窗
+        bool lineOk = !speed.ExpressionEnabled && !speed.HasKeyframeExpressions;
+        bool integral = line.SpeedMode == SpeedMode.Integral;
+        var keys = new List<double>();
+        var order = new List<int>();
+        var always = new List<int>();
+        for (int k = 0; k < prep.Order.Length; k++)
+        {
+            int ni = prep.Order[k];
+            if (lineOk && !prep.IsHold[ni] && IsWindowable(line.Notes[ni], out double noteSpeed, out var pos))
+            {
+                double key = integral ? prep.Integrator.Integral(prep.HitMs[ni], Time) : prep.HitMs[ni];
+                if (double.IsFinite(key))
+                {
+                    keys.Add(key);
+                    order.Add(k);
+                    window.SpeedMin = Math.Min(window.SpeedMin, Math.Abs(noteSpeed));
+                    window.XMax = Math.Max(window.XMax, Math.Abs(pos.X));
+                    window.YMax = Math.Max(window.YMax, Math.Abs(pos.Y));
+                    continue;
+                }
+            }
+            always.Add(k);
+        }
+        window.Keys = [.. keys];
+        window.Order = [.. order];
+        Array.Sort(window.Keys, window.Order);
+        window.Always = [.. always];
+        return window;
+    }
+
+    /// <summary>
+    /// 能按下落距离开窗的 note: 位置、速度是常量, 而且所有属性都没有表达式
+    /// (表达式求值有副作用: 记录运行错误、超时停用; 不能因为开窗就不算)。
+    /// </summary>
+    private static bool IsWindowable(Note note, out double speed, out Vec2 position)
+    {
+        var p = note.Properties;
+        speed = p.Speed.InitialValue;
+        position = p.Position.InitialValue;
+        if (p.Speed.IsAnimated || p.Position.IsAnimated) return false;
+        if (!(Math.Abs(speed) >= MinWindowSpeed) || !(Math.Abs(position.X) <= SceneMetrics.Width) || !(Math.Abs(position.Y) <= SceneMetrics.Height))
+            return false;
+        var props = PropertyCatalog.Note;
+        for (int i = 0; i < props.Count; i++)
+        {
+            var prop = props[i].Get(note);
+            if (prop is IExpressionTarget { ExpressionEnabled: true } || prop is IKeyframeExpressionTarget { HasKeyframeExpressions: true }) return false;
+        }
+        return true;
+    }
+
+    /// <summary>
+    /// 一条线上按下落距离开窗的 note (位置、速度是常量、没有表达式的非 Hold, 见 <see cref="IsWindowable"/>)。
+    /// <para>这种 note 的头离线的距离 (判定线局部 Y) 是 head = 流速 × note 速度 × (F(打击) − F(现在)) (积分模式),
+    /// 或 流速 × 线速 × note 速度 × (打击 − 现在) (实时模式)。判定线的世界变换把局部点 p 送到 p.X·r1 + p.Y·r2 + t,
+    /// 所以 |世界坐标| ≥ |p.Y|·|r2| − |p.X|·|r1| − |t|; 在剔除范围里 (|世界坐标| ≤ 范围的半对角线) 就要求
+    /// |head| ≤ (半对角线 + max|X|·|r1| + |t|) / |r2| + max|Y|。换成键 (积分模式 F(打击), 实时模式打击时刻) 的范围,
+    /// 二分找出范围里的 note, 其余的一定在剔除范围外 (原来也会被剔除)。窗口再放宽一点, 抵消舍入误差。</para>
+    /// </summary>
+    private sealed class NoteWindow
+    {
+        /// <summary>键, 升序。</summary>
+        public double[] Keys = [];
+        /// <summary>与 <see cref="Keys"/> 对应: note 在 <see cref="LinePrep.Order"/> 里的位置。</summary>
+        public int[] Order = [];
+        /// <summary>不能开窗的 note 在 <see cref="LinePrep.Order"/> 里的位置, 升序 (照旧逐个算)。</summary>
+        public int[] Always = [];
+        public double SpeedMin = double.PositiveInfinity, XMax, YMax;
+        /// <summary>建表时的线速版本、尺子版本、表达式计数、流速模式 (变了就重建)。</summary>
+        public long SpeedRevision, TimeVersion, ExpressionEpoch;
+        public SpeedMode SpeedMode;
+
+        /// <summary>这一帧可能在剔除范围里的键的范围; 算不出有限的范围 (线速为 0、变换退化等) 时返回 false, 全部逐个算。</summary>
+        public bool TryRange(Affine2 world, double cullScale, bool integral, double lineSpeed, double now, out double lo, out double hi)
+        {
+            lo = hi = 0;
+            if (Keys.Length == 0) return false;
+            double r1 = Math.Sqrt(world.M11 * world.M11 + world.M12 * world.M12);
+            double r2 = Math.Sqrt(world.M21 * world.M21 + world.M22 * world.M22);
+            double t = Math.Sqrt(world.M31 * world.M31 + world.M32 * world.M32);
+            double reach = cullScale * Math.Sqrt(SceneMetrics.Width * SceneMetrics.Width + SceneMetrics.Height * SceneMetrics.Height) / 2;
+            double headMax = (reach + XMax * r1 + t) / r2 + YMax;
+            double rate = integral
+                ? SceneMetrics.FlowPerSecond * SpeedMin
+                : SceneMetrics.FlowPerSecond * Math.Abs(lineSpeed) * SpeedMin / 1000.0;
+            double delta = headMax / rate;
+            if (!double.IsFinite(delta) || !double.IsFinite(now)) return false;
+            delta = delta * (1 + 1e-6) + 1e-6;
+            lo = now - delta;
+            hi = now + delta;
+            return true;
+        }
     }
 
     /// <summary>到 <paramref name="ms"/> 为止 (含) 已判定的真 note 数。</summary>
@@ -436,6 +680,30 @@ public sealed class SceneEvaluator(Chart chart)
         return lo;
     }
 
+    /// <summary>第一个 ≥ v 的下标。</summary>
+    private static int LowerBound(int[] a, int v)
+    {
+        int lo = 0, hi = a.Length;
+        while (lo < hi)
+        {
+            int mid = (lo + hi) >>> 1;
+            if (a[mid] < v) lo = mid + 1; else hi = mid;
+        }
+        return lo;
+    }
+
+    /// <summary>第一个 &gt; v 的下标。</summary>
+    private static int UpperBound(double[] a, double v)
+    {
+        int lo = 0, hi = a.Length;
+        while (lo < hi)
+        {
+            int mid = (lo + hi) >>> 1;
+            if (a[mid] <= v) lo = mid + 1; else hi = mid;
+        }
+        return lo;
+    }
+
     /// <summary>第一个打击时间 > v 的下标。</summary>
     private static int UpperBound(HitRef[] a, double v)
     {
@@ -457,6 +725,7 @@ public sealed class SceneEvaluator(Chart chart)
 
     private sealed class LinePrep
     {
+        public JudgeLine Line = null!;
         public int ParentIndex;
         public SpeedIntegrator Integrator = null!;
         public double[] HitMs = [];
@@ -467,6 +736,15 @@ public sealed class SceneEvaluator(Chart chart)
         /// <summary>note 下标, 按消失时间 (HoldEndMs) 升序。</summary>
         public int[] Order = [];
         public double[] EndMs = [];
+        /// <summary>按下落距离开窗的表 (用到时才建, 见 <see cref="WindowOf"/>)。</summary>
+        public NoteWindow? Window;
+        /// <summary>准备之后求过几次 note (建开窗表之前)。</summary>
+        public int Evaluations;
+        public long NotesRevision;
+        /// <summary>note 速度、位置的初始值, 速度或位置有没有关键帧 (判断开窗表还能不能用)。</summary>
+        public double[] NoteSpeed = [];
+        public Vec2[] NotePosition = [];
+        public bool[] Moving = [];
     }
 }
 

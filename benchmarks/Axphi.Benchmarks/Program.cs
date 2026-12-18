@@ -36,11 +36,21 @@ foreach (var variant in Enum.GetValues<ChartVariant>())
     Run($"{variant} Evaluate playback (per frame)", () => eval.Evaluate(30_000 + (frame++ % 600) * 1000.0 / 60), 600);
 
     Run($"{variant} ExpressionRuntime.Bind", () => runtime.Bind(chart), 50);
-    Run($"{variant} SceneEvaluator Prepare", () =>
+    Run($"{variant} SceneEvaluator Prepare (unchanged)", () =>
     {
         eval.Invalidate();
         _ = eval.TotalNoteCount;
     }, 50);
+    var moved = chart.Lines[7].Notes[20];
+    var movedHit = moved.HitTime;
+    int edits = 0;
+    Run($"{variant} SceneEvaluator Prepare (note moved)", () =>
+    {
+        moved.HitTime = TimeRef.Ms(movedHit.Local + (++edits % 2));
+        eval.Invalidate();
+        _ = eval.TotalNoteCount;
+    }, 50);
+    moved.HitTime = movedHit;
     runtime.Unbind(chart);
 
     // 整条管线: 会话 + 时间线 + 帧缓存 (同测试里的 Fakes.CreateTimeline)

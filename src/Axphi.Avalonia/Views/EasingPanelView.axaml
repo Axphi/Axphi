@@ -203,6 +203,10 @@
                         Focusable="False" Command="{Binding AddCurrentToFavoritesCommand}"
                         ToolTip.Tip="收藏当前曲线 (立即加入收藏栏, 自动命名; 在收藏栏里右键可改名)" />
             </Grid>
+            <!-- 选中的段现有的缓动 → 关键帧表达式 (与当前曲线无关) -->
+            <Button Content="转成表达式" HorizontalAlignment="Center" Height="24" Padding="12,0" FontSize="12" CornerRadius="4"
+                    VerticalContentAlignment="Center" Margin="0,6,0,0" Focusable="False" Command="{Binding ConvertToExpressionCommand}"
+                    ToolTip.Tip="把选中的段现有的缓动 (不是上面的当前曲线) 写进两端关键帧的值表达式, 这些段的缓动改成线性, 动画不变。表达式自成一体, 不依赖预设和收藏, 分享工程也不会丢。时刻和两端的值按现在的关键帧: 之后挪动关键帧、改值, 曲线不跟着变 (可撤销后重新转换)。两端已有表达式的段不转换" />
             <TextBlock Text="{Binding Message}" Foreground="#E07070" TextWrapping="Wrap" FontSize="11" TextAlignment="Center" Margin="0,6,0,0"
                        IsVisible="{Binding Message, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
             <TextBlock Text="{Binding AmplitudeWarning}" Foreground="#E0B050" TextWrapping="Wrap" FontSize="11" TextAlignment="Center" Margin="0,6,0,0"

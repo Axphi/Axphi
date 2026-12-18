@@ -13,12 +13,38 @@ namespace Axphi.Core.Animation.Expressions;
 /// pow hypot min max floor ceil round trunc frac clamp lerp step smoothstep。</para>
 /// <para>也接受 JS 写法 (属性表达式是 JS, 用户习惯这么写): <c>x**2</c>、<c>Math.sin(x)</c>、<c>Math.PI</c>。
 /// 带 <c>Math.</c> 前缀时按 JS 的含义: <c>Math.log</c> 是自然对数, <c>Math.round</c> 是 .5 向上取整。</para>
+/// <para>先解析成语法树 (<see cref="Node"/>), 再编译成委托 (<see cref="TryCompile"/>), 或写成等价的 JavaScript 表达式
+/// (<see cref="TryToJavaScript"/>, 缓动"转成表达式"用: 属性表达式是 JS)。</para>
 /// </summary>
 public static class MathExpressionCompiler
 {
     public static bool TryCompile(string? source, [NotNullWhen(true)] out Func<double, double>? function, [NotNullWhen(false)] out string? error)
     {
         function = null;
+        if (!TryParse(source, out var tree, out error)) return false;
+        var param = Expression.Parameter(typeof(double), "t");
+        function = Expression.Lambda<Func<double, double>>(ToLinq(tree, param), param).Compile();
+        return true;
+    }
+
+    public static Func<double, double> Compile(string source) =>
+        TryCompile(source, out var fn, out var error) ? fn : throw new FormatException(error);
+
+    /// <summary>
+    /// 写成 JavaScript 表达式 (变量换成 <paramref name="variable"/>), 求值结果与 <see cref="TryCompile"/> 的委托相同
+    /// (同样的运算顺序; JS 的 Math 函数与 .NET 的相同或只差末位舍入)。
+    /// </summary>
+    public static bool TryToJavaScript(string? source, string variable, [NotNullWhen(true)] out string? javaScript, [NotNullWhen(false)] out string? error)
+    {
+        javaScript = null;
+        if (!TryParse(source, out var tree, out error)) return false;
+        javaScript = ToJs(tree, variable);
+        return true;
+    }
+
+    private static bool TryParse(string? source, [NotNullWhen(true)] out Node? tree, [NotNullWhen(false)] out string? error)
+    {
+        tree = null;
         if (string.IsNullOrWhiteSpace(source))
         {
             error = "表达式为空。";
@@ -26,9 +52,7 @@ public static class MathExpressionCompiler
         }
         try
         {
-            var param = Expression.Parameter(typeof(double), "t");
-            var body = new Parser(source, param).ParseAll();
-            function = Expression.Lambda<Func<double, double>>(body, param).Compile();
+            tree = new Parser(source).ParseAll();
             error = null;
             return true;
         }
@@ -39,12 +63,166 @@ public static class MathExpressionCompiler
         }
     }
 
-    public static Func<double, double> Compile(string source) =>
-        TryCompile(source, out var fn, out var error) ? fn : throw new FormatException(error);
-
     private sealed class MathSyntaxException(string message) : Exception(message);
 
-    private sealed class Parser(string src, ParameterExpression t)
+    // ================= 语法树 =================
+
+    private abstract record Node;
+    private sealed record Num(double Value) : Node;
+    private sealed record Var : Node { public static readonly Var Instance = new(); }
+    private sealed record Neg(Node Operand) : Node;
+    /// <summary>+ - * / % 和乘方 ^。</summary>
+    private sealed record Bin(char Op, Node Left, Node Right) : Node;
+    /// <summary>比较, 结果为 1 / 0。</summary>
+    private sealed record Cmp(string Op, Node Left, Node Right) : Node;
+    /// <summary>条件 (条件不为 0 时取 <see cref="A"/>)。</summary>
+    private sealed record Cond(Node Test, Node A, Node B) : Node;
+    /// <summary>函数 (名字已规范化, 参数个数已检查)。</summary>
+    private sealed record Fn(string Name, IReadOnlyList<Node> Args) : Node;
+
+    // ================= 编译成委托 =================
+
+    private static Expression ToLinq(Node n, ParameterExpression t)
+    {
+        Expression L(Node x) => ToLinq(x, t);
+        var zero = Expression.Constant(0.0);
+        var one = Expression.Constant(1.0);
+        switch (n)
+        {
+            case Num v: return Expression.Constant(v.Value);
+            case Var: return t;
+            case Neg g: return Expression.Negate(L(g.Operand));
+            case Bin b:
+                return b.Op switch
+                {
+                    '+' => Expression.Add(L(b.Left), L(b.Right)),
+                    '-' => Expression.Subtract(L(b.Left), L(b.Right)),
+                    '*' => Expression.Multiply(L(b.Left), L(b.Right)),
+                    '/' => Expression.Divide(L(b.Left), L(b.Right)),
+                    '%' => Expression.Modulo(L(b.Left), L(b.Right)),
+                    _ => Call(nameof(Math.Pow), L(b.Left), L(b.Right)),
+                };
+            case Cmp c:
+                Func<Expression, Expression, BinaryExpression> op = c.Op switch
+                {
+                    "<=" => Expression.LessThanOrEqual,
+                    ">=" => Expression.GreaterThanOrEqual,
+                    "==" => Expression.Equal,
+                    "!=" => Expression.NotEqual,
+                    "<" => Expression.LessThan,
+                    _ => Expression.GreaterThan,
+                };
+                return Expression.Condition(op(L(c.Left), L(c.Right)), one, zero);
+            case Cond c:
+                return Expression.Condition(Expression.NotEqual(L(c.Test), zero), L(c.A), L(c.B));
+            case Fn f:
+                var a = f.Args.Select(L).ToList();
+                return f.Name switch
+                {
+                    "Sin" or "Cos" or "Tan" or "Asin" or "Acos" or "Atan" or "Sinh" or "Cosh" or "Tanh" or "Sqrt" or "Cbrt"
+                        or "Abs" or "Exp" or "Floor" or "Ceiling" or "Log2" or "Log10" or "Truncate" or "Atan2" or "Pow"
+                        => Call(f.Name, [.. a]),
+                    "ln" => Call(nameof(Math.Log), a[0]),
+                    "logb" => Call(nameof(Math.Log), a[0], a[1]),
+                    "log1p" => Call(nameof(Math.Log), Expression.Add(one, a[0])),
+                    "expm1" => Expression.Subtract(Call(nameof(Math.Exp), a[0]), one),
+                    "hypot" => Call(nameof(Math.Sqrt), a.Skip(1).Aggregate((Expression)Expression.Multiply(a[0], a[0]),
+                        (acc, x) => Expression.Add(acc, Expression.Multiply(x, x)))),
+                    "round" => Expression.Call(typeof(Math).GetMethod(nameof(Math.Round), [typeof(double), typeof(MidpointRounding)])!,
+                        a[0], Expression.Constant(MidpointRounding.AwayFromZero)),
+                    "jsround" => Call(nameof(Math.Floor), Expression.Add(a[0], Expression.Constant(0.5))),
+                    "sign" => Expression.Convert(Call(nameof(Math.Sign), a[0]), typeof(double)),
+                    "frac" => Expression.Subtract(a[0], Call(nameof(Math.Floor), a[0])),
+                    "min" => a.Skip(1).Aggregate(a[0], (acc, x) => Call(nameof(Math.Min), acc, x)),
+                    "max" => a.Skip(1).Aggregate(a[0], (acc, x) => Call(nameof(Math.Max), acc, x)),
+                    "clamp" => Call(nameof(Math.Min), Call(nameof(Math.Max), a[0], a[1]), a[2]),
+                    // lerp(a, b, k) = a + (b - a) k
+                    "lerp" => Expression.Add(a[0], Expression.Multiply(Expression.Subtract(a[1], a[0]), a[2])),
+                    // step(edge, v) = v < edge ? 0 : 1
+                    "step" => Expression.Condition(Expression.LessThan(a[1], a[0]), zero, one),
+                    "smoothstep" => Smoothstep(a[0], a[1], a[2]),
+                    _ => throw new InvalidOperationException(f.Name),
+                };
+            default:
+                throw new InvalidOperationException(n.GetType().Name);
+        }
+    }
+
+    private static Expression Smoothstep(Expression e0, Expression e1, Expression v)
+    {
+        // k = clamp((v - e0) / (e1 - e0), 0, 1); k*k*(3 - 2k)
+        var k = Expression.Variable(typeof(double), "k");
+        var raw = Expression.Divide(Expression.Subtract(v, e0), Expression.Subtract(e1, e0));
+        var clamped = Call(nameof(Math.Min), Call(nameof(Math.Max), raw, Expression.Constant(0.0)), Expression.Constant(1.0));
+        return Expression.Block([k],
+            Expression.Assign(k, clamped),
+            Expression.Multiply(Expression.Multiply(k, k),
+                Expression.Subtract(Expression.Constant(3.0), Expression.Multiply(Expression.Constant(2.0), k))));
+    }
+
+    private static Expression Call(string method, params Expression[] args)
+    {
+        var types = Enumerable.Repeat(typeof(double), args.Length).ToArray();
+        var mi = typeof(Math).GetMethod(method, BindingFlags.Public | BindingFlags.Static, types)
+                 ?? throw new MathSyntaxException($"未知的函数 '{method}'");
+        return Expression.Call(mi, args);
+    }
+
+    // ================= 写成 JavaScript =================
+
+    /// <summary>数的精确写法 (可原样读回); 非有限数写成 JS 的 Infinity / NaN。</summary>
+    public static string JsNumber(double v) =>
+        double.IsNaN(v) ? "NaN" : double.IsPositiveInfinity(v) ? "Infinity" : double.IsNegativeInfinity(v) ? "(-Infinity)"
+        : v < 0 || (v == 0 && double.IsNegative(v)) ? "(" + v.ToString("R", CultureInfo.InvariantCulture) + ")"
+        : v.ToString("R", CultureInfo.InvariantCulture);
+
+    private static string ToJs(Node n, string x)
+    {
+        string J(Node y) => ToJs(y, x);
+        string Args(IEnumerable<Node> args) => string.Join(", ", args.Select(J));
+        switch (n)
+        {
+            case Num v: return JsNumber(v.Value);
+            case Var: return x;
+            case Neg g: return $"(-{J(g.Operand)})";
+            case Bin b: return b.Op == '^' ? $"Math.pow({J(b.Left)}, {J(b.Right)})" : $"({J(b.Left)} {b.Op} {J(b.Right)})";
+            case Cmp c: return $"({J(c.Left)} {c.Op} {J(c.Right)} ? 1 : 0)";
+            case Cond c: return $"({J(c.Test)} !== 0 ? {J(c.A)} : {J(c.B)})";
+            case Fn f:
+                var a = f.Args;
+                return f.Name switch
+                {
+                    "Ceiling" => $"Math.ceil({J(a[0])})",
+                    "Truncate" => $"Math.trunc({J(a[0])})",
+                    "Sin" or "Cos" or "Tan" or "Asin" or "Acos" or "Atan" or "Sinh" or "Cosh" or "Tanh" or "Sqrt" or "Cbrt"
+                        or "Abs" or "Exp" or "Floor" or "Log2" or "Log10" or "Atan2" or "Pow"
+                        => $"Math.{char.ToLowerInvariant(f.Name[0])}{f.Name[1..]}({Args(a)})",
+                    "ln" => $"Math.log({J(a[0])})",
+                    "logb" => $"(Math.log({J(a[0])}) / Math.log({J(a[1])}))",
+                    "log1p" => $"Math.log(1 + {J(a[0])})",
+                    "expm1" => $"(Math.exp({J(a[0])}) - 1)",
+                    "hypot" => $"(function ({string.Join(", ", a.Select((_, i) => "a" + i))}) {{ return Math.sqrt({string.Join(" + ", a.Select((_, i) => $"a{i} * a{i}"))}); }})({Args(a)})",
+                    // .NET 的 MidpointRounding.AwayFromZero: 整数部分 + (小数部分绝对值 ≥ 0.5 时进一位)
+                    "round" => $"(function (v) {{ var i = Math.trunc(v), f = v - i; return Math.abs(f) >= 0.5 ? i + Math.sign(f) : i; }})({J(a[0])})",
+                    "jsround" => $"Math.floor({J(a[0])} + 0.5)",
+                    "sign" => $"Math.sign({J(a[0])})",
+                    "frac" => $"(function (v) {{ return v - Math.floor(v); }})({J(a[0])})",
+                    "min" => a.Skip(1).Aggregate(J(a[0]), (acc, y) => $"Math.min({acc}, {J(y)})"),
+                    "max" => a.Skip(1).Aggregate(J(a[0]), (acc, y) => $"Math.max({acc}, {J(y)})"),
+                    "clamp" => $"Math.min(Math.max({J(a[0])}, {J(a[1])}), {J(a[2])})",
+                    "lerp" => $"(function (p, q, k) {{ return p + (q - p) * k; }})({Args(a)})",
+                    "step" => $"({J(a[1])} < {J(a[0])} ? 0 : 1)",
+                    "smoothstep" => $"(function (e0, e1, v) {{ var k = Math.min(Math.max((v - e0) / (e1 - e0), 0), 1); return k * k * (3 - 2 * k); }})({Args(a)})",
+                    _ => throw new InvalidOperationException(f.Name),
+                };
+            default:
+                throw new InvalidOperationException(n.GetType().Name);
+        }
+    }
+
+    // ================= 解析 =================
+
+    private sealed class Parser(string src)
     {
         private int _pos;
 
@@ -55,7 +233,7 @@ public static class MathExpressionCompiler
             ["sqrt2"] = Math.Sqrt(2), ["sqrt1_2"] = Math.Sqrt(0.5),
         };
 
-        public Expression ParseAll()
+        public Node ParseAll()
         {
             var e = ParseTernary();
             SkipWs();
@@ -63,74 +241,68 @@ public static class MathExpressionCompiler
             return e;
         }
 
-        private Expression ParseTernary()
+        private Node ParseTernary()
         {
             var cond = ParseComparison();
             if (!Accept("?")) return cond;
             var a = ParseTernary();
             Expect(":");
             var b = ParseTernary();
-            return Expression.Condition(Expression.NotEqual(cond, Expression.Constant(0.0)), a, b);
+            return new Cond(cond, a, b);
         }
 
-        private Expression ParseComparison()
+        private Node ParseComparison()
         {
             var left = ParseAdditive();
             while (true)
             {
-                Func<Expression, Expression, BinaryExpression>? op =
-                    Accept("<=") ? Expression.LessThanOrEqual :
-                    Accept(">=") ? Expression.GreaterThanOrEqual :
-                    Accept("==") ? Expression.Equal :
-                    Accept("!=") ? Expression.NotEqual :
-                    Accept("<") ? Expression.LessThan :
-                    Accept(">") ? Expression.GreaterThan : null;
+                string? op = Accept("<=") ? "<=" : Accept(">=") ? ">=" : Accept("==") ? "==" : Accept("!=") ? "!="
+                    : Accept("<") ? "<" : Accept(">") ? ">" : null;
                 if (op is null) return left;
-                var right = ParseAdditive();
-                left = Expression.Condition(op(left, right), Expression.Constant(1.0), Expression.Constant(0.0));
+                left = new Cmp(op, left, ParseAdditive());
             }
         }
 
-        private Expression ParseAdditive()
+        private Node ParseAdditive()
         {
             var left = ParseMultiplicative();
             while (true)
             {
-                if (Accept("+")) left = Expression.Add(left, ParseMultiplicative());
-                else if (Accept("-")) left = Expression.Subtract(left, ParseMultiplicative());
+                if (Accept("+")) left = new Bin('+', left, ParseMultiplicative());
+                else if (Accept("-")) left = new Bin('-', left, ParseMultiplicative());
                 else return left;
             }
         }
 
-        private Expression ParseMultiplicative()
+        private Node ParseMultiplicative()
         {
             var left = ParseUnary();
             while (true)
             {
-                if (AcceptStar()) left = Expression.Multiply(left, ParseUnary());
-                else if (Accept("/")) left = Expression.Divide(left, ParseUnary());
-                else if (Accept("%")) left = Expression.Modulo(left, ParseUnary());
+                if (AcceptStar()) left = new Bin('*', left, ParseUnary());
+                else if (Accept("/")) left = new Bin('/', left, ParseUnary());
+                else if (Accept("%")) left = new Bin('%', left, ParseUnary());
                 else return left;
             }
         }
 
         // 一元负号优先级低于乘方: -t^2 = -(t^2)
-        private Expression ParseUnary()
+        private Node ParseUnary()
         {
-            if (Accept("-")) return Expression.Negate(ParseUnary());
+            if (Accept("-")) return new Neg(ParseUnary());
             if (Accept("+")) return ParseUnary();
             return ParsePower();
         }
 
-        private Expression ParsePower()
+        private Node ParsePower()
         {
             var b = ParsePrimary();
             if (!Accept("^") && !Accept("**")) return b;
             var exp = ParseUnary(); // 右结合, 允许 2^-t
-            return Call(nameof(Math.Pow), b, exp);
+            return new Bin('^', b, exp);
         }
 
-        private Expression ParsePrimary()
+        private Node ParsePrimary()
         {
             SkipWs();
             if (_pos >= src.Length) throw Error("表达式意外结束");
@@ -159,7 +331,7 @@ public static class MathExpressionCompiler
 
                 if (Accept("("))
                 {
-                    var args = new List<Expression>();
+                    var args = new List<Node>();
                     if (!Accept(")"))
                     {
                         do args.Add(ParseTernary()); while (Accept(","));
@@ -168,9 +340,9 @@ public static class MathExpressionCompiler
                     return js ? MakeJsFunction(name, args) : MakeFunction(name, args);
                 }
                 if (js)
-                    return Constants.TryGetValue(name, out double jv) ? Expression.Constant(jv) : throw Error($"Math 里没有常量 '{name}'");
-                if (name is "t" or "x") return t;
-                if (Constants.TryGetValue(name, out double v)) return Expression.Constant(v);
+                    return Constants.TryGetValue(name, out double jv) ? new Num(jv) : throw Error($"Math 里没有常量 '{name}'");
+                if (name is "t" or "x") return Var.Instance;
+                if (Constants.TryGetValue(name, out double v)) return new Num(v);
                 throw Error($"未知的标识符 '{name}'");
             }
             throw Error($"意外的字符 '{c}'");
@@ -183,7 +355,7 @@ public static class MathExpressionCompiler
             return src[start.._pos];
         }
 
-        private Expression ParseNumber()
+        private Node ParseNumber()
         {
             int start = _pos;
             while (_pos < src.Length && (char.IsAsciiDigit(src[_pos]) || src[_pos] == '.')) _pos++;
@@ -198,76 +370,50 @@ public static class MathExpressionCompiler
             var text = src[start.._pos];
             if (!double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out double v))
                 throw Error($"无法识别的数字 '{text}'");
-            return Expression.Constant(v);
+            return new Num(v);
         }
 
         /// <summary>Math.xxx(...): 与 JS 含义不同的几个单独处理, 其余同普通函数。</summary>
-        private static Expression MakeJsFunction(string name, List<Expression> a) => name switch
+        private static Node MakeJsFunction(string name, List<Node> a) => name switch
         {
-            "log" when a.Count == 1 => Call(nameof(Math.Log), a[0]),
-            "round" when a.Count == 1 => Call(nameof(Math.Floor), Expression.Add(a[0], Expression.Constant(0.5))),
+            "log" when a.Count == 1 => new Fn("ln", a),
+            "round" when a.Count == 1 => new Fn("jsround", a),
             _ => MakeFunction(name, a),
         };
 
-        private static Expression MakeFunction(string name, List<Expression> a)
+        private static Node MakeFunction(string name, List<Node> a)
         {
-            Expression Arity(int n, Func<Expression> make) =>
-                a.Count == n ? make() : throw new MathSyntaxException($"函数 {name} 需要 {n} 个参数, 实际 {a.Count} 个");
+            Node Arity(int n, string canonical) =>
+                a.Count == n ? new Fn(canonical, a) : throw new MathSyntaxException($"函数 {name} 需要 {n} 个参数, 实际 {a.Count} 个");
 
-            var zero = Expression.Constant(0.0);
-            var one = Expression.Constant(1.0);
             return name.ToLowerInvariant() switch
             {
                 "sin" or "cos" or "tan" or "asin" or "acos" or "atan" or "sinh" or "cosh" or "tanh"
                     or "sqrt" or "cbrt" or "abs" or "exp" or "floor" or "ceiling" or "log2" or "log10"
-                    => Arity(1, () => Call(Capitalize(name), a[0])),
-                "ceil" => Arity(1, () => Call(nameof(Math.Ceiling), a[0])),
-                "trunc" => Arity(1, () => Call(nameof(Math.Truncate), a[0])),
-                "log1p" => Arity(1, () => Call(nameof(Math.Log), Expression.Add(Expression.Constant(1.0), a[0]))),
-                "expm1" => Arity(1, () => Expression.Subtract(Call(nameof(Math.Exp), a[0]), Expression.Constant(1.0))),
-                "hypot" when a.Count >= 1 => Call(nameof(Math.Sqrt), a.Skip(1).Aggregate((Expression)Expression.Multiply(a[0], a[0]),
-                    (acc, x) => Expression.Add(acc, Expression.Multiply(x, x)))),
-                "round" => Arity(1, () => Expression.Call(typeof(Math).GetMethod(nameof(Math.Round), [typeof(double), typeof(MidpointRounding)])!,
-                    a[0], Expression.Constant(MidpointRounding.AwayFromZero))),
-                "ln" => Arity(1, () => Call(nameof(Math.Log), a[0])),
-                "log" => a.Count == 2 ? Call(nameof(Math.Log), a[0], a[1]) : Arity(1, () => Call(nameof(Math.Log10), a[0])),
-                "sign" => Arity(1, () => Expression.Convert(Call(nameof(Math.Sign), a[0]), typeof(double))),
-                "frac" => Arity(1, () => Expression.Subtract(a[0], Call(nameof(Math.Floor), a[0]))),
-                "atan2" => Arity(2, () => Call(nameof(Math.Atan2), a[0], a[1])),
-                "pow" => Arity(2, () => Call(nameof(Math.Pow), a[0], a[1])),
-                "min" when a.Count >= 2 => a.Skip(1).Aggregate(a[0], (acc, x) => Call(nameof(Math.Min), acc, x)),
-                "max" when a.Count >= 2 => a.Skip(1).Aggregate(a[0], (acc, x) => Call(nameof(Math.Max), acc, x)),
-                "clamp" => Arity(3, () => Call(nameof(Math.Min), Call(nameof(Math.Max), a[0], a[1]), a[2])),
-                // lerp(a, b, k) = a + (b - a) k
-                "lerp" => Arity(3, () => Expression.Add(a[0], Expression.Multiply(Expression.Subtract(a[1], a[0]), a[2]))),
-                // step(edge, v) = v < edge ? 0 : 1
-                "step" => Arity(2, () => Expression.Condition(Expression.LessThan(a[1], a[0]), zero, one)),
-                "smoothstep" => Arity(3, () => Smoothstep(a[0], a[1], a[2])),
+                    => Arity(1, Capitalize(name)),
+                "ceil" => Arity(1, nameof(Math.Ceiling)),
+                "trunc" => Arity(1, nameof(Math.Truncate)),
+                "log1p" => Arity(1, "log1p"),
+                "expm1" => Arity(1, "expm1"),
+                "hypot" when a.Count >= 1 => new Fn("hypot", a),
+                "round" => Arity(1, "round"),
+                "ln" => Arity(1, "ln"),
+                "log" => a.Count == 2 ? new Fn("logb", a) : Arity(1, nameof(Math.Log10)),
+                "sign" => Arity(1, "sign"),
+                "frac" => Arity(1, "frac"),
+                "atan2" => Arity(2, nameof(Math.Atan2)),
+                "pow" => Arity(2, nameof(Math.Pow)),
+                "min" when a.Count >= 2 => new Fn("min", a),
+                "max" when a.Count >= 2 => new Fn("max", a),
+                "clamp" => Arity(3, "clamp"),
+                "lerp" => Arity(3, "lerp"),
+                "step" => Arity(2, "step"),
+                "smoothstep" => Arity(3, "smoothstep"),
                 _ => throw new MathSyntaxException($"未知的函数 '{name}' (或参数个数不对)"),
             };
         }
 
-        private static Expression Smoothstep(Expression e0, Expression e1, Expression v)
-        {
-            // k = clamp((v - e0) / (e1 - e0), 0, 1); k*k*(3 - 2k)
-            var k = Expression.Variable(typeof(double), "k");
-            var raw = Expression.Divide(Expression.Subtract(v, e0), Expression.Subtract(e1, e0));
-            var clamped = Call(nameof(Math.Min), Call(nameof(Math.Max), raw, Expression.Constant(0.0)), Expression.Constant(1.0));
-            return Expression.Block([k],
-                Expression.Assign(k, clamped),
-                Expression.Multiply(Expression.Multiply(k, k),
-                    Expression.Subtract(Expression.Constant(3.0), Expression.Multiply(Expression.Constant(2.0), k))));
-        }
-
         private static string Capitalize(string s) => char.ToUpperInvariant(s[0]) + s[1..].ToLowerInvariant();
-
-        private static Expression Call(string method, params Expression[] args)
-        {
-            var types = Enumerable.Repeat(typeof(double), args.Length).ToArray();
-            var mi = typeof(Math).GetMethod(method, BindingFlags.Public | BindingFlags.Static, types)
-                     ?? throw new MathSyntaxException($"未知的函数 '{method}'");
-            return Expression.Call(mi, args);
-        }
 
         private bool Accept(string token)
         {

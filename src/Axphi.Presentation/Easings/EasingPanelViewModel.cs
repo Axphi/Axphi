@@ -389,6 +389,7 @@ public sealed partial class EasingPanelViewModel : ObservableObject
     [NotifyPropertyChangedFor(nameof(HasPendingChange))]
     [NotifyPropertyChangedFor(nameof(CanApply))]
     [NotifyCanExecuteChangedFor(nameof(ReadCommand))]
+    [NotifyCanExecuteChangedFor(nameof(ConvertToExpressionCommand))]
     private int _eligibleCount;
 
     /// <summary>选中的关键帧缓动不全相同。</summary>
@@ -499,6 +500,30 @@ public sealed partial class EasingPanelViewModel : ObservableObject
     {
         if (_editing) return;
         ApplyCore(_curve, "应用缓动");
+    }
+
+    // ================= 转成表达式 =================
+
+    /// <summary>"转成表达式"能否点: 有选中且支持缓动的关键帧。</summary>
+    public bool CanConvertToExpression => HasKeyframes;
+
+    /// <summary>
+    /// 把选中的段 (与"应用"相同, 见 <see cref="ApplyTargets"/>) 现有的缓动 (包括幅度 k) 写进两端关键帧的值表达式, 求值结果不变,
+    /// 这些段的缓动改成线性 (一步撤销)。表达式自成一体 (曲线内联, 不依赖预设和收藏), 时刻和两端的值按转换时的关键帧
+    /// (之后挪动关键帧曲线不跟着变, 见 <see cref="EasingToExpression"/>)。两端已有表达式的段和 BPM 不转换, 结果写在 <see cref="Notice"/>。
+    /// </summary>
+    [RelayCommand(CanExecute = nameof(CanConvertToExpression))]
+    private void ConvertToExpression()
+    {
+        if (_editing) return;
+        var segments = new List<(IAnimatedProperty, IKeyframe, IKeyframe)>();
+        foreach (var r in ApplyTargets(Selection.Keyframes.Where(IsEligible)))
+            if (SegmentOf(r) is { } s) segments.Add((r.Property, s.From, s.To));
+        var result = EasingToExpression.Convert(segments, Session.Chart.Time, Session.Chart.EasingDirection);
+        if (result.Changes.Count > 0) Session.Execute(new KeyframesCommand("缓动转成表达式", result.Changes));
+        string text = result.Converted > 0 ? $"已把 {result.Converted} 段的缓动转成表达式" : "没有要转换的段 (线性的段不用转换)";
+        if (result.Skipped > 0) text += $"; 跳过 {result.Skipped} 段 (两端已有表达式, 或是 BPM)";
+        Notice = text;
     }
 
     // ================= 读取 (选中关键帧的缓动 → 当前曲线) =================

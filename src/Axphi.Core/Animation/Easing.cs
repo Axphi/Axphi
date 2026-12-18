@@ -255,7 +255,19 @@ public sealed record MathEasing : Easing
         _offset = fa;
         _scale = 1 / (fb - fa);
         IsMirrored = fb < fa;
+        UsesFormula = true;
     }
+
+    /// <summary>
+    /// <see cref="Evaluate"/> 用的是公式 (能归一化): (clamp(f(x0 + dx·t)) − offset)·scale, 其中 clamp 截到 ±<see cref="ValueLimit"/>;
+    /// 否则 (非法、两端相同) 是线性 t。供写成脚本 (<see cref="EasingScript"/>) 用。
+    /// </summary>
+    internal bool UsesFormula { get; }
+
+    internal (double X0, double Dx, double Offset, double Scale) Normalization => (_x0, _dx, _offset, _scale);
+
+    /// <summary>两端值相同时 <see cref="Offset"/> 的参数: f(a + span·t) − fa。</summary>
+    internal (double A, double Span, double Fa) FlatOffset => (_a, _span, _fa);
 
     /// <summary>
     /// 从工程文件、收藏、剪贴板文字读回: 写了倍数就用它; 没写时, 按默认倍数不会被截取的曲线用默认倍数

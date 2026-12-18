@@ -525,25 +525,59 @@ public sealed partial class TimelineViewModel : ObservableObject
     /// 网格线 (按拍号分组, 见 <see cref="MeterGrid"/>)。放大时动态加细, 最细到 <see cref="UnitsPerBeat"/> 的一份 (1/32 拍);
     /// 间距小于 <see cref="MinGridPx"/> 的层级不画。
     /// <see cref="GridLine.Level"/>: 3 小节, 2 拍 (拍号的分母音符), 1 吸附细分, 0 更细。
+    /// <para>BPM 为 0 的冻结里拍子不走, 没有网格线; 冻结结束 (拍子接着走) 的地方再画一条冻结那一拍的线 (不写标签; 那一拍不在线上时按吸附细分画),
+    /// 那里是冻结 (只有毫秒) 和拍子的交界, 也是吸附目标 (见 <see cref="Snapper"/>)。最后是无限冻结时, 网格画到冻结的那一拍为止。</para>
     /// </summary>
     public IReadOnlyList<GridLine> BeatGrid()
     {
         var result = new List<GridLine>();
         double leftBeat = Rulers.ToLocal(RulerId.Beat, XToMs(0));
         double rightBeat = Rulers.ToLocal(RulerId.Beat, XToMs(ViewportWidth));
-        double b0 = Math.Floor(leftBeat) - 1, b1 = Math.Ceiling(rightBeat) + 1;
+        if (!double.IsFinite(leftBeat) || !double.IsFinite(rightBeat)) return result;
+        double b0 = Math.Floor(leftBeat) - 1, b1 = Math.Min(Math.Ceiling(rightBeat) + 1, Rulers.Tempo.MaxReachableBeat);
         if (b1 <= b0) return result;
 
         double beatPx = (MsToX(Rulers.ToMs(TimeRef.Beat(b1))) - MsToX(Rulers.ToMs(TimeRef.Beat(b0)))) / (b1 - b0);
         if (!double.IsFinite(beatPx) || beatPx <= 0) return result;
 
         var display = DisplayRulers;
-        foreach (var g in MeterGrid.Build(Meters, b0, b1, beatPx, Snapper.BeatDivision, UnitsPerBeat, MinGridPx, MinLabelPx))
+        var lines = MeterGrid.Build(Meters, b0, b1, beatPx, Snapper.BeatDivision, UnitsPerBeat, MinGridPx, MinLabelPx);
+        foreach (var g in lines)
         {
             double ms = Rulers.ToMs(TimeRef.Beat(g.Beat));
             double x = MsToX(ms);
-            if (x < -1 || x > ViewportWidth + 1) continue;
+            if (!(x >= -1 && x <= ViewportWidth + 1)) continue;
             result.Add(new GridLine(x, g.Level, g.Label, !IsMotherShown(display, ms)));
+        }
+
+        // 冻结结束的地方: 冻结那一拍的线再画一次
+        bool added = false;
+        foreach (var f in Rulers.Tempo.Freezes)
+        {
+            if (f.IsEndless) continue;
+            double x = MsToX(f.EndMs);
+            if (!(x >= -1 && x <= ViewportWidth + 1)) continue;
+            int level = 1;
+            foreach (var g in lines)
+                if (Math.Abs(g.Beat - f.Beat) < 1e-9) level = Math.Max(level, g.Level);
+            result.Add(new GridLine(x, level, null, !IsMotherShown(display, f.EndMs)));
+            added = true;
+        }
+        if (added) result.Sort((a, b) => a.X.CompareTo(b.X));
+        return result;
+    }
+
+    /// <summary>
+    /// BPM 为 0 的冻结在视图里的横向范围 (只取可见的, 无限冻结画到视图右边): 时间线在这些地方画一层淡色, 表示拍子不走。
+    /// </summary>
+    public IReadOnlyList<(double X0, double X1)> FrozenSpans()
+    {
+        var result = new List<(double, double)>();
+        foreach (var f in Rulers.Tempo.Freezes)
+        {
+            double x0 = MsToX(f.StartMs), x1 = f.IsEndless ? ViewportWidth + 2 : MsToX(f.EndMs);
+            if (x1 < -2 || x0 > ViewportWidth + 2) continue;
+            result.Add((Math.Max(-2, x0), Math.Min(ViewportWidth + 2, x1)));
         }
         return result;
     }

@@ -28,10 +28,11 @@ public sealed record BpmRampBar(TempoRamp Ramp, double X0, double X1, double Top
 /// <summary>
 /// 悬停在连接条上 (或正在改采样方式) 时浮出的小图: 矩形 (<see cref="X"/>, <see cref="Y"/>, <see cref="Width"/>, <see cref="Height"/>, 视图坐标),
 /// 里面两条曲线, 横轴是这一段的进度 (按拍, 0~1), 纵轴 BPM (范围 [<see cref="MinBpm"/>, <see cref="MaxBpm"/>]):
-/// <see cref="Curve"/> 是精确的缓动曲线, <see cref="Steps"/> 是实际生效的阶梯 (每份一个值, 画在上层)。<see cref="Title"/> 是标题。
+/// <see cref="Curve"/> 是精确的缓动曲线, <see cref="Steps"/> 是实际生效的阶梯 (每份一个值, 画在上层)。
+/// 顶上一行: 左边 <see cref="StepsText"/> ("16 等分"), 右边 <see cref="SamplingText"/> (采样方式, 如 "积分相等")。
 /// </summary>
 public sealed record BpmRampPopup(TempoRamp Ramp, double X, double Y, double Width, double Height, double MinBpm, double MaxBpm,
-    IReadOnlyList<(double U, double Bpm)> Curve, IReadOnlyList<double> Steps, string Title);
+    IReadOnlyList<(double U, double Bpm)> Curve, IReadOnlyList<double> Steps, string StepsText, string SamplingText);
 
 /// <summary>请求视图在连接条的数字上显示输入框 (改等分数 N): 数字的位置 (视图坐标) 和当前值。</summary>
 public sealed record BpmStepsEdit(TempoKeyframe From, double X, double Y, double Width, double Height, string Text);
@@ -50,7 +51,7 @@ public sealed partial class TimelineViewModel
     public const double BpmRampBarHeight = 10;
 
     /// <summary>浮出小图的大小 (像素)。</summary>
-    public const double BpmRampPopupWidth = 220, BpmRampPopupHeight = 220; // 正方形
+    public const double BpmRampPopupWidth = 280, BpmRampPopupHeight = 280; // 正方形
 
     /// <summary>
     /// 关键帧区域上方还能画浮出小图的高度 (像素, 时间尺和尺子道): 小图画在盖住这些区域的一层上, BPM 行靠近顶部时也能放在它上方。
@@ -207,7 +208,8 @@ public sealed partial class TimelineViewModel
             min = Math.Min(min, v);
             max = Math.Max(max, v);
         }
-        foreach (double v in ramp.Values)
+        // 起止 BPM 一定在范围里 (曲线限制在 1 BPM 以上, 终点是 0 时下面那条线仍写 0)
+        foreach (double v in ramp.Values.Append(ramp.From.Bpm).Append(ramp.To.Bpm))
         {
             min = Math.Min(min, v);
             max = Math.Max(max, v);
@@ -217,8 +219,8 @@ public sealed partial class TimelineViewModel
             min -= 1;
             max += 1;
         }
-        string title = $"{BpmText(ramp.From.Bpm)} → {BpmText(ramp.To.Bpm)} BPM · {ramp.Steps} 等分 · {SamplingName(ramp.From.Blend)}";
-        return new BpmRampPopup(ramp, x, y, w, h, min, max, curve, ramp.Values, title);
+        return new BpmRampPopup(ramp, x, y, w, h, min, max, curve, ramp.Values,
+            $"{ramp.Steps} 等分", SamplingName(ramp.From.Blend));
     }
 
     // ================= 修改 =================

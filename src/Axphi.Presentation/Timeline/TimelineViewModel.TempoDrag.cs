@@ -127,6 +127,41 @@ public sealed partial class TimelineViewModel
             ? TimeRef.Beat(Snapper.Normalize(rulers.ToBeat(t)))
             : property.CoerceTime(t);
 
+    /// <summary>
+    /// 拖动的 BPM 关键帧要放在 B0 上一个按新的 BPM 到不了的拍 (在 BPM 为 0 的无限冻结之后: 冻结里拍子不走) 时, 改放在 T0 上
+    /// 它在 <paramref name="rulers"/> (算出目标用的那一份) 上的毫秒 (取整), 不会拖丢 (毫秒尺上的关键帧总能到达, 而且会结束冻结)。
+    /// 从最早的一个改起, 每改一个重新检查 (它结束了冻结, 后面的也许就到得了)。
+    /// </summary>
+    private void KeepTempoKeyframesReachable(List<(DragItem Item, TimeRef Time)> targets, RulerGraph rulers)
+    {
+        var tempoIdx = Enumerable.Range(0, targets.Count).Where(i => targets[i].Item.Original is TempoKeyframe).ToList();
+        if (tempoIdx.Count == 0) return;
+        var trial = Chart.Tempo.Snapshot();
+        for (int round = 0; round < tempoIdx.Count; round++)
+        {
+            var list = Chart.Tempo.Keyframes.ToList();
+            foreach (int i in tempoIdx)
+            {
+                int at = list.FindIndex(k => ReferenceEquals(k, targets[i].Item.Current));
+                if (at >= 0) list[at] = (TempoKeyframe)targets[i].Item.Current with { Time = targets[i].Time };
+            }
+            trial.SetKeyframes(list);
+            int lost = -1;
+            double lostMs = double.PositiveInfinity;
+            foreach (int i in tempoIdx)
+            {
+                var t = targets[i].Time;
+                if (t.Ruler != RulerId.Beat || double.IsFinite(trial.BeatToMs(t.Local))) continue;
+                double ms = rulers.ToMs(t);
+                if (lost < 0 || ms < lostMs) { lost = i; lostMs = ms; }
+            }
+            if (lost < 0) return;
+            if (!double.IsFinite(lostMs)) lostMs = rulers.ToMs(targets[lost].Item.Original.Time);
+            if (!double.IsFinite(lostMs)) return;
+            targets[lost] = (targets[lost].Item, TimeRef.Ms(Math.Round(lostMs)));
+        }
+    }
+
     // ================= 冻结网格 =================
 
     /// <summary>
@@ -170,6 +205,8 @@ public sealed partial class TimelineViewModel
     /// 实时 B: 抓着的关键帧应该放在哪里, 才能 (连同一起拖的其他 BPM 关键帧, 按新的 BPM) 正好画在 <paramref name="targetX"/>。
     /// 在拍上二分查找 (一般是单调的; 找不到区间时用当前网格上指针处的拍)。不吸附时落到最小单位;
     /// 吸附时每条候选线 (B0 的吸附细分、派生尺子的刻度、其他关键帧 / note 等目标、游标) 都算出"关键帧放在它上面以后画在哪里", 取离指针最近且在吸附距离内的。
+    /// <para>指针在 BPM 为 0 的冻结里 (或冻结结束的那一刻) 时, 拍上没有哪个位置能画在指针下 (冻结里拍子不走, B0 上更大的拍要等冻结结束,
+    /// 而结束冻结的可能正是这个关键帧): 这时放在 T0 上指针处的整毫秒 (同冻结里的其他放置, 见 <see cref="Snapper.Place"/>)。</para>
     /// </summary>
     private TimeRef SolveAnchorUnderPointer(double targetX, bool snap)
     {
@@ -200,7 +237,11 @@ public sealed partial class TimelineViewModel
         if (!double.IsFinite(guess)) guess = start.ToBeat(anchorFrom);
         double beat = SolveIncreasing(b => XIf(TimeRef.Beat(b)), targetX, guess);
         int units = UnitsPerBeat;
-        var free = TimeRef.Beat(Snapper.Normalize(Math.Round(beat * units) / units));
+        // 解出的拍画不到指针下 (相差超过 1 像素): 指针在冻结里, 拍到不了, 放在 T0 上
+        bool frozen = !(Math.Abs(XIf(TimeRef.Beat(beat)) - targetX) <= 1);
+        var free = frozen
+            ? TimeRef.Ms(Math.Round(XToMs(targetX)))
+            : TimeRef.Beat(Snapper.Normalize(Math.Round(beat * units) / units));
         if (!snap) return free;
 
         double threshold = Snapper.DefaultThresholdPx, best = threshold;
@@ -240,6 +281,9 @@ public sealed partial class TimelineViewModel
                 if (Math.Abs(MsToX(scratch.ToMs(t)) - targetX) <= 4 * threshold) candidates.Add(t);
         for (int i = 0; i < candidates.Count; i++) Consider(candidates[i], i < gridCount);
 
+        // 冻结里: 游标停在毫秒上 (拖动中不动), 严格更近时才选
+        if (frozen && !double.IsFinite(_playheadBeat0) && Math.Abs(MsToX(_playheadMs0) - targetX) < best)
+            pick = TimeRef.Ms(_playheadMs0);
         // 游标 (保持在它的拍上): 严格更近时才选
         if (double.IsFinite(_playheadBeat0))
         {

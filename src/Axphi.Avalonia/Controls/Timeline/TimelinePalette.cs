@@ -109,6 +109,8 @@ internal static class TimelinePalette
     public static readonly IPen BpmPopupSteps = Pen("#4FE0C8", 1.6);
     public static readonly IBrush BpmPopupCurveText = Brush("#F0A040");
     public static readonly IBrush BpmPopupStepsText = Brush("#4FE0C8");
+    /// <summary>BPM 为 0 的冻结 (拍子不走) 在关键帧区域和时间尺上的淡色。</summary>
+    public static readonly IBrush FrozenTint = Brush("#147FB8FF");
     public static readonly IBrush TupletText = Brush("#E0A060");
 
     public static readonly IPen RowSeparator = Pen("#141414", 1);

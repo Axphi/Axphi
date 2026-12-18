@@ -39,7 +39,7 @@ public sealed class ClampedCurveView
         if (!curve.IsValid) return false;
         if (curve.IsClamped) return true;
         for (int i = 0; i <= 256; i++)
-            if (Math.Abs(curve.Evaluate(i / 256.0)) > HugeValue) return true;
+            if (Math.Abs(curve.Shape(i / 256.0)) > HugeValue) return true;
         return false;
     }
 
@@ -90,9 +90,10 @@ public sealed class ClampedCurveView
         return new ClampedCurveView(minY, maxY, samples, walker.Segments, walker.Exits);
     }
 
+    /// <summary>显示用的值 (<see cref="Easing.Shape"/>: 两端值相同的公式按自身值域缩放)。</summary>
     private static double Eval(Easing curve, double t)
     {
-        double y = curve.Evaluate(t);
+        double y = curve.Shape(t);
         return double.IsFinite(y) ? y : 0;
     }
 

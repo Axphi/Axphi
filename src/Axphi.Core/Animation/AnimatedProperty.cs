@@ -11,6 +11,8 @@ namespace Axphi.Core.Animation;
 /// <item>恰好在关键帧时刻取它的离开值; 第一个关键帧之前取它的进入值。</item>
 /// <item>关键帧的值槽可以是表达式 (见 <see cref="Keyframe{T}.ValueExpression"/>): 两端都在当前时刻求值再按缓动混合,
 /// a(t)·(1 − p) + b(t)·p; 第一个之前 / 最后一个之后就是那一端在当前时刻的结果。</item>
+/// <item>两端值相同的公式缓动 (<see cref="MathEasing.HasFlatEnds"/>): 前后值相同的分量按幅度 k 动, a(t) + k·(f(x) − f(a));
+/// "相同"按当前时刻两端求出的值判断 (见 <see cref="MathEasing.Mix"/>)。</item>
 /// </list>
 /// 关键帧的时间是 <see cref="TimeRef"/>, 排序依赖尺子解析结果, 因此按 <see cref="ITimeResolver.Version"/> 懒缓存排序后的毫秒数组。
 /// </summary>
@@ -146,8 +148,12 @@ public sealed class AnimatedProperty<T> : IAnimatedProperty, IExpressionTarget, 
         if (Interpolation.IsDiscrete<T>()) return k.Value;
         if (t1 <= t0) return Slot(k, false, ms, time);
         var easing = time.EasingDirection == EasingDirection.FromPrevious ? _sorted[i + 1].Easing : k.Easing;
-        double p = easing.Evaluate((ms - t0) / (t1 - t0));
+        double u = (ms - t0) / (t1 - t0);
         var a = Slot(k, false, ms, time);
+        // 两端值相同的公式曲线: 每个分量看 A、B 是否相同 (按当前时刻的值), 相同时按幅度 k 动 (见 MathEasing.Mix)
+        if (easing is MathEasing { HasFlatEnds: true } flat)
+            return Interpolation.MixFlat(a, Slot(_sorted[i + 1], true, ms, time), flat, u);
+        double p = easing.Evaluate(u);
         // 定格 (p = 0) 不必求另一端 (它可能是表达式)
         if (p == 0) return a;
         // a(t)·(1 − p) + b(t)·p: 两端都在当前时刻求值

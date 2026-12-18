@@ -83,6 +83,9 @@ public sealed class SpeedIntegrator(AnimatedProperty<double> speed)
         if (_segments[i] is { } sampled) return sampled.Integrate(Math.Min(ms, t1) - t0);
         double v0 = _values[i], v1 = _inValues[i + 1]; // 到下一个关键帧的进入值 (双向关键帧)
         double u = (ms - t0) / span;
+        // 两端值相同的公式曲线、前后速度相同: ∫ (v0 + k·(f(x(s)) − f(a))) dt = v0·Δt + k·span·∫Offset (见 MathEasing.Mix)
+        if (_easings[i] is MathEasing { HasFlatEnds: true } flat && MathEasing.SameValue(v0, v1))
+            return (v0 * (ms - t0) + flat.AmplitudeX * span * flat.OffsetIntegral(u)) / 1000.0;
         // ∫ (v0 + (v1 - v0) e(s)) dt = v0·Δt + (v1 - v0)·span·E(u)
         return (v0 * (ms - t0) + (v1 - v0) * span * _easings[i].Integral(u)) / 1000.0;
     }

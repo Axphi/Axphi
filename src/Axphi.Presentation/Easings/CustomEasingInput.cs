@@ -5,7 +5,7 @@ using Axphi.Core.Animation.Expressions;
 namespace Axphi.Presentation.Easings;
 
 /// <summary>
-/// 缓动面板"自定义"栏的文本处理: 拆分一行写法 <c>f(x); a, b</c> (或 <c>f(x); a; b</c>, 定义域可带方括号; 末尾可再加 <c>; limit 1e6</c>),
+/// 缓动面板"自定义"栏的文本处理: 拆分一行写法 <c>f(x); a, b</c> (或 <c>f(x); a; b</c>, 定义域可带方括号; 末尾可再加 <c>; limit 1e6</c>、<c>; k 50</c>),
 /// 解析定义域的数 (也可以是常量表达式, 如 <c>pi/2</c>、<c>Math.PI</c>), 以及数的显示格式。
 /// </summary>
 public static class CustomEasingInput
@@ -47,6 +47,50 @@ public static class CustomEasingInput
         rest = text[..m.Index].Trim();
         limit = m.Groups[1].Value.Trim();
         return true;
+    }
+
+    /// <summary>一行写法末尾的幅度 <c>; k 50</c> 或 <c>; k 50, 20</c> (x, y; 也接受 <c>k=50</c>、<c>k: 50</c>)。</summary>
+    private static readonly Regex AmplitudeSuffix = new(@";\s*k(?:\s+|\s*[:=]\s*)([^;]*?)\s*$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    /// <summary>
+    /// 去掉末尾的 <c>; k kx[, ky]</c>: 有时返回 true, <paramref name="rest"/> 为前面的部分, <paramref name="kx"/>、<paramref name="ky"/> 为两个分量的文字
+    /// (只写一个时两个相同; 可能不是数, 由调用方检查)。
+    /// </summary>
+    public static bool TrySplitAmplitude(string text, out string rest, out string kx, out string ky)
+    {
+        rest = text;
+        kx = ky = "";
+        var m = AmplitudeSuffix.Match(text);
+        if (!m.Success) return false;
+        rest = text[..m.Index].Trim();
+        var parts = m.Groups[1].Value.Trim().Trim('(', ')', '[', ']').Split(',');
+        kx = parts[0].Trim();
+        ky = parts.Length > 1 ? parts[1].Trim() : kx;
+        return true;
+    }
+
+    /// <summary>
+    /// 去掉一行写法末尾的 <c>; limit …</c> 和 <c>; k …</c> (顺序不限)。返回是否有任何一个; 没写的那项为 null。
+    /// </summary>
+    public static bool TrySplitSuffixes(string text, out string rest, out string? limit, out (string X, string Y)? amplitude)
+    {
+        rest = text;
+        limit = null;
+        amplitude = null;
+        bool any = false;
+        for (bool changed = true; changed;)
+        {
+            changed = false;
+            if (amplitude is null && TrySplitAmplitude(rest, out var r1, out var kx, out var ky))
+            {
+                (rest, amplitude, changed, any) = (r1, (kx, ky), true, true);
+            }
+            if (limit is null && TrySplitLimit(rest, out var r2, out var l))
+            {
+                (rest, limit, changed, any) = (r2, l, true, true);
+            }
+        }
+        return any;
     }
 
     /// <summary>定义域的一个数: 普通数字, 或不含 x 的常量表达式 (pi/2、Math.PI、2*pi)。</summary>

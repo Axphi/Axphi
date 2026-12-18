@@ -167,6 +167,7 @@ public sealed partial class EasingPanelViewModel : ObservableObject
         OnPropertyChanged(nameof(HandlePoints));
         OnPropertyChanged(nameof(HasPendingChange));
         X1.Refresh(); Y1.Refresh(); X2.Refresh(); Y2.Refresh();
+        RefreshAmplitude();
         Invalidate();
     }
 
@@ -193,14 +194,14 @@ public sealed partial class EasingPanelViewModel : ObservableObject
         double lo = 0, hi = 1;
         for (int i = 0; i <= SampleCount; i++)
         {
-            double t = (double)i / SampleCount, y = _curve.Evaluate(t);
+            double t = (double)i / SampleCount, y = _curve.Shape(t);
             if (!double.IsFinite(y)) y = 0;
             pts.Add((t, y));
             lo = Math.Min(lo, y);
             hi = Math.Max(hi, y);
         }
-        // 定格等在终点处跳变到 1 的曲线, 补一段竖线
-        if (Math.Abs(pts[^1].Y - 1) > 1e-9) pts.Add((1, 1));
+        // 定格等在终点处跳变到 1 的曲线, 补一段竖线 (两端值相同的公式按自身值域显示, 终点本来就不在 1, 不补)
+        if (Math.Abs(pts[^1].Y - 1) > 1e-9 && _curve is not MathEasing { HasFlatEnds: true }) pts.Add((1, 1));
         _samples = pts.ToArray();
         _segments = [_samples];
 
@@ -465,6 +466,7 @@ public sealed partial class EasingPanelViewModel : ObservableObject
         if (eligible.Count > 0 && ignored > 0) text += $" (另有 {ignored} 个不支持缓动)";
         if (eligible.Count > 0 && flips > 0) text += $" (另有 {flips} 个缩放关键帧: 合法模式下只能定格)";
         SelectionText = text;
+        RefreshAmplitude();
         ApplyCommand.NotifyCanExecuteChanged();
         // 候选是按当时选中的关键帧列的: 选择或关键帧 (的缓动) 变了就过时, 收起
         if (_candidateSource is not null && !_candidateSource.SetEquals(eligible)) CloseCandidates();
@@ -660,6 +662,8 @@ public sealed partial class EasingPanelViewModel : ObservableObject
     private string _customStart = "0";
     private string _customEnd = "1";
     private string _customLimit = "";
+    private string _customKx = "1";
+    private string _customKy = "1";
     private bool _settingFromCustom;
     /// <summary>上一次由自定义栏的输入生成的曲线 (设置里的默认倍数变化时, 只有当前曲线仍是它才重新求值)。</summary>
     private Easing? _customCurve;
@@ -789,23 +793,30 @@ public sealed partial class EasingPanelViewModel : ObservableObject
 
     private const string MirroredHint = "f(a) > f(b): 曲线已上下翻转";
     private const string ReversedHint = "a > b: x 从 a 倒着取到 b";
+    private const string FlatEndsHint = "f(a) = f(b): 前后值相同时按 A + k·(f(x) − f(a)) 动";
 
-    /// <summary>公式曲线的中性提示: 定义域倒着取、上下翻转 (各占一行)。</summary>
+    /// <summary>公式曲线的中性提示: 定义域倒着取、上下翻转、两端相同 (各占一行)。</summary>
     private static string HintFor(MathEasing m) =>
-        !m.IsValid ? "" : string.Join("\n", new[] { m.IsReversed ? ReversedHint : null, m.IsMirrored ? MirroredHint : null }.OfType<string>());
+        !m.IsValid ? "" : string.Join("\n", new[]
+        {
+            m.IsReversed ? ReversedHint : null, m.IsMirrored ? MirroredHint : null, m.HasFlatEnds ? FlatEndsHint : null,
+        }.OfType<string>());
 
     private void UpdateCustom(bool distribute)
     {
         if (_loadingCustom) return;
         string formula = _customFormula.Trim(), startText = _customStart, endText = _customEnd, limitText = _customLimit;
-        if (CustomEasingInput.TrySplitLimit(formula, out var withoutLimit, out var pastedLimit))
+        string kxText = _customKx, kyText = _customKy;
+        if (CustomEasingInput.TrySplitSuffixes(formula, out var withoutSuffix, out var pastedLimit, out var pastedK))
         {
-            // 一行写法末尾带倍数: f(x); a, b; limit 1e6
-            formula = withoutLimit;
-            limitText = pastedLimit;
+            // 一行写法末尾带倍数、幅度: f(x); a, b; limit 1e6; k 50
+            formula = withoutSuffix;
+            if (pastedLimit is not null) limitText = pastedLimit;
+            if (pastedK is { } k) (kxText, kyText) = k;
             if (distribute)
             {
-                SetCustomLimitField(pastedLimit);
+                if (pastedLimit is not null) SetCustomLimitField(pastedLimit);
+                if (pastedK is { } k2) SetCustomAmplitudeFields(k2.X, k2.Y);
                 if (!formula.Contains(';')) SetCustomFields(formula, startText, endText);
             }
         }
@@ -846,6 +857,22 @@ public sealed partial class EasingPanelViewModel : ObservableObject
         {
             SetCustomStatus(m.Error!, "");
             return;
+        }
+        if (m.HasFlatEnds)
+        {
+            // 幅度: 空 = 1; 框可编辑 (选中里有要用它的段) 时才检查写错, 否则 (框里显示"自动") 按 1
+            var info = AnalyzeAmplitude(m);
+            if (!TryParseAmplitude(kxText, out double kx) && info.KxEnabled)
+            {
+                SetCustomStatus($"幅度 k{(info.ShowKy ? " (x)" : "")} 不是数: {kxText.Trim()}", "");
+                return;
+            }
+            if (!TryParseAmplitude(kyText, out double ky) && info.KyEnabled)
+            {
+                SetCustomStatus($"幅度 k (y) 不是数: {kyText.Trim()}", "");
+                return;
+            }
+            m = m.WithAmplitude(kx, ky);
         }
         SetCustomStatus("", HintFor(m), m.Warning ?? "");
         _settingFromCustom = true;
@@ -891,8 +918,193 @@ public sealed partial class EasingPanelViewModel : ObservableObject
     {
         SetCustomFields(m.Expression, CustomEasingInput.Exact(m.DomainStart), CustomEasingInput.Exact(m.DomainEnd));
         SetCustomLimitField(m.StoresLimitFactor ? MathEasing.FactorText(m.LimitFactor) : "");
+        SetCustomAmplitudeFields(CustomEasingInput.Exact(m.AmplitudeX), CustomEasingInput.Exact(m.AmplitudeY));
         _customCurve = m;
         SetCustomStatus(m.Error ?? "", HintFor(m), m.Warning ?? "");
+    }
+
+    // ================= 幅度 k =================
+    // 两端值相同的公式 (f(a) = f(b), 例如 sin 在 [0, 2π] 上) 无法归一化: 前后值相同的关键帧之间按 A + k·(f(x) − f(a)) 动,
+    // k 是曲线带的参数 (见 MathEasing.AmplitudeX)。按分量 (标量属性、Vec2 的 x / y) 分四种情况 (见 MathEasing.CaseOf):
+    // 只有情况 2 (A = B 且 f(a) = f(b)) 用这里填的 k, 其余是自动的。情况按当前曲线 (刷子) 和点"应用"会改的那几段算。
+
+    /// <summary>
+    /// 选中的关键帧 (点"应用"会改的段, 见 <see cref="ApplyTargets"/>) 对一条曲线的幅度情况:
+    /// k 框 (x / y) 能否编辑、是否有 Vec2 的段 (显示 y 框)、有没有走不到 B 的段、只有一段时自动的 k。
+    /// </summary>
+    internal readonly record struct AmplitudeInfo(bool KxEnabled, bool KyEnabled, bool ShowKy, bool Unreachable, string AutoX, string AutoY);
+
+    private AmplitudeInfo _amplitude = new(false, false, false, false, AutoText, AutoText);
+    private bool _refreshingAmplitude;
+
+    private const string AutoText = "自动";
+
+    /// <summary>选中的段里有走不到 B 的 (A ≠ B 而公式两端相同) 时的提示。</summary>
+    public const string UnreachableMessage = "公式两端相同, 走不到 B 的值";
+
+    /// <summary>
+    /// 幅度 k (标量属性, 或 Vec2 的 x) 的输入框。能编辑 (<see cref="IsKxEnabled"/>) 时是自己填的 k (空 = 1);
+    /// 否则显示"自动" (只有一段时带上算出的 k, 例如"自动 = 100"), 不能改。
+    /// </summary>
+    public string CustomKx
+    {
+        get => _amplitude.KxEnabled ? _customKx : _amplitude.AutoX;
+        set
+        {
+            value ??= "";
+            if (!_amplitude.KxEnabled || value == _customKx) return;
+            _customKx = value;
+            OnPropertyChanged();
+            UpdateCustom(distribute: false);
+        }
+    }
+
+    /// <summary>Vec2 属性 y 分量的幅度 k 输入框 (同 <see cref="CustomKx"/>); 选中的段里有 Vec2 属性时才显示 (<see cref="ShowKy"/>)。</summary>
+    public string CustomKy
+    {
+        get => _amplitude.KyEnabled ? _customKy : _amplitude.AutoY;
+        set
+        {
+            value ??= "";
+            if (!_amplitude.KyEnabled || value == _customKy) return;
+            _customKy = value;
+            OnPropertyChanged();
+            UpdateCustom(distribute: false);
+        }
+    }
+
+    /// <summary>k 框可以编辑: 当前曲线两端值相同, 且选中的段里有前后值相同的 (标量属性, 或 Vec2 的 x)。</summary>
+    public bool IsKxEnabled => _amplitude.KxEnabled;
+
+    /// <summary>y 的 k 框可以编辑: 同 <see cref="IsKxEnabled"/>, 看 Vec2 的 y 分量。</summary>
+    public bool IsKyEnabled => _amplitude.KyEnabled;
+
+    /// <summary>选中的段里有 Vec2 属性 (例如位置): 显示 x、y 两个 k 框; 否则只有一个 (标量属性)。</summary>
+    public bool ShowKy => _amplitude.ShowKy;
+
+    /// <summary>选中的段里有走不到 B 的 (<see cref="UnreachableMessage"/>); 没有时为空。</summary>
+    public string AmplitudeWarning => _amplitude.Unreachable ? UnreachableMessage : "";
+
+    public bool HasAmplitudeWarning => _amplitude.Unreachable;
+
+    /// <summary>幅度的文字: 空 = 1; 也可以是常量表达式 (如 pi)。</summary>
+    private static bool TryParseAmplitude(string text, out double k)
+    {
+        k = 1;
+        if (string.IsNullOrWhiteSpace(text)) return true;
+        if (CustomEasingInput.TryParseNumber(text, out double v)) { k = v; return true; }
+        return false;
+    }
+
+    /// <summary>设置两个 k 框而不触发求值。</summary>
+    private void SetCustomAmplitudeFields(string kx, string ky)
+    {
+        if (kx == _customKx && ky == _customKy) return;
+        _customKx = kx;
+        _customKy = ky;
+        OnPropertyChanged(nameof(CustomKx));
+        OnPropertyChanged(nameof(CustomKy));
+    }
+
+    /// <summary>按当前曲线和选中的关键帧重新算幅度的情况; 框能否编辑变了而框里写错了时, 重新检查自定义输入 (错误提示跟着变)。</summary>
+    private void RefreshAmplitude()
+    {
+        var info = AnalyzeAmplitude(_curve);
+        if (info == _amplitude) return;
+        bool enablementChanged = info.KxEnabled != _amplitude.KxEnabled || info.KyEnabled != _amplitude.KyEnabled;
+        _amplitude = info;
+        OnPropertyChanged(nameof(CustomKx));
+        OnPropertyChanged(nameof(CustomKy));
+        OnPropertyChanged(nameof(IsKxEnabled));
+        OnPropertyChanged(nameof(IsKyEnabled));
+        OnPropertyChanged(nameof(ShowKy));
+        OnPropertyChanged(nameof(AmplitudeWarning));
+        OnPropertyChanged(nameof(HasAmplitudeWarning));
+        if (enablementChanged && !_refreshingAmplitude && (!TryParseAmplitude(_customKx, out _) || !TryParseAmplitude(_customKy, out _))
+            && _customCurve is not null && _curve.Equals(_customCurve))
+        {
+            _refreshingAmplitude = true;
+            try { UpdateCustom(distribute: false); }
+            finally { _refreshingAmplitude = false; }
+        }
+    }
+
+    /// <summary>
+    /// 选中的关键帧对曲线 <paramref name="curve"/> 的幅度情况 (见 <see cref="AmplitudeInfo"/>)。
+    /// 每个目标关键帧取它的那一段 (缓动方向为"到下一个"时是它到下一个, "从上一个"时是上一个到它), 两端值按段起点的时刻求
+    /// (值槽带表达式时是表达式在那一刻的结果; 求值时按每一刻的值判断, 见 <see cref="MathEasing.Mix"/>)。BPM 曲线不用幅度 (只参与走不到 B 的提示)。
+    /// </summary>
+    internal AmplitudeInfo AnalyzeAmplitude(Easing curve)
+    {
+        var m = curve as MathEasing;
+        bool kx = false, ky = false, vec = false, unreachable = false;
+        var segments = new List<(double[] A, double[] B)>();
+        foreach (var r in ApplyTargets(Timeline.SelectedKeyframes.Where(IsEligible)))
+        {
+            if (SegmentOf(r) is not { } seg) continue;
+            // BPM 曲线不用幅度 (前后 BPM 相同就不变), 只看走不到 B 的情况
+            bool tempo = r.Property is TempoProperty;
+            if (!tempo)
+            {
+                segments.Add(seg);
+                vec |= seg.A.Length > 1;
+            }
+            if (m is null) continue;
+            for (int c = 0; c < seg.A.Length; c++)
+            {
+                switch (m.CaseOf(seg.A[c], seg.B[c]))
+                {
+                    case 2 when tempo: break;
+                    case 2 when c == 0: kx = true; break;
+                    case 2: ky = true; break;
+                    case 4: unreachable = true; break;
+                }
+            }
+        }
+        string autoX = AutoText, autoY = AutoText;
+        if (segments.Count == 1)
+        {
+            var (a, b) = segments[0];
+            autoX = AutoFor(m, a[0], b[0]);
+            if (a.Length > 1) autoY = AutoFor(m, a[1], b[1]);
+        }
+        return new AmplitudeInfo(kx, ky, vec, unreachable, autoX, autoY);
+    }
+
+    /// <summary>"自动" 框里的文字: 公式曲线一段时带上算出的 k (情况 1: (B − A) / (f(b) − f(a)); 情况 3: 0), 走不到 B 或不是公式时只写"自动"。</summary>
+    private static string AutoFor(MathEasing? m, double a, double b)
+    {
+        if (m is null) return AutoText;
+        return m.CaseOf(a, b) switch
+        {
+            1 when double.IsFinite((b - a) / m.EndpointSpan) => $"{AutoText} = {CustomEasingInput.Short((b - a) / m.EndpointSpan)}",
+            3 => $"{AutoText} = 0",
+            _ => AutoText,
+        };
+    }
+
+    /// <summary>目标关键帧的那一段的两端值 (按分量); 没有这一段 (最后一个 / 第一个, 或两端同一时刻) 时为 null。</summary>
+    private (double[] A, double[] B)? SegmentOf(KeyframeRef r)
+    {
+        var time = Session.Chart.Time;
+        var (kfs, times) = r.Property.ResolveSorted(time);
+        int i = -1;
+        for (int j = 0; j < kfs.Count; j++)
+            if (ReferenceEquals(kfs[j], r.Keyframe)) { i = j; break; }
+        if (i < 0) return null;
+        int lo = Session.Chart.EasingDirection == EasingDirection.FromPrevious ? i - 1 : i, hi = lo + 1;
+        if (lo < 0 || hi >= kfs.Count || !(times[hi] > times[lo])) return null;
+        double t = times[lo];
+        var a = Components(r.Property.EvaluateSlotBoxed(kfs[lo], false, t, time));
+        var b = Components(r.Property.EvaluateSlotBoxed(kfs[hi], true, t, time));
+        return a is null || b is null ? null : (a, b);
+
+        static double[]? Components(object v) => v switch
+        {
+            double d => [d],
+            Vec2 p => [p.X, p.Y],
+            _ => null,
+        };
     }
 
     // ================= 收藏 =================

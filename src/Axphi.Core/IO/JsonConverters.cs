@@ -41,7 +41,8 @@ public sealed class Vec2JsonConverter : JsonConverter<Vec2>
 /// <summary>
 /// 缓动的紧凑形式: <c>"linear"</c>, <c>"hold"</c>, 预设名 (如 <c>"cubicOut"</c>),
 /// 贝塞尔 <c>[x1, y1, x2, y2]</c>, 数学表达式 <c>{"math": "t*t"}</c>
-/// (定义域不是 [0, 1] 时加 <c>"domain": [a, b]</c>; 截取倍数影响曲线或不是默认值时加 <c>"limit": 10000</c>, 见 <see cref="MathEasing.FromStored"/>; 都是格式版本 4 起)。
+/// (定义域不是 [0, 1] 时加 <c>"domain": [a, b]</c>; 截取倍数影响曲线或不是默认值时加 <c>"limit": 10000</c>, 见 <see cref="MathEasing.FromStored"/>; 都是格式版本 4 起;
+/// 两端值相同的公式的幅度不是默认的 1 时加 <c>"k": [kx, ky]</c> (见 <see cref="MathEasing.AmplitudeX"/>, 格式版本 7 起; 读时也接受一个数, 两个分量相同)。
 /// </summary>
 public sealed class EasingJsonConverter : JsonConverter<Easing>
 {
@@ -67,6 +68,7 @@ public sealed class EasingJsonConverter : JsonConverter<Easing>
                 string? expr = null;
                 double a = 0, b = 1;
                 double? limit = null;
+                double kx = 1, ky = 1;
                 while (reader.Read() && reader.TokenType != JsonTokenType.EndObject)
                 {
                     var name = reader.GetString();
@@ -81,10 +83,22 @@ public sealed class EasingJsonConverter : JsonConverter<Easing>
                         if (reader.TokenType != JsonTokenType.EndArray) throw new JsonException("domain 应为 2 个数。");
                     }
                     else if (name == "limit") limit = reader.GetDouble();
+                    else if (name == "k")
+                    {
+                        if (reader.TokenType == JsonTokenType.Number) kx = ky = reader.GetDouble();
+                        else
+                        {
+                            if (reader.TokenType != JsonTokenType.StartArray) throw new JsonException("k 应为数或 [kx, ky]。");
+                            reader.Read(); kx = reader.GetDouble();
+                            reader.Read(); ky = reader.GetDouble();
+                            reader.Read();
+                            if (reader.TokenType != JsonTokenType.EndArray) throw new JsonException("k 应为 2 个数。");
+                        }
+                    }
                     else reader.Skip();
                 }
-                // 没有 limit 的 (旧文件, 或倍数不影响曲线时省略) 见 MathEasing.FromStored
-                return expr is null ? throw new JsonException("缺少 math 字段。") : MathEasing.FromStored(expr, a, b, limit);
+                // 没有 limit 的 (旧文件, 或倍数不影响曲线时省略) 见 MathEasing.FromStored; 没有 k 的幅度为 1
+                return expr is null ? throw new JsonException("缺少 math 字段。") : MathEasing.FromStored(expr, a, b, limit).WithAmplitude(kx, ky);
 
             default:
                 throw new JsonException("无法识别的缓动。");
@@ -115,6 +129,13 @@ public sealed class EasingJsonConverter : JsonConverter<Easing>
                     writer.WriteEndArray();
                 }
                 if (m.StoresLimitFactor) writer.WriteNumber("limit", m.LimitFactor);
+                if (m.StoresAmplitude)
+                {
+                    writer.WriteStartArray("k");
+                    writer.WriteNumberValue(m.AmplitudeX);
+                    writer.WriteNumberValue(m.AmplitudeY);
+                    writer.WriteEndArray();
+                }
                 writer.WriteEndObject();
                 break;
             default: throw new JsonException($"不支持的缓动类型 {value.GetType().Name}。");

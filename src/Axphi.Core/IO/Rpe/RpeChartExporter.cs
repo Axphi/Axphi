@@ -441,6 +441,9 @@ public static class RpeChartExporter
                 warnings.Add("关键帧表达式无法表示, 带表达式的段已采样成线性事件。");
                 return FromKeyframeExpressions(prop, map, tolerance);
             }
+            // 两端值相同的公式缓动 (幅度 k): 前后值相同的段也会动, RPE 的事件 (起止值 + 归一化缓动) 表示不了, 这些段采样
+            if (prop.Keyframes.Any(k => k.Easing is MathEasing { HasFlatEnds: true }))
+                return FromKeyframeExpressions(prop, map, tolerance);
             var (kfs, times) = prop.Resolve(_time);
             int n = kfs.Count;
             var ct = new List<CurveTime>(n);
@@ -465,8 +468,9 @@ public static class RpeChartExporter
         }
 
         /// <summary>
-        /// 关键帧里有表达式的属性 → 曲线: 两端都是常量的段照常精确转写 (缓动不变), 一端带表达式的段
-        /// (以及第一个关键帧之前 / 最后一个之后, 那一端带表达式时) 自适应采样成线性段; 关键帧处的跳变照常保留。
+        /// 关键帧里有表达式 (或两端值相同的公式缓动) 的属性 → 曲线: 两端都是常量的段照常精确转写 (缓动不变), 一端带表达式的段
+        /// (以及第一个关键帧之前 / 最后一个之后, 那一端带表达式时) 和缓动是两端值相同的公式 (幅度 k, 见 <see cref="MathEasing.Mix"/>) 的段
+        /// 自适应采样成线性段; 关键帧处的跳变照常保留。
         /// </summary>
         private Curve FromKeyframeExpressions<T>(AnimatedProperty<T> prop, Func<T, double> map, double tolerance) where T : struct
         {
@@ -513,7 +517,8 @@ public static class RpeChartExporter
                 if (!(b > a)) continue;
                 var easing = fromPrevious ? kfs[i + 1].Easing : kfs[i].Easing;
                 bool sampled = kfs[i].ValueExpression is not null
-                               || (easing is not HoldEasing && kfs[i + 1].ValueInExpression is not null);
+                               || (easing is not HoldEasing && kfs[i + 1].ValueInExpression is not null)
+                               || easing is MathEasing { HasFlatEnds: true };
                 if (sampled)
                 {
                     Append(Baked(a, b));

@@ -4,6 +4,7 @@ using Avalonia.Input;
 using Avalonia.Media;
 using Avalonia.Media.Immutable;
 using Avalonia.Rendering;
+using Axphi.Core.Animation;
 using Axphi.Presentation.Easings;
 using Axphi.Presentation.Timeline;
 
@@ -160,7 +161,14 @@ public sealed class EasingCurveEditor : Control, ICustomHitTest
         for (double v = 1 + step; v < _vm.ViewMaxY; v += step) HLine(dc, v, size.Width);
         for (double v = -step; v > _vm.ViewMinY; v -= step) HLine(dc, v, size.Width);
         dc.DrawRectangle(null, UnitPen, unit);
-        dc.DrawLine(DiagonalPen, p00, p11);
+        // 两端值相同的公式 (按自身值域显示, 不是从 0 到 1): 不画对角线, 端点画在曲线真正的两端
+        bool flat = _vm.Curve is MathEasing { HasFlatEnds: true };
+        if (flat)
+        {
+            p00 = ToPixel(0, _vm.Curve.Shape(0));
+            p11 = ToPixel(1, _vm.Curve.Shape(1));
+        }
+        else dc.DrawLine(DiagonalPen, p00, p11);
 
         if (_curve is not null) dc.DrawGeometry(null, CurvePen, _curve);
         if (_arrows is not null) dc.DrawGeometry(ExitArrowFill, null, _arrows);

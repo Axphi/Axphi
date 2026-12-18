@@ -66,7 +66,7 @@ public sealed class EasingThumbnail : Control
             double lo = 0, hi = 1;
             for (int i = 0; i <= SampleCount; i++)
             {
-                double y = easing.Evaluate((double)i / SampleCount);
+                double y = easing.Shape((double)i / SampleCount);
                 ys[i] = double.IsFinite(y) ? y : 0;
                 lo = Math.Min(lo, ys[i]);
                 hi = Math.Max(hi, ys[i]);
@@ -78,7 +78,8 @@ public sealed class EasingThumbnail : Control
             {
                 ctx.BeginFigure(new Point(Pad, Y(ys[0])), false);
                 for (int i = 1; i <= SampleCount; i++) ctx.LineTo(new Point(Pad + w * i / SampleCount, Y(ys[i])));
-                if (Math.Abs(ys[^1] - 1) > 1e-9) ctx.LineTo(new Point(Pad + w, Y(1))); // 定格: 终点跳变
+                // 定格: 终点跳变 (两端值相同的公式按自身值域显示, 终点不在 1, 不补)
+                if (Math.Abs(ys[^1] - 1) > 1e-9 && easing is not MathEasing { HasFlatEnds: true }) ctx.LineTo(new Point(Pad + w, Y(1)));
                 ctx.EndFigure(false);
             }
             _geometry = g;

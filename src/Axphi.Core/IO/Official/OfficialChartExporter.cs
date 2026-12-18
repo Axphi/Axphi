@@ -1161,6 +1161,8 @@ public static class OfficialChartExporter
             if (p.HasActiveExpression || p.HasKeyframeExpressions) return null;
             if (!p.IsAnimated) return p.InitialValue.X;
             double x = p.Keyframes[0].Value.X;
+            // 两端值相同的公式缓动在 X 相同的关键帧之间也会动 (幅度 k)
+            if (p.Keyframes.Any(k => k.Easing is MathEasing { HasFlatEnds: true })) return null;
             return p.Keyframes.All(k => k.Value.X == x && k.ValueIn.X == x) ? x : null;
         }
 

@@ -2,6 +2,7 @@ using Axphi.Core.Animation;
 using Axphi.Core.Editing;
 using Axphi.Core.Model;
 using Axphi.Presentation.Documents;
+using Axphi.Presentation.Input;
 using Axphi.Presentation.Timeline;
 
 namespace Axphi.Presentation.Tests;

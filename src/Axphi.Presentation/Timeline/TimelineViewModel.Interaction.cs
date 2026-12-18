@@ -4,26 +4,11 @@ using Axphi.Core.Editing;
 using Axphi.Core.History;
 using Axphi.Core.Model;
 using Axphi.Presentation.Input;
+using Axphi.Presentation.Services;
 using Axphi.Presentation.Timeline.Gestures;
 using CommunityToolkit.Mvvm.Input;
 
 namespace Axphi.Presentation.Timeline;
-
-[Flags]
-public enum InputModifiers
-{
-    None = 0,
-    Shift = 1,
-    Ctrl = 2,
-    Alt = 4,
-}
-
-public enum PointerButton
-{
-    Left,
-    Right,
-    Middle,
-}
 
 public enum HeaderZone
 {

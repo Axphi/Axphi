@@ -4,6 +4,8 @@ using Axphi.Core.History;
 using Axphi.Core.Mathematics;
 using Axphi.Core.Model;
 using Axphi.Core.Timing;
+using Axphi.Presentation.Input;
+using Axphi.Presentation.Services;
 using Axphi.Presentation.Timeline;
 using CommunityToolkit.Mvvm.Input;
 

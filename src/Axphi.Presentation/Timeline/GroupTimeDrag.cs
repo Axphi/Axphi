@@ -1,16 +1,7 @@
 using Axphi.Core.Timing;
+using Axphi.Presentation.Services;
 
 namespace Axphi.Presentation.Timeline;
-
-/// <summary>拖动多个关键帧 (或 note) 时吸附哪一个 (设置 → 编辑器 → 时间线, 本机)。</summary>
-public enum GroupDragSnap
-{
-    /// <summary>只吸附抓着的那个, 其他的等量平移 (默认)。</summary>
-    Grabbed,
-
-    /// <summary>谁离吸附点近就吸谁: 整组平移, 让离吸附点最近的那个 (在吸附距离内) 落上去。</summary>
-    Nearest,
-}
 
 /// <summary>
 /// 一组时间位置整体拖动时的落点 (时间线上的关键帧、note、拍号点、图层、工作区、合成结尾、尺子把手, 判定线编辑区里的 note 共用)。

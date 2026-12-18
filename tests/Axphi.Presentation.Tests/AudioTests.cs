@@ -2,6 +2,7 @@ using Axphi.Core.History;
 using Axphi.Core.Model;
 using Axphi.Presentation.Audio;
 using Axphi.Presentation.Documents;
+using Axphi.Presentation.Input;
 using Axphi.Presentation.Timeline;
 
 namespace Axphi.Presentation.Tests;

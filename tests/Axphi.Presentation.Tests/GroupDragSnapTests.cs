@@ -3,6 +3,8 @@ using Axphi.Core.Editing;
 using Axphi.Core.Model;
 using Axphi.Core.Timing;
 using Axphi.Presentation.Documents;
+using Axphi.Presentation.Input;
+using Axphi.Presentation.Services;
 using Axphi.Presentation.Timeline;
 using Axphi.Presentation.ViewModels;
 

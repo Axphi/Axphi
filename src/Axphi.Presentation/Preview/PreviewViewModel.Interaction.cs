@@ -4,6 +4,7 @@ using Axphi.Core.History;
 using Axphi.Core.Mathematics;
 using Axphi.Core.Model;
 using Axphi.Core.Scene;
+using Axphi.Presentation.Input;
 using Axphi.Presentation.Timeline;
 
 namespace Axphi.Presentation.Preview;

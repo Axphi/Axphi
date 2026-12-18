@@ -2,6 +2,8 @@ using Axphi.Core.Animation;
 using Axphi.Core.Editing;
 using Axphi.Core.History;
 using Axphi.Core.Timing;
+using Axphi.Presentation.Input;
+using Axphi.Presentation.Services;
 
 namespace Axphi.Presentation.Timeline.Gestures;
 

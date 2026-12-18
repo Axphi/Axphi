@@ -6,6 +6,7 @@ using Avalonia.Media.Immutable;
 using Avalonia.Rendering;
 using Axphi.Core.Animation;
 using Axphi.Presentation.Easings;
+using Axphi.Presentation.Input;
 using Axphi.Presentation.Timeline;
 
 namespace Axphi.Controls.EasingEditor;

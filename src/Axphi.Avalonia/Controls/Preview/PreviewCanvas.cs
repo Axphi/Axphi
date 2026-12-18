@@ -8,6 +8,7 @@ using Avalonia.Platform;
 using Avalonia.Rendering.SceneGraph;
 using Avalonia.Skia;
 using Axphi.Core.Scene;
+using Axphi.Presentation.Input;
 using Axphi.Presentation.Preview;
 using Axphi.Presentation.Timeline;
 using Axphi.Rendering;

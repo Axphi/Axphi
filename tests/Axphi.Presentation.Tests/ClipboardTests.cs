@@ -5,6 +5,7 @@ using Axphi.Core.Model;
 using Axphi.Core.Timing;
 using Axphi.Presentation.Documents;
 using Axphi.Presentation.Editing;
+using Axphi.Presentation.Input;
 using Axphi.Presentation.LineEditor;
 using Axphi.Presentation.Services;
 using Axphi.Presentation.Timeline;

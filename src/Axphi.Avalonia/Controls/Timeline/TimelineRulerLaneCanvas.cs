@@ -3,6 +3,7 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Media;
 using Avalonia.Media.Immutable;
+using Axphi.Presentation.Input;
 using Axphi.Presentation.Timeline;
 using P = Axphi.Controls.Timeline.TimelinePalette;
 
@@ -250,7 +251,7 @@ public sealed class TimelineRulerLaneCanvas : TimelineCanvasBase
         if (vm is null || TryBeginPan(e)) return;
         var p = e.GetPosition(this);
         e.Handled = true;
-        if (ButtonOf(e) != Presentation.Timeline.PointerButton.Left) return;
+        if (ButtonOf(e) != Presentation.Input.PointerButton.Left) return;
         if (p.X < HeaderWidth)
         {
             vm.ToggleRulerLaneCommand.Execute(null);

@@ -1,4 +1,14 @@
-namespace Axphi.Presentation.Timeline;
+// 设置里的选项 (见 UserPreferences), 各处的行为按它们走。
+namespace Axphi.Presentation.Services;
+
+/// <summary>设置父级时怎么处理判定线的位置、缩放、旋转。</summary>
+public enum ParentingBehavior
+{
+    /// <summary>保持判定线在画面上不动 (同 AE): 换算成新父级坐标里的数值。</summary>
+    KeepPlacement,
+    /// <summary>保留数值: 数值不变, 按新父级的坐标解释, 线会跳。</summary>
+    KeepValues,
+}
 
 /// <summary>
 /// 拖动 BPM 关键帧时时间线怎么动 (设置 → 编辑器 → 时间线, 本机)。拖动 BPM 关键帧会改变它前后的速度,
@@ -23,4 +33,14 @@ public enum TempoDragMode
     /// 视图横向滚动让抓着的关键帧留在鼠标下, 时间游标保持在原来的拍上。
     /// </summary>
     FrozenGrid,
+}
+
+/// <summary>拖动多个关键帧 (或 note) 时吸附哪一个 (设置 → 编辑器 → 时间线, 本机)。</summary>
+public enum GroupDragSnap
+{
+    /// <summary>只吸附抓着的那个, 其他的等量平移 (默认)。</summary>
+    Grabbed,
+
+    /// <summary>谁离吸附点近就吸谁: 整组平移, 让离吸附点最近的那个 (在吸附距离内) 落上去。</summary>
+    Nearest,
 }

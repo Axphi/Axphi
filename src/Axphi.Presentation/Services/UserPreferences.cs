@@ -233,7 +233,7 @@ public sealed class UserPreferences : ObservableObject
     private static double ClampCullScale(double value) =>
         ClampOr(value, SceneMetrics.MinCullScale, SceneMetrics.MaxCullScale, SceneMetrics.DefaultCullScale, 1);
 
-    /// <summary>拖动 BPM 关键帧时时间线怎么动 (见 <see cref="Timeline.TempoDragMode"/>)。</summary>
+    /// <summary>拖动 BPM 关键帧时时间线怎么动 (见 <see cref="Services.TempoDragMode"/>)。</summary>
     public TempoDragMode TempoDragMode
     {
         get => _data.TempoDragMode;
@@ -306,15 +306,6 @@ public sealed class UserPreferences : ObservableObject
             return false;
         }
     }
-}
-
-/// <summary>设置父级时怎么处理判定线的位置、缩放、旋转。</summary>
-public enum ParentingBehavior
-{
-    /// <summary>保持判定线在画面上不动 (同 AE): 换算成新父级坐标里的数值。</summary>
-    KeepPlacement,
-    /// <summary>保留数值: 数值不变, 按新父级的坐标解释, 线会跳。</summary>
-    KeepValues,
 }
 
 internal sealed class PreferencesDto

@@ -1,6 +1,7 @@
 using Avalonia;
 using Avalonia.Input;
 using Avalonia.Media;
+using Axphi.Presentation.Input;
 using Axphi.Presentation.Timeline;
 using P = Axphi.Controls.Timeline.TimelinePalette;
 
@@ -160,12 +161,12 @@ public sealed class TimelineRulerCanvas : TimelineCanvasBase
     {
         base.OnPointerPressed(e);
         if (ViewModel is null || TryBeginPan(e)) return;
-        if (ButtonOf(e) == Presentation.Timeline.PointerButton.Right)
+        if (ButtonOf(e) == Presentation.Input.PointerButton.Right)
         {
             e.Handled = true;
             return;
         }
-        if (ButtonOf(e) != Presentation.Timeline.PointerButton.Left) return;
+        if (ButtonOf(e) != Presentation.Input.PointerButton.Left) return;
         e.Pointer.Capture(this);
         var p = e.GetPosition(this);
         ViewModel.RulerPointerPressed(p.X, Mods(e.KeyModifiers), IsOnWorkBar(p.Y), e.ClickCount);

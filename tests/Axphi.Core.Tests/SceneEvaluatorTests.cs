@@ -1,5 +1,7 @@
 using System.Numerics;
 using Axphi.Core.Animation;
+using Axphi.Core.Editing;
+using Axphi.Core.History;
 using Axphi.Core.Mathematics;
 using Axphi.Core.Model;
 using Axphi.Core.Scene;
@@ -26,6 +28,35 @@ public sealed class SceneEvaluatorTests
     {
         Assert.AreEqual(x, p.X, tol, $"x of {p}");
         Assert.AreEqual(y, p.Y, tol, $"y of {p}");
+    }
+
+    /// <summary>
+    /// 删除前面的判定线、求值、撤销 (线插回前面, 线比上次准备时多) 再求值: 沿用上次准备结果时不能按下标越界 (以前在这里抛异常, 程序退出)。
+    /// </summary>
+    [TestMethod]
+    public void UndoRemoveLine_InsertedBeforeUnchangedLines_EvaluatesAgain()
+    {
+        var chart = new Chart(120);
+        var first = new JudgeLine { Name = "1" };
+        var second = new JudgeLine { Name = "2" };
+        chart.AddLine(first);
+        chart.AddLine(second);
+        first.AddNote(new Note(NoteKind.Tap, TimeRef.Ms(1000)));
+        second.AddNote(new Note(NoteKind.Tap, TimeRef.Ms(1500)));
+        var eval = new SceneEvaluator(chart);
+        Assert.HasCount(2, eval.Evaluate(0).Notes);
+
+        var stack = new UndoStack();
+        stack.Execute(new RemoveLineCommand(chart, first));
+        eval.Invalidate();
+        Assert.HasCount(1, eval.Evaluate(0).Notes);
+
+        stack.Undo();
+        eval.Invalidate();
+        var f = eval.Evaluate(0);
+        Assert.HasCount(2, f.Lines);
+        Assert.HasCount(2, f.Notes);
+        CollectionAssert.AreEquivalent(new[] { 0, 1 }, f.Notes.Select(n => n.LineIndex).ToArray());
     }
 
     [TestMethod]

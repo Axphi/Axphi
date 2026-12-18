@@ -394,12 +394,8 @@ public sealed partial class TimelineViewModel
         }
         if (hit.Row is null)
         {
-            if (button == PointerButton.Left && !mods.HasFlag(InputModifiers.Ctrl))
-            {
-                Selection.NodeSet.Clear();
-                Selection.PropertySet.Clear();
-                Selection.NotifyChanged();
-            }
+            // 图层下面的空白处: 不按 Ctrl / Shift 单击取消全部选择 (图层、属性、关键帧、note; 同 AE)
+            if (button == PointerButton.Left && (mods & (InputModifiers.Ctrl | InputModifiers.Shift)) == 0) DeselectAll();
             return;
         }
 
@@ -732,13 +728,17 @@ public sealed partial class TimelineViewModel
             return;
         }
         if (row is LineRow lr && !toggle && TryBeginLayerBarDrag(lr, x, y, add, clickCount)) return;
-        if (row is LineRow or GroupRow)
+        // Ctrl+单击图层条: 加选 / 取消这条线 (不拖动)
+        if (row is LineRow barRow && toggle && HitTestLayerBar(barRow, x) != LayerBarZone.None) SelectRow(row, true, false);
+        // 判定线行图层条以外、线组行: 双击展开 / 折叠; 单击同别的空白处 (同 AE)
+        if (row is LineRow or GroupRow && clickCount >= 2)
         {
-            if (clickCount >= 2) ToggleExpand(row);
-            else SelectRow(row, toggle, add);
+            ToggleExpand(row);
+            return;
         }
 
-        // 空白处: 开始框选 (按下时的选择先记在框选里, Ctrl / Shift 时框到的加在上面)
+        // 空白处: 开始框选 (按下时的选择先记在框选里, Ctrl / Shift 时框到的加在上面);
+        // 不按修饰键单击 (没拖动) 时松开取消选中图层 (同 AE), 见 MarqueeGesture
         var marquee = new MarqueeGesture(this, additive: toggle || add, x, y);
         if (!toggle && !add)
         {
@@ -748,6 +748,18 @@ public sealed partial class TimelineViewModel
             Notes.Clear();
         }
         StartGesture(marquee);
+        Invalidate();
+    }
+
+    /// <summary>取消全部选择: 图层、属性、关键帧 (连同拍号点) 和 note (在空白处单击, 同 AE)。</summary>
+    internal void DeselectAll()
+    {
+        Selection.NodeSet.Clear();
+        Selection.PropertySet.Clear();
+        Selection.KeyframeSet.Clear();
+        Selection.MeterSet.Clear();
+        Selection.NotifyChanged();
+        Notes.Clear();
         Invalidate();
     }
 

@@ -7,6 +7,7 @@ namespace Axphi.Presentation.Timeline.Gestures;
 /// 关键帧区域空白处拖出的框选 (同 AE): 起点固定在内容坐标 (时刻 + 内容 y) 上, 另一角跟着指针;
 /// 框选中滚动 (滚轮、自动滚动、缩放) 时框随内容伸缩, 画出来的框始终就是选中的范围。
 /// 选中框里的关键帧 (连同所在图层)、拍号点和 note; Ctrl / Shift 时加在按下时的选择上。
+/// 不按修饰键单击 (按下后没有拖动) 空白处: 松开时取消选中图层 (同 AE; 关键帧和 note 在按下时已经取消)。
 /// </summary>
 internal sealed class MarqueeGesture : TimelineGesture
 {
@@ -44,12 +45,23 @@ internal sealed class MarqueeGesture : TimelineGesture
     /// <summary>框 (视图坐标)。</summary>
     public (double X0, double Y0, double X1, double Y1) Rect => (T.MsToX(_anchorMs), _anchorY - T.ScrollY, _x, _y);
 
+    /// <summary>指针离开按下处超过这么多像素才算拖动 (框选); 没超过就松开算单击。</summary>
+    private const double ClickSlop = 3;
+
+    private bool _dragged;
+
     public override void Move(double x, double y, InputModifiers mods)
     {
         _x = x;
         _y = y;
+        if (Math.Abs(x - PressX) > ClickSlop || Math.Abs(y - PressY) > ClickSlop) _dragged = true;
         UpdateSelection();
         T.Invalidate();
+    }
+
+    public override void Release(double x, double y, InputModifiers mods)
+    {
+        if (!_dragged && !_additive) T.DeselectAll();
     }
 
     /// <summary>框选范围 (内容坐标): 时刻区间和内容 y 区间。由固定的起点和指针当前位置算出。</summary>

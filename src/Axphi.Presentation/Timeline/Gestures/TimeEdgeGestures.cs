@@ -42,22 +42,25 @@ internal sealed class WorkAreaDragGesture : TimelineGesture
         double delta = T.XToMs(x) - PressTimeMs;
         double minLen = 1 / T.PxPerMs;
 
+        // 两端都夹在 [0, 合成结尾] 里
+        var duration = T.Chart.Duration;
         switch (_zone)
         {
             case WorkAreaZone.Start:
                 var s = T.PlaceTime(startMs + delta, snap, SnapTargets);
                 if (rulers.ToMs(s) > endMs - minLen) s = T.Snapper.Place(endMs - minLen, rulers, -1);
+                if (rulers.ToMs(s) < 0) s = TimeRef.Ms(0);
                 meta.WorkAreaStart = s;
                 break;
             case WorkAreaZone.End:
                 var e = T.PlaceTime(endMs + delta, snap, SnapTargets);
                 if (rulers.ToMs(e) < startMs + minLen) e = T.Snapper.Place(startMs + minLen, rulers, +1);
+                if (rulers.ToMs(e) > rulers.ToMs(duration)) e = duration;
                 meta.WorkAreaEnd = e;
                 break;
             case WorkAreaZone.Body:
                 var (from, to) = GroupTimeDrag.PlaceEdges(T.Snapper, rulers, [startRef, endRef], delta, snap, T.DragSnapOptions(SnapTargets));
-                meta.WorkAreaStart = TimePlacement.Shift(startRef, from, to, rulers);
-                meta.WorkAreaEnd = TimePlacement.Shift(endRef, from, to, rulers);
+                (meta.WorkAreaStart, meta.WorkAreaEnd) = WorkArea.ShiftWithin(startRef, endRef, from, to, duration, rulers);
                 break;
         }
         T.Invalidate();

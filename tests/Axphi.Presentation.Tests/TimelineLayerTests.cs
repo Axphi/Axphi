@@ -523,7 +523,9 @@ public sealed class TimelineLayerTests
         Assert.AreEqual(0, modelChanges);
         Assert.IsTrue(s.IsDirty);
 
-        // 整体移动 (按住中间)
+        // 整体移动 (按住中间; 终点不在合成结尾, 否则右移会被合成结尾挡住)
+        t.Playhead.Ms = 5000;
+        t.SetWorkAreaEndCommand.Execute(null);
         Assert.AreEqual(WorkAreaZone.Body, t.HitTestWorkArea(300));
         t.RulerPointerPressed(300, InputModifiers.None, onWorkAreaBar: true);
         t.RulerPointerMoved(351, InputModifiers.None);
@@ -551,6 +553,119 @@ public sealed class TimelineLayerTests
         Assert.IsNull(s.Metadata.WorkAreaEnd);
         s.History.Undo();
         Assert.IsNotNull(s.Metadata.WorkAreaEnd);
+    }
+
+    // ================= 空白处单击取消选择 =================
+
+    [TestMethod]
+    public void ClickOnEmptyGraph_DeselectsLayers_DragStillMarquees_ModifiersKeep()
+    {
+        var (s, t, line) = Create();
+        var row = RowOf(t, line);
+        double below = t.Rows.Last().Bottom - t.ScrollY + 30;
+        Assert.IsLessThan(400.0, below, "视口里有空白");
+
+        void SelectLine()
+        {
+            t.Selection.SelectLine(line, toggle: false);
+            Assert.IsTrue(t.Selection.IsLineSelected(line));
+        }
+
+        // 单击图层下面的空白处: 取消选中图层
+        SelectLine();
+        t.GraphPointerPressed(300, below, InputModifiers.None, PointerButton.Left, 1);
+        Assert.IsTrue(t.Selection.IsLineSelected(line), "按下时还没取消 (可能是框选)");
+        t.GraphPointerReleased(301, below + 1, InputModifiers.None);
+        Assert.IsFalse(t.Selection.IsLineSelected(line));
+        Assert.IsEmpty(t.Selection.Nodes);
+
+        // 拖动: 框选 (没框到东西时图层选择不变)
+        SelectLine();
+        t.GraphPointerPressed(300, below, InputModifiers.None, PointerButton.Left, 1);
+        t.GraphPointerMoved(400, below + 20, InputModifiers.None);
+        Assert.IsNotNull(t.Marquee);
+        t.GraphPointerReleased(400, below + 20, InputModifiers.None);
+        Assert.IsTrue(t.Selection.IsLineSelected(line), "框选没有框到东西: 保持");
+
+        // Ctrl / Shift + 单击空白处: 不取消
+        foreach (var mods in new[] { InputModifiers.Ctrl, InputModifiers.Shift })
+        {
+            t.GraphPointerPressed(300, below, mods, PointerButton.Left, 1);
+            t.GraphPointerReleased(300, below, mods);
+            Assert.IsTrue(t.Selection.IsLineSelected(line), $"{mods}");
+        }
+
+        // 判定线行里图层条以外的空白处 (入点之前): 同样取消
+        s.Execute(new Axphi.Core.History.SetValueCommand<TimeRef?>("入点", line, "start", v => line.Start = v, line.Start, TimeRef.Beat(4)));
+        double ry = CenterY(t, row);
+        Assert.AreEqual(LayerBarZone.None, t.HitTestLayerBar(row, t.MsToX(500)));
+        SelectLine();
+        t.GraphPointerPressed(t.MsToX(500), ry, InputModifiers.None, PointerButton.Left, 1);
+        t.GraphPointerReleased(t.MsToX(500), ry, InputModifiers.None);
+        Assert.IsFalse(t.Selection.IsLineSelected(line));
+        // 图层条上单击照常选中
+        t.GraphPointerPressed(t.MsToX(3000), ry, InputModifiers.None, PointerButton.Left, 1);
+        t.GraphPointerReleased(t.MsToX(3000), ry, InputModifiers.None);
+        Assert.IsTrue(t.Selection.IsLineSelected(line));
+    }
+
+    [TestMethod]
+    public void ClickOnEmptyHeader_DeselectsEverything_ShiftCtrlKeep()
+    {
+        var (s, t, line) = Create();
+        var rot = line.Properties.Rotation;
+        rot.Add(new Keyframe<double>(TimeRef.Beat(2), 5));
+        s.MarkDirty();
+        double below = t.Rows.Last().Bottom - t.ScrollY + 30;
+        t.Selection.SelectLine(line, toggle: false);
+        t.Selection.SelectKeyframes([new KeyframeRef(rot, rot.Keyframes[0])]);
+        foreach (var mods in new[] { InputModifiers.Ctrl, InputModifiers.Shift })
+        {
+            t.HeaderPointerPressed(20, below, mods, PointerButton.Left, 1);
+            Assert.IsTrue(t.Selection.IsLineSelected(line), $"{mods}");
+        }
+        t.HeaderPointerPressed(20, below, InputModifiers.None, PointerButton.Left, 1);
+        t.HeaderPointerReleased(20, below, InputModifiers.None);
+        Assert.IsEmpty(t.Selection.Nodes);
+        Assert.IsEmpty(t.Selection.Keyframes);
+    }
+
+    [TestMethod]
+    public void WorkArea_DragBody_StaysInsideComposition_KeepsLength()
+    {
+        var (s, t, _) = Create();
+        t.Playhead.Ms = 1000;
+        t.SetWorkAreaStartCommand.Execute(null);
+        t.Playhead.Ms = 3000;
+        t.SetWorkAreaEndCommand.Execute(null);
+        Assert.AreEqual((1000.0, 3000.0), t.WorkAreaMs);
+
+        // 往左拖过头: 起点停在 0, 长度不变 (以前会变成负的)
+        double mid = t.MsToX(2000);
+        Assert.AreEqual(WorkAreaZone.Body, t.HitTestWorkArea(mid));
+        t.RulerPointerPressed(mid, InputModifiers.None, onWorkAreaBar: true);
+        t.RulerPointerMoved(mid - 5000, InputModifiers.None);
+        Assert.AreEqual(0, t.WorkAreaMs.Start, 1e-6);
+        Assert.AreEqual(2000, t.WorkAreaMs.End, 1e-6);
+        t.RulerPointerReleased();
+        Assert.AreEqual(0, t.WorkAreaMs.Start, 1e-6);
+        Assert.AreEqual(2000, t.WorkAreaMs.End - t.WorkAreaMs.Start, 1e-6);
+
+        // 往右拖过头: 终点停在合成结尾, 长度不变
+        mid = t.MsToX(1000);
+        t.RulerPointerPressed(mid, InputModifiers.None, onWorkAreaBar: true);
+        t.RulerPointerMoved(mid + t.DurationMs * t.PxPerMs * 3, InputModifiers.None);
+        t.RulerPointerReleased();
+        Assert.AreEqual(t.DurationMs, t.WorkAreaMs.End, 1e-6);
+        Assert.AreEqual(2000, t.WorkAreaMs.End - t.WorkAreaMs.Start, 1e-6);
+
+        // 起点手柄往左拖过头: 停在 0
+        double sx = t.MsToX(t.WorkAreaMs.Start);
+        t.RulerPointerPressed(sx, InputModifiers.None, onWorkAreaBar: true);
+        t.RulerPointerMoved(sx - t.DurationMs * t.PxPerMs * 3, InputModifiers.None);
+        t.RulerPointerReleased();
+        Assert.AreEqual(0, t.WorkAreaMs.Start, 1e-6);
+        Assert.IsTrue(s.Metadata.WorkAreaStart is { } ws && s.Chart.Rulers.ToMs(ws) >= 0);
     }
 
     [TestMethod]

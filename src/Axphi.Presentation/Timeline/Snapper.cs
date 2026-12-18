@@ -57,18 +57,20 @@ public sealed class Snapper
     /// </summary>
     public Func<IReadOnlyCollection<RulerId>>? DisplayChoice { get; set; }
 
-    private (RulerGraph Graph, long Version, int Count, string Key, DisplayRulerMap Map)? _mapCache;
+    private (RulerGraph Graph, long Version, string Key, DisplayRulerMap Map)? _mapCache;
 
-    /// <summary>这组尺子现在的显示尺 (按版本号和指定的显示尺缓存)。</summary>
+    /// <summary>
+    /// 这组尺子现在的显示尺 (按版本号和指定的显示尺缓存)。
+    /// 加、删尺子和改尺子的定义都会递增 <see cref="RulerGraph.Version"/>, 不必再比尺子的个数。
+    /// </summary>
     public DisplayRulerMap DisplayMap(RulerGraph rulers)
     {
         var chosen = DisplayChoice?.Invoke() ?? [];
         string key = chosen.Count == 0 ? "" : string.Join(",", chosen.Select(c => c.Value).Order(StringComparer.Ordinal));
         long v = rulers.Version;
-        int count = rulers.Rulers.Count();
-        if (_mapCache is { } c && ReferenceEquals(c.Graph, rulers) && c.Version == v && c.Count == count && c.Key == key) return c.Map;
+        if (_mapCache is { } c && ReferenceEquals(c.Graph, rulers) && c.Version == v && c.Key == key) return c.Map;
         var map = DisplayRulerMap.Build(rulers, chosen);
-        _mapCache = (rulers, v, count, key, map);
+        _mapCache = (rulers, v, key, map);
         return map;
     }
 

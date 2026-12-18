@@ -443,15 +443,17 @@ public sealed partial class LineEditorViewModel
 
     private void MoveSelected(double x, double y, bool snap)
     {
-        var anchorItem = _moving.FirstOrDefault(m => ReferenceEquals(m.Note, _anchor.Note));
-        if (anchorItem is null) return;
+        int grabbed = _moving.FindIndex(m => ReferenceEquals(m.Note, _anchor.Note));
+        if (grabbed < 0) return;
 
-        // 时间: 拖动的 note 吸附, 其余等量平移
+        // 时间: 拖动的 note 吸附 (编辑区里总是吸到最近的刻度, 见 SnapTime), 其余等量平移 (见 GroupTimeDrag; 只吸附抓着的那个)
         double targetMs = _anchor.HitMs + (YToMs(y) - YToMs(_pressY));
-        var anchorTo = SnapTime(targetMs, snap);
-        var times = _moving.Select(m => (m.Note,
-            Hit: Snapper.Shift(m.Hit, anchorItem.Hit, anchorTo, Rulers),
-            End: m.End is { } e ? Snapper.Shift(e, anchorItem.Hit, anchorTo, Rulers) : (TimeRef?)null)).ToList();
+        var items = _moving.Select(m => m.Hit).Concat(_moving.Where(m => m.End is not null).Select(m => m.End!.Value)).ToList();
+        var placed = GroupTimeDrag.Place(Snapper, Rulers, items, grabbed, targetMs, snap, GroupDragSnap.Grabbed,
+            new GroupTimeDrag.SnapOptions(1, ThresholdPx: double.PositiveInfinity));
+        var times = new List<(Note Note, TimeRef Hit, TimeRef? End)>(_moving.Count);
+        for (int i = 0, end = _moving.Count; i < _moving.Count; i++)
+            times.Add((_moving[i].Note, placed[i], _moving[i].End is null ? null : placed[end++]));
         if (times.Any(t => t.Note.HitTime != t.Hit || t.Note.HoldEnd != t.End))
             Session.Execute(new SetNoteTimesCommand(times));
 

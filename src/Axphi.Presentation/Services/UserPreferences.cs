@@ -247,6 +247,19 @@ public sealed class UserPreferences : ObservableObject
         }
     }
 
+    /// <summary>拖动多个关键帧 (或 note) 时吸附哪一个: 只吸附抓着的那个 (默认), 或谁离吸附点近就吸谁 (见 <see cref="GroupTimeDrag"/>)。</summary>
+    public GroupDragSnap GroupDragSnap
+    {
+        get => _data.GroupDragSnap;
+        set
+        {
+            if (_data.GroupDragSnap == value || !Enum.IsDefined(value)) return;
+            _data.GroupDragSnap = value;
+            Save();
+            OnPropertyChanged();
+        }
+    }
+
     private CoordinateDisplay? _coordinates;
 
     /// <summary>当前的坐标写法 (显示、输入、拖动数值时的换算)。设置变化时一起通知。</summary>
@@ -263,6 +276,7 @@ public sealed class UserPreferences : ObservableObject
             if (!Enum.IsDefined(_data.CoordinateConvention)) _data.CoordinateConvention = default;
             if (!Enum.IsDefined(_data.CoordinateUnit)) _data.CoordinateUnit = default;
             if (!Enum.IsDefined(_data.ParentingBehavior)) _data.ParentingBehavior = default;
+            if (!Enum.IsDefined(_data.GroupDragSnap)) _data.GroupDragSnap = default;
             // 实时 A 是实验功能, 暂不可选: 以前选过的回到默认 (实时 B)
             if (!Enum.IsDefined(_data.TempoDragMode) || _data.TempoDragMode == TempoDragMode.PointerFollowsKeyframe) _data.TempoDragMode = default;
             _data.LineEditorWheelTicks = Math.Clamp(_data.LineEditorWheelTicks, MinLineEditorWheelTicks, MaxLineEditorWheelTicks);
@@ -334,6 +348,9 @@ internal sealed class PreferencesDto
 
     [JsonPropertyName("tempoDragMode")]
     public TempoDragMode TempoDragMode { get; set; }
+
+    [JsonPropertyName("groupDragSnap")]
+    public GroupDragSnap GroupDragSnap { get; set; }
 
     [JsonPropertyName("mathEasingLimitFactor")]
     public double MathEasingLimitFactor { get; set; } = MathEasing.DefaultLimitFactor;

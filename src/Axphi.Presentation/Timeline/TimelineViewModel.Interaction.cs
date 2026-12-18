@@ -1003,6 +1003,14 @@ public sealed partial class TimelineViewModel
     {
         if (_dragAnchor is null) return;
         _pointerCorrection = 0;
+        if (!_tempoDrag)
+        {
+            // 普通关键帧: 抓着的 (或设置为谁近吸谁时离吸附点最近的) 吸附, 其余等量平移 (见 GroupTimeDrag)
+            double grabbedMs = _dragAnchorMs + XToMs(x) - _pressTimeMs;
+            var placed = PlaceGroup(_dragItems.Select(d => d.Original.Time).ToList(), _dragItems.IndexOf(_dragAnchor), grabbedMs, snap);
+            MoveDragItems(_dragItems.Select((d, i) => (d, CoerceDragTime(d.Property, placed[i], Rulers))).ToList());
+            return;
+        }
         bool live = _tempoDrag && _tempoDragMode != TempoDragMode.FrozenGrid;
         // 实时 B 按拖动开始时的映射试放, 其他一起拖的关键帧也按它平移 (和试放一致); 其他情况按当前的网格
         var rulers = _tempoDrag && _tempoDragMode == TempoDragMode.KeyframeFollowsPointer ? _dragStartRulers! : Rulers;
@@ -1017,7 +1025,14 @@ public sealed partial class TimelineViewModel
         var anchorFrom = _dragAnchor.Original.Time;
         var targets = _dragItems.Select(d => (d, CoerceDragTime(d.Property,
             ReferenceEquals(d, _dragAnchor) ? anchorTo : Snapper.Shift(d.Original.Time, anchorFrom, anchorTo, rulers), rulers))).ToList();
-        if (_tempoDrag) KeepTempoKeyframesReachable(targets, rulers);
+        KeepTempoKeyframesReachable(targets, rulers);
+        MoveDragItems(targets);
+        AfterTempoDragMove(x);
+    }
+
+    /// <summary>把拖动的关键帧移到新时刻 (同一个拖动事务里合并成一步)。</summary>
+    private void MoveDragItems(List<(DragItem Item, TimeRef Time)> targets)
+    {
         var changes = new List<KeyframeChange>();
         foreach (var (d, t) in targets)
         {
@@ -1028,8 +1043,15 @@ public sealed partial class TimelineViewModel
             d.Current = nk;
         }
         if (changes.Count > 0) Session.Execute(new KeyframesCommand("移动关键帧", changes, "kf-drag"));
-        AfterTempoDragMove(x);
     }
+
+    /// <summary>
+    /// 时间线上整组拖动 (关键帧、note) 的落点: 第 <paramref name="grabbed"/> 个 (抓着的) 被指针拖到 <paramref name="grabbedMs"/>。
+    /// 吸附哪一个按设置 (<see cref="Services.UserPreferences.GroupDragSnap"/>); 谁近吸谁时只看视图里的。
+    /// </summary>
+    private TimeRef[] PlaceGroup(IReadOnlyList<TimeRef> items, int grabbed, double grabbedMs, bool snap) =>
+        GroupTimeDrag.Place(Snapper, Rulers, items, grabbed, grabbedMs, snap, Preferences.GroupDragSnap,
+            new GroupTimeDrag.SnapOptions(PxPerMs, PlayheadMs: Playhead.Ms, Targets: _snapTargets, IsCandidate: ms => IsVisibleX(MsToX(ms))));
 
     /// <summary>
     /// 拖动结束时, 同一属性在同一时刻只能有一个关键帧: 拖过去的关键帧覆盖原来在那里的 (同 AE);

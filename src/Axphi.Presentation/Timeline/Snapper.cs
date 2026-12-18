@@ -226,21 +226,33 @@ public sealed class Snapper
 
     /// <summary>
     /// 把一组关键帧整体平移: 拖动的那个 (anchor) 从 <paramref name="anchorFrom"/> 移到 <paramref name="anchorTo"/>,
-    /// 其余的按各自的尺子做等量平移, 尽量保持"在刻度上"的语义 (避免 4.2500000001 这种浮点尾巴)。
+    /// 其余的按各自的尺子做等量平移, 尽量保持"在刻度上"的语义 (避免 4.2500000001 这种浮点尾巴):
+    /// <list type="bullet">
+    /// <item>和 anchor 在同一把尺子上: 按这把尺子的局部坐标差。</item>
+    /// <item>存成拍 (B0): 按拍差 (变速前后仍落在同样的拍上)。</item>
+    /// <item>存成毫秒 (T0): 按毫秒差。</item>
+    /// <item>别的尺子: 仍留在自己的尺子上; 按拍等分的尺子按拍差平移 (变速前后仍在刻度上), 按毫秒等分的按毫秒差。
+    /// anchor 在 T0 上 (BPM 为 0 的冻结里, 拍子分不出移动量) 时都按毫秒差。</item>
+    /// </list>
     /// </summary>
     public static TimeRef Shift(TimeRef original, TimeRef anchorFrom, TimeRef anchorTo, RulerGraph rulers)
     {
         if (original.Ruler == anchorFrom.Ruler && anchorFrom.Ruler == anchorTo.Ruler)
             return original with { Local = Normalize(original.Local + (anchorTo.Local - anchorFrom.Local)) };
 
+        double beatDelta = rulers.ToBeat(anchorTo) - rulers.ToBeat(anchorFrom);
         if (original.Ruler == RulerId.Beat)
-            return original with { Local = Normalize(original.Local + rulers.ToBeat(anchorTo) - rulers.ToBeat(anchorFrom)) };
+            return original with { Local = Normalize(original.Local + beatDelta) };
 
         double msDelta = rulers.ToMs(anchorTo) - rulers.ToMs(anchorFrom);
         if (original.Ruler == RulerId.Time)
             return original with { Local = Normalize(original.Local + msDelta) };
 
-        return original with { Local = Normalize(rulers.ToLocal(original.Ruler, rulers.ToMs(original) + msDelta)) };
+        bool byBeat = rulers.Find(original.Ruler) is { Domain: RulerDomain.Beat }
+                      && anchorFrom.Ruler != RulerId.Time && anchorTo.Ruler != RulerId.Time;
+        double ms = byBeat ? rulers.ToMs(TimeRef.Beat(rulers.ToBeat(original) + beatDelta)) : rulers.ToMs(original) + msDelta;
+        double local = rulers.ToLocal(original.Ruler, ms);
+        return double.IsFinite(local) ? original with { Local = Normalize(local) } : Free(ms, rulers);
     }
 
     /// <summary>去掉浮点尾巴: 离某个小分母分数极近时取那个分数。</summary>

@@ -299,13 +299,15 @@ public sealed partial class TimelineViewModel
     private void DragNotesTo(double x, bool snap)
     {
         if (_noteAnchor is not { } a) return;
-        var anchor = _noteDrag.FirstOrDefault(d => ReferenceEquals(d.Note, a.Note));
-        if (anchor.Note is null) return;
-        double ms = Rulers.ToMs(anchor.Hit) + XToMs(x) - _pressTimeMs;
-        var anchorTo = SnapNoteTime(ms, snap);
-        var times = _noteDrag.Select(d => (d.Note,
-            Hit: Snapper.Shift(d.Hit, anchor.Hit, anchorTo, Rulers),
-            End: d.End is { } e ? Snapper.Shift(e, anchor.Hit, anchorTo, Rulers) : (TimeRef?)null)).ToList();
+        int grabbed = _noteDrag.FindIndex(d => ReferenceEquals(d.Note, a.Note));
+        if (grabbed < 0) return;
+        double ms = Rulers.ToMs(_noteDrag[grabbed].Hit) + XToMs(x) - _pressTimeMs;
+        // 抓着的 note (或设置为谁近吸谁时离吸附点最近的打击时刻 / Hold 尾) 吸附, 其余等量平移; Hold 尾在打击时刻之后排着
+        var items = _noteDrag.Select(d => d.Hit).Concat(_noteDrag.Where(d => d.End is not null).Select(d => d.End!.Value)).ToList();
+        var placed = PlaceGroup(items, grabbed, ms, snap);
+        var times = new List<(Note Note, TimeRef Hit, TimeRef? End)>(_noteDrag.Count);
+        for (int i = 0, end = _noteDrag.Count; i < _noteDrag.Count; i++)
+            times.Add((_noteDrag[i].Note, placed[i], _noteDrag[i].End is null ? null : placed[end++]));
         if (times.Any(t => t.Note.HitTime != t.Hit || t.Note.HoldEnd != t.End))
             Session.Execute(new SetNoteTimesCommand(times));
     }

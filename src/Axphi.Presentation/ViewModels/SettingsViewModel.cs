@@ -68,6 +68,9 @@ public sealed partial class SettingsViewModel : ObservableObject
                 case nameof(UserPreferences.TempoDragMode):
                     OnPropertyChanged(nameof(SelectedTempoDragMode));
                     break;
+                case nameof(UserPreferences.GroupDragSnap):
+                    OnPropertyChanged(nameof(SelectedGroupDragSnap));
+                    break;
             }
         };
         _editKeybindings = editKeybindings;
@@ -310,6 +313,22 @@ public sealed partial class SettingsViewModel : ObservableObject
         {
             // 不可选的项 (实验功能) 不生效; 界面上它是灰的, 鼠标点不了, 方向键也会跳过它
             if (value is { Enabled: true }) Preferences.TempoDragMode = value.Value;
+        }
+    }
+
+    public static IReadOnlyList<ChoiceOption<GroupDragSnap>> GroupDragSnaps { get; } =
+    [
+        new(GroupDragSnap.Grabbed, "只吸附抓着的那个"),
+        new(GroupDragSnap.Nearest, "谁离吸附点近就吸谁"),
+    ];
+
+    /// <summary>拖动多个关键帧 (或 note) 时吸附哪一个 (本机)。</summary>
+    public ChoiceOption<GroupDragSnap>? SelectedGroupDragSnap
+    {
+        get => GroupDragSnaps.FirstOrDefault(o => o.Value == Preferences.GroupDragSnap);
+        set
+        {
+            if (value is not null) Preferences.GroupDragSnap = value.Value;
         }
     }
 

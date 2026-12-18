@@ -130,6 +130,15 @@
                                        Text="Shift+← / → (或 Shift+PageUp / PageDown) 一次把游标移动多少个刻度; ← / → 一次移动一个。刻度是时间线吸附的细分, 例如细分为 1/4 拍时 16 个刻度 = 4 拍。" />
 
                             <Grid ColumnDefinitions="Auto,*">
+                                <TextBlock Classes="label" Text="拖动多个关键帧时吸附" Margin="0,0,10,0" VerticalAlignment="Center" />
+                                <ComboBox Grid.Column="1" HorizontalAlignment="Stretch"
+                                          ItemsSource="{x:Static vm:SettingsViewModel.GroupDragSnaps}"
+                                          SelectedItem="{Binding SelectedGroupDragSnap}" />
+                            </Grid>
+                            <TextBlock Classes="hint"
+                                       Text="一起拖动几个关键帧 (或时间线上的几个 note) 并吸附时 (吸附开关与 Shift 照旧): 只吸附抓着的那个, 其他的跟着等量移动; 或者整组移动, 让离吸附点 (网格、其他关键帧、游标等) 最近的那个落上去。等量移动按拍算: 在拍上的跟着移过变速以后仍在拍上, 存成毫秒的按毫秒移动。拖动 BPM 关键帧时只吸附抓着的那个。" />
+
+                            <Grid ColumnDefinitions="Auto,*">
                                 <TextBlock Classes="label" Text="拖动 BPM 关键帧时" Margin="0,0,10,0" VerticalAlignment="Center" />
                                 <ComboBox Grid.Column="1" HorizontalAlignment="Stretch"
                                           ItemsSource="{x:Static vm:SettingsViewModel.TempoDragModes}"

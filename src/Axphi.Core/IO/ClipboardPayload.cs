@@ -51,6 +51,8 @@ public sealed record ClipKeyframe(double DeltaMs, double DeltaBeat, bool UseBeat
     /// <summary>双向关键帧进入值的表达式; 常量为 null。</summary>
     public string? InValueExpression { get; init; }
 
+    public TempoBasis TempoBasis { get; init; }
+
     /// <summary>BPM 关键帧的曲线等分数 (从 BPM 复制的才有); 其他关键帧为 null。</summary>
     public int? TempoSteps { get; init; }
 
@@ -227,7 +229,7 @@ public sealed class ClipboardPayload
                         break;
                     case double v when k.Keyframe is TempoKeyframe tk:
                         // BPM: 曲线设置跟着走 (缓动写在 E 里, 定格也写出)
-                        (dto.Number ??= []).Add(new() { DMs = dMs, DBeat = dBeat, Beat = beat, V = v, E = e, Steps = tk.Steps, Blend = tk.Blend });
+                        (dto.Number ??= []).Add(new() { DMs = dMs, DBeat = dBeat, Beat = beat, V = v, E = e, Steps = tk.Steps, Blend = tk.Blend, Basis = tk.Basis });
                         break;
                     case double v:
                         (dto.Number ??= []).Add(new() { DMs = dMs, DBeat = dBeat, Beat = beat, V = v, In = (double?)k.Keyframe.BoxedInValue, E = e, Expr = expr, InExpr = inExpr });
@@ -392,6 +394,7 @@ public sealed class ClipboardPayload
                 ValueExpression = KeyframeExpressions.Normalize(k.Expr),
                 InValueExpression = k.In is null ? null : KeyframeExpressions.Normalize(k.InExpr),
                 TempoSteps = k.Steps,
+                TempoBasis = k.Basis ?? TempoBasis.Beat,
                 TempoBlend = k.Steps is null ? null : k.Blend,
             }).ToList();
     }
@@ -562,6 +565,7 @@ internal sealed class ClipKeyframeDto<T> where T : struct
 
     /// <summary>BPM 关键帧的曲线等分数; 只有 BPM 关键帧写出。</summary>
     public int? Steps { get; set; }
+    public TempoBasis? Basis { get; set; }
 
     /// <summary>BPM 关键帧的采样方式: 省略表示积分相等, 否则下和 (0) → 上和 (1) 的比例。</summary>
     public double? Blend { get; set; }

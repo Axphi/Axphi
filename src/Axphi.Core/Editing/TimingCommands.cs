@@ -411,6 +411,6 @@ public sealed class SetTempoCommand(TempoMap tempo, double initialBpm, IEnumerab
     public void Undo()
     {
         tempo.InitialBpm = _oldInitial;
-        tempo.SetKeyframes(_old);
+        tempo.SetKeyframes(_old, preserveOrder: true);
     }
 }

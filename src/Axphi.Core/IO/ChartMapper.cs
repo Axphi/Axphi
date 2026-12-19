@@ -42,6 +42,7 @@ internal static class ChartMapper
     {
         T = k.Time,
         Bpm = k.Bpm,
+        Basis = k.Basis == TempoBasis.Beat ? null : k.Basis,
         E = k.Easing is HoldEasing ? null : k.Easing,
         Steps = k.Steps == TempoCurve.DefaultSteps ? null : k.Steps,
         Blend = k.Blend,
@@ -50,6 +51,7 @@ internal static class ChartMapper
     internal static TempoKeyframe FromDto(TempoKeyframeDto k) => new(k.T, k.Bpm)
     {
         Easing = k.E ?? Easing.Hold,
+        Basis = k.Basis ?? TempoBasis.Beat,
         Steps = k.Steps ?? TempoCurve.DefaultSteps,
         Blend = k.Blend,
     };
@@ -140,7 +142,7 @@ internal static class ChartMapper
         chart.EasingDirection = dto.EasingDirection;
         chart.Duration = dto.Duration;
 
-        chart.Tempo.SetKeyframes(dto.Tempo.Keyframes.Select(FromDto));
+        chart.Tempo.SetKeyframes(dto.Tempo.Keyframes.Select(FromDto), preserveOrder: dto.FormatVersion >= 10);
         LoadRulers(chart.Rulers, dto.Rulers);
         if (dto.NextRulerId is { } next) chart.Rulers.NextIdNumber = next;
         // 拍号点可以在派生尺子上: 尺子读好之后再读

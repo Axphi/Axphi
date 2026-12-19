@@ -109,8 +109,8 @@ public sealed class FreeRulerTests
         using (var zip = new ZipArchive(ms, ZipArchiveMode.Read, leaveOpen: true))
         using (var reader = new StreamReader(zip.GetEntry("chart.json")!.Open()))
             json = reader.ReadToEnd();
-        Assert.AreEqual(9, AxpFile.CurrentFormatVersion);
-        StringAssert.StartsWith(json, "{\"formatVersion\":9");
+        Assert.AreEqual(10, AxpFile.CurrentFormatVersion);
+        StringAssert.StartsWith(json, "{\"formatVersion\":10");
         StringAssert.Contains(json, "\"kind\":\"Free\"");
         ms.Position = 0;
         var loaded = AxpFile.Load(ms).Chart;
@@ -121,7 +121,7 @@ public sealed class FreeRulerTests
         var divided = new Chart(120);
         divided.Rulers.Add(new Ruler { Id = R1, Start = TimeRef.Beat(4), End = TimeRef.Beat(8), DivisionsPerBeat = 3, Beats = 4 });
         Assert.DoesNotContain("\"kind\"", Json(divided));
-        string v8 = Json(divided).Replace("\"formatVersion\":9", "\"formatVersion\":8");
+        string v8 = Json(divided).Replace("\"formatVersion\":10", "\"formatVersion\":8");
         var old = AxpFile.Load(Zip(v8)).Chart;
         Assert.AreEqual(RulerKind.Divided, old.Rulers.Find(R1)!.Kind);
         Assert.AreEqual(12, old.Rulers.Find(R1)!.Segments);

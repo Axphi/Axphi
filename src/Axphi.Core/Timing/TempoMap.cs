@@ -5,11 +5,12 @@ namespace Axphi.Core.Timing;
 /// <summary>
 /// BPM 关键帧。位置只能在 B0 或 T0 上, 否则会循环依赖。与其他关键帧一样按引用区分 (时间线的选择、拖动、撤销都靠引用)。
 /// <para>缓动 (<see cref="Easing"/>) 作用于到下一个 BPM 关键帧的这一段, 默认定格 (常值, 到下一个关键帧时跳变)。
-/// 不是定格时这一段是一条 BPM 曲线, 实际生效的是按拍等分成 <see cref="Steps"/> 份的阶梯, 每份的值按 <see cref="Blend"/> 采样
+/// 不是定格时这一段是一条 BPM 曲线, 实际生效的是按选定的横轴等分成 <see cref="Steps"/> 份的阶梯, 每份的值按 <see cref="Blend"/> 采样
 /// (null = 积分相等, 否则下和 → 上和之间的比例), 见 <see cref="TempoCurve"/>。</para>
 /// </summary>
 public sealed record TempoKeyframe(TimeRef Time, double Bpm) : IKeyframe
 {
+    public TempoBasis Basis { get; init; }
     private readonly Easing _easing = Easing.Hold;
     private readonly int _steps = TempoCurve.DefaultSteps;
     private readonly double? _blend;
@@ -41,11 +42,13 @@ public sealed record TempoKeyframe(TimeRef Time, double Bpm) : IKeyframe
     public IKeyframe WithValue(object value) => this with { Bpm = Convert.ToDouble(value) };
 
     /// <summary>曲线设置 (缓动、等分数、采样方式) 和 <paramref name="other"/> 相同。</summary>
-    public bool SameCurve(TempoKeyframe other) => Easing.Equals(other.Easing) && Steps == other.Steps && Blend == other.Blend;
+    public bool SameCurve(TempoKeyframe other) => Basis == other.Basis && Easing.Equals(other.Easing) && Steps == other.Steps && Blend == other.Blend;
 
     public bool Equals(TempoKeyframe? other) => ReferenceEquals(this, other);
     public override int GetHashCode() => System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(this);
 }
+
+public sealed record TempoIssue(TempoKeyframe Key, double Ms, string Message, bool IsError);
 
 /// <summary>一段恒定 BPM 的区间, 从 (<see cref="Ms"/>, <see cref="Beat"/>) 开始, 到下一段开始为止。</summary>
 public readonly record struct TempoSegment(double Ms, double Beat, double Bpm);
@@ -74,6 +77,8 @@ public sealed class TempoMap
     private TempoSegment[] _segments = [];
     private TempoRamp[] _ramps = [];
     private TempoFreeze[] _freezes = [];
+    private readonly List<TempoIssue> _issues = [];
+    public IReadOnlyList<TempoIssue> Issues { get { EnsureBuilt(); return _issues; } }
     private double _initialBpm;
     private bool _dirty = true;
 
@@ -153,19 +158,31 @@ public sealed class TempoMap
         return null;
     }
 
-    public void SetKeyframes(IEnumerable<TempoKeyframe> keyframes)
+    /// <summary>新工程保存横幅的先后顺序。旧文件与外部输入按落点建立初始顺序。</summary>
+    public void SetKeyframes(IEnumerable<TempoKeyframe> keyframes, bool preserveOrder = false)
     {
         var list = keyframes.ToList();
         foreach (var k in list) Validate(k);
         _keyframes.Clear();
-        _keyframes.AddRange(list);
         Invalidate();
+        if (preserveOrder) _keyframes.AddRange(list);
+        else
+        {
+            _keyframes.AddRange(list.Where(k => k.Time.Ruler == RulerId.Beat).OrderBy(k => k.Time.Local));
+            var timed = list.Where(k => k.Time.Ruler == RulerId.Time).OrderBy(k => k.Time.Local);
+            if (_keyframes.Count == 0) _keyframes.AddRange(timed);
+            else foreach (var k in timed) AddKeyframe(k);
+        }
     }
 
     public void AddKeyframe(TempoKeyframe keyframe)
     {
         Validate(keyframe);
-        _keyframes.Add(keyframe);
+        // 只有主动移动或插入点时才决定它属于哪一段，改值和缓动不能交换邻点。
+        var at = keyframe.Time;
+        double Ms(TimeRef t) => t.Ruler == RulerId.Beat ? BeatToMs(t.Local) : t.Local;
+        int i = _keyframes.FindIndex(k => k.Time.Ruler == at.Ruler ? k.Time.Local > at.Local : Ms(k.Time) > Ms(at));
+        _keyframes.Insert(i < 0 ? _keyframes.Count : i, keyframe);
         Invalidate();
     }
 
@@ -181,6 +198,13 @@ public sealed class TempoMap
     public void ReplaceKeyframe(int index, TempoKeyframe keyframe)
     {
         Validate(keyframe);
+        if (_keyframes[index].Time != keyframe.Time)
+        {
+            _keyframes.RemoveAt(index);
+            Invalidate();
+            AddKeyframe(keyframe);
+            return;
+        }
         _keyframes[index] = keyframe;
         Invalidate();
     }
@@ -216,7 +240,7 @@ public sealed class TempoMap
     {
         EnsureBuilt();
         var s = _segments[FindByMs(ms)];
-        return s.Beat + (ms - s.Ms) * s.Bpm / 60000.0;
+        return s.Bpm == 0 ? s.Beat : s.Beat + (ms - s.Ms) * s.Bpm / 60000.0;
     }
 
     /// <summary>
@@ -235,6 +259,7 @@ public sealed class TempoMap
             else hi = mid - 1;
         }
 
+        if (found + 1 < _segments.Length && _segments[found + 1].Beat == beat) return _segments[found + 1].Ms;
         var s = _segments[found < 0 ? 0 : found];
         if (s.Bpm > 0) return s.Ms + (beat - s.Beat) * 60000.0 / s.Bpm;
         // 冻结段: 第一段在 0 处冻结时, 负拍无法到达, 归到 0
@@ -268,56 +293,98 @@ public sealed class TempoMap
         _dirty = false;
     }
 
-    /// <summary>
-    /// 把 B0 上的关键帧和 T0 上的关键帧各自排序后归并: 每次取"在当前速度下最早到达"的那个。负位置视为 0。
-    /// <para>放下一个缓动不是定格的关键帧后, 它到下一个关键帧之间是 BPM 曲线 (见 <see cref="TryRamp"/>): 一次放下 N 份阶梯,
-    /// 再把终点关键帧放在阶梯的终点上 (它也可能带曲线, 依次接下去)。</para>
-    /// </summary>
+    /// <summary>作者编辑的数值。阶梯只负责换算时间和播放，不能写回关键帧。</summary>
+    public double CurveAtMs(double ms)
+    {
+        EnsureBuilt();
+        foreach (var r in _ramps)
+        {
+            if (ms < r.StartMs) break;
+            if (ms > r.EndMs) continue;
+            if (ms == r.StartMs) return r.From.Bpm;
+            if (ms == r.EndMs) return r.To.Bpm;
+            double u = r.Basis == TempoBasis.Seconds ? (ms - r.StartMs) / (r.EndMs - r.StartMs)
+                : (MsToBeat(ms) - r.StartBeat) / (r.EndBeat - r.StartBeat);
+            return r.CurveBpm(u);
+        }
+        return BpmAtMs(ms);
+    }
+
     private (TempoSegment[], TempoRamp[]) Build()
     {
-        var beatKfs = _keyframes.Where(k => k.Time.Ruler == RulerId.Beat)
-            .OrderBy(k => k.Time.Local).ToArray();
-        var timeKfs = _keyframes.Where(k => k.Time.Ruler == RulerId.Time)
-            .OrderBy(k => k.Time.Local).ToArray();
-
+        _issues.Clear();
         var segs = new List<TempoSegment> { new(0, 0, _initialBpm) };
         var ramps = new List<TempoRamp>();
-        int i = 0, j = 0;
-        while (i < beatKfs.Length || j < timeKfs.Length)
+        TempoKeyframe? from = null;
+        foreach (var to in _keyframes)
         {
             var cur = segs[^1];
-
-            double beatCandidate = double.PositiveInfinity;
-            if (i < beatKfs.Length)
+            bool byBeat = to.Time.Ruler == RulerId.Beat;
+            double target = Math.Max(0, to.Time.Local);
+            double span = target - (byBeat ? cur.Beat : cur.Ms);
+            if (span < 0 || (span == 0 && from != null && from.Time.Ruler != to.Time.Ruler))
             {
-                double b = beatKfs[i].Time.Local;
-                if (b <= cur.Beat) beatCandidate = cur.Ms;
-                else if (cur.Bpm > 0) beatCandidate = cur.Ms + (b - cur.Beat) * 60000.0 / cur.Bpm;
+                _issues.Add(new(to, byBeat ? cur.Ms : target, "BPM 关键帧的拍与毫秒顺序冲突，请调整落点。该点暂不生效", true));
+                continue;
             }
 
-            double timeCandidate = j < timeKfs.Length ? Math.Max(timeKfs[j].Time.Local, cur.Ms) : double.PositiveInfinity;
-
-            if (double.IsPositiveInfinity(beatCandidate) && double.IsPositiveInfinity(timeCandidate))
-                break; // 剩下的节拍关键帧落在无限冻结之后, 永远到不了
-
-            double ms;
-            TempoKeyframe k;
-            if (beatCandidate <= timeCandidate) { ms = beatCandidate; k = beatKfs[i++]; }
-            else { ms = timeCandidate; k = timeKfs[j++]; }
-
-            double beat = cur.Beat + (ms - cur.Ms) * cur.Bpm / 60000.0;
-            Place(segs, ms, beat, k.Bpm);
-
-            // 曲线段: 一段接一段 (终点关键帧也带曲线时继续)
-            while (TryRamp(segs, k, ms, beat, beatKfs, ref i, timeKfs, ref j) is { } ramp)
+            TempoBake? bake = null;
+            if (span > 0 && from != null && from.Easing is not HoldEasing)
             {
+                bake = TempoCurve.Bake(from, to);
+                if (bake.Values.All(v => v == 0) && from.Bpm == 0 && to.Bpm == 0) bake = null;
+            }
+            double msPerBeat = bake?.MsPerBeat ?? 60000 / cur.Bpm;
+            double duration = byBeat ? (span == 0 ? 0 : span * msPerBeat) : span;
+            double beats = byBeat ? span : span / msPerBeat;
+            if (!double.IsFinite(duration) || !double.IsFinite(beats))
+            {
+                _issues.Add(new(to, cur.Ms, "BPM 为 0，无法到达后续拍。请在毫秒尺上设置恢复点", true));
+                continue;
+            }
+
+            double endMs = byBeat ? cur.Ms + duration : target;
+            double endBeat = byBeat ? target : cur.Beat + beats;
+            if (bake != null)
+            {
+                var ramp = AddRamp(segs, from!, to, endMs, endBeat, bake);
                 ramps.Add(ramp);
-                k = ramp.To;
-                ms = ramp.EndMs;
-                beat = ramp.EndBeat;
+                if (ramp.Warning != null) _issues.Add(new(from!, cur.Ms, ramp.Warning, false));
             }
+            Place(segs, endMs, endBeat, to.Bpm);
+            from = to;
         }
         return (segs.ToArray(), ramps.ToArray());
+    }
+
+    private static TempoRamp AddRamp(List<TempoSegment> segs, TempoKeyframe from, TempoKeyframe to,
+        double endMs, double endBeat, TempoBake bake)
+    {
+        int n = bake.Values.Length;
+        var start = segs[^1];
+        double dt = (endMs - start.Ms) / n, db = (endBeat - start.Beat) / n;
+        var ms = new double[n + 1];
+        var beat = new double[n + 1];
+        ms[0] = start.Ms;
+        beat[0] = start.Beat;
+        for (int i = 0; i < n; i++)
+        {
+            double v = bake.Values[i];
+            Place(segs, ms[i], beat[i], v);
+            if (bake.Basis == TempoBasis.Beat)
+            {
+                ms[i + 1] = ms[i] + db * 60000 / v;
+                beat[i + 1] = start.Beat + db * (i + 1);
+            }
+            else
+            {
+                ms[i + 1] = start.Ms + dt * (i + 1);
+                beat[i + 1] = beat[i] + dt * v / 60000;
+            }
+        }
+        ms[n] = endMs;
+        beat[n] = endBeat;
+        return new(from, to, start.Ms, start.Beat, endMs, endBeat, bake.Values, ms, beat, bake.Basis, bake.Warning);
     }
 
     private static TempoFreeze[] BuildFreezes(TempoSegment[] segs)
@@ -342,70 +409,6 @@ public sealed class TempoMap
         var seg = new TempoSegment(ms, beat, bpm);
         if (ms == cur.Ms) segs[^1] = seg with { Beat = cur.Beat };
         else segs.Add(seg);
-    }
-
-    /// <summary>
-    /// 刚放在 (<paramref name="msA"/>, <paramref name="beatA"/>) 的关键帧 <paramref name="k"/> 缓动不是定格时, 生成它到下一个关键帧的曲线段:
-    /// 把第一份的常值写进它刚放下的那一段, 加上其余 N − 1 份, 再把终点关键帧放在阶梯的终点上 (并从待处理的列表里取走)。
-    /// <para>下一个关键帧在 B0 或 T0 的两个候选中选: 各自按"终点是它"的曲线算出到达的毫秒, 取先到的 (相同时取 B0 的)。
-    /// 每份的值和段长无关 (见 <see cref="TempoCurve"/>), 所以终点在 T0 上时段长 = 用时 / 每拍毫秒数。</para>
-    /// 定格、后面没有关键帧、终点和起点在同一时刻、起止 BPM 都是 0 (冻结) 时没有曲线段, 返回 null (照常处理)。
-    /// 选中的终点之前若还有另一个候选 (两个候选各按自己的曲线换算时才会出现), 它会在这一段的终点上被处理 (挤到终点)。
-    /// </summary>
-    private static TempoRamp? TryRamp(List<TempoSegment> segs, TempoKeyframe k, double msA, double beatA,
-        TempoKeyframe[] beatKfs, ref int i, TempoKeyframe[] timeKfs, ref int j)
-    {
-        if (k.Easing is HoldEasing || !double.IsFinite(msA) || !double.IsFinite(beatA)) return null;
-        var nb = i < beatKfs.Length ? beatKfs[i] : null;
-        var nt = j < timeKfs.Length ? timeKfs[j] : null;
-        if (nb is null && nt is null) return null;
-
-        double[]? vb = null, vt = null;
-        double lb = 0, msB = double.PositiveInfinity;
-        if (nb is not null)
-        {
-            lb = nb.Time.Local - beatA;
-            if (lb <= 0) return null; // 终点就在这里: 没有曲线
-            vb = TempoCurve.StepValues(k.Bpm, nb.Bpm, k.Easing, k.Steps, k.Blend);
-            msB = msA + lb * TempoCurve.MsPerBeat(vb);
-        }
-        double t = nt?.Time.Local ?? double.PositiveInfinity;
-        bool useBeat = nb is not null && msB <= t;
-        if (!useBeat && t <= msA) return null; // 终点就在这里: 没有曲线
-
-        var to = useBeat ? nb! : nt!;
-        if (k.Bpm == 0 && to.Bpm == 0) return null; // 冻结到冻结: 同定格
-        double[] values;
-        double length;
-        if (useBeat)
-        {
-            values = vb!;
-            length = lb;
-        }
-        else
-        {
-            values = vt = TempoCurve.StepValues(k.Bpm, nt!.Bpm, k.Easing, k.Steps, k.Blend);
-            length = (t - msA) / TempoCurve.MsPerBeat(vt);
-        }
-
-        int n = values.Length;
-        var bounds = new double[n + 1];
-        bounds[0] = msA;
-        double part = length / n;
-        for (int p = 0; p < n; p++) bounds[p + 1] = bounds[p] + part * 60000.0 / values[p];
-        double endBeat = useBeat ? nb!.Time.Local : beatA + length;
-        if (useBeat) i++;
-        else
-        {
-            bounds[n] = t;
-            j++;
-        }
-
-        // 第一份写进起点关键帧刚放下的那一段, 其余各份接在后面
-        segs[^1] = segs[^1] with { Bpm = values[0] };
-        for (int p = 1; p < n; p++) segs.Add(new TempoSegment(bounds[p], beatA + length * p / n, values[p]));
-        Place(segs, bounds[n], endBeat, to.Bpm);
-        return new TempoRamp(k, to, msA, beatA, bounds[n], endBeat, values, bounds);
     }
 
     private static void Validate(TempoKeyframe k)

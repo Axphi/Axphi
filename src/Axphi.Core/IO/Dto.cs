@@ -56,6 +56,7 @@ internal sealed class TempoKeyframeDto
 {
     public TimeRef T { get; set; }
     public double Bpm { get; set; }
+    public TempoBasis? Basis { get; set; }
 
     /// <summary>到下一个 BPM 关键帧的缓动; 省略表示定格 (注意: 和普通关键帧不同, 普通关键帧省略表示线性)。</summary>
     public Easing? E { get; set; }

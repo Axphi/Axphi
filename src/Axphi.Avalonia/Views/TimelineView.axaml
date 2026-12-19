@@ -6,7 +6,7 @@
              x:Class="Axphi.Views.TimelineView"
              x:DataType="vm:TimelineViewModel">
 
-    <Grid x:Name="Root" ColumnDefinitions="330,*,12" RowDefinitions="46,Auto,*,12">
+    <Grid x:Name="Root" ColumnDefinitions="366,*,12" RowDefinitions="46,Auto,*,12">
         <!-- 左上: 当前时间 + 吸附设置 -->
         <Border Grid.Row="0" Grid.Column="0" Background="#262626" BorderBrush="#141414" BorderThickness="0,0,1,1">
             <DockPanel Margin="8,0" LastChildFill="False">
@@ -15,6 +15,10 @@
                     <TextBlock Text="{Binding PlayheadBeat}" FontSize="10" Foreground="#8A8A8A" />
                 </StackPanel>
                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                    <ToggleButton IsChecked="{Binding ShowCurves}" Focusable="False" Padding="5,3"
+                                  ToolTip.Tip="曲线查看器 · 选择左侧属性名或关键帧，查看数值随时间的变化">
+                        <PathIcon Width="17" Height="14" Data="M0,0 H1 V13 H18 V14 H0 Z M2,11 C9,11 7,1 17,1 V3 C9,3 11,13 2,13 Z"/>
+                    </ToggleButton>
                     <Button x:Name="CreateRulerButton" Content="{Binding CreateRulerButtonText}" Command="{Binding CreateOrCommitRulerCommand}"
                             Focusable="False" Padding="6,2" FontSize="11"
                             ToolTip.Tip="创建尺子 (Ctrl+R): 在游标处的小节 (或游标所在的尺子) 上放两个把手, 拖动把手改范围, 左把手上的数字是等分数 (数字键输入, ↑ ↓ 加减)。再按一次 (这时写着 &quot;确定尺子&quot;) 或 Enter 确定, Esc 取消" />
@@ -43,7 +47,10 @@
             <Border Width="1" Background="#141414" HorizontalAlignment="Right" />
         </Panel>
 
-        <tl:TimelineGraphCanvas x:Name="Graph" Grid.Row="2" Grid.Column="1" />
+        <Panel x:Name="GraphArea" Grid.Row="2" Grid.Column="1">
+            <tl:TimelineGraphCanvas x:Name="Graph" IsVisible="{Binding !ShowCurves}" />
+            <tl:PropertyCurveCanvas x:Name="Curves" IsVisible="{Binding ShowCurves}" />
+        </Panel>
         <!-- 表达式编辑框 (盖在表达式行上, 带语法高亮): Ctrl+Enter、Tab 或失去焦点时提交, Esc 取消。
              高度随行数增长, 最高到整个编辑框刚好放进时间线可见区域 (再多就在框里滚动), 见 PlaceExpressionEditor -->
         <Canvas x:Name="GraphOverlay" Grid.Row="2" Grid.Column="1" ClipToBounds="True">

@@ -1,5 +1,6 @@
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Media;
 using Avalonia.Rendering;
 using Avalonia.Input;
 using Avalonia.Threading;
@@ -53,6 +54,39 @@ public abstract class TimelineCanvasBase : Control, ICustomHitTest
     }
 
     private void OnInvalidated(object? sender, EventArgs e) => InvalidateVisual();
+
+    protected static void DrawTimeGrid(DrawingContext dc, TimelineViewModel vm, Rect b)
+    {
+        // BPM 为 0 的冻结: 拍子不走, 没有网格线, 画一层淡色
+        foreach (var (fx0, fx1) in vm.FrozenSpans())
+            if (fx1 > fx0) dc.DrawRectangle(TimelinePalette.FrozenTint, null, new Rect(fx0, 0, fx1 - fx0, b.Height));
+
+        // 网格: 母尺的线 (被别的显示尺代替的不画)
+        foreach (var g in vm.BeatGrid())
+        {
+            if (g.Covered) continue;
+            double x = Math.Round(g.X) + 0.5;
+            dc.DrawLine(TimelinePalette.Grid[g.Level], new Point(x, 0), new Point(x, b.Height));
+        }
+
+        // 派生尺子 (连音等) 是显示尺的段: 淡底色和它的刻度
+        foreach (var r in vm.DerivedRulerViews())
+        {
+            var ink = TimelinePalette.RulerColor(r.ColorIndex);
+            double tl = Math.Max(-2, r.X0), tr = Math.Min(b.Width + 2, r.X1);
+            if (tr > tl) dc.DrawRectangle(ink.Tint, null, new Rect(tl, 0, tr - tl, b.Height));
+            foreach (double tx in r.Ticks)
+            {
+                double x = Math.Round(tx) + 0.5;
+                dc.DrawLine(ink.Grid, new Point(x, 0), new Point(x, b.Height));
+            }
+            foreach (double ex in new[] { r.X0, r.X1 })
+            {
+                double x = Math.Round(ex) + 0.5;
+                if (x >= 0 && x <= b.Width) dc.DrawLine(ink.GridEdge, new Point(x, 0), new Point(x, b.Height));
+            }
+        }
+    }
 
     protected static readonly Cursor HandCursor = new(StandardCursorType.Hand);
     protected static readonly Cursor ResizeCursor = new(StandardCursorType.SizeWestEast);

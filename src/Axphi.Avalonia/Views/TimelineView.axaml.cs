@@ -38,7 +38,7 @@ public partial class TimelineView : UserControl, ITimelineHost
     {
         InitializeComponent();
 
-        Graph.SizeChanged += (_, e) => _vm?.SetViewport(e.NewSize.Width, e.NewSize.Height);
+        GraphArea.SizeChanged += (_, e) => _vm?.SetViewport(e.NewSize.Width, e.NewSize.Height);
         HScroll.Scroll += (_, _) => { if (!_syncingScroll) _vm?.ScrollTo(ms: HScroll.Value); };
         VScroll.Scroll += (_, _) => { if (!_syncingScroll) _vm?.ScrollTo(y: VScroll.Value); };
 
@@ -92,7 +92,7 @@ public partial class TimelineView : UserControl, ITimelineHost
         HideStepsBox();
         RampEditor.IsVisible = false;
         _vm = DataContext as TimelineViewModel;
-        Ruler.ViewModel = Header.ViewModel = Graph.ViewModel = RampPopup.ViewModel = _vm;
+        Ruler.ViewModel = Header.ViewModel = Graph.ViewModel = Curves.ViewModel = RampPopup.ViewModel = _vm;
         if (_vm is null) return;
 
         _vm.HeaderWidth = Root.ColumnDefinitions[0].Width.Value;
@@ -101,7 +101,7 @@ public partial class TimelineView : UserControl, ITimelineHost
         ExprHelp.Text = TimelineViewModel.ExpressionHelp;
         SnapToggle.IsChecked = _vm.Snapper.Enabled;
         DivisionCombo.SelectedIndex = Array.IndexOf(Divisions, _vm.Snapper.BeatDivision);
-        if (Graph.Bounds.Width > 0) _vm.SetViewport(Graph.Bounds.Width, Graph.Bounds.Height);
+        if (GraphArea.Bounds.Width > 0) _vm.SetViewport(GraphArea.Bounds.Width, GraphArea.Bounds.Height);
         SyncScrollBars();
     }
 
@@ -368,7 +368,7 @@ public partial class TimelineView : UserControl, ITimelineHost
         var (top, rowHeight) = anchor;
         Canvas.SetLeft(ExprEditor, 3);
         Canvas.SetTop(ExprEditor, top - _vm.ScrollY);
-        ExprEditor.Width = Math.Max(120, Graph.Bounds.Width - 6);
+        ExprEditor.Width = Math.Max(120, GraphArea.Bounds.Width - 6);
         ExprBox.MinHeight = Math.Max(20, rowHeight - 4);
         // 编辑器以外 (边框、语法错误、帮助) 的高度: 用上一次排版的结果, 还没排过版时估计一个
         double chrome = ExprEditor.Bounds.Height > 0 ? ExprEditor.Bounds.Height - ExprBox.Bounds.Height : 40;
@@ -412,7 +412,7 @@ public partial class TimelineView : UserControl, ITimelineHost
         string text = ExprBox.Text ?? string.Empty;
         if (row is not null) _vm.CommitExpression(row, text);
         else if (kf is not null) _vm.CommitKeyframeExpression(kf.Row.Property, kf.Keyframe, kf.InSlot, text);
-        Graph.Focus();
+        FocusGraph();
     }
 
     private void CancelExpressionEdit()
@@ -421,7 +421,13 @@ public partial class TimelineView : UserControl, ITimelineHost
         _exprRow = null;
         _kfEdit = null;
         HideExpressionEditor();
-        Graph.Focus();
+        FocusGraph();
+    }
+
+    private void FocusGraph()
+    {
+        if (Curves.IsVisible) Curves.Focus();
+        else Graph.Focus();
     }
 
     private void HideExpressionEditor()
@@ -684,7 +690,7 @@ public partial class TimelineView : UserControl, ITimelineHost
             (RampPopup.Parent as Panel)?.Children.Remove(RampPopup);
             overlay.Children.Add(RampPopup);
         }
-        if (RampPopup.Parent is not Visual host || Graph.TranslatePoint(default, host) is not { } p) return;
+        if (RampPopup.Parent is not Visual host || GraphArea.TranslatePoint(default, host) is not { } p) return;
         if (RampPopup.Width != host.Bounds.Width || RampPopup.Height != host.Bounds.Height)
         {
             RampPopup.Width = host.Bounds.Width;
@@ -743,7 +749,7 @@ public partial class TimelineView : UserControl, ITimelineHost
             _syncingRampEditor = false;
         }
         double w = RampEditor.Width;
-        Canvas.SetLeft(RampEditor, Math.Clamp(ax - w / 2, 2, Math.Max(2, Graph.Bounds.Width - w - 2)));
+        Canvas.SetLeft(RampEditor, Math.Clamp(ax - w / 2, 2, Math.Max(2, GraphArea.Bounds.Width - w - 2)));
         Canvas.SetTop(RampEditor, ay);
     }
 
@@ -766,12 +772,12 @@ public partial class TimelineView : UserControl, ITimelineHost
         {
             case Key.Enter:
                 CommitStepsBox();
-                Graph.Focus();
+                FocusGraph();
                 e.Handled = true;
                 break;
             case Key.Escape:
                 HideStepsBox();
-                Graph.Focus();
+                FocusGraph();
                 e.Handled = true;
                 break;
             case Key.Up or Key.Down:

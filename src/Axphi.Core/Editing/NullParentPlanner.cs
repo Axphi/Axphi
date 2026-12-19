@@ -281,6 +281,84 @@ internal sealed class NullParentPlanner(Chart chart, Chart reference, SceneEvalu
         return (plan, info);
     }
 
+    /// <summary>多条线在同一位置自转时，转角由各线的旋转关键帧给出。直接复制共同段，保留窗口外的原有缓动。</summary>
+    public IEnumerable<NullParentCandidate> SharedRotations(IEnumerable<int> indices)
+    {
+        var groups = new Dictionary<(TimeRef A, TimeRef B, Easing Curve, double Angle, Vec2 Pivot), List<JudgeLine>>();
+        foreach (int i in indices)
+        {
+            options.CancellationToken.ThrowIfCancellationRequested();
+            var line = chart.Lines[i];
+            var p = line.Properties;
+            var rotation = ToSegments(p.Rotation);
+            var position = ToSegments(p.Position);
+            // 公式可能在两端相同时仍有运动，不能靠端点判定常量。
+            if (position.Any(k => k.Easing is MathEasing) || rotation.Any(k => k.Easing is MathEasing)) continue;
+            int first = 0;
+            for (int j = 1; j < rotation.Count; j++)
+            {
+                var a = rotation[j - 1];
+                var b = rotation[j];
+                double delta = b.Value - a.Value;
+                if (a.Easing is HoldEasing || Math.Abs(delta) < options.MinRotation || b.Ms <= a.Ms ||
+                    b.Ms > _time.ToMs(chart.Duration) || _time.ToBeat(b.Time) - _time.ToBeat(a.Time) < options.MinDurationBeats) continue;
+
+                // 覆盖这段旋转的位置段必须恒定，才能在窗口两侧分别用固定的逆变换。
+                while (first + 1 < position.Count && position[first + 1].Ms <= a.Ms) first++;
+                var point = position.Count == 0 ? p.Position.InitialValue : position[first].Value;
+                bool stationary = true;
+                for (int k = first + 1; k < position.Count && position[k - 1].Ms < b.Ms; k++)
+                    if (position[k].Value != point) { stationary = false; break; }
+                if (!stationary) continue;
+                var key = (a.Time, b.Time, a.Easing, delta, point + p.Anchor.InitialValue);
+                if (!groups.TryGetValue(key, out var members)) groups[key] = members = [];
+                members.Add(line);
+            }
+        }
+
+        foreach (var (key, lines) in groups)
+        {
+            if (lines.Count < 2) continue;
+            var (a, b, curve, angle, pivot) = key;
+            double end = _time.ToMs(b);
+            var members = new List<MemberPlan>();
+            int before = 0, after = 2;
+            foreach (var line in lines)
+            {
+                var p = line.Properties;
+                var pos = ToSegments(p.Position);
+                for (int i = 0; i < pos.Count; i++)
+                {
+                    var v = pos[i].Value - pivot;
+                    if (pos[i].Ms >= end) v = (v + p.Anchor.InitialValue).Rotate(-angle) - p.Anchor.InitialValue;
+                    pos[i] = pos[i] with { Value = v };
+                }
+                var rot = ToSegments(p.Rotation);
+                for (int i = 0; i < rot.Count; i++)
+                    if (rot[i].Ms >= end) rot[i] = rot[i] with { Value = rot[i].Value - angle };
+                SimplifyFitted(rot, static v => (v, 0), false, false);
+                var local = new MemberPlan
+                {
+                    LineId = line.Id,
+                    PositionInitial = p.Position.InitialValue - pivot, PositionKeys = FromSegments(pos),
+                    RotationInitial = rot[0].Value, RotationKeys = rot.Count == 1 ? [] : FromSegments(rot),
+                };
+                members.Add(local);
+                before += p.Position.Keyframes.Count + p.Rotation.Keyframes.Count;
+                after += local.PositionKeys.Count + local.RotationKeys.Count;
+            }
+            if (before - after < options.MinSavedKeyframes) continue;
+            var parent = FromSegments([new Seg<double>(a, _time.ToMs(a), 0, curve), new(b, end, angle, Easing.Linear)]);
+            yield return new NullParentCandidate(new NullParentPlan { PositionInitial = pivot, RotationKeys = parent, Members = members })
+            {
+                Kind = RigidGroupKind.Rotation, Center = pivot, FixedCenter = true, RotationDegrees = angle,
+                LineIds = lines.Select(l => l.Id).ToArray(), LineNames = lines.Select(l => l.Name).ToArray(),
+                Start = a, End = b, StartMs = _time.ToMs(a), EndMs = end, StartBeat = _time.ToBeat(a), EndBeat = _time.ToBeat(b),
+                KeyframesBefore = before, KeyframesAfter = after,
+            };
+        }
+    }
+
     private readonly record struct Pose(Vec2 Position, double Rotation);
 
     private Vec2 WorldPos(int lineIndex, double ms)

@@ -296,6 +296,29 @@ public sealed class NullParentAnalysisTests
     }
 
     [TestMethod]
+    public void SharedSpin_ExtractsCommonTurnWithoutChangingEarlierOrLaterMotion()
+    {
+        var chart = NewChart();
+        var center = new Vec2(3, -2);
+        foreach (int offset in new[] { 0, 60, -60, 90 })
+        {
+            var p = AddLine(chart, offset.ToString()).Properties;
+            p.Position.SetAll([Kf(0, new Vec2(offset, 0)), Kf(2, center), Kf(8, center), Kf(10, new Vec2(0, offset))]);
+            p.Rotation.SetAll([Kf(0, offset * 2d), Kf(3, (double)offset),
+                Kf(4, (double)offset, new PresetEasing(EasingPreset.CubicIn)), Kf(8, offset + (offset == 90 ? -120d : 120d))]);
+        }
+        var before = Snapshot(chart);
+        var group = NullParentAnalyzer.Analyze(chart).Single(g => g.StartBeat == 4 && g.EndBeat == 8);
+        Assert.HasCount(3, group.LineIds);
+        Assert.AreEqual(center, group.Center);
+        var cmd = new ApplyNullParentsCommand(chart, [group]);
+        cmd.Execute();
+        AssertSameMotion(before, Snapshot(chart));
+        cmd.Undo();
+        AssertSameMotion(before, Snapshot(chart));
+    }
+
+    [TestMethod]
     public void IndependentOrStaticLines_NoCandidate()
     {
         var chart = NewChart();

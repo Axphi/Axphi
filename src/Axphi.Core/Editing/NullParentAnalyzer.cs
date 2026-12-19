@@ -11,12 +11,13 @@ namespace Axphi.Core.Editing;
 /// 分析父子关系: 找出一起运动的判定线组, 建议用"空对象线"作为它们的父级 (仿 AE 的空对象)。
 /// 官谱把所有运动烘焙成每条线的世界坐标, 导入后同一组线各自带着一模一样的关键帧; 绑到一条运动的空对象线上后,
 /// 它们在窗口内的局部动画通常是常值。
-/// <para>检测 (只看判定线原点的世界位置, 用 <see cref="SceneEvaluator"/> 每 1/32 拍采样):</para>
+/// <para>检测 (一般按判定线原点的世界位置, 用 <see cref="SceneEvaluator"/> 每 1/32 拍采样):</para>
 /// <list type="number">
 /// <item>两两比较: 距离保持不变 (偏差 ≤ <see cref="NullParentOptions.RigidTolerance"/>) 的连续时间段, 中间不能有跳变。
 /// 去掉首尾都不动的部分后, 要够长 (<see cref="NullParentOptions.MinDurationBeats"/>)、动得够多 (平移 / 转角阈值)。</item>
 /// <item>按运动量从大到小, 以这样的线对为种子扩展成组: 位置差不变的是平移组; 否则由连线的转角得到组的刚体运动 (旋转组),
 /// 其他线在整个窗口里都符合这个运动的加入。窗口两端对齐到最近的关键帧。</item>
+/// <item>同心自转时连线没有方向，直接提取拟合后完全相同的旋转段。</item>
 /// <item>规划应用后的关键帧 (<see cref="NullParentPlanner"/>), 至少省下 <see cref="NullParentOptions.MinSavedKeyframes"/> 个才列为候选。
 /// 同一条线在重叠的时间里只属于一个候选 (先到先得); 不重叠的时间里可以出现在多个候选里, 但只能应用其中一个。</item>
 /// </list>
@@ -99,6 +100,12 @@ public static class NullParentAnalyzer
                 if (TryBuild(seeds[i], planner) is { } c) result.Add(c);
             }
             Report("分析完成", 1);
+            // 已选的平移和公转优先。同心旋转不需要再对原谱的折线做一次拟合。
+            foreach (var spin in planner.SharedRotations(_lines))
+            {
+                if (spin.LineIds.Any(id => result.Any(c => c.StartMs < spin.EndMs && spin.StartMs < c.EndMs && c.LineIds.Contains(id)))) continue;
+                result.Add(spin);
+            }
             return result.OrderBy(c => c.StartMs).ThenBy(c => chart.Lines.ToList().FindIndex(l => l.Id == c.LineIds[0])).ToList();
         }
 

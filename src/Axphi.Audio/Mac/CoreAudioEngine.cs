@@ -129,6 +129,49 @@ public sealed unsafe class CoreAudioEngine : IAudioEngine
         if (_self.IsAllocated) _self.Free();
     }
 
+    // 默认输出单元会自行换设备。系统的临时设备号只用来发现变化，存设置使用 UID。
+    private uint _device;
+    private AudioOutput? _output;
+    private long _nextCheck;
+    public AudioOutput? Output
+    {
+        get
+        {
+            if (_unit == IntPtr.Zero) return null;
+            if (Environment.TickCount64 < _nextCheck) return _output;
+            _nextCheck = Environment.TickCount64 + 250;
+            uint device = CurrentDevice(_unit);
+            if (device != _device)
+            {
+                _device = device;
+                _output = device != 0 && DeviceText(device, "uid ") is { } uid
+                    ? new(uid, DeviceText(device, "lnam") ?? "默认输出") : null;
+                _latencyHostTicks = SecondsToHost(DeviceLatencySeconds(_unit, SampleRate));
+            }
+            return _output;
+        }
+    }
+
+    private static string? DeviceText(uint device, string selector)
+    {
+        var address = new AudioObjectPropertyAddress { Selector = FourCC(selector), Scope = FourCC("glob") };
+        IntPtr value = IntPtr.Zero;
+        uint size = (uint)IntPtr.Size;
+        if (AudioObjectGetPropertyData(device, ref address, 0, IntPtr.Zero, ref size, &value) != 0 || value == IntPtr.Zero) return null;
+        try
+        {
+            byte* buffer = stackalloc byte[1024];
+            return CFStringGetCString(value, buffer, 1024, 0x08000100) ? Marshal.PtrToStringUTF8((IntPtr)buffer) : null;
+        }
+        finally { CFRelease(value); }
+    }
+
+    private static uint CurrentDevice(IntPtr unit)
+    {
+        uint device = 0, size = sizeof(uint);
+        return AudioUnitGetProperty(unit, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, 0, &device, ref size) == 0 ? device : 0;
+    }
+
     // ================= 设备 =================
 
     /// <summary>创建默认输出单元: 输入端设为交错的立体声 float、采样率同硬件 (避免一次重采样), 挂上渲染回调。</summary>
@@ -181,10 +224,8 @@ public sealed unsafe class CoreAudioEngine : IAudioEngine
     /// <summary>当前输出设备的延迟 + 安全偏移 (秒); 取不到时为 0。</summary>
     private static double DeviceLatencySeconds(IntPtr unit, int rate)
     {
-        uint device = 0;
-        uint size = sizeof(uint);
-        if (AudioUnitGetProperty(unit, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, 0, &device, ref size) != 0 || device == 0)
-            return 0;
+        uint device = CurrentDevice(unit);
+        if (device == 0) return 0;
         uint frames = 0;
         foreach (var selector in new[] { kAudioDevicePropertyLatency, kAudioDevicePropertySafetyOffset })
         {

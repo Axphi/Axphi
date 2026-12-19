@@ -1,5 +1,8 @@
 namespace Axphi.Core.Audio;
 
+/// <summary>系统提供的稳定输出设备标识，显示名称可以重名。</summary>
+public sealed record AudioOutput(string Id, string Name);
+
 public enum HitsoundKind
 {
     Tap,
@@ -22,6 +25,7 @@ public interface IAudioEngine : IDisposable
 {
     /// <summary>输出设备是否可用。不可用时播放改用系统时钟, 没有声音。</summary>
     bool IsAvailable { get; }
+    AudioOutput? Output => null;
 
     /// <summary>输出采样率。<see cref="Decode"/> 得到的音频都会重采样到这个采样率。</summary>
     int SampleRate { get; }

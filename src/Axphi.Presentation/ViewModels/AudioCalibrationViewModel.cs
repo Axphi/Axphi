@@ -13,12 +13,15 @@ public sealed partial class AudioCalibrationViewModel : ObservableObject
     private readonly PlaybackController _playback;
     private readonly List<int> _samples = [];
     private int _lastBeat;
+    private Axphi.Core.Audio.AudioOutput? _output;
+    public string OutputName => _output?.Name ?? "默认输出";
 
     public AudioCalibrationViewModel(PlaybackController playback, UserPreferences preferences)
     {
         _playback = playback;
-        Latency = new ScrubNumber(() => preferences.OutputLatencyMs,
-            v => preferences.OutputLatencyMs = (int)Math.Round(v), -500, 500, 1, "0", " ms");
+        _output = playback.Output;
+        Latency = new ScrubNumber(() => preferences.LatencyFor(_output?.Id),
+            v => preferences.SetLatencyFor(_output?.Id, (int)Math.Round(v)), -500, 500, 1, "0", " ms");
     }
 
     public ScrubNumber Latency { get; }
@@ -30,6 +33,7 @@ public sealed partial class AudioCalibrationViewModel : ObservableObject
     [RelayCommand]
     private void Toggle()
     {
+        CheckOutput();
         if (Running) { Stop(); return; }
         _samples.Clear();
         SuggestedMs = null;
@@ -38,16 +42,28 @@ public sealed partial class AudioCalibrationViewModel : ObservableObject
         Message = Running ? "先听两声找节奏，再跟着声音点击。每拍只记一次。" : "没有可用的音频输出设备。";
     }
 
+    private bool CheckOutput()
+    {
+        if (_playback.Output == _output) return true;
+        if (Running) Stop();
+        _output = _playback.Output;
+        OnPropertyChanged(nameof(OutputName));
+        Latency.Refresh();
+        SuggestedMs = null;
+        Message = "输出设备已切换，已读取该设备的补偿值。";
+        return false;
+    }
+
     public void Tick()
     {
-        if (!Running) return;
+        if (!CheckOutput() || !Running) return;
         if (_playback.CalibrationMs is not { } ms || ms >= (Beats + 0.5) * Period) Stop();
         else Phase = (ms + Period / 2) % Period;
     }
 
     public void Tap()
     {
-        if (!Running || _playback.CalibrationMs is not { } ms) return;
+        if (!CheckOutput() || !Running || _playback.CalibrationMs is not { } ms) return;
         int beat = (int)Math.Floor(ms / Period + 0.5);
         if (beat <= _lastBeat || beat > Beats) return;
         _lastBeat = beat;
@@ -76,7 +92,7 @@ public sealed partial class AudioCalibrationViewModel : ObservableObject
     [RelayCommand]
     private void Apply()
     {
-        if (SuggestedMs is { } ms) Latency.Value = ms;
+        if (CheckOutput() && SuggestedMs is { } ms) Latency.Value = ms;
     }
 
     [RelayCommand]

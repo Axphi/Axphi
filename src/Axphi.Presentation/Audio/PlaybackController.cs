@@ -271,12 +271,14 @@ public sealed partial class PlaybackController : ObservableObject
         if (_usingAudio)
         {
             // 设备延迟是实际毫秒，换到谱面时钟要乘播放倍率。刚开始播放时先等声音到达。
-            double delay = (_preferences?.OutputLatencyMs ?? 0) * _speed;
+            double delay = (_preferences?.LatencyFor(Output?.Id) ?? 0) * _speed;
             return Math.Max(_startChartMs, _engine.PositionMs + _offset - delay);
         }
         double elapsedMs = (_time.GetTimestamp() - _startTimestamp) * 1000.0 / _time.TimestampFrequency;
         return _startChartMs + elapsedMs * _speed;
     }
+
+    public AudioOutput? Output => _engine.Output;
 
     // 校准期间暂借同一个输出设备，结束后下一次播放重新装入工程的打击音表。
     internal bool StartCalibration(int beats, int periodMs)

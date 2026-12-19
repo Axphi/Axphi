@@ -208,6 +208,10 @@ internal static unsafe class MacNative
     [DllImport(CoreFoundationLib)]
     public static extern void CFRelease(IntPtr cf);
 
+    [DllImport(CoreFoundationLib)]
+    [return: MarshalAs(UnmanagedType.I1)]
+    public static extern bool CFStringGetCString(IntPtr str, byte* buffer, nint size, uint encoding);
+
     // ---------- 时钟 ----------
 
     [DllImport(LibSystem)]

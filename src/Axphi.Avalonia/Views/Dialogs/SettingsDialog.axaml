@@ -202,7 +202,8 @@
                                 <c:ValueBox Grid.Column="1" Source="{Binding Calibration.Latency}" VerticalAlignment="Center" />
                                 <Button Grid.Column="2" Content="归零" Command="{Binding Calibration.ResetCommand}" Margin="8,0,0,0" />
                             </Grid>
-                            <TextBlock Classes="hint" Text="声音比画面晚就填正数（−500 ～ 500 ms）。只影响本机播放，换耳机后可以重新测量。" />
+                            <TextBlock Classes="hint" Text="声音比画面晚就填正数（−500 ～ 500 ms）。只影响本机播放，按输出设备分别保存。" />
+                            <TextBlock Classes="hint" Text="{Binding Calibration.OutputName}" TextTrimming="CharacterEllipsis" />
                             <Border Background="#212121" Padding="12,10" CornerRadius="4">
                                 <StackPanel Spacing="9">
                                     <TextBlock Classes="hint" Text="佩戴耳机，跟着提示音按空格或点击下方区域。尽量按节奏预判，避免听到后才反应。" />

@@ -10,6 +10,28 @@ namespace Axphi.Presentation.Tests;
 public class AudioCalibrationTests
 {
     [TestMethod]
+    public void ChangingOutput_RecallsItsOwnLatencyAndStopsCalibration()
+    {
+        var s = new DocumentSession();
+        var t = new FakeAudioEngine { Output = new("one", "耳机") };
+        var prefs = new UserPreferences();
+        var player = new PlaybackController(s, new Playhead(), new AudioTrack(s, t), t, preferences: prefs);
+        var vm = new AudioCalibrationViewModel(player, prefs);
+        vm.Latency.Value = 125;
+        vm.ToggleCommand.Execute(null);
+        t.Output = new("two", "耳机");
+        vm.Tick();
+        Assert.IsFalse(vm.Running);
+        Assert.IsNull(vm.SuggestedMs);
+        Assert.AreEqual(0, vm.Latency.Value);
+        vm.Latency.Value = -15;
+        t.Output = new("one", "耳机");
+        vm.Tick();
+        Assert.AreEqual(125, vm.Latency.Value);
+        Assert.AreEqual(-15, prefs.LatencyFor("two"));
+    }
+
+    [TestMethod]
     public void Taps_UseOneSamplePerBeat_ApplyMedianOnlyWhenRequested_RestoreAudio()
     {
         var s = new DocumentSession();

@@ -20,12 +20,13 @@ public partial class SettingsDialog : Window
     {
         DataContext = viewModel;
         var calibration = viewModel.Calibration;
-        var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(16) };
+        var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(300) };
         timer.Tick += (_, _) => calibration.Tick();
         void SyncTimer(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
         {
-            if (e.PropertyName == nameof(calibration.Running)) timer.IsEnabled = calibration.Running;
+            if (e.PropertyName == nameof(calibration.Running)) timer.Interval = TimeSpan.FromMilliseconds(calibration.Running ? 16 : 300);
         }
+        timer.Start();
         calibration.PropertyChanged += SyncTimer;
         Closed += (_, _) =>
         {

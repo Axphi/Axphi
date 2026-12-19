@@ -74,6 +74,20 @@ public sealed class UserPreferences : ObservableObject
         set => SetClamped(ref _data.OutputLatencyMs, Math.Clamp(value, -500, 500));
     }
 
+    public int LatencyFor(string? id) =>
+        id != null && _data.DeviceLatencies?.TryGetValue(id, out int value) == true
+            ? Math.Clamp(value, -500, 500) : OutputLatencyMs;
+
+    public void SetLatencyFor(string? id, int ms)
+    {
+        if (id is null) { OutputLatencyMs = ms; return; }
+        ms = Math.Clamp(ms, -500, 500);
+        if (LatencyFor(id) == ms) return;
+        (_data.DeviceLatencies ??= [])[id] = ms;
+        Save();
+        OnPropertyChanged(nameof(OutputLatencyMs));
+    }
+
     public const int DefaultShiftStepTicks = 16, MinShiftStepTicks = 2, MaxShiftStepTicks = 256;
 
     /// <summary>
@@ -280,6 +294,10 @@ internal sealed class PreferencesDto
 
     [JsonPropertyName("outputLatencyMs")]
     public int OutputLatencyMs;
+
+    [JsonPropertyName("deviceLatencies")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Dictionary<string, int>? DeviceLatencies;
 
     [JsonPropertyName("shiftStepTicks")]
     public int ShiftStepTicks = UserPreferences.DefaultShiftStepTicks;

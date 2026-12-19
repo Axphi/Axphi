@@ -42,6 +42,8 @@ public sealed class NAudioEngine : IAudioEngine
         StartDevice();
     }
 
+    public AudioOutput? Output { get; private set; }
+
     public bool IsAvailable { get; private set; }
 
     public int SampleRate { get; }
@@ -146,15 +148,20 @@ public sealed class NAudioEngine : IAudioEngine
             _source.ResetCounters();
             try
             {
-                var o = new WasapiOut(AudioClientShareMode.Shared, true, LatencyMs);
+                if (_enumerator is null) return;
+                using var device = _enumerator.GetDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia);
+                var output = new AudioOutput(device.ID, device.FriendlyName);
+                var o = new WasapiOut(device, AudioClientShareMode.Shared, true, LatencyMs);
                 o.Init(_source);
                 o.Play();
                 _out = o;
+                Output = output;
                 IsAvailable = true;
             }
             catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or InvalidOperationException or ArgumentException or PlatformNotSupportedException)
             {
                 _out = null;
+                Output = null;
                 IsAvailable = false;
             }
         }

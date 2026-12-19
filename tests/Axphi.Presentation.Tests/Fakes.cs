@@ -9,6 +9,7 @@ namespace Axphi.Presentation.Tests;
 /// <summary>假的音频引擎: "解码" 时把数据的每个字节当作一个立体声帧; 播放位置由测试设定。</summary>
 internal sealed class FakeAudioEngine : IAudioEngine
 {
+    public AudioOutput? Output { get; set; }
     public bool IsAvailable { get; set; } = true;
     public int SampleRate { get; set; } = 1000;
     public AudioClip? Clip { get; private set; }

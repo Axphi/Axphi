@@ -127,7 +127,7 @@ public sealed partial class TimelineViewModel : ObservableObject
             Invalidate();
         };
         // note 时间改了 (拖动、撤销) 时版本号不变, 按谱面修改清掉缓存
-        session.ModelChanged += (_, _) => { _curve = null; _noteTimes.Clear(); _noteSpans.Clear(); _snapCache = null; };
+        session.ModelChanged += (_, _) => { _curves.Clear(); _noteTimes.Clear(); _noteSpans.Clear(); _snapCache = null; };
         session.DocumentReplaced += (_, _) =>
         {
             AbandonInteraction();

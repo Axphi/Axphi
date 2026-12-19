@@ -10,6 +10,27 @@ namespace Axphi.Presentation.Tests;
 public class CurveViewerTests
 {
     [TestMethod]
+    public void Overlay_SelectionKeepsBothPropertiesAndTheirOwnKeys()
+    {
+        var s = new DocumentSession();
+        var t = Fakes.CreateTimeline(s);
+        var line = s.Chart.Lines[0];
+        line.Properties.Rotation.Add(new(TimeRef.Ms(500), 40));
+        line.Properties.Position.Add(new(TimeRef.Ms(501), new Vec2(3, 4)));
+        t.SetViewport(500, 200);
+        t.ExpandLine(line);
+        var rows = t.Rows.OfType<PropertyRow>().ToList();
+        t.SelectProperty(rows.Single(r => r.Id == "rotation"), false);
+        t.SelectProperty(rows.Single(r => r.Id == "position"), true);
+        var curves = t.VisibleCurves();
+        Assert.HasCount(2, curves);
+        var position = curves.Single(c => c.Row.Id == "position");
+        t.SelectCurveKey(position, position.Points.Single(p => p.Key != null));
+        Assert.AreEqual(501, t.Playhead.Ms);
+        Assert.HasCount(2, t.VisibleCurves());
+    }
+
+    [TestMethod]
     public void Curve_UsesHeaderUnits_AndDrawsBothSidesOfJumps()
     {
         var s = new DocumentSession();

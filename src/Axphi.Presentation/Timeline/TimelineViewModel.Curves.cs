@@ -14,11 +14,11 @@ public sealed record PropertyCurve(PropertyRow Row, ValueDisplay Display, double
 public sealed partial class TimelineViewModel
 {
     [ObservableProperty] private bool _showCurves;
-    private PropertyCurve? _curve;
+    private readonly Dictionary<IAnimatedProperty, PropertyCurve> _curves = [];
 
     partial void OnShowCurvesChanged(bool value)
     {
-        _curve = null;
+        _curves.Clear();
         Invalidate();
     }
 
@@ -33,16 +33,29 @@ public sealed partial class TimelineViewModel
     }
 
     /// <summary>只采样可见区。游标移动、悬停不重新计算曲线，关键帧和跳变两侧另取准确值。</summary>
-    public PropertyCurve? VisibleCurve()
+    public PropertyCurve? VisibleCurve() => VisibleCurves().LastOrDefault();
+
+    public IReadOnlyList<PropertyCurve> VisibleCurves()
     {
-        var property = Selection.Properties.LastOrDefault() ?? Selection.Keyframes.LastOrDefault().Property;
-        if (property is null || ViewportWidth <= 0) return null;
-        var row = Rows.OfType<PropertyRow>().FirstOrDefault(r => ReferenceEquals(r.Property, property));
-        if (row is null) return null;
+        if (ViewportWidth <= 0) return [];
+        var selected = Selection.Properties;
+        if (selected.Count == 0) selected = Selection.Keyframes.Select(k => k.Property).ToHashSet();
+        var curves = new List<PropertyCurve>();
+        foreach (var row in Rows.OfType<PropertyRow>())
+            if (selected.Contains(row.Property) && Sample(row) is { } curve) curves.Add(curve);
+        if (_curves.Count > curves.Count)
+            foreach (var key in _curves.Keys.Where(k => !curves.Any(c => c.Row.Property == k)).ToArray())
+                _curves.Remove(key);
+        return curves;
+    }
+
+    private PropertyCurve? Sample(PropertyRow row)
+    {
+        var property = row.Property;
         double start = Math.Max(0, ScrollMs), end = Math.Min(Grid.DurationMs, XToMs(ViewportWidth));
         if (end <= start) return null;
         var display = DisplayOf(row);
-        if (_curve is { } cached && cached.Row == row && cached.Start == start && cached.End == end
+        if (_curves.TryGetValue(property, out var cached) && cached.Row == row && cached.Start == start && cached.End == end
             && cached.Display == display && cached.OriginMs == ScrollMs && cached.Scale == PxPerMs) return cached;
 
         var (keys, times) = property.ResolveSorted(Rulers);
@@ -70,7 +83,7 @@ public sealed partial class TimelineViewModel
         }
         if (min > max) return null;
         if (min == max) { min -= 1; max += 1; }
-        return _curve = new(row, display, start, end, ScrollMs, PxPerMs, samples.ToArray(), min, max);
+        return _curves[property] = new(row, display, start, end, ScrollMs, PxPerMs, samples.ToArray(), min, max);
 
         void Include(double v)
         {

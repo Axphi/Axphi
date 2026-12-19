@@ -205,25 +205,20 @@ public sealed partial class MainWindowViewModel : ObservableObject
         Registry.Register("view.zoomFit", "时间线适合窗口", t.ZoomToFitCommand, "OemSemicolon");
         Registry.Register("view.revealAnimated", "显示有动画的属性 (UU: 改过的属性)", t.RevealAnimatedPropertiesCommand, "U");
         Registry.Register("view.addAnimated", "追加显示有动画的属性", t.AddAnimatedPropertiesCommand, "Shift+U");
-        // A P S R T (同 AE): 只显示某个属性, 再按一次折叠; Shift+键 把它加入 / 移出当前显示的属性。速度 AE 里没有, 用 V (velocity)
+        // A P S R T (同 AE): 只显示某个属性, 再按一次折叠; Shift+键 追加到当前显示的属性。速度 AE 里没有, 用 V (velocity)
         // R 在判定线编辑模式里 (鼠标在编辑区里时) 是放置 Flick (见下面), 其他时候是显示旋转
         foreach (var (id, name, key) in new[]
                  {
                      ("anchor", "锚点", "A"), ("position", "位置", "P"), ("scale", "缩放", "S"), ("rotation", "旋转", "R"),
-                     ("opacity", "不透明度", "T"), ("speed", "速度", "V"),
+                     ("opacity", "不透明度", "T"), ("speed", "速度", "V"), (TimelineViewModel.NotesRevealId, " note 行", "N"),
                  })
         {
             string suffix = char.ToUpperInvariant(id[0]) + id[1..];
             var solo = Registry.Register("view.reveal" + suffix, $"只显示{name}", new RelayCommand(() => t.RevealProperty(id, additive: false)), key);
-            var add = Registry.Register("view.reveal" + suffix + "Add", $"显示/隐藏{name} (加入当前显示的属性)",
+            var add = Registry.Register("view.reveal" + suffix + "Add", $"追加显示{name}",
                 new RelayCommand(() => t.RevealProperty(id, additive: true)), "Shift+" + key);
             if (id == "rotation") solo.Context = add.Context = RevealRotationKey;
         }
-        // N: 只显示 note 行 (同 P 之于位置), Shift+N 把它加入 / 移出当前显示的属性; 任何时候都能用
-        Registry.Register("view.revealNotes", "只显示 note 行",
-            new RelayCommand(() => t.RevealProperty(TimelineViewModel.NotesRevealId, additive: false)), "N");
-        Registry.Register("view.revealNotesAdd", "显示/隐藏 note 行 (加入当前显示的属性)",
-            new RelayCommand(() => t.RevealProperty(TimelineViewModel.NotesRevealId, additive: true)), "Shift+N");
         Registry.Register("view.resetPreview", "重置预览视图", Preview.ResetViewCommand, "Ctrl+D0");
         Registry.Register("view.clearCache", "清除帧缓存", Preview.ClearCacheCommand);
         Registry.Register("playback.hitsounds", "打击音", Playback.ToggleHitsoundsCommand);

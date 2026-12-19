@@ -65,7 +65,7 @@ public sealed partial class TimelineViewModel
     {
         var targets = RevealTargets();
         if (targets.Count == 0) return;
-        if (toggle && targets.All(l => _revealFilters.ContainsKey(l.Id)))
+        if (toggle && !additive && targets.All(l => _revealFilters.ContainsKey(l.Id)))
         {
             foreach (var l in targets)
             {
@@ -79,10 +79,12 @@ public sealed partial class TimelineViewModel
             var defaults = new JudgeLine();
             foreach (var l in targets)
             {
-                // Shift+U 保留当前可见的行（包括 N 打开的 note 行）；完全展开的线不用筛选。
-                if (additive && _expandedLines.Contains(l.Id) && !_revealFilters.ContainsKey(l.Id)) continue;
                 var ids = props.Where(d => IsRevealed(d, l, defaults, mode)).Select(d => d.Id).ToHashSet();
-                if (additive && _revealFilters.TryGetValue(l.Id, out var shown)) ids.UnionWith(shown);
+                if (additive)
+                {
+                    AppendRevealed(l, ids);
+                    continue;
+                }
                 _revealFilters[l.Id] = ids;
                 if (ids.Count > 0) _expandedLines.Add(l.Id);
                 else _expandedLines.Remove(l.Id);
@@ -99,7 +101,7 @@ public sealed partial class TimelineViewModel
 
     /// <summary>
     /// 菜单 "视图 → 显示属性": 只显示某个属性 (参数是属性 Id), 同 A P S R T。
-    /// 快捷键 (A P S R T 和 Shift+键; 速度没有 AE 的键, 可以在快捷键设置里绑定) 直接调用 <see cref="RevealProperty(string, bool)"/>。
+    /// 快捷键 (A P S R T V N 和 Shift+键) 直接调用 <see cref="RevealProperty(string, bool)"/>。
     /// </summary>
     [RelayCommand]
     private void ShowOnlyProperty(string? propertyId)
@@ -112,41 +114,34 @@ public sealed partial class TimelineViewModel
     /// <see cref="NotesRevealId"/> 是 note 行, N、Shift+N):
     /// <list type="bullet">
     /// <item>不加 Shift: 只显示这一个属性 (其他属性隐藏); 这些线都已经只显示它时折叠 (再按一次收起)。</item>
-    /// <item>Shift (<paramref name="additive"/>): 这些线都已经显示它时把它移出, 否则加入当前显示的属性 (折叠着的线算没有显示任何属性,
-    /// 展开且没筛选的线算显示全部属性); 一个都不剩时折叠。</item>
+    /// <item>Shift 只追加，重复按不会隐藏已显示的行。</item>
     /// </list>
-    /// 和 U 用同一套筛选: 点小三角清除筛选, 再按 U 折叠。
     /// </summary>
     public void RevealProperty(string propertyId, bool additive)
     {
-        var all = PropertyCatalog.Visible(PropertyCatalog.Line, Chart.IsIllegalMode).Select(d => d.Id).Append(NotesRevealId).ToList();
-        if (!all.Contains(propertyId)) return;
+        if (propertyId != NotesRevealId && !PropertyCatalog.Visible(PropertyCatalog.Line, Chart.IsIllegalMode).Any(d => d.Id == propertyId)) return;
         var targets = RevealTargets();
         if (targets.Count == 0) return;
-
-        IReadOnlySet<string> Shown(JudgeLine l) =>
-            !_expandedLines.Contains(l.Id) ? new HashSet<string>()
-            : _revealFilters.TryGetValue(l.Id, out var ids) ? ids
-            : all.ToHashSet();
-
-        if (additive)
+        bool collapse = !additive && targets.All(l => _revealFilters.TryGetValue(l.Id, out var ids)
+            && ids.Count == 1 && ids.Contains(propertyId));
+        foreach (var l in targets)
         {
-            bool remove = targets.All(l => Shown(l).Contains(propertyId));
-            foreach (var l in targets)
-            {
-                var ids = new HashSet<string>(Shown(l));
-                if (remove) ids.Remove(propertyId);
-                else ids.Add(propertyId);
-                SetRevealed(l, ids);
-            }
-        }
-        else
-        {
-            bool collapse = targets.All(l => Shown(l) is { Count: 1 } s && s.Contains(propertyId));
-            foreach (var l in targets) SetRevealed(l, collapse ? [] : [propertyId]);
+            if (additive) AppendRevealed(l, [propertyId]);
+            else SetRevealed(l, collapse ? [] : [propertyId]);
         }
         _rowsDirty = true;
         Invalidate();
+    }
+
+    private void AppendRevealed(JudgeLine line, HashSet<string> ids)
+    {
+        if (ids.Count == 0) return;
+        if (_expandedLines.Contains(line.Id))
+        {
+            if (!_revealFilters.TryGetValue(line.Id, out var shown)) return; // 已全部展开
+            ids.UnionWith(shown);
+        }
+        SetRevealed(line, ids);
     }
 
     /// <summary>判定线只显示 <paramref name="ids"/> 这些属性 (展开并筛选); 为空时折叠, 清除筛选。</summary>

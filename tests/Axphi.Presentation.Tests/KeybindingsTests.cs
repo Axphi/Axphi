@@ -1069,12 +1069,12 @@ public sealed class KeybindingsTests
             CollectionAssert.AreEqual(new[] { "speed" }, Shown(main, line), $"{layout}: V 只显示速度");
             CommandRegistry.Pick(WithGesture(r, "Shift+P"), inTextInput: false)!.Command.Execute(null);
             CommandRegistry.Pick(WithGesture(r, "Shift+V"), inTextInput: false)!.Command.Execute(null);
-            CollectionAssert.AreEqual(new[] { "position" }, Shown(main, line), $"{layout}: Shift+V 移出速度");
+            CollectionAssert.AreEqual(new[] { "position", "speed" }, Shown(main, line), $"{layout}: Shift+V 保留速度");
         }
     }
 
     [TestMethod]
-    public void MainWindow_N_RevealsNotesEverywhere_ShiftNToggles_WorkAreaOnCommaPeriod()
+    public void MainWindow_N_RevealsNotesEverywhere_ShiftNAdds_WorkAreaOnCommaPeriod()
     {
         var main = CreateMainWindow(new NullDialogs());
         var r = main.Registry;
@@ -1094,11 +1094,12 @@ public sealed class KeybindingsTests
         foreach (var layout in new[] { Axphi.Presentation.LineEditor.CenterLayout.Preview, Axphi.Presentation.LineEditor.CenterLayout.Overlay })
         {
             main.LineEditor.Layout = layout;
-            // Shift+N: 加入 / 移出 note 行
+            // Shift+N: 只追加
             CommandRegistry.Pick(WithGesture(r, "Shift+N"), inTextInput: false)!.Command.Execute(null);
             Assert.IsTrue(main.Timeline.Rows.OfType<Axphi.Presentation.Timeline.NoteRow>().Any(), $"{layout}: Shift+N 加入 note 行");
             CommandRegistry.Pick(WithGesture(r, "Shift+N"), inTextInput: false)!.Command.Execute(null);
-            Assert.IsFalse(main.Timeline.Rows.OfType<Axphi.Presentation.Timeline.NoteRow>().Any());
+            Assert.IsTrue(main.Timeline.Rows.OfType<Axphi.Presentation.Timeline.NoteRow>().Any());
+            main.Timeline.RevealProperty("position", false);
 
             // N: 只显示 note 行, 再按一次折叠
             var n = CommandRegistry.Pick(WithGesture(r, "N"), inTextInput: false)!;

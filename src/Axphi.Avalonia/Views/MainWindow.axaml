@@ -120,7 +120,7 @@
                 <MenuItem Header="放大时间线" Command="{Binding Timeline.ZoomInCommand}" Tag="view.zoomIn" />
                 <MenuItem Header="缩小时间线" Command="{Binding Timeline.ZoomOutCommand}" Tag="view.zoomOut" />
                 <MenuItem Header="时间线适合窗口" Command="{Binding Timeline.ZoomToFitCommand}" Tag="view.zoomFit" />
-                <!-- 同 AE: 选中的判定线 (没选时所有判定线) 只显示某个属性, 再按一次折叠; Shift+键加入 / 移出 -->
+                <!-- 同 AE: 选中的判定线 (没选时所有判定线) 只显示某个属性, 再按一次折叠; Shift+键只追加 -->
                 <MenuItem Header="显示属性">
                     <MenuItem Header="有动画的属性" Command="{Binding Timeline.RevealAnimatedPropertiesCommand}" Tag="view.revealAnimated" />
                     <MenuItem Header="追加显示有动画的属性" Command="{Binding Timeline.AddAnimatedPropertiesCommand}" Tag="view.addAnimated" />

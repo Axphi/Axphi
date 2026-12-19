@@ -428,7 +428,7 @@ public sealed class TimelinePanelTests
     }
 
     [TestMethod]
-    public void RevealProperty_ShiftAddsAndRemoves_SelectedLayersOnly()
+    public void RevealProperty_ShiftOnlyAdds_SelectedLayersOnly()
     {
         var (s, t) = Create();
         var a = s.Chart.Lines[0];
@@ -442,15 +442,12 @@ public sealed class TimelinePanelTests
         t.RevealProperty("rotation", additive: true);
         CollectionAssert.AreEqual(new[] { "scale", "rotation" }, Shown(t, a), "按属性的固定顺序显示");
         t.RevealProperty("scale", additive: true);
-        CollectionAssert.AreEqual(new[] { "rotation" }, Shown(t, a));
         t.RevealProperty("rotation", additive: true);
-        Assert.IsFalse(t.IsLineExpanded(a), "一个都不剩: 折叠");
-
-        // 展开着、没筛选 (显示全部): Shift+P 把位置移出
+        CollectionAssert.AreEqual(new[] { "scale", "rotation" }, Shown(t, a));
         t.ToggleExpand(t.Rows.OfType<LineRow>().First(r => ReferenceEquals(r.Line, a)));
-        CollectionAssert.AreEqual(AllLineProps, Shown(t, a));
+        if (!t.IsLineExpanded(a)) t.ToggleExpand(t.Rows.OfType<LineRow>().First(r => ReferenceEquals(r.Line, a)));
         t.RevealProperty("position", additive: true);
-        CollectionAssert.AreEqual(AllLineProps.Where(p => p != "position").ToArray(), Shown(t, a));
+        CollectionAssert.AreEqual(AllLineProps, Shown(t, a));
 
         // 点小三角清除筛选 (同 U)
         t.ToggleExpand(t.Rows.OfType<LineRow>().First(r => ReferenceEquals(r.Line, a)));

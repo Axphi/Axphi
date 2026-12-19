@@ -142,9 +142,9 @@ public sealed class TimelineNoteRevealTests
         CollectionAssert.AreEqual(new[] { "position" },
             t.Rows.OfType<PropertyRow>().Where(r => ReferenceEquals(r.Owner, line) && r.NoteOwner is null).Select(r => r.Id).ToArray());
         Assert.AreEqual(1, t.Rows.OfType<NoteRow>().Count());
-        // Shift+N 再按一次: 移出 note 行
+        // Shift+N 再按一次: 保留 note 行
         t.RevealProperty(TimelineViewModel.NotesRevealId, additive: true);
-        Assert.IsFalse(t.Rows.OfType<NoteRow>().Any());
+        Assert.AreEqual(1, t.Rows.OfType<NoteRow>().Count());
 
         // 菜单 "只显示 note 行" 走同一个命令
         t.ShowOnlyPropertyCommand.Execute(TimelineViewModel.NotesRevealId);

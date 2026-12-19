@@ -362,7 +362,9 @@ public sealed partial class LineEditorViewModel : ObservableObject
     /// 不吸附时落到显示尺最近的刻度上 (母尺是最小单位)。
     /// </summary>
     public TimeRef SnapTime(double ms, bool snap) =>
-        snap ? Snapper.Snap(ms, Rulers, 1, thresholdPx: double.PositiveInfinity) : Snapper.Place(ms, Rulers);
+        // 冻结内没有拍刻度，不能把一次无效点击吸到数秒之外的边界上。
+        Rulers.Tempo.FreezeAt(ms) != null ? TimeRef.Ms(ms)
+        : snap ? Snapper.Snap(ms, Rulers, 1, thresholdPx: double.PositiveInfinity) : Snapper.Place(ms, Rulers);
 
     /// <summary>可见范围内派生尺子 (连音) 是显示尺的那几段里的刻度 y (含两端); 刻度间距小于 6 像素的尺子不画。</summary>
     public List<double> DerivedRulerGrid()

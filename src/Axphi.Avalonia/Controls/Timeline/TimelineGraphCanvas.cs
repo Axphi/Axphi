@@ -2,6 +2,7 @@ using Avalonia;
 using Avalonia.Input;
 using Avalonia.Media;
 using Axphi.Core.Animation;
+using Axphi.Core.Timing;
 using Axphi.Input;
 using Axphi.Presentation.Audio;
 using Axphi.Presentation.Timeline;
@@ -316,6 +317,8 @@ public sealed class TimelineGraphCanvas : TimelineCanvasBase
             P.DrawAt(dc, shape, selected ? P.KeyframeSelected : P.Keyframe, outline, kx, ky);
             // 双向关键帧: 中间一道竖缝, 表示在这一时刻跳变 (左半边是进入, 右半边是离开)
             if (k.IsSplit) dc.DrawLine(P.SplitSeam, new Point(kx, ky - 6), new Point(kx, ky + 6));
+            if (k is TempoKeyframe tempo && vm.Chart.Tempo.Issues.FirstOrDefault(i => i.Key == tempo) is { } issue)
+                ProblemIcon.Draw(dc, issue.IsError ? ProblemIconKind.Error : ProblemIconKind.Warning, new Point(kx + 10, ky - 6), 12);
             if (exprState != KeyframeExpressionState.None)
                 P.DrawExpressionDots(dc, k, exprState == KeyframeExpressionState.Error, kx, ky, 2.8, k.IsSplit ? 1.4 : 1.8);
         }
@@ -330,7 +333,11 @@ public sealed class TimelineGraphCanvas : TimelineCanvasBase
         foreach (var bar in vm.BpmRampBars())
         {
             var r = new Rect(bar.X0, Math.Round(bar.Top) + 0.5, Math.Max(1, bar.X1 - bar.X0), bar.Height);
-            dc.DrawRectangle(bar.Hovered || bar.Active ? P.BpmRampBarHot : P.BpmRampBar, bar.Active ? P.BpmRampActivePen : null, r, 2, 2);
+            bool hot = bar.Hovered || bar.Active;
+            var color = bar.Ramp.From.Basis == TempoBasis.Seconds
+                ? (hot ? P.BpmSecondsBarHot : P.BpmSecondsBar)
+                : (hot ? P.BpmRampBarHot : P.BpmRampBar);
+            dc.DrawRectangle(color, bar.Active ? P.BpmRampActivePen : null, r, 2, 2);
             foreach (double tx in bar.Ticks)
             {
                 double x = Math.Round(tx) + 0.5;
@@ -512,6 +519,7 @@ public sealed class TimelineGraphCanvas : TimelineCanvasBase
         {
             Cursor = HandCursor;
             // 带表达式的关键帧: 提示里是表达式、存的值和错误
+            if (kh.Keyframe is TempoKeyframe tempo) tip ??= vm.Chart.Tempo.Issues.FirstOrDefault(i => i.Key == tempo)?.Message;
             if (row is PropertyRow kr) tip ??= vm.KeyframeExpressionTooltip(kr, kh.Keyframe);
         }
         else if (vm.HitTestBpmRamp(p.X, p.Y) is { } rampHit)

@@ -587,6 +587,7 @@ public sealed partial class TimelineViewModel : ObservableObject
 
     /// <summary>属性在游标处的值 (合法模式下判定线缩放按正负号取 ±1, 即实际生效的翻转)。</summary>
     public object CurrentValue(PropertyRow row) =>
+        row.Property is TempoProperty && KeyframeAtPlayhead(row) is TempoKeyframe k ? k.Bpm :
         PropertyRules.Effective(row.Property, Chart.IsIllegalMode, row.Property.EvaluateBoxed(Playhead.Ms, Rulers));
 
     /// <summary>
@@ -610,9 +611,16 @@ public sealed partial class TimelineViewModel : ObservableObject
     {
         var (kfs, times) = prop.ResolveSorted(Rulers);
         double tol = Math.Max(0.5, 1 / PxPerMs);
+        IKeyframe? nearest = null;
         for (int i = 0; i < times.Count; i++)
-            if (Math.Abs(times[i] - ms) <= tol) return kfs[i];
-        return null;
+        {
+            double d = Math.Abs(times[i] - ms);
+            if (d > tol) continue;
+            nearest = kfs[i];
+            tol = d;
+            if (d == 0) break;
+        }
+        return nearest;
     }
 
     /// <summary>网格线最小间距 (像素): 再密就换粗一级 (同旧版)。</summary>
@@ -956,6 +964,16 @@ public sealed partial class TimelineViewModel : ObservableObject
         }
     }
 
+    /// <summary>普通动画无法区分冻结内部的多个时刻。游标、BPM 和工作区仍可使用毫秒。</summary>
+    internal bool CanPlaceAnimation(TimeRef at, TimeRef? end = null, bool notify = true)
+    {
+        if (Chart.Tempo.Freezes.Count == 0) return true;
+        bool Inside(TimeRef time) => Chart.Tempo.FreezeAt(Chart.Time.ToMs(time)) != null;
+        if (!Inside(at) && (end == null || !Inside(end.Value))) return true;
+        if (notify) Host?.ShowNotice(new TimelineNotice("节拍冻结中，不能在这里放置 Note 或普通关键帧", NoticeLevel.Hint));
+        return false;
+    }
+
     // ---------------- 属性值 ----------------
 
     /// <summary>
@@ -1009,11 +1027,23 @@ public sealed partial class TimelineViewModel : ObservableObject
             if (Equals(existing.BoxedValue, value)) return;
             var replaced = existing.WithValue(value); // 双向关键帧改的是离开值 (游标处显示的就是它), 进入值保留
             Session.Execute(new KeyframesCommand(desc, [new KeyframeChange(prop, existing, replaced)], mergeKey));
+            FollowTempoEdit(replaced);
         }
         else
         {
-            var k = PropertyRules.CreateKeyframe(prop, illegal, Grid.PlayheadTimeRef(), value, Easing.Linear);
+            var target = Grid.PlayheadTimeRef();
+            if (prop is not TempoProperty && !CanPlaceAnimation(target)) return;
+            var k = PropertyRules.CreateKeyframe(prop, illegal, target, value, Easing.Linear);
             Session.Execute(new KeyframesCommand(desc, [new KeyframeChange(prop, null, k)], mergeKey));
+            FollowTempoEdit(k);
+        }
+
+        void FollowTempoEdit(IKeyframe key)
+        {
+            if (key is not TempoKeyframe) return;
+            // 前一段缓动的用时可能随终点 BPM 改变，连续拖动仍编辑同一个点。
+            double ms = Chart.Time.ToMs(key.Time);
+            if (double.IsFinite(ms)) Playhead.Ms = ms;
         }
     }
 
@@ -1034,7 +1064,9 @@ public sealed partial class TimelineViewModel : ObservableObject
             Session.Execute(new KeyframesCommand("删除关键帧", [new KeyframeChange(prop, k, null)]));
             return;
         }
-        var nk = PropertyRules.CreateKeyframe(prop, Chart.IsIllegalMode, Grid.PlayheadTimeRef(), CurrentValue(row), Easing.Linear);
+        var target = Grid.PlayheadTimeRef();
+        if (prop is not TempoProperty && !CanPlaceAnimation(target)) return;
+        var nk = PropertyRules.CreateKeyframe(prop, Chart.IsIllegalMode, target, CurrentValue(row), Easing.Linear);
         Session.Execute(new KeyframesCommand("添加关键帧", [new KeyframeChange(prop, null, nk)]));
         Selection.KeyframeSet.Clear();
         Selection.KeyframeSet.Add(new KeyframeRef(prop, nk));

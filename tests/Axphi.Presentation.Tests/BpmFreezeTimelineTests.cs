@@ -44,6 +44,24 @@ public sealed class BpmFreezeTimelineTests
         return new Env(s, t, bpm);
     }
 
+    [TestMethod]
+    public void FrozenInterior_RejectsAnimationButAcceptsAResumePoint()
+    {
+        var e = Create();
+        var line = e.S.Chart.Lines[0];
+        e.T.ExpandLine(line);
+        var row = e.T.Rows.OfType<PropertyRow>().First(r => r.Id == "rotation");
+        e.T.Playhead.Ms = 8200;
+        int before = e.S.History.UndoCount;
+        e.T.ToggleKeyframeAtPlayhead(row);
+        Assert.AreEqual(before, e.S.History.UndoCount);
+        Assert.IsEmpty(line.Properties.Rotation.Keyframes);
+        e.T.SetValue(e.Bpm, 150d);
+        Assert.AreEqual(8200, e.Tempo.Freezes.Single().EndMs);
+        e.T.ToggleKeyframeAtPlayhead(row);
+        Assert.HasCount(1, line.Properties.Rotation.Keyframes);
+    }
+
     // ================= 网格 =================
 
     [TestMethod]

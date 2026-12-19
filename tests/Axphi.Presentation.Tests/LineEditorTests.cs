@@ -38,6 +38,23 @@ public sealed class LineEditorTests
     }
 
     [TestMethod]
+    public void NoNoteInFrozenTime_HoldMaySpanIt()
+    {
+        var (s, e, line) = Create();
+        s.Chart.Tempo.SetKeyframes([new(TimeRef.Ms(500), 0), new(TimeRef.Ms(1500), 120)]);
+        e.Layout = CenterLayout.Overlay;
+        Click(e, X(1), Y(2));
+        Assert.IsEmpty(line.Notes);
+        e.PlaceHoldCommand.Execute(null);
+        Click(e, X(1), Y(0));
+        Click(e, X(1), Y(2));
+        Assert.IsEmpty(line.Notes);
+        Click(e, X(1), Y(4));
+        Assert.HasCount(1, line.Notes);
+        Assert.AreEqual(2000d, s.Chart.Time.ToMs(line.Notes[0].HoldEnd!.Value));
+    }
+
+    [TestMethod]
     public void ExitEditMode_CancelsDragAndReturnsToPreview()
     {
         var (s, e, line) = Create();

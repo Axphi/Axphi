@@ -36,7 +36,7 @@ public sealed partial class ProblemService : ObservableObject
         _playhead = playhead;
         _playback = playback;
         _scheduler = scheduler ?? ImmediateScheduler.Instance;
-        _providers = [new PropertyExpressionProblems(), new KeyframeExpressionProblems(), new EasingProblems(), new OffTickProblems()];
+        _providers = [new PropertyExpressionProblems(), new KeyframeExpressionProblems(), new EasingProblems(), new TempoProblems(), new OffTickProblems()];
         _results = new List<Problem>?[_providers.Length];
 
         session.ModelChanged += (_, _) => Invalidate(playheadOnly: false);

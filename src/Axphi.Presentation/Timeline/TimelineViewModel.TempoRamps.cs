@@ -30,7 +30,7 @@ public sealed record BpmRampBar(TempoRamp Ramp, double X0, double X1, double Top
 
 /// <summary>
 /// 悬停在连接条上 (或正在改采样方式) 时浮出的小图: 矩形 (<see cref="X"/>, <see cref="Y"/>, <see cref="Width"/>, <see cref="Height"/>, 视图坐标),
-/// 里面两条曲线, 横轴是这一段的进度 (按拍, 0~1), 纵轴 BPM (范围 [<see cref="MinBpm"/>, <see cref="MaxBpm"/>]):
+/// 里面两条曲线, 横轴是这一段的进度 (按拍或按秒, 0~1), 纵轴 BPM (范围 [<see cref="MinBpm"/>, <see cref="MaxBpm"/>]):
 /// <see cref="Curve"/> 是精确的缓动曲线, <see cref="Steps"/> 是实际生效的阶梯 (每份一个值, 画在上层)。
 /// 顶上一行: 左边 <see cref="StepsText"/> ("16 等分"), 右边 <see cref="SamplingText"/> (采样方式, 如 "积分相等")。
 /// </summary>
@@ -122,8 +122,9 @@ public sealed partial class TimelineViewModel
         if (!IsTempoFrozen) return ramp.BoundaryMs[i];
         if (i == 0) return Rulers.ToMs(ramp.From.Time);
         if (i == ramp.Steps) return Rulers.ToMs(ramp.To.Time);
-        double beat = ramp.StartBeat + (ramp.EndBeat - ramp.StartBeat) * i / ramp.Steps;
+        double beat = ramp.BoundaryBeat(i);
         double a = Rulers.ToMs(ramp.From.Time), b = Rulers.ToMs(ramp.To.Time);
+        if (ramp.Basis == TempoBasis.Seconds) return a + (b - a) * i / ramp.Steps;
         return Math.Clamp(Rulers.ToMs(TimeRef.Beat(beat)), Math.Min(a, b), Math.Max(a, b));
     }
 
@@ -165,10 +166,15 @@ public sealed partial class TimelineViewModel
     {
         if (HitTestBpmRamp(x, y) is not { } hit) return null;
         var r = hit.Ramp;
-        return hit.Zone == BpmRampZone.Number
+        double ms = XToMs(x);
+        var info = $"{BasisName(r)} · 曲线 {BpmText(Chart.Tempo.CurveAtMs(ms))} · 实际 {BpmText(Chart.Tempo.BpmAtMs(ms))} BPM";
+        if (r.Warning != null) info = "⚠ " + r.Warning + "\n" + info;
+        return info + "\n" + (hit.Zone == BpmRampZone.Number
             ? $"等分数 {r.Steps}: 单击输入 ({TempoCurve.MinSteps}~{TempoCurve.MaxSteps}), 输入框里上下方向键 ±1"
-            : $"BPM 曲线 {BpmText(r.From.Bpm)} → {BpmText(r.To.Bpm)}, {r.Steps} 等分, {SamplingName(r.From.Blend)}\n右键: 采样方式、等分数; 双击: 采样方式";
+            : $"BPM 曲线 {BpmText(r.From.Bpm)} → {BpmText(r.To.Bpm)}, {r.Steps} 等分, {SamplingName(r.From.Blend)}\n右键选择按拍或按秒、采样方式、等分数，双击修改采样方式");
     }
+
+    private static string BasisName(TempoRamp r) => r.Warning != null ? "暂按秒" : r.Basis == TempoBasis.Seconds ? "按秒" : "按拍";
 
     private static string BpmText(double bpm) => TimeFormat.Number(Math.Round(bpm, 3));
 
@@ -203,7 +209,7 @@ public sealed partial class TimelineViewModel
             min = Math.Min(min, v);
             max = Math.Max(max, v);
         }
-        // 起止 BPM 一定在范围里 (曲线限制在 1 BPM 以上, 终点是 0 时下面那条线仍写 0)
+        // 阶梯和关键帧共用纵轴
         foreach (double v in ramp.Values.Append(ramp.From.Bpm).Append(ramp.To.Bpm))
         {
             min = Math.Min(min, v);
@@ -215,7 +221,7 @@ public sealed partial class TimelineViewModel
             max += 1;
         }
         return new BpmRampPopup(ramp, x, y, w, h, min, max, curve, ramp.Values,
-            $"{ramp.Steps} 等分", SamplingName(ramp.From.Blend));
+            $"{BasisName(ramp)} · {ramp.Steps} 等分", SamplingName(ramp.From.Blend));
     }
 
     // ================= 修改 =================
@@ -378,7 +384,10 @@ public sealed partial class TimelineViewModel
         [
             new($"BPM 曲线 {BpmText(start.Bpm)} → {BpmText(ramp.To.Bpm)} ({EasingPresets.DisplayName(start.Easing)})", () => { }, false),
             TimelineAction.Separator,
-            new("积分相等 (每个等分点的时刻与曲线相同)", () => SetBpmRampBlend(start, null), true, start.Blend is null),
+            new("按拍缓动", () => ReplaceTempoKeyframe(start, start with { Basis = TempoBasis.Beat }, "改为按拍缓动"), true, start.Basis == TempoBasis.Beat),
+            new("按秒缓动", () => ReplaceTempoKeyframe(start, start with { Basis = TempoBasis.Seconds }, "改为按秒缓动"), true, start.Basis == TempoBasis.Seconds),
+            TimelineAction.Separator,
+            new("积分相等 (保留等分点的时间与拍数)", () => SetBpmRampBlend(start, null), true, start.Blend is null),
             new(start.Blend is { } b ? $"下和 ↔ 上和 ({Math.Round(b * 100).ToString(CultureInfo.InvariantCulture)}%)…" : "下和 ↔ 上和…",
                 () => OpenBpmRampEditor(start), true, start.Blend is not null),
             TimelineAction.Separator,
@@ -428,7 +437,7 @@ public sealed partial class TimelineViewModel
 
     /// <summary>生成等分尺的描述 (悬停提示)。</summary>
     public string DescribeGeneratedRuler(TempoRamp ramp) =>
-        $"BPM 曲线生成的等分尺: {RulerService.BeatRangeName(ramp.StartBeat, ramp.EndBeat)}, {ramp.Steps} 等分 ({SamplingName(ramp.From.Blend)})\n"
+        $"BPM 曲线生成的等分尺: {RulerService.BeatRangeName(ramp.StartBeat, ramp.EndBeat)}, {ramp.Steps} 等分 ({BasisName(ramp)}，{SamplingName(ramp.From.Blend)})\n"
         + "每一格是一个常值 BPM; 只用来显示, 不能吸附。在 BPM 行的连接条上修改";
 
     /// <summary>文档换了 / 状态失效: 清掉 BPM 曲线的悬停和编辑状态。</summary>

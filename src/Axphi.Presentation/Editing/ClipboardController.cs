@@ -273,7 +273,14 @@ public sealed partial class ClipboardController
     private bool PasteLayers(ClipboardPayload payload, string description, bool keepExternalParents, bool renumber = false)
     {
         var nodes = payload.InstantiateLayers(Chart, keepExternalParents);
-        if (nodes.Count == 0) return false;
+        bool Fits(ClipLayerNode node) => node switch
+        {
+            ClipLineNode l => l.Line.Notes.All(n => Timeline.CanPlaceAnimation(n.HitTime, n.HoldEnd))
+                && TimelineViewModel.AllProperties(l.Line).All(p => p.KeyframeList.All(k => Timeline.CanPlaceAnimation(k.Time))),
+            ClipGroupNode g => g.Children.All(Fits),
+            _ => true,
+        };
+        if (nodes.Count == 0 || Chart.Tempo.Freezes.Count > 0 && !nodes.All(Fits)) return false;
         if (renumber) nodes = Renumber(nodes);
         var (parent, index) = Timeline.InsertionPoint();
         var added = new List<TrackNode>();
@@ -367,7 +374,7 @@ public sealed partial class ClipboardController
                     var nk = PropertyRules.CreateKeyframe(prop, illegal, time, kf.Value, kf.Easing);
                     // BPM 关键帧: 曲线设置 (缓动、等分数、采样方式) 原样带过来 (新建的 BPM 关键帧默认定格)
                     if (nk is TempoKeyframe tk && kf.TempoSteps is { } steps)
-                        nk = tk with { Easing = kf.Easing, Steps = steps, Blend = kf.TempoBlend };
+                        nk = tk with { Easing = kf.Easing, Steps = steps, Blend = kf.TempoBlend, Basis = kf.TempoBasis };
                     if (kf.InValue is { } inValue && prop.SupportsSplitKeyframes) nk = nk.WithInValue(PropertyRules.Constrain(prop, illegal, inValue));
                     // 关键帧表达式跟着值槽走 (目标属性不支持时丢掉)
                     if (prop.SupportsKeyframeExpressions)
@@ -391,6 +398,7 @@ public sealed partial class ClipboardController
         }
         if (changes.Count == 0) return null;
 
+        if (changes.Any(c => c.Property is not TempoProperty && !Timeline.CanPlaceAnimation(c.New!.Time))) return null;
         Selection.ClearKeyframes(); // 被替换的关键帧可能正被选中
         Session.Execute(new KeyframesCommand(description, changes)); // 一步撤销
         foreach (var (line, propId) in expand) Timeline.ExpandLine(line, propId);
@@ -534,7 +542,8 @@ public sealed partial class ClipboardController
         if (line is null) return null;
 
         var notes = payload.InstantiateNotes(Rulers, Grid.PlayheadTimeRef());
-        if (notes.Count == 0) return null;
+        if (notes.Count == 0 || notes.Any(n => !Timeline.CanPlaceAnimation(n.HitTime, n.HoldEnd)
+            || PropertyCatalog.Note.SelectMany(d => d.Get(n).KeyframeList).Any(k => !Timeline.CanPlaceAnimation(k.Time)))) return null;
         Session.Execute(new AddNotesCommand(notes.Select(n => (line, n)).ToList(), "粘贴 note"));
         return notes;
     }

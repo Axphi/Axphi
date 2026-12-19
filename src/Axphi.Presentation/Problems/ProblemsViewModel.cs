@@ -116,7 +116,9 @@ public sealed partial class ProblemsViewModel : ObservableObject
         if (keyframe is not null)
         {
             selection.SelectKeyframes([new KeyframeRef(loc.Property, keyframe)]);
-            t.Playhead.Ms = t.Rulers.ToMs(keyframe.Time);
+            double ms = t.Rulers.ToMs(keyframe.Time);
+            if (double.IsFinite(ms)) t.Playhead.Ms = ms;
+            else if (loc.TimeMs is { } reachable && double.IsFinite(reachable)) t.Playhead.Ms = reachable;
             t.EnsurePlayheadVisible();
         }
         else

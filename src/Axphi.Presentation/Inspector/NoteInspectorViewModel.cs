@@ -170,6 +170,7 @@ public sealed class NoteInspectorViewModel : ObservableObject
             return;
         }
         var time = Grid.PlayheadTimeRef();
+        if (!Timeline.CanPlaceAnimation(time)) return;
         var added = existing.Where(e => e.Key is null)
             .Select(e => new KeyframeChange(e.Prop, null,
                 PropertyRules.CreateKeyframe(e.Prop, IsIllegalMode, time, e.Prop.EvaluateBoxed(ms, Rulers), Easing.Linear)))

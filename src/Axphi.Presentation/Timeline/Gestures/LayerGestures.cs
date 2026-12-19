@@ -69,9 +69,11 @@ internal sealed class LayerMoveGesture : TimelineGesture
         {
             var nk = d.Current.WithTime(d.Property.CoerceTime(Shift(d.Original.Time)));
             changes.Add(new KeyframeChange(d.Property, d.Current, nk));
-            d.Current = nk;
         }
         var notes = _notes.Select(n => (n.Note, Shift(n.Hit), n.End is { } e ? Shift(e) : (TimeRef?)null)).ToList();
+
+        if (changes.Any(c => !T.CanPlaceAnimation(c.New!.Time)) || notes.Any(n => !T.CanPlaceAnimation(n.Item2, n.Item3))) return;
+        for (int i = 0; i < changes.Count; i++) _items[i].Current = changes[i].New!;
 
         const string desc = "移动图层";
         T.Session.Execute(new LineTimingCommand(desc, spans,

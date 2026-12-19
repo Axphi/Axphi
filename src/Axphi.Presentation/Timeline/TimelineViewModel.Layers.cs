@@ -155,6 +155,7 @@ public sealed partial class TimelineViewModel
                     changes.Add(new KeyframeChange(p, k, nk));
                 }
             var notes = line.Notes.Select(n => (n, Shift(n.HitTime), n.HoldEnd is { } he ? Shift(he) : (TimeRef?)null)).ToList();
+            if (changes.Any(c => !CanPlaceAnimation(c.New!.Time)) || notes.Any(n => !CanPlaceAnimation(n.Item2, n.Item3))) return;
             Session.Execute(new LineTimingCommand(desc, [(line, newStart, newEnd)],
                 changes.Count > 0 ? new KeyframesCommand(desc, changes) : null,
                 notes.Count > 0 ? new SetNoteTimesCommand(notes, desc) : null));

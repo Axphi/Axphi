@@ -108,6 +108,7 @@ public sealed class TimeField : ObservableObject, IScrubValue
 
         var note = _owner.Notes[0];
         var rulers = _owner.Rulers;
+        if (!_owner.Timeline.CanPlaceAnimation(target)) return false;
         if (_isEnd)
         {
             if (rulers.ToMs(target) <= rulers.ToMs(note.HitTime)) return false;
@@ -118,6 +119,7 @@ public sealed class TimeField : ObservableObject, IScrubValue
         {
             if (note.HitTime == target) return true;
             var end = note.HoldEnd is { } e ? TimePlacement.Shift(e, note.HitTime, target, rulers) : (TimeRef?)null;
+            if (!_owner.Timeline.CanPlaceAnimation(target, end)) return false;
             _owner.Session.Execute(new SetNoteTimesCommand([(note, target, end)], Description));
         }
         return true;
@@ -143,6 +145,7 @@ public sealed class TimeField : ObservableObject, IScrubValue
                 changes.Add((note, nh, end is { } e ? TimePlacement.Shift(e, hit, nh, rulers) : null));
             }
         }
+        if (changes.Any(c => !_owner.Timeline.CanPlaceAnimation(c.Item2, c.Item3))) return;
         if (changes.Any(c => c.Item1.HitTime != c.Item2 || c.Item1.HoldEnd != c.Item3))
             _owner.Session.Execute(new SetNoteTimesCommand(changes, Description));
     }

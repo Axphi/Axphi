@@ -179,6 +179,7 @@ public sealed partial class LineEditorViewModel
             // 第二次单击: 确定结尾 (不早于最短长度)
             var end = SnapTime(YToMs(y), snap);
             end = TimePlacement.ClampHoldEnd(hStart, end, Rulers, Snapper.BeatDivision);
+            if (!Timeline.CanPlaceAnimation(hStart, end)) return;
             var hold = CreateNote(NoteKind.Hold, hx, hStart, end);
             PendingHold = null;
             OnPropertyChanged(nameof(PlacementHint));
@@ -250,6 +251,7 @@ public sealed partial class LineEditorViewModel
                 }
                 if (PlacementKind == NoteKind.Hold && Math.Abs(y - _pressY) >= Math.Abs(x - _pressX))
                 {
+                    if (!Timeline.CanPlaceAnimation(_placeStart)) { EndInteraction(); break; }
                     _tx = Session.BeginInteractiveEdit("添加 Hold");
                     _placed = CreateNote(NoteKind.Hold, _placeX, _placeStart, MinimumEnd(_placeStart));
                     Session.Execute(new AddNotesCommand([(ActiveLine!, _placed)], "添加 Hold"));
@@ -290,6 +292,7 @@ public sealed partial class LineEditorViewModel
         {
             case DragKind.PendingPlace when PlacementKind == NoteKind.Hold:
                 // 单击放 Hold: 先定起点, 再单击确定结尾
+                if (!Timeline.CanPlaceAnimation(_placeStart)) break;
                 PendingHold = (_placeX, _placeStart);
                 OnPropertyChanged(nameof(PlacementHint));
                 break;
@@ -397,6 +400,13 @@ public sealed partial class LineEditorViewModel
         {
             double gx = PendingHold?.X ?? SnapX(ScreenToX(x), snap: true); // 放置时横向总是按分割吸附 (同旧版)
             var time = SnapTime(YToMs(y), snap);
+            if (!Timeline.CanPlaceAnimation(time, notify: false))
+            {
+                Ghost = null;
+                GhostLabel = null;
+                Invalidate();
+                return;
+            }
             Ghost = (gx, Rulers.ToMs(time));
             // x 是 note 位置的 X (沿线方向), 按设置里的坐标写法显示 (像素单位时 ×120; 沿线方向不随 Y 翻转变号)
             double shownX = Preferences.Coordinates.ToDisplay(CoordinateKind.Vector, 0, gx);
@@ -429,6 +439,7 @@ public sealed partial class LineEditorViewModel
     private void PlaceAt(double x, TimeRef time)
     {
         if (ActiveLine is not { } line) return;
+        if (!Timeline.CanPlaceAnimation(time)) return;
         var note = CreateNote(PlacementKind, x, time, PlacementKind == NoteKind.Hold ? MinimumEnd(time) : null);
         Session.Execute(new AddNotesCommand([(line, note)], "添加 " + ValueFormat.KindName(PlacementKind)));
         Selection.Set([note]);
@@ -447,7 +458,7 @@ public sealed partial class LineEditorViewModel
     private void SetHoldEnd(Note note, TimeRef hit, TimeRef end, string description)
     {
         end = TimePlacement.ClampHoldEnd(hit, end, Rulers, Snapper.BeatDivision);
-        if (note.HoldEnd == end) return;
+        if (note.HoldEnd == end || !Timeline.CanPlaceAnimation(end)) return;
         Session.Execute(new SetNoteTimesCommand([(note, note.HitTime, end)], description));
     }
 
@@ -458,12 +469,14 @@ public sealed partial class LineEditorViewModel
 
         // 时间: 拖动的 note 吸附 (编辑区里总是吸到最近的刻度, 见 SnapTime), 其余等量平移 (见 GroupTimeDrag; 只吸附抓着的那个)
         double targetMs = _anchor.HitMs + (YToMs(y) - YToMs(_pressY));
+        if (!Timeline.CanPlaceAnimation(TimeRef.Ms(targetMs))) return;
         var items = _moving.Select(m => m.Hit).Concat(_moving.Where(m => m.End is not null).Select(m => m.End!.Value)).ToList();
         var placed = GroupTimeDrag.Place(Snapper, Rulers, items, grabbed, targetMs, snap, GroupDragSnap.Grabbed,
             new GroupTimeDrag.SnapOptions(1, ThresholdPx: double.PositiveInfinity));
         var times = new List<(Note Note, TimeRef Hit, TimeRef? End)>(_moving.Count);
         for (int i = 0, end = _moving.Count; i < _moving.Count; i++)
             times.Add((_moving[i].Note, placed[i], _moving[i].End is null ? null : placed[end++]));
+        if (times.Any(t => !Timeline.CanPlaceAnimation(t.Hit, t.End))) return;
         if (times.Any(t => t.Note.HitTime != t.Hit || t.Note.HoldEnd != t.End))
             Session.Execute(new SetNoteTimesCommand(times));
 

@@ -76,6 +76,7 @@ internal sealed class NoteDragGesture : TimelineGesture
         var times = new List<(Note Note, TimeRef Hit, TimeRef? End)>(_notes.Count);
         for (int i = 0, end = _notes.Count; i < _notes.Count; i++)
             times.Add((_notes[i].Note, placed[i], _notes[i].End is null ? null : placed[end++]));
+        if (times.Any(t => !T.CanPlaceAnimation(t.Hit, t.End))) return;
         if (times.Any(t => t.Note.HitTime != t.Hit || t.Note.HoldEnd != t.End))
             T.Session.Execute(new SetNoteTimesCommand(times));
     }
@@ -87,7 +88,7 @@ internal sealed class NoteDragGesture : TimelineGesture
         double ms = rulers.ToMs(end0) + T.XToMs(x) - PressTimeMs;
         // 最短一个节拍细分
         var end = TimePlacement.ClampHoldEnd(d.Note.HitTime, T.PlaceTime(ms, snap, SnapTargets), rulers, T.Snapper.BeatDivision);
-        if (d.Note.HoldEnd != end)
+        if (d.Note.HoldEnd != end && T.CanPlaceAnimation(end))
             T.Session.Execute(new SetNoteTimesCommand([(d.Note, d.Note.HitTime, end)], "修改 Hold 长度"));
     }
 }

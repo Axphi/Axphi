@@ -93,6 +93,8 @@ internal static class TimelinePalette
     // BPM 曲线: 连接条、条上的刻度 (生成的等分尺)、中间写等分数的小牌子; 浮出小图里精确曲线 (橙) 和实际生效的阶梯 (青绿, 画在上层)
     public static readonly IBrush BpmRampBar = Brush("#7A3F8A7E");
     public static readonly IBrush BpmRampBarHot = Brush("#B04FA898");
+    public static readonly IBrush BpmSecondsBar = Brush("#92336FB0");
+    public static readonly IBrush BpmSecondsBarHot = Brush("#C4488DE0");
     public static readonly IBrush BpmRampLabelBg = Brush("#F0162321");
     public static readonly IBrush BpmRampLabelText = Brush("#DDF5EF");
     public static readonly IPen BpmRampLabelPen = Pen("#6FC2B2", 1);

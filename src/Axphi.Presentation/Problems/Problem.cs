@@ -30,6 +30,7 @@ public enum ProblemSource
 
     /// <summary>时间不在刻度上 (例如删除尺子时改挂到母尺的三连音刻度; 见 <see cref="OffTickProblems"/>)。</summary>
     OffTick,
+    Tempo,
 }
 
 /// <summary>
@@ -72,6 +73,7 @@ public sealed record Problem(ProblemLevel Level, ProblemSource Source, string Me
         ProblemSource.PropertyExpression => "表达式",
         ProblemSource.KeyframeExpression => "关键帧表达式",
         ProblemSource.EasingFormula => "缓动公式",
+        ProblemSource.Tempo => "BPM",
         ProblemSource.OffTick => "刻度",
         _ => "缓动",
     };

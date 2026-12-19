@@ -155,6 +155,7 @@ public sealed partial class TimelineViewModel
     /// </summary>
     public object EditBaseValue(IAnimatedProperty property)
     {
+        if (property is TempoProperty && KeyframeAt(property, Playhead.Ms) is Core.Timing.TempoKeyframe tempo) return tempo.Bpm;
         if (property.SupportsKeyframeExpressions && property.IsAnimated && KeyframeAt(property, Playhead.Ms) is { ValueExpression: not null } k)
             return PropertyRules.Effective(property, Chart.IsIllegalMode, k.BoxedValue);
         return PropertyRules.Effective(property, Chart.IsIllegalMode, property.EvaluateBoxed(Playhead.Ms, Rulers));

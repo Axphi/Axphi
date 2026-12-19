@@ -147,7 +147,7 @@ public sealed class BpmRampTimelineTests
         Assert.AreEqual(120, pop.Curve[0].Bpm, 1e-9);
         Assert.AreEqual(180, pop.Curve[^1].Bpm, 1e-9);
         Assert.IsTrue(pop.MinBpm <= 120 && pop.MaxBpm >= 180);
-        Assert.AreEqual("8 等分", pop.StepsText);
+        Assert.AreEqual("按拍 · 8 等分", pop.StepsText);
         Assert.AreEqual("积分相等", pop.SamplingText);
         Assert.AreEqual(pop.Width, pop.Height, "正方形");
 
@@ -228,6 +228,25 @@ public sealed class BpmRampTimelineTests
         Assert.AreSame(e.A, e.First);
         Assert.AreEqual(undo, e.S.History.UndoCount);
         Assert.AreSame(e.A, e.T.BpmRampEditorRamp!.From);
+    }
+
+    [TestMethod]
+    public void RampBasisMenu_UndoAndEditTheActualEndpoint()
+    {
+        var e = Create(Easing.Linear);
+        var bar = e.T.BpmRampBars().Single();
+        Find(e.T.GraphContextActions(bar.X0 + 10, e.Y), "按秒缓动").Execute!();
+        Assert.AreEqual(TempoBasis.Seconds, e.First.Basis);
+        e.S.History.Undo();
+        Assert.AreEqual(TempoBasis.Beat, e.First.Basis);
+        e.T.Playhead.Ms = e.Tempo.BeatToMs(8);
+        foreach (int rate in new[] { 0, 20, 40 })
+        {
+            e.T.SetValue(e.Bpm, (double)rate);
+            Assert.HasCount(2, e.Tempo.Keyframes);
+            Assert.AreEqual((double)rate, e.T.EditBaseValue(e.Bpm));
+            Assert.AreEqual((double)rate, e.T.CurrentValue(e.Bpm));
+        }
     }
 
     [TestMethod]

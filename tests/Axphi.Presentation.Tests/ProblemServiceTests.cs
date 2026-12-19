@@ -427,6 +427,21 @@ public sealed class ProblemServiceTests
     }
 
     [TestMethod]
+    public void TempoFallback_IsShownNavigableAndClearsWhenRepaired()
+    {
+        var e = Create();
+        var map = e.S.Chart.Tempo;
+        var key = new TempoKeyframe(TimeRef.Beat(1), 150) { Easing = Easing.Linear };
+        e.S.Execute(new SetTempoCommand(map, 120, [key, new(TimeRef.Beat(5), 0)], "减速"));
+        var warning = e.P.Problems.Single(p => p.Source == ProblemSource.Tempo);
+        Assert.IsTrue(warning.IsWarning);
+        Assert.IsTrue(e.Vm.NavigateTo(warning));
+        Assert.AreEqual(500, e.T.Playhead.Ms);
+        e.T.BpmRampActions(map.Ramps.Single()).Single(a => a.Header == "按秒缓动").Execute!();
+        Assert.IsFalse(e.P.Problems.Any(p => p.Source == ProblemSource.Tempo));
+    }
+
+    [TestMethod]
     public void Navigate_BpmEasing_ExpandsAudio()
     {
         var e = Create();

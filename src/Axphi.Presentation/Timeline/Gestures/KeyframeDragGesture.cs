@@ -113,8 +113,9 @@ internal sealed partial class KeyframeDragGesture : TimelineGesture
             double ms = live ? T.XToMs(x - _grabPx) : _anchorMs + T.XToMs(x) - PressTimeMs;
             placed = T.PlaceGroup(items, grabbed, ms, snap, SnapTargets, _tempoDrag ? GroupDragSnap.Grabbed : null);
         }
-        var targets = _items.Select((d, i) => (d, CoerceDragTime(d.Property, placed[i], rulers))).ToList();
+        var targets = _items.Select((d, i) => (Item: d, Time: CoerceDragTime(d.Property, placed[i], rulers))).ToList();
         KeepTempoKeyframesReachable(targets, rulers);
+        if (targets.Any(k => k.Item.Property is not TempoProperty && !T.CanPlaceAnimation(k.Time))) return;
         MoveItems(targets);
         AfterTempoDragMove(x);
     }

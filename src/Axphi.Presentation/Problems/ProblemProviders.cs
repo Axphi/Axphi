@@ -233,3 +233,16 @@ public sealed class OffTickProblems : IProblemProvider
         _ => "关键帧",
     };
 }
+
+public sealed class TempoProblems : IProblemProvider
+{
+    public bool DependsOnPlayhead => false;
+
+    public void Collect(ProblemContext context, List<Problem> into)
+    {
+        var bpm = new ProblemProperty(null, null, "bpm", "BPM", context.Chart.TempoProperty);
+        foreach (var issue in context.Chart.Tempo.Issues)
+            into.Add(new(issue.IsError ? ProblemLevel.Error : ProblemLevel.Warning, ProblemSource.Tempo,
+                issue.Message, bpm.Location(issue.Key, ms: issue.Ms)));
+    }
+}

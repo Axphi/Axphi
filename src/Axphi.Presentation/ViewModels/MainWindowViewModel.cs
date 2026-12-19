@@ -204,6 +204,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         Registry.Register("view.zoomOut", "缩小时间线", t.ZoomOutCommand, "OemMinus", "Subtract");
         Registry.Register("view.zoomFit", "时间线适合窗口", t.ZoomToFitCommand, "OemSemicolon");
         Registry.Register("view.revealAnimated", "显示有动画的属性 (UU: 改过的属性)", t.RevealAnimatedPropertiesCommand, "U");
+        Registry.Register("view.addAnimated", "追加显示有动画的属性", t.AddAnimatedPropertiesCommand, "Shift+U");
         // A P S R T (同 AE): 只显示某个属性, 再按一次折叠; Shift+键 把它加入 / 移出当前显示的属性。速度 AE 里没有, 用 V (velocity)
         // R 在判定线编辑模式里 (鼠标在编辑区里时) 是放置 Flick (见下面), 其他时候是显示旋转
         foreach (var (id, name, key) in new[]

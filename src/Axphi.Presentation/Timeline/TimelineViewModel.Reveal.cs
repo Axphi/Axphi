@@ -61,7 +61,7 @@ public sealed partial class TimelineViewModel
     /// <paramref name="toggle"/> 为 true 且这些线都已处于筛选状态时改为折叠 (再按一次 U 收起, 同 AE)。
     /// 没有可显示属性的线折叠。
     /// </summary>
-    public void RevealProperties(RevealMode mode, bool toggle = true)
+    public void RevealProperties(RevealMode mode, bool toggle = true, bool additive = false)
     {
         var targets = RevealTargets();
         if (targets.Count == 0) return;
@@ -79,7 +79,10 @@ public sealed partial class TimelineViewModel
             var defaults = new JudgeLine();
             foreach (var l in targets)
             {
+                // Shift+U 保留当前可见的行（包括 N 打开的 note 行）；完全展开的线不用筛选。
+                if (additive && _expandedLines.Contains(l.Id) && !_revealFilters.ContainsKey(l.Id)) continue;
                 var ids = props.Where(d => IsRevealed(d, l, defaults, mode)).Select(d => d.Id).ToHashSet();
+                if (additive && _revealFilters.TryGetValue(l.Id, out var shown)) ids.UnionWith(shown);
                 _revealFilters[l.Id] = ids;
                 if (ids.Count > 0) _expandedLines.Add(l.Id);
                 else _expandedLines.Remove(l.Id);
@@ -88,6 +91,9 @@ public sealed partial class TimelineViewModel
         _rowsDirty = true;
         Invalidate();
     }
+
+    [RelayCommand]
+    private void AddAnimatedProperties() => RevealProperties(RevealMode.Animated, toggle: false, additive: true);
 
     // ================= A / P / S / R / T: 只显示某个属性 =================
 

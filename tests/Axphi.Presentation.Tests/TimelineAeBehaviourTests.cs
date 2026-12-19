@@ -306,6 +306,19 @@ public sealed class TimelineAeBehaviourTests
     // ================= 4. U / UU =================
 
     [TestMethod]
+    public void N_ThenShiftU_KeepsNoteRowsAndAddsAnimations()
+    {
+        var (s, t) = Create();
+        s.Chart.Lines[0].Properties.Rotation.Add(new Keyframe<double>(TimeRef.Ms(100), 3));
+        AddLine(s, "B");
+        t.Selection.ClearLayers();
+        t.RevealProperty(TimelineViewModel.NotesRevealId, false);
+        t.AddAnimatedPropertiesCommand.Execute(null);
+        Assert.AreEqual(2, t.Rows.OfType<NoteRow>().Count());
+        Assert.AreEqual(1, t.Rows.OfType<PropertyRow>().Count(r => r.Id == "rotation"));
+    }
+
+    [TestMethod]
     public void U_NoSelection_AllLayers_ShowOnlyAnimated_IncludingExpressions_UAgainCollapses()
     {
         var (s, t) = Create();

@@ -123,6 +123,7 @@
                 <!-- 同 AE: 选中的判定线 (没选时所有判定线) 只显示某个属性, 再按一次折叠; Shift+键加入 / 移出 -->
                 <MenuItem Header="显示属性">
                     <MenuItem Header="有动画的属性" Command="{Binding Timeline.RevealAnimatedPropertiesCommand}" Tag="view.revealAnimated" />
+                    <MenuItem Header="追加显示有动画的属性" Command="{Binding Timeline.AddAnimatedPropertiesCommand}" Tag="view.addAnimated" />
                     <Separator />
                     <MenuItem Header="只显示锚点" Command="{Binding Timeline.ShowOnlyPropertyCommand}" CommandParameter="anchor" Tag="view.revealAnchor" />
                     <MenuItem Header="只显示位置" Command="{Binding Timeline.ShowOnlyPropertyCommand}" CommandParameter="position" Tag="view.revealPosition" />

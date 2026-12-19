@@ -66,7 +66,8 @@ public partial class App : Application
         s.AddSingleton<AudioTrack>();
         s.AddSingleton<PlaybackController>(sp => new PlaybackController(
             sp.GetRequiredService<DocumentSession>(), sp.GetRequiredService<Playhead>(),
-            sp.GetRequiredService<AudioTrack>(), sp.GetRequiredService<IAudioEngine>()));
+            sp.GetRequiredService<AudioTrack>(), sp.GetRequiredService<IAudioEngine>(),
+            preferences: sp.GetRequiredService<UserPreferences>()));
         s.AddSingleton<TimeGrid>();
         s.AddSingleton<TimelineViewModel>();
         s.AddSingleton<FrameCache>(sp => new FrameCache(sp.GetRequiredService<DocumentSession>()));

@@ -67,6 +67,13 @@ public sealed class UserPreferences : ObservableObject
         set => SetClamped(ref _data.LineEditorZoomStep, ClampOr(value, MinLineEditorZoomStep, MaxLineEditorZoomStep, DefaultLineEditorZoomStep, 3));
     }
 
+    /// <summary>声卡时钟以外的音画延迟（真实毫秒）。正值延后预览，不改工程或导出。</summary>
+    public int OutputLatencyMs
+    {
+        get => _data.OutputLatencyMs;
+        set => SetClamped(ref _data.OutputLatencyMs, Math.Clamp(value, -500, 500));
+    }
+
     public const int DefaultShiftStepTicks = 16, MinShiftStepTicks = 2, MaxShiftStepTicks = 256;
 
     /// <summary>
@@ -219,6 +226,7 @@ public sealed class UserPreferences : ObservableObject
             if (!Enum.IsDefined(_data.TempoDragMode) || _data.TempoDragMode == TempoDragMode.PointerFollowsKeyframe) _data.TempoDragMode = default;
             _data.LineEditorWheelTicks = Math.Clamp(_data.LineEditorWheelTicks, MinLineEditorWheelTicks, MaxLineEditorWheelTicks);
             _data.LineEditorZoomStep = ClampOr(_data.LineEditorZoomStep, MinLineEditorZoomStep, MaxLineEditorZoomStep, DefaultLineEditorZoomStep, 3);
+            _data.OutputLatencyMs = Math.Clamp(_data.OutputLatencyMs, -500, 500);
             _data.ShiftStepTicks = Math.Clamp(_data.ShiftStepTicks, MinShiftStepTicks, MaxShiftStepTicks);
             _data.MathEasingLimitFactor = ClampFactor(_data.MathEasingLimitFactor);
             _data.NoteCullScale = ClampCullScale(_data.NoteCullScale);
@@ -269,6 +277,9 @@ internal sealed class PreferencesDto
 
     [JsonPropertyName("lineEditorZoomStep")]
     public double LineEditorZoomStep = UserPreferences.DefaultLineEditorZoomStep;
+
+    [JsonPropertyName("outputLatencyMs")]
+    public int OutputLatencyMs;
 
     [JsonPropertyName("shiftStepTicks")]
     public int ShiftStepTicks = UserPreferences.DefaultShiftStepTicks;

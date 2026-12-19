@@ -1,6 +1,7 @@
 using Axphi.Core.Audio;
 using Axphi.Core.Model;
 using Axphi.Presentation.Documents;
+using Axphi.Presentation.Services;
 using Axphi.Presentation.Timeline;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
@@ -24,6 +25,7 @@ public sealed partial class PlaybackController : ObservableObject
     private readonly AudioTrack _audio;
     private readonly IAudioEngine _engine;
     private readonly TimeProvider _time;
+    private readonly UserPreferences? _preferences;
 
     private bool _usingAudio;
     private double _startChartMs;
@@ -35,13 +37,15 @@ public sealed partial class PlaybackController : ObservableObject
     private double _hitsoundOffset = double.NaN;
     private double _playOriginMs;
 
-    public PlaybackController(DocumentSession session, Playhead playhead, AudioTrack audio, IAudioEngine engine, TimeProvider? time = null)
+    public PlaybackController(DocumentSession session, Playhead playhead, AudioTrack audio, IAudioEngine engine, TimeProvider? time = null,
+        UserPreferences? preferences = null)
     {
         _session = session;
         Playhead = playhead;
         _audio = audio;
         _engine = engine;
         _time = time ?? TimeProvider.System;
+        _preferences = preferences;
 
         playhead.PropertyChanged += (_, _) =>
         {
@@ -264,9 +268,39 @@ public sealed partial class PlaybackController : ObservableObject
     public double CurrentMs()
     {
         if (!IsPlaying) return Playhead.Ms;
-        if (_usingAudio) return _engine.PositionMs + _offset;
+        if (_usingAudio)
+        {
+            // 设备延迟是实际毫秒，换到谱面时钟要乘播放倍率。刚开始播放时先等声音到达。
+            double delay = (_preferences?.OutputLatencyMs ?? 0) * _speed;
+            return Math.Max(_startChartMs, _engine.PositionMs + _offset - delay);
+        }
         double elapsedMs = (_time.GetTimestamp() - _startTimestamp) * 1000.0 / _time.TimestampFrequency;
         return _startChartMs + elapsedMs * _speed;
+    }
+
+    // 校准期间暂借同一个输出设备，结束后下一次播放重新装入工程的打击音表。
+    internal bool StartCalibration(int beats, int periodMs)
+    {
+        if (!_engine.IsAvailable) return false;
+        Pause();
+        _hitsoundsDirty = true;
+        _engine.Speed = 1;
+        _engine.Volume = 0;
+        _engine.MetronomeVolume = 0.8f;
+        var clicks = Enumerable.Range(1, beats).Select(i => new HitsoundEvent(i * periodMs, HitsoundKind.Metronome));
+        _engine.SetHitsounds(clicks.ToArray());
+        _engine.Play(0);
+        return true;
+    }
+
+    internal double? CalibrationMs => _engine.IsAvailable && _engine.IsPlaying ? _engine.PositionMs : null;
+
+    internal void EndCalibration()
+    {
+        _engine.Pause();
+        _engine.Volume = (float)_audio.Volume;
+        _engine.MetronomeVolume = (float)MetronomeVolume;
+        _engine.Speed = Speed;
     }
 
     private void Restart() => StartAt(CurrentMs());

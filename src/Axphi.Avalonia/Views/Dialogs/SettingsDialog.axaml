@@ -197,6 +197,38 @@
 
                         <!-- 媒体与缓存 -->
                         <StackPanel Spacing="8" IsVisible="{Binding IsCachePage}">
+                            <Grid ColumnDefinitions="*,90,Auto">
+                                <TextBlock Classes="section" Text="音画延迟补偿" VerticalAlignment="Center" />
+                                <c:ValueBox Grid.Column="1" Source="{Binding Calibration.Latency}" VerticalAlignment="Center" />
+                                <Button Grid.Column="2" Content="归零" Command="{Binding Calibration.ResetCommand}" Margin="8,0,0,0" />
+                            </Grid>
+                            <TextBlock Classes="hint" Text="声音比画面晚就填正数（−500 ～ 500 ms）。只影响本机播放，换耳机后可以重新测量。" />
+                            <Border Background="#212121" Padding="12,10" CornerRadius="4">
+                                <StackPanel Spacing="9">
+                                    <TextBlock Classes="hint" Text="佩戴耳机，跟着提示音按空格或点击下方区域。尽量按节奏预判，避免听到后才反应。" />
+                                    <Button Command="{Binding Calibration.ToggleCommand}" HorizontalAlignment="Left" Focusable="False">
+                                        <Panel>
+                                            <TextBlock IsVisible="{Binding !Calibration.Running}" Text="开始校准" />
+                                            <TextBlock IsVisible="{Binding Calibration.Running}" Text="结束校准" />
+                                        </Panel>
+                                    </Button>
+                                    <Border x:Name="TapArea" IsVisible="{Binding Calibration.Running}" Background="#293B50"
+                                            Cursor="Hand" CornerRadius="3" Padding="8" PointerPressed="OnTap">
+                                        <StackPanel Spacing="6">
+                                            <TextBlock Text="在这里跟拍 · 空格" HorizontalAlignment="Center" />
+                                            <Grid>
+                                                <ProgressBar Value="{Binding Calibration.Phase}" Maximum="1000" Height="4" />
+                                                <Border Width="2" Height="12" Background="White" HorizontalAlignment="Center" />
+                                            </Grid>
+                                        </StackPanel>
+                                    </Border>
+                                    <Grid ColumnDefinitions="*,Auto">
+                                        <TextBlock Classes="hint" Text="{Binding Calibration.Message}" VerticalAlignment="Center" />
+                                        <Button Grid.Column="1" IsVisible="{Binding Calibration.SuggestedMs, Converter={x:Static ObjectConverters.IsNotNull}}"
+                                                Content="应用建议值" Command="{Binding Calibration.ApplyCommand}" />
+                                    </Grid>
+                                </StackPanel>
+                            </Border>
                             <TextBlock Classes="section" Text="帧缓存" />
                             <Grid ColumnDefinitions="*,Auto">
                                 <TextBlock Classes="label" Text="{Binding CacheInfo}" />

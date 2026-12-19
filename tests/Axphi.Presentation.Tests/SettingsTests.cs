@@ -276,6 +276,7 @@ public sealed class SettingsTests
           "coordinateUnit": "Pixels",
           "lineEditorWheelTicks": 2,
           "lineEditorZoomStep": 1.1,
+          "outputLatencyMs": 0,
           "shiftStepTicks": 16,
           "parentingBehavior": "KeepPlacement",
           "tempoDragMode": "FrozenGrid",

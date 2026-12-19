@@ -31,6 +31,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         if (registry is not null) registry.Changed += (_, _) => RefreshKeybindingConflicts();
         Preview = preview;
         Preferences = preferences ?? new UserPreferences();
+        Calibration = new AudioCalibrationViewModel(preview.Timeline.Playback, Preferences);
         Preferences.PropertyChanged += (_, e) => OnPreferenceChanged(e.PropertyName);
         _editKeybindings = editKeybindings;
         // 撤销、重做、换工程后刷新
@@ -61,7 +62,7 @@ public sealed partial class SettingsViewModel : ObservableObject
     [
         new(PageProject, "工程", "保存在工程文件里, 修改可以撤销。"),
         new(PageEditor, "编辑器", "使用习惯, 保存在本机, 对所有工程生效。"),
-        new(PageCache, "媒体与缓存", "预览的帧缓存。"),
+        new(PageCache, "媒体与缓存", "设备延迟补偿与预览帧缓存。"),
         new(PageKeybindings, "快捷键", "所有命令的快捷键都可以自定义。"),
     ];
 
@@ -75,6 +76,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         {
             // 列表取消选中时会写回 null: 保持当前页
             if (value is null || ReferenceEquals(value, _selectedPage)) return;
+            Calibration.Stop();
             _selectedPage = value;
             OnPropertyChanged();
             OnPropertyChanged(nameof(IsProjectPage));
@@ -96,6 +98,7 @@ public sealed partial class SettingsViewModel : ObservableObject
     }
 
     public PreviewViewModel Preview { get; }
+    public AudioCalibrationViewModel Calibration { get; }
 
     // ================= 工程 =================
 

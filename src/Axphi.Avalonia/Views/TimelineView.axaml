@@ -92,6 +92,27 @@
         </Canvas>
         <!-- BPM 曲线的浮出小图: 盖住时间尺、尺子道和关键帧区域 (不接收指针) -->
         <tl:BpmRampPopupLayer x:Name="RampPopup" Grid.Row="0" Grid.RowSpan="3" Grid.Column="1" />
+        <Popup x:Name="ParentPicker" IsLightDismissEnabled="True" Placement="BottomEdgeAlignedLeft"
+               PlacementTarget="{Binding #Header}">
+            <Border Background="#272727" BorderBrush="#505050" BorderThickness="1" CornerRadius="4" Padding="6" Width="260">
+                <StackPanel Spacing="4">
+                    <TextBox x:Name="ParentSearch" PlaceholderText="搜索父级名称或 #编号" FontSize="12" />
+                    <ListBox x:Name="ParentList" MaxHeight="260" MinHeight="26" AutoScrollToSelectedItem="True"
+                             Background="Transparent">
+                        <ListBox.ItemTemplate>
+                            <DataTemplate x:DataType="vm:ParentChoice">
+                                <Grid ColumnDefinitions="16,42,*" IsEnabled="{Binding IsEnabled}">
+                                    <TextBlock Text="✓" Foreground="#4DA3FF" IsVisible="{Binding IsChecked}" />
+                                    <TextBlock Grid.Column="1" Text="{Binding Number}" FontSize="11" Foreground="#939393" />
+                                    <TextBlock Grid.Column="2" Text="{Binding Header}" FontSize="12" TextTrimming="CharacterEllipsis" />
+                                </Grid>
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
+                    <TextBlock x:Name="ParentHint" FontSize="11" Foreground="#ADADAD" Margin="4,0" />
+                </StackPanel>
+            </Border>
+        </Popup>
         <ScrollBar x:Name="VScroll" Grid.Row="2" Grid.Column="2" Orientation="Vertical" AllowAutoHide="False" />
         <ScrollBar x:Name="HScroll" Grid.Row="3" Grid.Column="1" Orientation="Horizontal" AllowAutoHide="False" />
     </Grid>

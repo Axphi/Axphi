@@ -51,6 +51,17 @@ public partial class TimelineView : UserControl, ITimelineHost
         };
         SnapToggle.IsCheckedChanged += (_, _) => { if (_vm is not null) _vm.Snapper.Enabled = SnapToggle.IsChecked == true; };
 
+        ParentSearch.TextChanged += (_, _) => { if (ParentPicker.IsOpen) FilterParents(); };
+        ParentSearch.AddHandler(KeyDownEvent, ParentKey, RoutingStrategies.Tunnel);
+        ParentList.AddHandler(KeyDownEvent, ParentKey, RoutingStrategies.Tunnel);
+        ParentList.AddHandler(PointerReleasedEvent, (_, e) =>
+        {
+            if (e.InitialPressMouseButton != MouseButton.Left || e.Source is not Control c) return;
+            if ((c as ListBoxItem ?? c.FindAncestorOfType<ListBoxItem>())?.DataContext is ParentChoice item)
+                ChooseParent(item, e.KeyModifiers);
+        }, RoutingStrategies.Bubble, handledEventsToo: true);
+        ParentPicker.Closed += (_, _) => { _parents = []; ParentList.ItemsSource = null; };
+
         EditBox.KeyDown += OnEditBoxKeyDown;
         EditBox.LostFocus += (_, _) => CommitEdit();
         Header.ContextMenuRequested += (_, a) => { if (_vm is not null) ShowMenu(_vm.HeaderContextActions(a.Position.X, a.Position.Y), radio: false); };
@@ -76,6 +87,7 @@ public partial class TimelineView : UserControl, ITimelineHost
             _vm.Invalidated -= OnInvalidated;
             if (ReferenceEquals(_vm.Host, this)) _vm.Host = null;
         }
+        ParentPicker.IsOpen = false;
         CancelExpressionEdit();
         HideStepsBox();
         RampEditor.IsVisible = false;
@@ -440,32 +452,54 @@ public partial class TimelineView : UserControl, ITimelineHost
 
     // ---------------- 菜单与按键 ----------------
 
-    /// <summary>
-    /// 判定线行的父级下拉: "无" + 其他判定线, 当前父级打点。
-    /// 像下拉框一样总在父级列的正下方、左对齐弹出 (不跟着鼠标点在哪里)。
-    /// </summary>
+    private IReadOnlyList<ParentChoice> _parents = [];
+
     void ITimelineHost.ShowParentMenu(LineRow row)
     {
         if (_vm is null) return;
         var l = _vm.Layout;
-        var anchor = new Rect(l.ValueX - 4, row.Top - _vm.ScrollY, l.ValueWidth + 4, row.Height);
-        var items = MenuItems(_vm.ParentChoices(row.Line), radio: true);
-        // 按住 Shift 选择时与设置相反 (同 AE): 点击前记下修饰键
-        var vm = _vm;
-        vm.ParentMenuShift = false;
-        foreach (var item in items)
-            item.AddHandler(PointerReleasedEvent, (_, e) => vm.ParentMenuShift = e.KeyModifiers.HasFlag(KeyModifiers.Shift),
-                RoutingStrategies.Tunnel | RoutingStrategies.Bubble, handledEventsToo: true);
-        var menu = new ContextMenu
+        ParentPicker.PlacementRect = new Rect(l.ValueX - 4, row.Top - _vm.ScrollY, l.ValueWidth + 4, row.Height);
+        _parents = _vm.ParentChoices(row.Line).Where(c => c.IsEnabled).ToList();
+        ParentSearch.Text = "";
+        FilterParents();
+        ParentPicker.IsOpen = true;
+        Dispatcher.UIThread.Post(() =>
         {
-            ItemsSource = items,
-            Placement = PlacementMode.AnchorAndGravity,
-            PlacementRect = anchor,
-            PlacementAnchor = PopupAnchor.BottomLeft,
-            PlacementGravity = PopupGravity.BottomRight,
-            MinWidth = anchor.Width,
-        };
-        menu.Open(Header);
+            if (!ParentPicker.IsOpen) return;
+            ParentSearch.Focus();
+            ParentList.ScrollIntoView(ParentList.SelectedIndex);
+        });
+    }
+
+    private void FilterParents()
+    {
+        string query = ParentSearch.Text?.Trim() ?? "";
+        var visible = _parents.Where(c => c.Matches(query)).ToList();
+        ParentList.ItemsSource = visible;
+        ParentList.SelectedItem = visible.FirstOrDefault(c => c.IsChecked) ?? visible.FirstOrDefault();
+        ParentHint.Text = visible.Count == 0 ? "没有匹配的父级" : "↑ ↓ 选择  ·  Enter 确定  ·  Shift 反转保持方式";
+    }
+
+    private void ParentKey(object? sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Escape) ParentPicker.IsOpen = false;
+        else if (e.Key == Key.Enter) ChooseParent(ParentList.SelectedItem as ParentChoice, e.KeyModifiers);
+        else if (e.Key is Key.Up or Key.Down && ParentList.ItemCount > 0)
+        {
+            int next = ParentList.SelectedIndex + (e.Key == Key.Up ? -1 : 1);
+            ParentList.SelectedIndex = Math.Clamp(next, 0, ParentList.ItemCount - 1);
+            ParentList.ScrollIntoView(ParentList.SelectedIndex);
+        }
+        else return;
+        e.Handled = true;
+    }
+
+    private void ChooseParent(ParentChoice? choice, KeyModifiers mods)
+    {
+        if (choice is null || _vm is null) return;
+        ParentPicker.IsOpen = false;
+        _vm.ParentMenuShift = mods.HasFlag(KeyModifiers.Shift);
+        choice.Execute();
     }
 
     /// <summary>提示: 简短的在 "创建尺子" 按钮下面浮出一下, 等着确认的一直浮着 (直到 <see cref="ITimelineHost.HideNotice"/>), 警告弹出对话框。</summary>

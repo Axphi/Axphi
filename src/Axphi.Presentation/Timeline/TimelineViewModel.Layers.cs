@@ -9,6 +9,15 @@ using CommunityToolkit.Mvvm.Input;
 
 namespace Axphi.Presentation.Timeline;
 
+public sealed record ParentChoice(int Index, string Header, Action Execute, bool IsEnabled, bool IsChecked)
+{
+    public string Number => Index == 0 ? "" : $"#{Index}";
+
+    public bool Matches(string query) => query.StartsWith('#')
+        ? Number.Equals(query, StringComparison.Ordinal)
+        : Header.Contains(query, StringComparison.OrdinalIgnoreCase);
+}
+
 /// <summary>图层条上的位置: 主体 (整体移动) 或两端 (修剪入点/出点)。</summary>
 public enum LayerBarZone
 {
@@ -359,7 +368,7 @@ public sealed partial class TimelineViewModel
     internal List<JudgeLine> ParentTargets(JudgeLine line) => Selection.IsLineSelected(line) ? Selection.Lines.ToList() : [line];
 
     /// <summary>父级菜单: "无" + 其他判定线 (会成环的禁用), 当前父级打勾。选中多条线时对所有选中的线生效。</summary>
-    public IReadOnlyList<TimelineAction> ParentChoices(JudgeLine line)
+    public IReadOnlyList<ParentChoice> ParentChoices(JudgeLine line)
     {
         void Choose(JudgeLine? parent)
         {
@@ -367,12 +376,12 @@ public sealed partial class TimelineViewModel
             ParentMenuShift = false;
             SetParents(ParentTargets(line), parent, shift);
         }
-        var list = new List<TimelineAction> { new("无", () => Choose(null), true, line.ParentId is null) };
-        foreach (var other in Chart.Lines)
+        var list = new List<ParentChoice> { new(0, "无", () => Choose(null), true, line.ParentId is null) };
+        for (int i = 0; i < Chart.Lines.Count; i++)
         {
+            var other = Chart.Lines[i];
             if (ReferenceEquals(other, line)) continue;
-            var target = other;
-            list.Add(new(string.IsNullOrEmpty(other.Name) ? "判定线" : other.Name, () => Choose(target),
+            list.Add(new(i + 1, string.IsNullOrEmpty(other.Name) ? "判定线" : other.Name, () => Choose(other),
                 CanSetParent(line, other), line.ParentId == other.Id));
         }
         return list;

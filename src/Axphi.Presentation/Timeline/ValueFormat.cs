@@ -1,5 +1,5 @@
-using System.Globalization;
 using Axphi.Core.Animation;
+using Axphi.Core.Animation.Expressions;
 using Axphi.Core.Mathematics;
 using Axphi.Core.Model;
 
@@ -115,7 +115,12 @@ public static class ValueFormat
             // "x, y" / "x y" / "x" (只改 X) / ", y" (只改 Y); 空的分量保持原值
             var cur = (Vec2)current;
             string[] comps = text.Split([',', '，']);
-            if (comps.Length == 1) comps = text.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            if (comps.Length == 1)
+            {
+                var pair = text.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+                if (pair.Length == 2 && TryNumber(pair[0], cur.X, display, 0, out _)
+                    && TryNumber(pair[1], cur.Y, display, 1, out _)) comps = pair;
+            }
             if (comps.Length is 0 or > 2) return false;
             double x = cur.X, y = cur.Y;
             if (comps[0].Trim() is { Length: > 0 } sx && !TryNumber(sx, cur.X, display, 0, out x)) return false;
@@ -142,6 +147,17 @@ public static class ValueFormat
         return false;
     }
 
+    /// <summary>单个分量的输入框直接求出一个数。函数里的逗号不分隔坐标。</summary>
+    public static bool TryParseField(string text, object current, ValueDisplay display, int component, out object value)
+    {
+        if (component < 0 || current is not Vec2 v)
+            return TryParse(current.GetType(), text, current, display, out value);
+        value = current;
+        if (!TryNumber(text, component == 0 ? v.X : v.Y, display, component, out double n)) return false;
+        value = WithComponent(v, component, n);
+        return true;
+    }
+
     /// <summary>解析一个数 (显示的数, 可带单位符号), 换回第 <paramref name="component"/> 个分量的存储值。</summary>
     private static bool TryNumber(string text, double current, ValueDisplay display, int component, out double v)
     {
@@ -162,11 +178,11 @@ public static class ValueFormat
         if (unit != ValueUnit.None) text = text.TrimEnd('%', '％', '°', ' ');
         if (text.StartsWith("+=") || text.StartsWith("-="))
         {
-            if (!double.TryParse(text[2..], NumberStyles.Float, CultureInfo.InvariantCulture, out double delta)) return false;
+            if (!MathExpressionCompiler.TryNumber(text[2..], out double delta)) return false;
             display = text[0] == '+' ? currentDisplay + delta : currentDisplay - delta;
             return double.IsFinite(display);
         }
-        return double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out display) && double.IsFinite(display);
+        return MathExpressionCompiler.TryNumber(text, out display);
     }
 
     public static string KindName(NoteKind k) => k switch

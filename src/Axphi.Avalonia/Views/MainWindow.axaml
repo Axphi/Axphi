@@ -229,7 +229,7 @@
                                 <ToggleButton x:Name="KindDrag" Classes="tool" Content="Drag (E)" Command="{Binding LineEditor.PlaceDragCommand}" Focusable="False" Padding="6,0" FontSize="11" Height="20" />
                                 <ToggleButton x:Name="KindFlick" Classes="tool" Content="Flick (R)" Command="{Binding LineEditor.PlaceFlickCommand}" Focusable="False" Padding="6,0" FontSize="11" Height="20" />
                                 <TextBlock Classes="label" Text="横向分割" VerticalAlignment="Center" Margin="10,0,0,0" />
-                                <NumericUpDown Value="{Binding LineEditor.XDivisions}" Minimum="1" Maximum="64" Increment="1"
+                                <c:FormulaNumber Value="{Binding LineEditor.XDivisions}" Minimum="1" Maximum="64" Increment="1"
                                                FormatString="0" ParsingNumberStyle="Integer" ClipValueToMinMax="True"
                                                ToolTip.Tip="横向分割数 (1~64)" FontSize="11" MinHeight="20" Height="22" Width="96" />
                                 <TextBlock Classes="label" Text="{Binding LineEditor.ViewZoomText}" VerticalAlignment="Center" Margin="10,0,0,0"
@@ -360,10 +360,10 @@
                                       Text="{Binding DifficultyText, UpdateSourceTrigger=LostFocus}"
                                       ToolTip.Tip="可以从下拉里选, 也可以输入任意文本 (如 SP?)" />
                             <TextBlock Grid.Row="5" Classes="label" Text="定数" />
-                            <NumericUpDown Grid.Row="5" Grid.Column="1" Value="{Binding Level}" Increment="0.1"
+                            <c:FormulaNumber Grid.Row="5" Grid.Column="1" Value="{Binding Level}" Increment="0.1"
                                            FormatString="0.0" Minimum="0" Maximum="99" />
                             <TextBlock Grid.Row="6" Classes="label" Text="BPM" />
-                            <NumericUpDown Grid.Row="6" Grid.Column="1" Value="{Binding InitialBpm}" Increment="1"
+                            <c:FormulaNumber Grid.Row="6" Grid.Column="1" Value="{Binding InitialBpm}" Increment="1"
                                            FormatString="0.###" Minimum="0" Maximum="9999" />
                             <TextBlock Grid.Row="7" Classes="label" Text="音频" />
                             <TextBlock Grid.Row="7" Grid.Column="1" Text="{Binding AudioFileName}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />

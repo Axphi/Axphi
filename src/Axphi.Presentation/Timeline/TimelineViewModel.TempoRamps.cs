@@ -1,5 +1,6 @@
 using System.Globalization;
 using Axphi.Core.Animation;
+using Axphi.Core.Animation.Expressions;
 using Axphi.Core.Editing;
 using Axphi.Core.History;
 using Axphi.Core.Timing;
@@ -242,8 +243,8 @@ public sealed partial class TimelineViewModel
     /// <summary>输入的等分数 (整数, 超出范围的限制到 2~256)。返回是否是有效的数。</summary>
     public bool TrySetBpmRampStepsFromText(TempoKeyframe start, string text)
     {
-        if (!int.TryParse(text.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int n)) return false;
-        SetBpmRampSteps(start, n);
+        if (!MathExpressionCompiler.TryNumber(text, out double n) || n != Math.Truncate(n)) return false;
+        SetBpmRampSteps(start, (int)Math.Clamp(n, TempoCurve.MinSteps, TempoCurve.MaxSteps));
         return true;
     }
 

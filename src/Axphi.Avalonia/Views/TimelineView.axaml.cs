@@ -196,7 +196,10 @@ public partial class TimelineView : UserControl, ITimelineHost
         EditBox.MinWidth = fitText ? 28 : 0;
         EditBox.MaxWidth = fitText ? Math.Max(40, width) : double.PositiveInfinity;
         EditBox.Text = text;
-        _commitEdit = commit;
+        // 未改动的显示值可能已经舍入，不能写回去。拍号等提示框仍允许直接确认默认值。
+        _commitEdit = row is PropertyRow or AudioRow or AudioVolumeRow
+            ? value => { if (value != text) commit(value); }
+            : commit;
         EditBox.IsVisible = true;
         EditBox.Focus();
         EditBox.SelectAll();

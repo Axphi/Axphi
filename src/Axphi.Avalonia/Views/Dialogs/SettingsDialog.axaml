@@ -1,5 +1,6 @@
 <Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:c="using:Axphi.Controls"
         xmlns:vm="using:Axphi.Presentation.ViewModels"
         x:Class="Axphi.Views.Dialogs.SettingsDialog"
         x:DataType="vm:SettingsViewModel"
@@ -110,7 +111,7 @@
                                           ToolTip.Tip="1~256 个刻度, 默认 2。下拉里是 2 的幂, 也可以直接输入别的整数" />
                                 <TextBlock Grid.Column="2" Classes="label" Text="个刻度" Margin="8,0,0,0" VerticalAlignment="Center" />
                                 <TextBlock Grid.Row="2" Classes="label" Text="每格缩放" Margin="0,0,10,0" VerticalAlignment="Center" />
-                                <NumericUpDown Grid.Row="2" Grid.Column="1" Value="{Binding LineEditorZoomStep}" Increment="0.05" FormatString="0.0##"
+                                <c:FormulaNumber Grid.Row="2" Grid.Column="1" Value="{Binding LineEditorZoomStep}" Increment="0.05" FormatString="0.0##"
                                                Minimum="1.01" Maximum="2" ClipValueToMinMax="True"
                                                ToolTip.Tip="1.01~2 倍, 默认 1.1" />
                                 <TextBlock Grid.Row="2" Grid.Column="2" Classes="label" Text="倍" Margin="8,0,0,0" VerticalAlignment="Center" />
@@ -121,7 +122,7 @@
                             <TextBlock Classes="section" Text="时间线" />
                             <Grid ColumnDefinitions="Auto,140,Auto">
                                 <TextBlock Classes="label" Text="Shift+方向键一次移动的刻度数" Margin="0,0,10,0" VerticalAlignment="Center" />
-                                <NumericUpDown Grid.Column="1" Value="{Binding ShiftStepTicks}" Increment="1" FormatString="0"
+                                <c:FormulaNumber Grid.Column="1" Value="{Binding ShiftStepTicks}" Increment="1" FormatString="0"
                                                Minimum="2" Maximum="256" ClipValueToMinMax="True"
                                                ToolTip.Tip="2~256, 默认 16" />
                                 <TextBlock Grid.Column="2" Classes="label" Text="个刻度" Margin="8,0,0,0" VerticalAlignment="Center" />

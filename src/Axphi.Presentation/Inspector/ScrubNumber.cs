@@ -1,4 +1,5 @@
 using System.Globalization;
+using Axphi.Core.Animation.Expressions;
 using CommunityToolkit.Mvvm.ComponentModel;
 
 namespace Axphi.Presentation.Inspector;
@@ -49,7 +50,8 @@ public sealed class ScrubNumber(Func<double> get, Action<double> set, double min
     public bool TryCommitText(string text)
     {
         text = text.Trim().TrimEnd('x', 'X', '×').Trim();
-        if (!double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out double v) || !double.IsFinite(v)) return false;
+        if (suffix == "%") text = text.TrimEnd('%', '％');
+        if (!MathExpressionCompiler.TryNumber(text, out double v)) return false;
         Value = v;
         return true;
     }

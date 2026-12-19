@@ -43,15 +43,7 @@ public sealed partial class TimelineViewModel
     public bool TrySetInValueFromText(PropertyRow row, string text, int component = -1)
     {
         if (SplitKeyframeAtPlayhead(row)?.BoxedInValue is not { } current) return false;
-        var type = row.Property.ValueType;
-        var display = DisplayOf(row);
-        object value;
-        if (component >= 0 && ValueFormat.ScrubComponents(type) == 2)
-        {
-            string composed = component == 0 ? text : ", " + text;
-            if (!ValueFormat.TryParse(type, composed, current, display, out value)) return false;
-        }
-        else if (!ValueFormat.TryParse(type, text, current, display, out value)) return false;
+        if (!ValueFormat.TryParseField(text, current, DisplayOf(row), component, out var value)) return false;
         SetInValueAtPlayhead(row, value);
         return true;
     }

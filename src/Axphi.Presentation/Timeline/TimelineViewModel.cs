@@ -1018,16 +1018,8 @@ public sealed partial class TimelineViewModel : ObservableObject
 
     public bool TrySetValueFromText(PropertyRow row, string text, int component = -1)
     {
-        var type = row.Property.ValueType;
         var current = EditBaseValue(row); // 关键帧表达式: 输入的是存的常量
-        var display = DisplayOf(row);
-        object value;
-        if (component >= 0 && ValueFormat.ScrubComponents(type) == 2)
-        {
-            string composed = component == 0 ? text : ", " + text;
-            if (!ValueFormat.TryParse(type, composed, current, display, out value)) return false;
-        }
-        else if (!ValueFormat.TryParse(type, text, current, display, out value)) return false;
+        if (!ValueFormat.TryParseField(text, current, DisplayOf(row), component, out var value)) return false;
         SetValue(row, value);
         return true;
     }

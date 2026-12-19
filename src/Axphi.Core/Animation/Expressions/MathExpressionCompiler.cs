@@ -18,6 +18,20 @@ namespace Axphi.Core.Animation.Expressions;
 /// </summary>
 public static class MathExpressionCompiler
 {
+    /// <summary>数值框中的常量算式。复用缓动公式的运算符和函数，不接受时间变量。</summary>
+    public static bool TryNumber(string? text, out double value)
+    {
+        if (double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out value))
+            return double.IsFinite(value);
+        if (!TryParse(text, out var tree, out _, allowVariable: false)) return false;
+        try
+        {
+            value = Expression.Lambda<Func<double>>(ToLinq(tree, Expression.Parameter(typeof(double)))).Compile(preferInterpretation: true)();
+            return double.IsFinite(value);
+        }
+        catch (ArithmeticException) { return false; }
+    }
+
     public static bool TryCompile(string? source, [NotNullWhen(true)] out Func<double, double>? function, [NotNullWhen(false)] out string? error)
     {
         function = null;
@@ -42,7 +56,7 @@ public static class MathExpressionCompiler
         return true;
     }
 
-    private static bool TryParse(string? source, [NotNullWhen(true)] out Node? tree, [NotNullWhen(false)] out string? error)
+    private static bool TryParse(string? source, [NotNullWhen(true)] out Node? tree, [NotNullWhen(false)] out string? error, bool allowVariable = true)
     {
         tree = null;
         if (string.IsNullOrWhiteSpace(source))
@@ -52,7 +66,7 @@ public static class MathExpressionCompiler
         }
         try
         {
-            tree = new Parser(source).ParseAll();
+            tree = new Parser(source, allowVariable).ParseAll();
             error = null;
             return true;
         }
@@ -222,7 +236,7 @@ public static class MathExpressionCompiler
 
     // ================= 解析 =================
 
-    private sealed class Parser(string src)
+    private sealed class Parser(string src, bool allowVariable)
     {
         private int _pos;
 
@@ -341,7 +355,7 @@ public static class MathExpressionCompiler
                 }
                 if (js)
                     return Constants.TryGetValue(name, out double jv) ? new Num(jv) : throw Error($"Math 里没有常量 '{name}'");
-                if (name is "t" or "x") return Var.Instance;
+                if (allowVariable && name is ("t" or "x")) return Var.Instance;
                 if (Constants.TryGetValue(name, out double v)) return new Num(v);
                 throw Error($"未知的标识符 '{name}'");
             }

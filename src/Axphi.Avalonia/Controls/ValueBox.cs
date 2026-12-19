@@ -32,6 +32,7 @@ public class ValueBox : Border
 
     private readonly TextBlock _text;
     private readonly TextBox _editor;
+    private string? _originalText;
     private readonly WrapScrubTracker _wrap = new() { Log = CursorWarp.Log };
     private IScrubValue? _subscribed;
     private State _state;
@@ -224,7 +225,7 @@ public class ValueBox : Border
         if (_subscribed is not { } src) return;
         _state = State.Editing;
         Background = Brushes.Transparent;
-        _editor.Text = src.EditText;
+        _editor.Text = _originalText = src.EditText;
         _text.IsVisible = false;
         _editor.IsVisible = true;
         _editor.Focus();
@@ -235,7 +236,7 @@ public class ValueBox : Border
     {
         string text = _editor.Text ?? string.Empty;
         EndEdit();
-        _subscribed?.TryCommitText(text);
+        if (text != _originalText) _subscribed?.TryCommitText(text);
         UpdateText();
     }
 

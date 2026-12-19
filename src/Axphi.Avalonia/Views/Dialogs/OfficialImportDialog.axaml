@@ -1,5 +1,6 @@
 <Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:c="using:Axphi.Controls"
         xmlns:vm="using:Axphi.Presentation.ViewModels"
         x:Class="Axphi.Views.Dialogs.OfficialImportDialog"
         x:DataType="vm:OfficialImportOptionsViewModel"
@@ -40,13 +41,13 @@
             </Grid>
             <Grid ColumnDefinitions="Auto,140,*" RowDefinitions="Auto,Auto,Auto" RowSpacing="6">
                 <TextBlock Classes="label" Text="位置 (%)" />
-                <NumericUpDown Grid.Column="1" Value="{Binding PositionTolerancePercent}" Increment="0.05" FormatString="0.###"
+                <c:FormulaNumber Grid.Column="1" Value="{Binding PositionTolerancePercent}" Increment="0.05" FormatString="0.###"
                                Minimum="0.01"
                                Maximum="2"
                                ToolTip.Tip="屏幕宽 / 高的百分比, 横向和纵向分别算" />
                 <TextBlock Grid.Row="1" Grid.Column="1" Grid.ColumnSpan="2" Classes="hint" Text="{Binding PositionToleranceHint}" />
                 <TextBlock Grid.Row="2" Classes="label" Text="角度 (°)" />
-                <NumericUpDown Grid.Row="2" Grid.Column="1" Value="{Binding RotationTolerance}" Increment="0.01" FormatString="0.###"
+                <c:FormulaNumber Grid.Row="2" Grid.Column="1" Value="{Binding RotationTolerance}" Increment="0.01" FormatString="0.###"
                                Minimum="0.001"
                                Maximum="2" />
             </Grid>

@@ -94,17 +94,8 @@ public static class CustomEasingInput
     }
 
     /// <summary>定义域的一个数: 普通数字, 或不含 x 的常量表达式 (pi/2、Math.PI、2*pi)。</summary>
-    public static bool TryParseNumber(string? text, out double value)
-    {
-        value = 0;
-        if (string.IsNullOrWhiteSpace(text)) return false;
-        if (double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out value)) return double.IsFinite(value);
-        if (!MathExpressionCompiler.TryCompile(text, out var fn, out _)) return false;
-        double v0 = fn(0), v1 = fn(1);
-        if (!double.IsFinite(v0) || v0 != v1) return false; // 含 x 的不算常量
-        value = v0;
-        return true;
-    }
+    public static bool TryParseNumber(string? text, out double value) =>
+        MathExpressionCompiler.TryNumber(text, out value);
 
     /// <summary>精确形式 (可原样读回), 用于填回输入框和文本形式。</summary>
     public static string Exact(double v) => v.ToString("R", CultureInfo.InvariantCulture);

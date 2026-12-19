@@ -82,7 +82,7 @@ public sealed class RpeTests
         Assert.IsTrue(chart.Tempo.Keyframes.All(k => k.Time.Ruler == RulerId.Beat));
         CollectionAssert.AreEqual(new[] { 200.0, 150.0 }, chart.Tempo.Keyframes.Select(k => k.Bpm).ToArray());
         var kfs = chart.Lines[0].Properties.Position.Keyframes;
-        CollectionAssert.AreEqual(new[] { TimeRef.Beat(1.5), TimeRef.Beat(6.25) }, kfs.Select(k => k.Time).ToArray());
+        CollectionAssert.AreEqual(new[] { TimeRef.Beat(1.5), TimeRef.Beat(4), TimeRef.Beat(6.25) }, kfs.Select(k => k.Time).ToArray(), "第 4 拍处拆开，保留按秒的运动");
     }
 
     [TestMethod]

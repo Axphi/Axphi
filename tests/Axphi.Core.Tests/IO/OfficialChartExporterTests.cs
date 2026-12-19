@@ -126,7 +126,7 @@ public sealed class OfficialChartExporterTests
         var l = Export(chart).Chart.JudgeLineList[0];
         Assert.AreEqual(120, l.Bpm);
         Assert.AreEqual(3000 / MsPerT120, l.NotesAbove[0].Time);
-        Assert.AreEqual(3.0, l.NotesAbove[0].FloorPosition, 1e-9);
+        Assert.AreEqual(4.0, l.NotesAbove[0].FloorPosition, 1e-9, "八拍的距离恒定，后四拍在官谱里按双倍速度走完");
     }
 
     [TestMethod]

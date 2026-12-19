@@ -494,7 +494,7 @@ public static class OfficialChartImporter
             var line = new JudgeLine { Name = $"{li + 1}", SpeedMode = SpeedMode.Integral };
             var p = line.Properties;
 
-            ImportSpeed(src.SpeedEvents, p.Speed, tick, report);
+            ImportSpeed(src.SpeedEvents, p.Speed, tick, report, SpeedIntegrator.ReferenceBpm / chartBpm);
             ImportMove(src.JudgeLineMoveEvents, p.Position, tick, dto.FormatVersion == 1, options, report);
             ImportScalar(src.JudgeLineRotateEvents, p.Rotation, tick, options.RotationTolerance, options, report.Rotate);
             if (ImportScalar(src.JudgeLineDisappearEvents, p.Opacity, tick, options.OpacityTolerance, options, report.Disappear, clampNegative: true))
@@ -577,8 +577,9 @@ public static class OfficialChartImporter
         public double ToMs(double ticks) => ticks * 1.875 / LineBpm * 1000;
     }
 
-    private static void ImportSpeed(List<OfficialSpeedEvent>? events, AnimatedProperty<double> speed, TickConverter tick, OfficialImportReport report)
+    private static void ImportSpeed(List<OfficialSpeedEvent>? events, AnimatedProperty<double> speed, TickConverter tick, OfficialImportReport report, double scale)
     {
+        speed.InitialValue = scale;
         if (events is null || events.Count == 0) return;
         var sorted = events.Where(e => double.IsFinite(e.StartTime) && double.IsFinite(e.Value)).OrderBy(e => e.StartTime).ToList();
         report.SpeedEventsIn += events.Count;
@@ -588,11 +589,11 @@ public static class OfficialChartImporter
         if (keys.Count == 0) return;
         if (keys.Count == 1)
         {
-            speed.InitialValue = keys[0].Value;
+            speed.InitialValue = keys[0].Value * scale;
             return;
         }
         if (keys[0].Time < 0) keys[0] = (Math.Min(0, keys[1].Time), keys[0].Value);
-        speed.SetAll(keys.Select(k => new Keyframe<double>(tick.ToTime(k.Time), k.Value, Easing.Hold)));
+        speed.SetAll(keys.Select(k => new Keyframe<double>(tick.ToTime(k.Time), k.Value * scale, Easing.Hold)));
         report.SpeedKeyframesOut += keys.Count;
     }
 
@@ -724,7 +725,7 @@ public static class OfficialChartImporter
                 endMs = tick.ToMs(n.Time + hold);
                 // 官谱 Hold 头只随线速 (floorPosition) 移动, speed 只决定长度; Axphi 的长度由线速积分决定
                 np.Speed.InitialValue = sign;
-                double lineSpeed = line.Properties.Speed.Evaluate(hitMs, time);
+                double lineSpeed = line.Properties.Speed.Evaluate(hitMs, time) * chart.Tempo.InitialBpm / SpeedIntegrator.ReferenceBpm;
                 if (Math.Abs(n.Speed - lineSpeed) > 1e-3 * Math.Max(1, Math.Abs(lineSpeed))) report.HoldSpeedMismatches++;
             }
             else

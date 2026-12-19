@@ -211,7 +211,8 @@ public sealed class RulerGraph : ITimeResolver
         return double.IsFinite(beat) && Math.Abs(ToMs(TimeRef.Beat(beat)) - ms) < 0.01 ? TimeRef.Beat(beat) : TimeRef.Ms(ms);
     }
 
-    public double ToBeat(TimeRef time) => Resolve(time).Beat;
+    public double ToBeat(TimeRef time) => time.Ruler == RulerId.Beat ? time.Local
+        : time.Ruler == RulerId.Time ? _tempo.MsToBeat(time.Local) : Resolve(time).Beat;
 
     /// <summary>
     /// 毫秒 → 某把尺子上的局部坐标 (可为小数)。用于吸附: 四舍五入后就是最近刻度。

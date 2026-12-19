@@ -21,6 +21,7 @@ public sealed class AnimatedProperty<T> : IAnimatedProperty, IExpressionTarget, 
     private readonly List<Keyframe<T>> _keyframes = [];
     private Keyframe<T>[] _sorted = [];
     private double[] _times = [];
+    private double[] _beats = [];
     private long _resolvedVersion = -1;
     private bool _dirty = true;
 
@@ -182,11 +183,12 @@ public sealed class AnimatedProperty<T> : IAnimatedProperty, IExpressionTarget, 
 
         int i = UpperBound(times, ms) - 1; // 最后一个 times[i] <= ms
         var k = _sorted[i];
-        double t0 = times[i], t1 = times[i + 1];
+        double b0 = _beats[i], b1 = _beats[i + 1];
         if (Interpolation.IsDiscrete<T>()) return k.Value;
-        if (t1 <= t0) return Slot(k, false, ms, time);
+        if (b1 <= b0) return Slot(k, false, ms, time);
         var easing = time.EasingDirection == EasingDirection.FromPrevious ? _sorted[i + 1].Easing : k.Easing;
-        double u = (ms - t0) / (t1 - t0);
+        // 时刻决定命中哪个关键帧，段内只看走过的拍数。冻结时整段进度不变。
+        double u = ms == times[i] ? 0 : Math.Clamp((time.ToBeat(TimeRef.Ms(ms)) - b0) / (b1 - b0), 0, 1);
         var a = Slot(k, false, ms, time);
         // 两端值相同的公式曲线: 每个分量看 A、B 是否相同 (按当前时刻的值), 相同时按幅度 k 动 (见 MathEasing.Mix)
         if (easing is MathEasing { HasFlatEnds: true } flat)
@@ -262,9 +264,12 @@ public sealed class AnimatedProperty<T> : IAnimatedProperty, IExpressionTarget, 
         for (int i = 0; i < n; i++) times[i] = time.ToMs(sorted[i].Time);
         // Array.Sort 不稳定, 用索引做次关键字保证同一时刻的关键帧保持添加顺序
         var idx = Enumerable.Range(0, n).ToArray();
-        Array.Sort(idx, (a, b) => times[a] != times[b] ? times[a].CompareTo(times[b]) : a.CompareTo(b));
+        var beats = sorted.Select(k => time.ToBeat(k.Time)).ToArray();
+        Array.Sort(idx, (a, b) => times[a] != times[b] ? times[a].CompareTo(times[b])
+            : double.IsPositiveInfinity(times[a]) && beats[a] != beats[b] ? beats[a].CompareTo(beats[b]) : a.CompareTo(b));
         _sorted = idx.Select(i => sorted[i]).ToArray();
         _times = idx.Select(i => times[i]).ToArray();
+        _beats = idx.Select(i => beats[i]).ToArray();
         _resolvedVersion = time.Version;
         _dirty = false;
     }

@@ -175,7 +175,7 @@ public sealed class SceneEvaluator(Chart chart)
         // 已经结束的 note (非 Hold 过了打击时间、Hold 过了结束时间) 不再显示; 按结束时间二分跳过
         int start = LowerBound(prep.EndMs, ms);
         var window = UseNoteWindow ? WindowOf(lineIndex) : null;
-        if (window is null || !window.TryRange(world, _cullScale, integral, lineSpeed, integral ? fNow : ms, out double lo, out double hi))
+        if (window is null || !window.TryRange(world, _cullScale, integral, lineSpeed, integral ? fNow : Time.ToBeat(TimeRef.Ms(ms)), out double lo, out double hi))
         {
             for (int k = start; k < prep.Order.Length; k++) AddNote(lineIndex, k, ms, illegal, lineSpeed, fNow, world);
             return;
@@ -276,13 +276,17 @@ public sealed class SceneEvaluator(Chart chart)
 
         var np = note.Properties;
         double noteSpeed = np.Speed.Evaluate(ms, Time);
-        double Dist(double target) => integral
-            ? SceneMetrics.FlowPerSecond * noteSpeed * (prep.Integrator.Integral(target, Time) - fNow)
-            : SceneMetrics.FlowPerSecond * lineSpeed * noteSpeed * (target - ms) / 1000.0;
+        double Dist(TimeRef target)
+        {
+            double beat = Time.ToBeat(target);
+            return integral
+                ? SceneMetrics.FlowPerSecond * noteSpeed * (prep.Integrator.IntegralAtBeat(beat, Time) - fNow)
+                : SceneMetrics.FlowPerBeat * lineSpeed * noteSpeed * (beat - Time.ToBeat(TimeRef.Ms(ms)));
+        }
 
         bool holding = hold && ms >= hit;
-        double head = holding ? 0 : Dist(hit);
-        double tail = hold ? Dist(end) : head;
+        double head = holding ? 0 : Dist(note.HitTime);
+        double tail = hold ? Dist(note.HoldEnd!.Value) : head;
         bool below = lineSpeed * noteSpeed < 0 || (lineSpeed * noteSpeed == 0 && head < 0);
         if (hold && !integral && (ForceFixedHoldTails || line.HoldTail == HoldTailMode.Fixed))
         {
@@ -290,8 +294,8 @@ public sealed class SceneEvaluator(Chart chart)
             // 打击前长度 = 打击到结束的线速积分 (不变); 按住期间剩下 = 当前到结束的线速积分, 按线的当前速度消耗。
             // 身体朝向按整段长度的正负 (为 0 时按打击时刻的流速)
             double k = SceneMetrics.FlowPerSecond * np.Speed.Evaluate(hit, Time);
-            double fEnd = prep.Integrator.Integral(end, Time);
-            double total = k * (fEnd - prep.Integrator.Integral(hit, Time));
+            double fEnd = prep.Integrator.IntegralAtBeat(Time.ToBeat(note.HoldEnd!.Value), Time);
+            double total = k * (fEnd - prep.Integrator.IntegralAtBeat(Time.ToBeat(note.HitTime), Time));
             tail = holding ? k * (fEnd - prep.Integrator.Integral(ms, Time)) : head + total;
             below = total < 0 || total == 0 && line.Properties.Speed.Evaluate(hit, Time) * k < 0;
         }
@@ -586,7 +590,8 @@ public sealed class SceneEvaluator(Chart chart)
             int ni = prep.Order[k];
             if (lineOk && !prep.IsHold[ni] && IsWindowable(line.Notes[ni], out double noteSpeed, out var pos))
             {
-                double key = integral ? prep.Integrator.Integral(prep.HitMs[ni], Time) : prep.HitMs[ni];
+                double beat = Time.ToBeat(line.Notes[ni].HitTime);
+                double key = integral ? prep.Integrator.IntegralAtBeat(beat, Time) : beat;
                 if (double.IsFinite(key))
                 {
                     keys.Add(key);
@@ -660,7 +665,7 @@ public sealed class SceneEvaluator(Chart chart)
             double headMax = (reach + XMax * r1 + t) / r2 + YMax;
             double rate = integral
                 ? SceneMetrics.FlowPerSecond * SpeedMin
-                : SceneMetrics.FlowPerSecond * Math.Abs(lineSpeed) * SpeedMin / 1000.0;
+                : SceneMetrics.FlowPerBeat * Math.Abs(lineSpeed) * SpeedMin;
             double delta = headMax / rate;
             if (!double.IsFinite(delta) || !double.IsFinite(now)) return false;
             delta = delta * (1 + 1e-6) + 1e-6;

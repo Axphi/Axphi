@@ -290,7 +290,8 @@ public static class RpeChartExporter
             // 速度
             if (line.SpeedMode == SpeedMode.Realtime && (p.Speed.IsAnimated || p.Speed.HasActiveExpression))
                 warnings.Add("RPE 只有积分式流速: 实时模式且速度有动画的判定线, note 距离会与 Axphi 不同。");
-            layer.Speed = ToEvents(FromProperty(p.Speed, v => v / RpeUnits.SpeedScale, SpeedTolerance), SpeedTolerance, linearOnly: true);
+            var speed = FromProperty(p.Speed, v => v / RpeUnits.SpeedScale, SpeedTolerance);
+            layer.Speed = ToEvents(speed.ConvertSpeed(chart.Tempo, false, SpeedTolerance), SpeedTolerance, linearOnly: true);
 
             // 缩放 (非法)
             if (chart.IsIllegalMode && (p.Scale.IsAnimated || p.Scale.HasActiveExpression || p.Scale.InitialValue != Vec2.One))

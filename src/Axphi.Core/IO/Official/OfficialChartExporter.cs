@@ -10,7 +10,7 @@ namespace Axphi.Core.IO.Official;
 /// <summary>
 /// 导出官谱 (Phigros 官方 JSON, formatVersion 3)。
 /// <para><b>时间</b>: 所有判定线共用一个导出 BPM (谱面初始 BPM × 自动选择的倍数, 让 note 时间落在整数 T 上)。
-/// 谱面时间先经过尺子和 BPM 图 (含变速、冻结) 解析成毫秒, 再线性换算成 T, 所以变速只影响时间点, 不需要写进官谱。</para>
+/// 谱面时间先经过尺子和 BPM 图 (含变速、冻结) 解析成毫秒, 再线性换算成 T, 变速通过动画采样和流速事件烘焙。</para>
 /// <para><b>判定线</b>: 每条 Axphi 判定线导出为一条官谱判定线 (下标一致), 逐刻 (1/32 拍) 采样世界变换 (含父线),
 /// 再压成线性事件 (见 <see cref="LinearEventFitter"/>); 关键帧和存在区间的端点额外采样左右极限, 跳变不会被抹平。
 /// 不透明度在存在区间外为 0。速度事件由速度积分逐刻求差分得到, 所以 floorPosition 在每个采样点上精确。</para>
@@ -416,6 +416,7 @@ public static class OfficialChartExporter
             AddChainKeyframes(bps, i);
             AddKeyframes(bps, line.Properties.Opacity);
             AddLifetime(bps, line);
+            foreach (var segment in chart.Tempo.Segments) bps.Add(segment.Ms);
             var times = SampleTimes(0, _endT, bps);
 
             int n = times.Count;
@@ -438,6 +439,7 @@ public static class OfficialChartExporter
             // 速度: floorPosition 逐刻精确, 再压成分段常值
             var speedBps = new List<double>();
             AddKeyframes(speedBps, line.Properties.Speed);
+            foreach (var s in chart.Tempo.Segments) speedBps.Add(s.Ms);
             var st = SampleTimes(0, _endT, speedBps);
             var ft = new List<double>(st.Count);
             var fp = new List<double>(st.Count);
@@ -446,9 +448,9 @@ public static class OfficialChartExporter
             {
                 if (ft.Count > 0 && s.T <= ft[^1]) continue; // 积分连续, 不需要左极限
                 ft.Add(s.T);
-                fp.Add(_ev.SpeedIntegral(i, s.Ms) - f0);
+                fp.Add(_ev.SpeedIntegral(i, ToMs(s.T)) - f0);
             }
-            var speed = SpeedEventsFromFloor(ft, fp, line.Properties.Speed.Evaluate(ToMs(_endT), _time));
+            var speed = SpeedEventsFromFloor(ft, fp, line.Properties.Speed.Evaluate(ToMs(_endT), _time) * chart.Tempo.BpmAtMs(ToMs(_endT)) / SpeedIntegrator.ReferenceBpm);
             _minSpeed[i] = speed.Count == 0 ? 0 : speed.Min(e => e.Value);
 
             return new OfficialJudgeLine
@@ -516,7 +518,7 @@ public static class OfficialChartExporter
                 HoldTime = holdT,
                 PositionX = Math.Round(fx * np.Position.InitialValue.X / OfficialLineEvaluator.PositionXUnit, 6),
                 // Hold 的长度由线速的积分决定, speed 不起作用; 同官方谱面写打击时刻的线速
-                Speed = isHold ? line.Properties.Speed.Evaluate(hitMs, _time) : Math.Abs(ns),
+                Speed = isHold ? line.Properties.Speed.Evaluate(hitMs, _time) * chart.Tempo.BpmAtMs(hitMs) / SpeedIntegrator.ReferenceBpm : Math.Abs(ns),
                 FloorPosition = _mainEval[i].FloorPosition(hitT),
             };
 
@@ -556,7 +558,7 @@ public static class OfficialChartExporter
                 if (!cache.Active[k] || ms >= endMs) return false;
                 double Dist(double target, double fTarget) => integral
                     ? SceneMetrics.FlowPerSecond * ns * (fTarget - cache.F[k])
-                    : SceneMetrics.FlowPerSecond * cache.Speed[k] * ns * (target - ms) / 1000.0;
+                    : SceneMetrics.FlowPerBeat * cache.Speed[k] * ns * (chart.Tempo.MsToBeat(target) - chart.Tempo.MsToBeat(ms));
                 double head = isHold && ms >= hitMs ? 0 : Dist(hitMs, fHit);
                 var w = cache.World[k];
                 if (OnScreen(w.Transform(new Vec2(x, head)))) return true;

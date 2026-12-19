@@ -12,7 +12,10 @@ public static class SceneMetrics
     public const double Width = 16;
     public const double Height = 9;
 
-    /// <summary>速度为 1 时 note 每秒走过的距离。</summary>
+    /// <summary>编辑器的线速按拍，保留默认 120 BPM 下原有的距离。</summary>
+    public const double FlowPerBeat = FlowPerSecond / Animation.SpeedIntegrator.BeatsPerUnit;
+
+    /// <summary>官谱流速为 1 时每秒走过的距离。</summary>
     public const double FlowPerSecond = 5.4;
 
     /// <summary>Tap 贴图的宽度 (其他贴图按像素宽度等比)。</summary>

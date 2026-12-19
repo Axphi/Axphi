@@ -34,7 +34,7 @@ public enum CoordinateKind
     /// <summary>角度: 屏幕坐标下取反 (顺时针为正), 单位不变。</summary>
     Angle,
     /// <summary>
-    /// 判定线流速 (距离 / 时间): 像素单位下显示为 像素/秒 (速度 1 = <see cref="CoordinateDisplay.PixelsPerSecondPerSpeed"/>),
+    /// 判定线流速 (距离 / 拍数): 像素单位下显示为 像素/拍 (速度 1 = <see cref="CoordinateDisplay.PixelsPerBeatPerSpeed"/>),
     /// 单位下显示原值; 不随坐标系变化。note 的速度倍率不属于这一类。
     /// </summary>
     Speed,
@@ -87,7 +87,7 @@ public readonly record struct ValueDisplay(ValueUnit Unit, AxisMap X, AxisMap Y)
 /// <item>有父线的判定线位置在父线的局部坐标里, 原点就是父线的原点 (同 AE 子图层的位置相对父图层): x' = x × k, y' = −y × k。</item>
 /// <item>锚点、note 位置是自身 / 所属判定线局部坐标里的偏移: 同上, 只翻转 Y、换单位。note 的 X 是沿线方向, 不变号。</item>
 /// <item>角度 (判定线旋转、note 角度): 屏幕写法下 θ' = −θ (顺时针为正), 不随单位变化。</item>
-/// <item>判定线速度 (流速, 距离 / 时间): 像素单位下是 像素/秒, v' = v × 648 (速度 1 = 每秒 0.6 个画面高 = 1080 × 0.6 像素); 不随坐标系变化。</item>
+/// <item>判定线速度 (流速, 距离 / 拍数): 像素单位下是 像素/拍, v' = v × 324 (速度 1 = 每拍 0.3 个画面高 = 1080 × 0.3 像素); 不随坐标系变化。</item>
 /// </list>
 /// </summary>
 public sealed record CoordinateDisplay(CoordinateConvention Convention, CoordinateUnit Unit)
@@ -95,8 +95,8 @@ public sealed record CoordinateDisplay(CoordinateConvention Convention, Coordina
     /// <summary>像素单位下每单位的像素数 (画面 1920×1080 = 16×9 单位)。</summary>
     public const double PixelsPerUnit = 1080 / SceneMetrics.Height;
 
-    /// <summary>像素单位下判定线速度 1 对应的 像素/秒 (每秒 <see cref="SceneMetrics.FlowPerSecond"/> 单位 = 648)。</summary>
-    public const double PixelsPerSecondPerSpeed = SceneMetrics.FlowPerSecond * PixelsPerUnit;
+    /// <summary>像素单位下判定线速度 1 对应的 像素/拍 (每拍 <see cref="SceneMetrics.FlowPerBeat"/> 单位 = 324)。</summary>
+    public const double PixelsPerBeatPerSpeed = SceneMetrics.FlowPerBeat * PixelsPerUnit;
 
     /// <summary>内部写法 (不做任何换算)。</summary>
     public static CoordinateDisplay Internal { get; } = new(CoordinateConvention.Axphi, CoordinateUnit.Units);
@@ -133,7 +133,7 @@ public sealed record CoordinateDisplay(CoordinateConvention Convention, Coordina
             CoordinateKind.Point => new(ky, FlipY ? SceneMetrics.Height / 2 * k : 0),
             CoordinateKind.Vector => component == 0 ? new(k, 0) : new(ky, 0),
             CoordinateKind.Angle => new(FlipY ? -1 : 1, 0),
-            CoordinateKind.Speed => new(Unit == CoordinateUnit.Pixels ? PixelsPerSecondPerSpeed : 1, 0),
+            CoordinateKind.Speed => new(Unit == CoordinateUnit.Pixels ? PixelsPerBeatPerSpeed : 1, 0),
             _ => AxisMap.Identity,
         };
     }
@@ -153,8 +153,8 @@ public sealed record CoordinateDisplay(CoordinateConvention Convention, Coordina
     }
 
     /// <summary>
-    /// 拖动数值时每像素变化的显示值: 像素单位下的长度每像素 1 像素 (同 AE), 判定线速度每像素 10 像素/秒
-    /// (和单位下的默认步长 0.02 ≈ 13 像素/秒差不多), 其余用 <paramref name="baseStep"/>
+    /// 拖动数值时每像素变化的显示值: 像素单位下的长度每像素 1 像素 (同 AE), 判定线速度每像素 10 像素/拍
+    /// (和单位下的默认步长 0.02 ≈ 6.5 像素/拍差不多), 其余用 <paramref name="baseStep"/>
     /// (内部单位下的步长, 角度、百分比本来就是显示值的步长)。
     /// </summary>
     public double ScrubStep(CoordinateKind kind, double baseStep) => Unit != CoordinateUnit.Pixels ? baseStep : kind switch

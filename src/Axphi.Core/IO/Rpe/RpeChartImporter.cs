@@ -355,7 +355,7 @@ public static class RpeChartImporter
                 for (int i = 0; i < xs.Count; i++) x += v[i];
                 for (int i = 0; i < ys.Count; i++) y += v[xs.Count + i];
                 return [x * RpeUnits.XScale, y * RpeUnits.YScale];
-            }, PositionTolerance, MsToBeat);
+            }, PositionTolerance, MsToBeat, _tempo.Segments);
             CurveKeyframes.Apply(p.Position, pos[0], pos[1]);
 
             // 角度 (父线不传旋转时减去父线世界角度)
@@ -368,12 +368,12 @@ public static class RpeChartImporter
                 double s = 0;
                 for (int i = 0; i < v.Length; i++) s += coefs[i] * v[i];
                 return [-s];
-            }, RotationTolerance, MsToBeat);
+            }, RotationTolerance, MsToBeat, _tempo.Segments);
             CurveKeyframes.Apply(p.Rotation, rotation[0]);
 
             // 不透明度
             var alphas = Layers(src, l => l.Alpha).ToList();
-            var opacity = Curve.Merge(alphas, 1, v => [v.Sum() / 255.0], OpacityTolerance, MsToBeat);
+            var opacity = Curve.Merge(alphas, 1, v => [v.Sum() / 255.0], OpacityTolerance, MsToBeat, _tempo.Segments);
             if (!_negativeAlphaWarned && HasNegative(opacity[0]))
             {
                 warnings.Add("不支持负数不透明度的特殊含义 (隐藏 note 等), 按 0 处理。");
@@ -384,15 +384,15 @@ public static class RpeChartImporter
             // 速度
             bool eased = rpe.Meta.RpeVersion >= RpeUnits.EasedSpeedVersion;
             var speeds = Layers(src, l => l.Speed, linearOnly: !eased).ToList();
-            var speed = Curve.Merge(speeds, 1, v => [v.Sum() * RpeUnits.SpeedScale], SpeedTolerance, MsToBeat);
-            CurveKeyframes.Apply(p.Speed, speed[0]); // 没有速度事件时为 0
+            var speed = Curve.Merge(speeds, 1, v => [v.Sum() * RpeUnits.SpeedScale], SpeedTolerance, MsToBeat, _tempo.Segments);
+            CurveKeyframes.Apply(p.Speed, speed[0].ConvertSpeed(_tempo, true, SpeedTolerance[0])); // 没有速度事件时为 0
 
             // 缩放 (extended)
             if (src.ScaleX is { Count: > 0 } || src.ScaleY is { Count: > 0 })
             {
                 var sx = src.ScaleX is { Count: > 0 } ? ToCurve(src.ScaleX) : Curve.Const(1);
                 var sy = src.ScaleY is { Count: > 0 } ? ToCurve(src.ScaleY) : Curve.Const(1);
-                var scale = Curve.Merge([sx, sy], 2, v => [v[0], v[1]], ScaleTolerance, MsToBeat);
+                var scale = Curve.Merge([sx, sy], 2, v => [v[0], v[1]], ScaleTolerance, MsToBeat, _tempo.Segments);
                 CurveKeyframes.Apply(p.Scale, scale[0], scale[1]);
                 if (p.Scale.IsAnimated || p.Scale.InitialValue != Vec2.One) IllegalUsed = true;
             }

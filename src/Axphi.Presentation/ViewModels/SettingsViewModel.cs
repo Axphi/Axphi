@@ -343,7 +343,7 @@ public sealed partial class SettingsViewModel : ObservableObject
                 $"({TimeFormat.Number(c.ToDisplay(CoordinateKind.Point, 0, x))}, {TimeFormat.Number(c.ToDisplay(CoordinateKind.Point, 1, y))})";
             double w = Core.Scene.SceneMetrics.Width / 2, h = Core.Scene.SceneMetrics.Height / 2;
             string speed = c.Unit == CoordinateUnit.Pixels
-                ? $" · 判定线速度 1 显示为 {TimeFormat.Number(c.ToDisplay(CoordinateKind.Speed, 0, 1))} (像素/秒)"
+                ? $" · 判定线速度 1 显示为 {TimeFormat.Number(c.ToDisplay(CoordinateKind.Speed, 0, 1))} (像素/拍)"
                 : "";
             return $"画面中心 {P(0, 0)} · 左上角 {P(-w, h)} · 右下角 {P(w, -h)} · 逆时针转 30° 显示为 {TimeFormat.Number(c.ToDisplay(CoordinateKind.Angle, 0, 30))}°{speed}";
         }

@@ -197,6 +197,24 @@ internal sealed class Curve(List<Segment> segments, double constant = 0)
     public Curve Map(Func<double, double> f) =>
         new(Segments.Select(s => s with { V0 = f(s.V0), V1 = f(s.V1) }).ToList(), f(Constant));
 
+    /// <summary>RPE 的线速按秒。跨过变速点时在该处拆段，保留原来每秒的移动距离。</summary>
+    public Curve ConvertSpeed(TempoMap tempo, bool toBeats, double tolerance)
+    {
+        double Factor(double bpm) => toBeats ? SpeedIntegrator.ReferenceBpm / bpm : bpm / SpeedIntegrator.ReferenceBpm;
+        var segments = tempo.Segments;
+        double factor = Factor(segments[0].Bpm);
+        if (segments.Count == 1) return Map(x => x * factor);
+        var steps = new List<Segment>();
+        foreach (var s in segments.Skip(1))
+        {
+            var at = new CurveTime(s.Beat, s.Ms);
+            double next = Factor(s.Bpm);
+            if (next != factor) steps.Add(new(at, at, factor, next, LinearSeg.Instance));
+            factor = next;
+        }
+        return Merge([this, new Curve(steps, factor)], 1, v => [v[0] * v[1]], [tolerance], tempo.MsToBeat)[0];
+    }
+
     // ---------------- 合并 ----------------
 
     /// <summary>
@@ -205,7 +223,7 @@ internal sealed class Curve(List<Segment> segments, double constant = 0)
     /// 其余区间 (多个输入以不同缓动同时变化, 或缓动无法截取) 按 <paramref name="tolerance"/> 自适应采样成线性段。
     /// </summary>
     public static Curve[] Merge(IReadOnlyList<Curve> inputs, int outputs, Func<double[], double[]> combine,
-        double[] tolerance, Func<double, double> msToBeat)
+        double[] tolerance, Func<double, double> msToBeat, IReadOnlyList<TempoSegment>? tempo = null)
     {
         int n = inputs.Count;
         var points = new SortedDictionary<double, double>(); // ms → beat
@@ -244,6 +262,13 @@ internal sealed class Curve(List<Segment> segments, double constant = 0)
             return result.Select((_, k) => Const(c[k])).ToArray();
         }
 
+        // 输入曲线按毫秒走，导入后按拍走。在每个变速点拆段，两边的进度才等价。
+        if (tempo is { Count: > 1 })
+        {
+            double first = points.First().Key, last = points.Last().Key;
+            foreach (var step in tempo)
+                if (step.Ms > first && step.Ms < last) points.TryAdd(step.Ms, step.Beat);
+        }
         var times = points.Select(p => new CurveTime(p.Value, p.Key)).ToArray();
         var cursors = new int[n];
         Array.Fill(cursors, -1);
@@ -294,7 +319,7 @@ internal sealed class Curve(List<Segment> segments, double constant = 0)
                     result[k].Add(new Segment(b, b, v1[k], right[k], LinearSeg.Instance));
         }
 
-        return Simplify(result).Select(r => new Curve(r)).ToArray();
+        return Simplify(result).Select((r, k) => new Curve(r, before[k])).ToArray();
     }
 
     private readonly struct IntervalState(bool varying, double v0, double v1, SegEase? ease, Segment seg)

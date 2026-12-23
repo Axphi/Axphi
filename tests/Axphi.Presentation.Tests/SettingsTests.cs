@@ -239,6 +239,20 @@ public sealed class SettingsTests
         }
     }
 
+    [TestMethod]
+    public void RulerRebindMode_DefaultAllowsOtherRulers_ChangesTimelineAndHint()
+    {
+        var (_, vm, preview) = Create();
+        Assert.AreEqual(RulerRebindMode.AnyDivided, vm.SelectedRulerRebindMode!.Value);
+        Assert.HasCount(3, SettingsViewModel.RulerRebindModes);
+        var changed = new List<string?>();
+        vm.PropertyChanged += (_, e) => changed.Add(e.PropertyName);
+        vm.SelectedRulerRebindMode = SettingsViewModel.RulerRebindModes.Single(x => x.Value == RulerRebindMode.RootOnly);
+        Assert.AreEqual(RulerRebindMode.RootOnly, preview.Timeline.Preferences.RulerRebindMode);
+        CollectionAssert.Contains(changed, nameof(SettingsViewModel.RulerRebindHint));
+        CollectionAssert.Contains(changed, nameof(SettingsViewModel.SelectedRulerRebindMode));
+    }
+
     /// <summary>设置文件的格式 (字段名、枚举存名字、缩进、没设置过的触摸板习惯不写) 不变, 旧文件照常能读。</summary>
     [TestMethod]
     public void PreferencesFile_FormatIsStable()
@@ -250,6 +264,7 @@ public sealed class SettingsTests
             prefs.ReverseLineEditorWheel = true;
             prefs.CoordinateUnit = CoordinateUnit.Pixels;
             prefs.TempoDragMode = Services.TempoDragMode.FrozenGrid;
+            prefs.RulerRebindMode = RulerRebindMode.Ancestors;
             prefs.NoteCullScale = 2.5;
             Assert.AreEqual(Expected.ReplaceLineEndings("\n"), File.ReadAllText(path).ReplaceLineEndings("\n"));
 
@@ -260,6 +275,7 @@ public sealed class SettingsTests
             Assert.IsTrue(reloaded.ReverseLineEditorWheel);
             Assert.AreEqual(CoordinateUnit.Pixels, reloaded.CoordinateUnit);
             Assert.AreEqual(Services.TempoDragMode.FrozenGrid, reloaded.TempoDragMode);
+            Assert.AreEqual(RulerRebindMode.Ancestors, reloaded.RulerRebindMode);
             Assert.AreEqual(2.5, reloaded.NoteCullScale);
             Assert.IsFalse(reloaded.TrackpadMode);
         }
@@ -281,6 +297,7 @@ public sealed class SettingsTests
           "parentingBehavior": "KeepPlacement",
           "tempoDragMode": "FrozenGrid",
           "groupDragSnap": "Grabbed",
+          "rulerRebindMode": "Ancestors",
           "mathEasingLimitFactor": 10000,
           "noteCullScale": 2.5
         }

@@ -74,8 +74,9 @@ internal static class Fakes
         var playback = new PlaybackController(s, playhead, audio, engine, time);
         var grid = new TimeGrid(s, playhead, playback);
         var selection = new Editing.SelectionService(s, new Editing.NoteSelection(s));
-        var t = new TimelineViewModel(s, playhead, grid, selection, new RulerService(s, grid, selection, playhead), audio,
-            playback, new FrameCache(s));
+        var preferences = new Services.UserPreferences();
+        var t = new TimelineViewModel(s, playhead, grid, selection, new RulerService(s, grid, selection, playhead, preferences), audio,
+            playback, new FrameCache(s), preferences);
         // 大部分交互测试按"一直吸附"写 (按住 Shift 临时不吸附); 默认关闭 (同旧版: 按住 Shift 才吸附) 的行为见 SnapModifierTests
         t.Snapper.Enabled = true;
         return t;

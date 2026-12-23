@@ -10,7 +10,7 @@ using Axphi.Presentation.Timeline;
 namespace Axphi.Presentation.Tests;
 
 /// <summary>
-/// 尺子道里的编辑: 连同挂在上面的尺子一起删除 (先确认, 改挂到母尺, 问题栏里的"不在刻度上"警告)、自由尺、拖动尺子 (整体移动落点、拖一端)。
+/// 尺子道里的编辑: 连同挂在上面的尺子一起删除 (先确认, 精确改挂, 问题栏里的"不在刻度上"警告)、自由尺、拖动尺子 (整体移动落点、拖一端)。
 /// 视口 1000 宽, 0.1 px/ms, 从 0 开始: x = ms / 10, 120 BPM: 1 拍 = 500ms = 50px, 4/4 一小节 = 200px; 吸附细分 1/4 拍。
 /// </summary>
 [TestClass]
@@ -72,7 +72,7 @@ public sealed class RulerLaneEditTests
         Assert.IsTrue(e.G.Contains(tri.Id), "第一次不删");
         var notice = e.Host.Notices.Last();
         Assert.AreEqual(NoticeLevel.Confirm, notice.Level, "一直显示");
-        StringAssert.StartsWith(notice.Message, "确定删除? 此操作会删除 2 把尺子, 3 个 note / 关键帧等改挂到母尺 (时间不变; 其中 2 个不在刻度上, 会显示在问题栏里)");
+        StringAssert.StartsWith(notice.Message, "确定删除? 此操作会删除 2 把尺子, 3 项改挂，时间不变，3 处回到母尺，2 项不在刻度上");
         StringAssert.Contains(notice.Message, "再按 X / Delete / Enter 确认, Esc 取消");
         var bars = e.T.RulerLaneBars();
         Assert.IsTrue(bars.All(b => b.IsDoomed), "要删的两把都标出来");
@@ -91,6 +91,29 @@ public sealed class RulerLaneEditTests
         Assert.AreEqual(new TimeRef(tri.Id, 1), e.Line.Notes[0].HitTime);
         Assert.AreEqual(new TimeRef(child.Id, 4), e.Line.Notes[1].HitTime);
         Assert.IsTrue(e.T.RulerLaneBars().All(b => !b.IsDoomed));
+    }
+
+    [TestMethod]
+    public void CascadeDelete_OlderRulerWasMovedOntoNewerParent_ConfirmsCorrectTargetAndRestoresOrder()
+    {
+        var e = Create();
+        e.R.MakeTuplet(1, 2, TupletMode.PerPulse, 3);
+        var child = e.G.Rulers.Last();
+        e.R.MakeTuplet(3, 4, TupletMode.PerPulse, 5);
+        e.R.MakeTuplet(0, 1, TupletMode.PerPulse, 3);
+        var parent = e.G.Rulers.Last();
+        var moved = RulerEdits.EndpointMoved(e.G, e.R.LandingTargets(child), child, true, 1500, 4)!;
+        Assert.AreEqual(parent.Id, moved.Start.Ruler);
+        e.R.ApplyMove(child, moved, "拖动起点");
+        var before = e.G.Rulers.ToArray();
+        Assert.IsFalse(e.R.RequestDelete(parent));
+        Assert.AreEqual(parent.Id, e.R.PendingDelete!.Ruler);
+        Assert.IsTrue(e.R.RequestDelete(parent));
+        Assert.IsFalse(e.G.Contains(parent.Id) || e.G.Contains(child.Id));
+        e.S.History.Undo();
+        CollectionAssert.AreEqual(before, e.G.Rulers.ToArray());
+        e.S.History.Redo();
+        Assert.IsFalse(e.G.Contains(parent.Id) || e.G.Contains(child.Id));
     }
 
     [TestMethod]
@@ -126,17 +149,90 @@ public sealed class RulerLaneEditTests
     public void LeafRulerWithItems_DeletesAtOnce_ShortNoticeCountsRebound()
     {
         var e = Create();
-        var (_, child) = TriWithChild(e);
+        var (tri, child) = TriWithChild(e);
         AddNote(e, new TimeRef(child.Id, 1));
         e.S.Execute(new KeyframesCommand("k", [new KeyframeChange(e.Line.Properties.Rotation, null, new Keyframe<double>(new TimeRef(child.Id, 2), 5))]));
+        var plan = e.R.PlanDelete(child)!;
+        Assert.AreEqual(2, plan.Rebound);
+        Assert.AreEqual(1, plan.OffTick);
+        Assert.AreEqual(new ReboundPositions(1, 1, 0), plan.Positions);
+        Assert.AreEqual(child.Id, e.Line.Properties.Rotation.Keyframes.Single().Time.Ruler);
         e.T.Selection.SelectRuler(child.Id);
         Assert.IsTrue(e.R.DeleteSelected());
         Assert.IsFalse(e.G.Contains(child.Id));
         var notice = e.Host.Notices.Last();
         Assert.AreEqual(NoticeLevel.Hint, notice.Level);
-        Assert.AreEqual("已删除尺子, 2 个 note / 关键帧等改挂到母尺 (时间不变; 其中 2 个不在刻度上, 会显示在问题栏里)", notice.Message);
-        // 第 4⅙ 拍、第 4⅓ 拍: 改挂到母尺的小数拍
+        Assert.AreEqual("已删除尺子, 2 项改挂，时间不变，1 处跟随等分尺，1 处回到母尺，1 项不在刻度上", notice.Message);
+        Assert.AreEqual(RulerId.Beat, e.Line.Notes[0].HitTime.Ruler);
         Assert.AreEqual(4 + 1.0 / 6, e.Line.Notes[0].HitTime.Local, 1e-9);
+        Assert.AreEqual(new TimeRef(tri.Id, 1), e.Line.Properties.Rotation.Keyframes.Single().Time);
+        Assert.AreEqual(TimeRefKind.NoteHit, OffTick(e).Single().Location.Site);
+    }
+
+    [TestMethod]
+    public void DeleteMode_ChangesNextDelete_NotPendingConfirmationOrRedo()
+    {
+        var e = Create();
+        var (tri, child) = TriWithChild(e);
+        AddNote(e, new TimeRef(child.Id, 2));
+        var note = e.Line.Notes.Single();
+        Assert.IsFalse(e.R.RequestDelete(tri));
+        e.T.Preferences.RulerRebindMode = RulerRebindMode.RootOnly;
+        Assert.IsNull(e.R.PendingDelete);
+        Assert.IsFalse(e.R.ConfirmDelete());
+        Assert.IsTrue(e.R.RequestDelete(child));
+        Assert.AreEqual(RulerId.Beat, note.HitTime.Ruler);
+        Assert.HasCount(1, OffTick(e));
+        e.S.History.Undo();
+        e.T.Preferences.RulerRebindMode = RulerRebindMode.Ancestors;
+        e.S.History.Redo();
+        Assert.AreEqual(RulerId.Beat, note.HitTime.Ruler);
+        e.S.History.Undo();
+        Assert.IsTrue(e.R.Remove(child));
+        Assert.AreEqual(new TimeRef(tri.Id, 1), note.HitTime);
+        Assert.IsEmpty(OffTick(e));
+    }
+
+    [TestMethod]
+    public void CascadeDelete_SeveralMatchingRulers_ExplainsFallbackBeforeAndAfter()
+    {
+        var e = Create();
+        var (tri, child) = TriWithChild(e);
+        e.R.MakeTuplet(1, 2, TupletMode.PerPulse, 9);
+        e.R.MakeTuplet(1, 2, TupletMode.PerPulse, 12);
+        var original = new TimeRef(child.Id, 2);
+        AddNote(e, original);
+        Assert.IsFalse(e.R.RequestDelete(tri));
+        Assert.AreEqual(original, e.Line.Notes.Single().HitTime);
+        const string message = "1 处回到母尺（其中 1 处有多把尺子对齐）";
+        StringAssert.Contains(e.Host.Notices.Last().Message, message);
+        Assert.IsTrue(e.R.ConfirmDelete());
+        StringAssert.Contains(e.Host.Notices.Last().Message, message);
+        Assert.AreEqual(TimeRef.Beat(4 + 1.0 / 3), e.Line.Notes.Single().HitTime);
+        Assert.HasCount(1, OffTick(e));
+    }
+
+    [TestMethod]
+    public void FreeRulerBeyondEndlessFreeze_PreservesOffsetUntilItCanBeResolved()
+    {
+        var e = Create();
+        var free = new Ruler { Id = new("R1"), Kind = RulerKind.Free, Start = TimeRef.Beat(4), End = TimeRef.Beat(8) };
+        e.G.Add(free);
+        var original = new TimeRef(free.Id, 125);
+        AddNote(e, original);
+        var note = e.Line.Notes.Single();
+        e.S.Chart.Tempo.AddKeyframe(new TempoKeyframe(TimeRef.Beat(3), 0));
+        int before = e.S.History.UndoCount;
+        var blocker = e.R.PlanDelete(free)!.Blocker;
+        Assert.IsNotNull(blocker);
+        Assert.IsFalse(e.R.RequestDelete(free));
+        Assert.AreEqual(blocker, e.Host.Notices.Last().Message);
+        Assert.IsTrue(e.G.Contains(free.Id));
+        Assert.AreEqual(original, note.HitTime);
+        Assert.AreEqual(before, e.S.History.UndoCount);
+        e.S.Chart.Tempo.AddKeyframe(new TempoKeyframe(TimeRef.Ms(3000), 120));
+        Assert.IsTrue(e.R.RequestDelete(free));
+        Assert.AreEqual(3625, e.G.ToMs(note.HitTime), 1e-9);
     }
 
     [TestMethod]

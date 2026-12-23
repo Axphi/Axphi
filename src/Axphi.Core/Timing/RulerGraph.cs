@@ -170,13 +170,25 @@ public sealed class RulerGraph : ITimeResolver
         return true;
     }
 
-    /// <summary>直接或间接依赖 <paramref name="id"/> 的所有尺子 (修改它时要提示的那些)。</summary>
+    /// <summary>直接或间接依赖 <paramref name="id"/> 的所有尺子。上级在前，方便倒序删除。</summary>
     public IReadOnlyList<RulerId> GetDependents(RulerId id)
     {
         var result = new List<RulerId>();
-        foreach (var rid in _order)
-            if (rid != id && DependsOn(rid, id)) result.Add(rid);
+        var visited = new Dictionary<RulerId, bool> { [id] = true };
+        foreach (var rid in _order) Visit(rid);
         return result;
+
+        bool Visit(RulerId current)
+        {
+            if (visited.TryGetValue(current, out bool found)) return found;
+            if (current.IsRoot) return false;
+            var r = _rulers[current];
+            // 拖动端点后，上级可能比子尺更晚创建。两端都要先访问，不能短路。
+            bool affected = Visit(r.Start.Ruler) | Visit(r.End.Ruler);
+            visited[current] = affected;
+            if (affected) result.Add(current);
+            return affected;
+        }
     }
 
     /// <summary><paramref name="ruler"/> 是否 (传递地) 依赖 <paramref name="target"/>。</summary>
@@ -207,8 +219,14 @@ public sealed class RulerGraph : ITimeResolver
     public TimeRef ToRootRef(TimeRef time)
     {
         if (time.Ruler.IsRoot) return time;
-        double ms = ToMs(time), beat = ToBeat(time);
-        return double.IsFinite(beat) && Math.Abs(ToMs(TimeRef.Beat(beat)) - ms) < 0.01 ? TimeRef.Beat(beat) : TimeRef.Ms(ms);
+        var (ms, beat) = Resolve(time);
+        if (double.IsFinite(beat))
+        {
+            // 无限冻结之后的拍仍然存在。两个时刻都是正无穷时也应保留拍数，相减会得到 NaN。
+            double at = _tempo.BeatToMs(beat);
+            if (at == ms || Math.Abs(at - ms) < 0.01) return TimeRef.Beat(beat);
+        }
+        return TimeRef.Ms(ms);
     }
 
     public double ToBeat(TimeRef time) => time.Ruler == RulerId.Beat ? time.Local

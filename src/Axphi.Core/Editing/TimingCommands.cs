@@ -204,14 +204,15 @@ public sealed class ChartTimeRefRewrite
     private readonly IReadOnlyList<MeterPoint>? _oldMeters;
     private readonly IReadOnlyList<MeterPoint>? _newMeters;
     private readonly Model.ProjectMetadata? _metadata;
-    private readonly Func<TimeRef, TimeRef> _map;
+    private readonly Func<TimeRef, TimeRef> _mapMetadata;
     private Action? _restoreMetadata;
 
-    public ChartTimeRefRewrite(Model.Chart chart, Func<TimeRef, TimeRef> map, string description, Model.ProjectMetadata? metadata = null)
+    public ChartTimeRefRewrite(Model.Chart chart, Func<TimeRef, TimeRef> map, string description, Model.ProjectMetadata? metadata = null,
+        Func<TimeRef, TimeRef>? mapMetadata = null)
     {
         _chart = chart;
         _metadata = metadata;
-        _map = map;
+        _mapMetadata = mapMetadata ?? map;
         TimeRef? MapN(TimeRef? t) => t is { } v ? map(v) : null;
 
         _oldDuration = chart.Duration;
@@ -238,7 +239,7 @@ public sealed class ChartTimeRefRewrite
             _oldMeters = meters;
             _newMeters = meters.Select(m => m with { Time = map(m.Time) }).ToList();
         }
-        int metadataChanges = metadata is null ? 0 : Model.ProjectTimeRefs.InMetadata(metadata).Count(t => map(t) != t);
+        int metadataChanges = metadata is null ? 0 : Model.ProjectTimeRefs.InMetadata(metadata).Count(t => _mapMetadata(t) != t);
         Keyframes = keyframes.Count;
         Notes = notes.Count;
         Items = keyframes.Count + notes.Count + meterChanges + _lines.Count + (_newDuration != _oldDuration ? 1 : 0) + metadataChanges;
@@ -266,7 +267,7 @@ public sealed class ChartTimeRefRewrite
         _keyframes?.Execute();
         _notes?.Execute();
         if (_newMeters is not null) _chart.Meters.SetPoints(_newMeters);
-        if (_metadata is not null) _restoreMetadata = Model.ProjectTimeRefs.RewriteMetadata(_metadata, _map);
+        if (_metadata is not null) _restoreMetadata = Model.ProjectTimeRefs.RewriteMetadata(_metadata, _mapMetadata);
     }
 
     public void Undo()
@@ -285,50 +286,79 @@ public sealed class ChartTimeRefRewrite
     }
 }
 
+/// <summary>按落点统计去向。Hold 的头尾可能分属两把尺，有多个同级匹配的位置计入母尺。</summary>
+public readonly record struct ReboundPositions(int Divided, int Root, int Ambiguous);
+
 /// <summary>
-/// 删除一把派生尺子和 (直接或间接) 挂在它上面的所有尺子, 一步撤销。谱面和工程元数据里落在这些尺子上的时间 (note、关键帧、拍号点、
-/// 判定线入点 / 出点、合成时长、工作区……, 见 <see cref="Model.ProjectTimeRefs"/>) 改挂到母尺上的同一时刻 (<see cref="RulerGraph.ToRootRef"/>:
-/// B0 的拍, 可以是小数; BPM 为 0 的冻结里是 T0 的毫秒), 时间不变; 它们不再是显示尺。
+/// 删除一把派生尺子和 (直接或间接) 挂在它上面的所有尺子, 一步撤销。谱面上的时间按设置改挂到同一时刻的刻度，
+/// 无匹配或有歧义时回到母尺。工作区两端只回到母尺。删除的尺子不再是显示尺。
 /// 撤销时尺子按原来的标识放回原来的位置 (添加顺序), 显示尺的选择和改挂的时间都换回原样。
 /// </summary>
 public sealed class RemoveRulersCommand : IUndoableCommand
 {
     private readonly RulerGraph _graph;
     private readonly Model.ProjectMetadata? _metadata;
-    private readonly List<(int Index, Ruler Ruler)> _removed;
+    private readonly Stack<(int Index, Ruler Ruler)> _removed = [];
     private readonly ChartTimeRefRewrite _rewrite;
     private List<string>? _oldDisplayRulers;
 
-    public RemoveRulersCommand(Model.Chart chart, RulerId id, string description = "删除尺子", Model.ProjectMetadata? metadata = null)
+    public RemoveRulersCommand(Model.Chart chart, RulerId id, string description = "删除尺子", Model.ProjectMetadata? metadata = null,
+        RulerRebindMode mode = RulerRebindMode.AnyDivided)
     {
         _graph = chart.Rulers;
         _metadata = metadata;
         Description = description;
         if (id.IsRoot || _graph.Find(id) is null) throw new InvalidOperationException($"尺子 {id} 不能删除。");
-        var ids = _graph.GetDependents(id).Prepend(id).ToHashSet();
-        _removed = ids.Select(r => (Index: _graph.IndexOf(r), Ruler: _graph.Find(r)!)).OrderBy(x => x.Index).ToList();
-        Removed = _removed.Select(x => x.Ruler.Id).ToList();
+        Removed = _graph.GetDependents(id).Prepend(id).ToArray();
+        var ids = Removed.ToHashSet();
 
-        // 先按删除前的尺子算出同一时刻
-        var refs = Model.ProjectTimeRefs.InChart(chart);
-        if (metadata is not null) refs = refs.Concat(Model.ProjectTimeRefs.InMetadata(metadata));
-        var map = refs.Where(t => ids.Contains(t.Ruler)).Distinct().ToDictionary(t => t, _graph.ToRootRef);
-        _rewrite = new ChartTimeRefRewrite(chart, t => map.GetValueOrDefault(t, t), description, metadata);
-        var offTick = map.Where(kv => !TimeTicks.IsOnTick(kv.Value, _graph)).Select(kv => kv.Key).ToHashSet();
-        var sites = Model.ProjectTimeRefs.SitesInChart(chart);
-        if (metadata is not null) sites = sites.Concat(Model.ProjectTimeRefs.SitesInMetadata(metadata));
-        // 按东西数 (同 Rebound): Hold 的时刻和尾部、判定线的入点和出点算一个
-        OffTick = sites.Where(s => offTick.Contains(s.Time))
-            .Select(s => s.Keyframe ?? s.Note ?? s.Line ?? (object)(s.Kind, s.Index)).Distinct().Count();
+        // 同一原引用只找一次。撤销、重做沿用本次选择，不再根据当前偏好重新选尺。
+        var rebinding = new RulerRebinding(_graph, ids, mode);
+        var map = new Dictionary<TimeRef, (TimeRef Target, bool Ambiguous)>();
+        var offTick = new HashSet<object>();
+        bool unresolved = false;
+        int divided = 0, root = 0, ambiguous = 0;
+        foreach (var site in Model.ProjectTimeRefs.SitesInChart(chart))
+        {
+            if (!ids.Contains(site.Time.Ruler)) continue;
+            if (!map.TryGetValue(site.Time, out var result))
+                map[site.Time] = result = rebinding.Resolve(site.Time);
+            if (result.Ambiguous) ambiguous++;
+            Count(site, result.Target);
+        }
+
+        if (metadata is not null)
+            foreach (var site in Model.ProjectTimeRefs.SitesInMetadata(metadata))
+                if (ids.Contains(site.Time.Ruler)) Count(site, RebindWorkArea(site.Time));
+
+        _rewrite = new ChartTimeRefRewrite(chart, t => map.TryGetValue(t, out var r) ? r.Target : t, description, metadata, RebindWorkArea);
+        Positions = new(divided, root, ambiguous);
+        OffTick = offTick.Count;
+        if (unresolved) Blocker = "有落点在冻结后，无法确定毫秒位置。请先在毫秒尺上设置 BPM 恢复点，再删除尺子。";
+
+        void Count(Model.TimeRefSite site, TimeRef target)
+        {
+            if (!double.IsFinite(target.Local)) unresolved = true;
+            if (target.Ruler.IsRoot) root++;
+            else divided++;
+            // 离格按对象数，和 Rebound 一致。Hold 两端或判定线两端都离格只计一次。
+            if (!TimeTicks.IsOnTick(target, _graph))
+                offTick.Add(site.Keyframe ?? site.Note ?? site.Line ?? (object)(site.Kind, site.Index));
+        }
     }
 
     public string Description { get; }
 
-    /// <summary>要删除的尺子: 它和挂在它上面的, 按添加顺序。</summary>
+    /// <summary>第一把是选中的尺子，其后是按依赖顺序排列的子尺。</summary>
     public IReadOnlyList<RulerId> Removed { get; }
 
-    /// <summary>改挂到母尺上的东西的个数 (所有种类, 见 <see cref="ChartTimeRefRewrite.Items"/>)。</summary>
+    /// <summary>改挂的对象数 (所有种类, 见 <see cref="ChartTimeRefRewrite.Items"/>)。</summary>
     public int Rebound => _rewrite.Items;
+
+    public ReboundPositions Positions { get; }
+
+    /// <summary>例如自由尺起点在无限冻结之后，偏移量既无法换成拍，也没有可保存的毫秒位置。</summary>
+    public string? Blocker { get; }
 
     /// <summary>
     /// 改挂后不在母尺刻度上的东西的个数 (例如三连音的刻度改挂成小数拍; 见 <see cref="TimeTicks.IsOnTick"/>; 数法同 <see cref="Rebound"/>):
@@ -336,13 +366,20 @@ public sealed class RemoveRulersCommand : IUndoableCommand
     /// </summary>
     public int OffTick { get; }
 
+    private TimeRef RebindWorkArea(TimeRef t) => Removed.Contains(t.Ruler) ? _graph.ToRootRef(t) : t;
+
     public void Execute()
     {
+        if (Blocker is not null) throw new InvalidOperationException(Blocker);
         _rewrite.Execute();
-        // 挂在别人上面的先删
-        for (int i = _removed.Count - 1; i >= 0; i--)
-            if (!_graph.TryRemove(_removed[i].Ruler.Id, out var by))
-                throw new InvalidOperationException($"尺子 {_removed[i].Ruler.Id} 不能删除: 被 {string.Join("、", by)} 引用。");
+        // 先删子尺。记录每一步删除前的位置，撤销时逆序插回，恢复原来的显示顺序。
+        for (int i = Removed.Count - 1; i >= 0; i--)
+        {
+            var id = Removed[i];
+            _removed.Push((_graph.IndexOf(id), _graph.Find(id)!));
+            if (!_graph.TryRemove(id, out var by))
+                throw new InvalidOperationException($"尺子 {id} 不能删除: 被 {string.Join("、", by)} 引用。");
+        }
         if (_metadata is null) return;
         _oldDisplayRulers = _metadata.DisplayRulers?.ToList();
         if (_metadata.DisplayRulers is { } shown && shown.RemoveAll(v => Removed.Any(r => r.Value == v)) > 0 && shown.Count == 0)
@@ -351,7 +388,7 @@ public sealed class RemoveRulersCommand : IUndoableCommand
 
     public void Undo()
     {
-        foreach (var (index, ruler) in _removed) _graph.Insert(index, ruler);
+        while (_removed.TryPop(out var item)) _graph.Insert(item.Index, item.Ruler);
         _rewrite.Undo();
         if (_metadata is not null) _metadata.DisplayRulers = _oldDisplayRulers?.ToList();
     }

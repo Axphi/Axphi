@@ -140,6 +140,14 @@
                                        Text="一起拖动几个关键帧 (或时间线上的几个 note) 并吸附时 (吸附开关与 Shift 照旧): 只吸附抓着的那个, 其他的跟着等量移动; 或者整组移动, 让离吸附点 (网格、其他关键帧、游标等) 最近的那个落上去。等量移动按拍算: 在拍上的跟着移过变速以后仍在拍上, 存成毫秒的按毫秒移动。拖动 BPM 关键帧时只吸附抓着的那个。" />
 
                             <Grid ColumnDefinitions="Auto,*">
+                                <TextBlock Classes="label" Text="删除尺子后" Margin="0,0,10,0" VerticalAlignment="Center" />
+                                <ComboBox Grid.Column="1" HorizontalAlignment="Stretch"
+                                          ItemsSource="{x:Static vm:SettingsViewModel.RulerRebindModes}"
+                                          SelectedItem="{Binding SelectedRulerRebindMode}" />
+                            </Grid>
+                            <TextBlock Classes="hint" Text="{Binding RulerRebindHint}" />
+
+                            <Grid ColumnDefinitions="Auto,*">
                                 <TextBlock Classes="label" Text="拖动 BPM 关键帧时" Margin="0,0,10,0" VerticalAlignment="Center" />
                                 <ComboBox Grid.Column="1" HorizontalAlignment="Stretch"
                                           ItemsSource="{x:Static vm:SettingsViewModel.TempoDragModes}"

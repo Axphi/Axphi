@@ -3,6 +3,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using Axphi.Core.Animation;
 using Axphi.Core.Scene;
+using Axphi.Core.Timing;
 using Axphi.Presentation.Timeline;
 using CommunityToolkit.Mvvm.ComponentModel;
 
@@ -197,6 +198,13 @@ public sealed class UserPreferences : ObservableObject
         set => SetEnum(ref _data.GroupDragSnap, value);
     }
 
+    /// <summary>删除尺子时，允许哪些尺子接收重合的落点。只影响之后的删除。</summary>
+    public RulerRebindMode RulerRebindMode
+    {
+        get => _data.RulerRebindMode;
+        set => SetEnum(ref _data.RulerRebindMode, value);
+    }
+
     private CoordinateDisplay? _coordinates;
 
     /// <summary>当前的坐标写法 (显示、输入、拖动数值时的换算)。设置变化时一起通知。</summary>
@@ -236,6 +244,7 @@ public sealed class UserPreferences : ObservableObject
             if (!Enum.IsDefined(_data.CoordinateUnit)) _data.CoordinateUnit = default;
             if (!Enum.IsDefined(_data.ParentingBehavior)) _data.ParentingBehavior = default;
             if (!Enum.IsDefined(_data.GroupDragSnap)) _data.GroupDragSnap = default;
+            if (!Enum.IsDefined(_data.RulerRebindMode)) _data.RulerRebindMode = default;
             // 实时 A 是实验功能, 暂不可选: 以前选过的回到默认 (实时 B)
             if (!Enum.IsDefined(_data.TempoDragMode) || _data.TempoDragMode == TempoDragMode.PointerFollowsKeyframe) _data.TempoDragMode = default;
             _data.LineEditorWheelTicks = Math.Clamp(_data.LineEditorWheelTicks, MinLineEditorWheelTicks, MaxLineEditorWheelTicks);
@@ -310,6 +319,9 @@ internal sealed class PreferencesDto
 
     [JsonPropertyName("groupDragSnap")]
     public GroupDragSnap GroupDragSnap;
+
+    [JsonPropertyName("rulerRebindMode")]
+    public RulerRebindMode RulerRebindMode;
 
     [JsonPropertyName("mathEasingLimitFactor")]
     public double MathEasingLimitFactor = MathEasing.DefaultLimitFactor;

@@ -1,6 +1,7 @@
 using Axphi.Core.Animation;
 using Axphi.Core.History;
 using Axphi.Core.Model;
+using Axphi.Core.Timing;
 using Axphi.Presentation.Documents;
 using Axphi.Presentation.Input;
 using Axphi.Presentation.Inspector;
@@ -30,7 +31,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         // 快捷键改了 (快捷键设置点了确定): 重新检查冲突
         if (registry is not null) registry.Changed += (_, _) => RefreshKeybindingConflicts();
         Preview = preview;
-        Preferences = preferences ?? new UserPreferences();
+        Preferences = preferences ?? preview.Timeline.Preferences;
         Calibration = new AudioCalibrationViewModel(preview.Timeline.Playback, Preferences);
         Preferences.PropertyChanged += (_, e) => OnPreferenceChanged(e.PropertyName);
         _editKeybindings = editKeybindings;
@@ -185,6 +186,9 @@ public sealed partial class SettingsViewModel : ObservableObject
             case nameof(UserPreferences.Coordinates):
                 OnPropertyChanged(nameof(CoordinateExample));
                 break;
+            case nameof(UserPreferences.RulerRebindMode):
+                OnPropertyChanged(nameof(RulerRebindHint));
+                break;
         }
     }
 
@@ -316,6 +320,29 @@ public sealed partial class SettingsViewModel : ObservableObject
             if (value is not null) Preferences.GroupDragSnap = value.Value;
         }
     }
+
+    public static IReadOnlyList<ChoiceOption<RulerRebindMode>> RulerRebindModes { get; } =
+    [
+        new(RulerRebindMode.Ancestors, "只接回原来的上级尺"),
+        new(RulerRebindMode.AnyDivided, "也允许其他等分尺接手（默认）"),
+        new(RulerRebindMode.RootOnly, "全部回到母尺"),
+    ];
+
+    public ChoiceOption<RulerRebindMode>? SelectedRulerRebindMode
+    {
+        get => RulerRebindModes.First(o => o.Value == Preferences.RulerRebindMode);
+        set
+        {
+            if (value is not null) Preferences.RulerRebindMode = value.Value;
+        }
+    }
+
+    public string RulerRebindHint => Preferences.RulerRebindMode switch
+    {
+        RulerRebindMode.Ancestors => "音符和关键帧等优先跟随能精确对齐的上级尺。找不到或有多把同级尺对齐时，按原时刻回到母尺。",
+        RulerRebindMode.AnyDivided => "优先跟随原上级尺。回到母尺会离格时，若只有一把其他可见且启用吸附的等分尺精确对齐，就改为跟随它。有多把时回到母尺，时刻不变。",
+        _ => "音符和关键帧等按原时刻回到母尺，以后移动其他尺子不会带动它们。离格的位置会显示在问题栏里。",
+    };
 
     public static IReadOnlyList<ChoiceOption<ParentingBehavior>> ParentingBehaviors { get; } =
     [

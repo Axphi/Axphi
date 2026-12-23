@@ -3,6 +3,7 @@ using Axphi.Core.Model;
 using Axphi.Core.Timing;
 using Axphi.Presentation.Documents;
 using Axphi.Presentation.Editing;
+using Axphi.Presentation.Services;
 
 namespace Axphi.Presentation.Timeline;
 
@@ -21,10 +22,11 @@ public enum RulerDraftKey
 }
 
 /// <summary>
-/// 删除一把尺子要做的事 (见 <see cref="RemoveRulersCommand"/>): 删除的尺子 (它和挂在它上面的), 改挂到母尺上的东西的个数 (所有种类),
+/// 删除一把尺子要做的事 (见 <see cref="RemoveRulersCommand"/>): 删除的尺子 (它和挂在它上面的), 改挂的对象个数 (所有种类),
 /// 其中改挂后不在刻度上的个数 (会显示在问题栏里)。
 /// </summary>
-public sealed record RulerDeletePlan(RulerId Ruler, IReadOnlyList<RulerId> Rulers, int Rebound, int OffTick);
+public sealed record RulerDeletePlan(RulerId Ruler, IReadOnlyList<RulerId> Rulers, int Rebound, int OffTick,
+    ReboundPositions Positions, string? Blocker);
 
 /// <summary>
 /// 尺子服务 (单例): 编辑尺子的地方都走这里 —— "变成 N 连音"、删除、改等分数、改范围, 创建尺子 (工具条上的 "创建尺子" 按钮, Ctrl+R),
@@ -43,7 +45,7 @@ public sealed record RulerDeletePlan(RulerId Ruler, IReadOnlyList<RulerId> Ruler
 /// 删除 (<see cref="RequestDelete"/>, Delete / X): 有尺子挂在它上面时第一次不删, 先给一条一直显示的确认提示
 /// (<see cref="ConfirmationChanged"/>; 尺子道里要删的尺子标出来, <see cref="PendingDelete"/>), 再按 X / Delete / Enter
 /// (<see cref="ConfirmDelete"/>) 连同挂在它上面的一起删掉 (一步撤销), Esc、别的操作、改了选择都取消 (<see cref="CancelDelete"/>)。
-/// 没有尺子挂在它上面时直接删。落在删掉的尺子上的东西都改挂到母尺上的同一时刻 (时间不变), 有的话提示个数。
+/// 没有尺子挂在它上面时直接删。按设置改挂到同一时刻的等分尺刻度或母尺，有的话提示个数。
 /// </para>
 /// </summary>
 public sealed class RulerService
@@ -52,6 +54,7 @@ public sealed class RulerService
     private readonly TimeGrid _grid;
     private readonly SelectionService _selection;
     private readonly Playhead _playhead;
+    private readonly UserPreferences _preferences;
     private RulerLaneLayout? _layout;
 
     private RulerDraft? _draft;
@@ -60,12 +63,17 @@ public sealed class RulerService
     private int _handle = -1;
     private TimeRef _handleFrom;
 
-    public RulerService(DocumentSession session, TimeGrid grid, SelectionService selection, Playhead playhead)
+    public RulerService(DocumentSession session, TimeGrid grid, SelectionService selection, Playhead playhead, UserPreferences? preferences = null)
     {
         _session = session;
         _grid = grid;
         _selection = selection;
         _playhead = playhead;
+        _preferences = preferences ?? new UserPreferences();
+        _preferences.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(UserPreferences.RulerRebindMode)) CancelDelete();
+        };
         session.ChartChanged += (_, _) =>
         {
             ValidateDraft();
@@ -158,25 +166,34 @@ public sealed class RulerService
     /// </summary>
     public event EventHandler<string?>? ConfirmationChanged;
 
-    /// <summary>尺子不能删除的原因 (母尺), 能删除返回 null。挂在它上面的尺子和落在它上面的东西不挡删除 (一起删 / 改挂到母尺)。</summary>
-    public string? RemovalBlocker(Ruler ruler) => ruler.IsRoot ? "母尺不能删除" : null;
+    /// <summary>母尺不能删除。派生尺只有在无法保留原时刻时才阻止删除。</summary>
+    public string? RemovalBlocker(Ruler ruler) => ruler.IsRoot ? "母尺不能删除" : PlanDelete(ruler)?.Blocker;
 
     /// <summary>删除这把尺子要做的事 (见 <see cref="RulerDeletePlan"/>); 母尺、不存在的尺子为 null。</summary>
     public RulerDeletePlan? PlanDelete(Ruler ruler) => ruler.IsRoot || !Chart.Rulers.Contains(ruler.Id) ? null : PlanOf(RemoveCommand(ruler.Id));
 
-    private RemoveRulersCommand RemoveCommand(RulerId id) => new(Chart, id, "删除尺子", _session.Metadata);
+    private RemoveRulersCommand RemoveCommand(RulerId id) => new(Chart, id, "删除尺子", _session.Metadata, _preferences.RulerRebindMode);
 
-    private static RulerDeletePlan PlanOf(RemoveRulersCommand c) => new(c.Removed[0], c.Removed, c.Rebound, c.OffTick);
+    private RemoveRulersCommand? PrepareDelete(RulerId id)
+    {
+        if (!Chart.Rulers.Contains(id)) return null;
+        var command = RemoveCommand(id);
+        if (command.Blocker is null) return command;
+        RaiseNotice(command.Blocker);
+        return null;
+    }
+
+    private static RulerDeletePlan PlanOf(RemoveRulersCommand c) => new(c.Removed[0], c.Removed, c.Rebound, c.OffTick, c.Positions, c.Blocker);
 
     /// <summary>
     /// 直接删除尺子和挂在它上面的尺子 (一步撤销, 不确认; 界面上的删除走 <see cref="RequestDelete"/>)。
-    /// 落在它们上面的东西改挂到母尺 (时间不变)。返回是否删除了。
+    /// 落在它们上面的东西按设置改挂 (时间不变)。返回是否删除了。
     /// </summary>
     public bool Remove(Ruler ruler)
     {
-        if (ruler.IsRoot || !Chart.Rulers.Contains(ruler.Id)) return false;
+        if (ruler.IsRoot || PrepareDelete(ruler.Id) is not { } command) return false;
         CancelDelete();
-        _session.Execute(RemoveCommand(ruler.Id));
+        _session.Execute(command);
         return true;
     }
 
@@ -190,7 +207,7 @@ public sealed class RulerService
     /// <summary>
     /// 界面上的删除 (Delete / X、尺子道右键菜单): 母尺不能删 (提示)。正等着确认删除这把尺子时就是确认 (<see cref="ConfirmDelete"/>)。
     /// 有尺子挂在它上面时先不删, 等着确认: 给一条一直显示的提示 (删几把尺子、改挂几个东西), 把要删的尺子标出来, 返回 false。
-    /// 否则直接删 (落在它上面的东西改挂到母尺时提示个数)。
+    /// 否则直接删 (有改挂时提示个数)。
     /// </summary>
     public bool RequestDelete(Ruler ruler)
     {
@@ -199,10 +216,9 @@ public sealed class RulerService
             RaiseNotice("母尺不能删除");
             return false;
         }
-        if (!Chart.Rulers.Contains(ruler.Id)) return false;
         if (_pendingDelete?.Ruler == ruler.Id) return ConfirmDelete();
         CancelDelete();
-        var command = RemoveCommand(ruler.Id);
+        if (PrepareDelete(ruler.Id) is not { } command) return false;
         var plan = PlanOf(command);
         if (plan.Rulers.Count > 1)
         {
@@ -219,8 +235,7 @@ public sealed class RulerService
     {
         if (_pendingDelete is not { } pending) return false;
         CancelDelete();
-        if (!Chart.Rulers.Contains(pending.Ruler)) return false;
-        var command = RemoveCommand(pending.Ruler);
+        if (PrepareDelete(pending.Ruler) is not { } command) return false;
         Execute(command, PlanOf(command));
         return true;
     }
@@ -241,15 +256,21 @@ public sealed class RulerService
             RaiseNotice((plan.Rulers.Count > 1 ? $"已删除 {plan.Rulers.Count} 把尺子" : "已删除尺子") + ", " + ReboundText(plan));
     }
 
-    /// <summary>等着确认时的提示, 例如 "确定删除? 此操作会删除 3 把尺子, 12 个 note / 关键帧等改挂到母尺 (时间不变) (再按 X / Delete / Enter 确认, Esc 取消)"。</summary>
+    /// <summary>等着确认时的提示。</summary>
     public static string ConfirmationText(RulerDeletePlan plan) =>
         $"确定删除? 此操作会删除 {plan.Rulers.Count} 把尺子" + (plan.Rebound > 0 ? ", " + ReboundText(plan) : "")
         + " (再按 X / Delete / Enter 确认, Esc 取消)";
 
-    /// <summary>"12 个 note / 关键帧等改挂到母尺 (时间不变; 其中 5 个不在刻度上, 会显示在问题栏里)"。</summary>
-    private static string ReboundText(RulerDeletePlan plan) =>
-        $"{plan.Rebound} 个 note / 关键帧等改挂到母尺 (时间不变"
-        + (plan.OffTick > 0 ? $"; 其中 {plan.OffTick} 个不在刻度上, 会显示在问题栏里)" : ")");
+    private static string ReboundText(RulerDeletePlan plan)
+    {
+        var (divided, root, ambiguous) = plan.Positions;
+        string text = $"{plan.Rebound} 项改挂，时间不变";
+        if (divided > 0) text += $"，{divided} 处跟随等分尺";
+        if (root > 0) text += $"，{root} 处回到母尺";
+        if (ambiguous > 0) text += $"（其中 {ambiguous} 处有多把尺子对齐）";
+        if (plan.OffTick > 0) text += $"，{plan.OffTick} 项不在刻度上";
+        return text;
+    }
 
     // ================= 修改 =================
 
